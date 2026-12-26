@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Act 2,990 - 2D Navier-Stokes Vorticity-Streamfunction Fluid Studio</title>
+<style>
+  :root { --bg:#060b16; --panel:#0f192e; --border:#233860; --text:#eaf2ff; --muted:#93a8cc; --gold:#f5bd48; --teal:#34d399; --sky:#38bdf8; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:radial-gradient(circle at top,#132445 0%,#060b16 70%); color:var(--text); font-family:'Segoe UI',system-ui,sans-serif; padding:18px; }
+  .wrap { max-width:980px; margin:0 auto; }
+  h1 { color:var(--gold); text-align:center; font-size:1.56rem; margin-bottom:4px; }
+  .sub { text-align:center; color:var(--muted); font-size:0.86rem; margin-bottom:14px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px; }
+  .ctrls { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:center; margin-bottom:12px; font-size:0.83rem; }
+  button, select { background:#1a2b4d; color:var(--text); border:1px solid var(--border); border-radius:7px; padding:6px 11px; font-weight:600; cursor:pointer; }
+  button:hover { border-color:var(--gold); color:var(--gold); }
+  input[type=range] { accent-color:var(--gold); width:120px; }
+  .vis { display:flex; justify-content:center; }
+  canvas { width:448px; height:448px; max-width:100%; border:1px solid #2b4372; border-radius:9px; image-rendering:auto; }
+  .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-top:12px; font-family:ui-monospace,monospace; font-size:0.8rem; }
+  @media (max-width:700px) { .kpis { grid-template-columns:repeat(2,1fr); } }
+  .k { background:#0a1222; border:1px solid #22355a; border-radius:8px; padding:8px 10px; }
+  .k b { color:var(--teal); display:block; font-size:0.95rem; margin-top:2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act 2,990: 2D Incompressible Navier-Stokes Vorticity-Streamfunction Studio</h1>
+  <div class="sub">Real-Time 2D Pseudospectral FFT Solver (omega_t + u*omega_x + v*omega_y = nu lap(omega)) with Exact Enstrophy &amp; Kinetic Energy Tracking</div>
+  <div class="card">
+    <div class="ctrls">
+      <button id="playBtn">Pause</button>
+      <select id="preset">
+        <option value="merger">Co-Rotating Vortex Merger</option>
+        <option value="kh">Double Shear Kelvin-Helmholtz</option>
+        <option value="tg">Taylor-Green Exact Decay</option>
+      </select>
+      <label>Viscosity nu: <input id="nu" type="range" min="0.002" max="0.06" step="0.002" value="0.008"><span id="nuV">0.008</span></label>
+      <button id="resetBtn">Reset</button>
+    </div>
+    <div class="vis"><canvas id="cv" width="448" height="448"></canvas></div>
+    <div class="kpis" id="kpis"></div>
+  </div>
+</div>
+<script>
+(() => {
+  const N = 32, M = N * N, L = 2 * Math.PI, dt = 0.025;
+  const k1 = new Float64Array(N);
+  for (let i = 0; i < N; i++) k1[i] = i < N / 2 ? i : i - N;
+
+  function fft1d(re, im, stride, offset, inv) {
+    for (let i = 1, j = 0; i < N; i++) {
+      let bit = N >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) {
+        const ai = offset + i * stride, aj = offset + j * stride;
+        let t = re[ai]; re[ai] = re[aj]; re[aj] = t;
+        t = im[ai]; im[ai] = im[aj]; im[aj] = t;
+      }
+    }
+    const sign = inv ? 1 : -1;
+    for (let len = 2; len <= N; len <<= 1) {
+      const ang = sign * 2 * Math.PI / len;
+      const wRe = Math.cos(ang), wIm = Math.sin(ang);
+      for (let i = 0; i < N; i += len) {
+        let uRe = 1, uIm = 0;
+        for (let j = 0; j < len / 2; j++) {
+          const a = offset + (i + j) * stride, b = a + (len >> 1) * stride;
+          const vRe = re[b] * uRe - im[b] * uIm;
+          const vIm = re[b] * uIm + im[b] * uRe;
+          re[b] = re[a] - vRe; im[b] = im[a] - vIm;
+          re[a] += vRe; im[a] += vIm;
+          const nRe = uRe * wRe - uIm * wIm;
+          uIm = uRe * wIm + uIm * wRe; uRe = nRe;
+        }
+      }
+    }
+    if (inv) for (let i = 0; i < N; i++) { const a = offset + i * stride; re[a] /= N; im[a] /= N; }
+  }
+
+  function fft2(re, im, inv) {
+    for (let y = 0; y < N; y++) fft1d(re, im, 1, y * N, inv);
+    for (let x = 0; x < N; x++) fft1d(re, im, N, x, inv);
+  }
+
+  let wRe = new Float64Array(M), wIm = new Float64Array(M);
+  let tSim = 0, running = true, nu = 0.008;
+
+  function init() {
+    nu = +document.getElementById('nu').value;
+    document.getElementById('nuV').textContent = nu.toFixed(3);
+    const mode = document.getElementById('preset').value;
+    tSim = 0;
+    wIm.fill(0);
+    for (let y = 0; y < N; y++) {
+      const yp = (y / N) * L;
+      for (let x = 0; x < N; x++) {
+        const xp = (x / N) * L;
+        let val = 0;
+        if (mode === 'tg') {
+          val = 2.0 * Math.cos(xp) * Math.cos(yp);
+        } else if (mode === 'merger') {
+          const r1 = (xp - 2.4) ** 2 + (yp - 3.14) ** 2;
+          const r2 = (xp - 3.88) ** 2 + (yp - 3.14) ** 2;
+          const r3 = (xp - 3.14) ** 2 + (yp - 1.55) ** 2;
+          val = 4.2 * Math.exp(-r1 / 0.45) + 4.2 * Math.exp(-r2 / 0.45) - 2.6 * Math.exp(-r3 / 0.55);
+        } else {
+          const s1 = Math.exp(-((yp - 1.6) ** 2) / 0.14) - Math.exp(-((yp - 4.7) ** 2) / 0.14);
+          val = 3.8 * s1 * (1 + 0.18 * Math.sin(2 * xp));
+        }
+        wRe[y * N + x] = val;
+      }
+    }
+    fft2(wRe, wIm, false);
+  }
+
+  function step() {
+    const uRe = new Float64Array(M), uIm = new Float64Array(M);
+    const vRe = new Float64Array(M), vIm = new Float64Array(M);
+    const wxR = new Float64Array(M), wxI = new Float64Array(M);
+    const wyR = new Float64Array(M), wyI = new Float64Array(M);
+    for (let y = 0; y < N; y++) {
+      const ky = k1[y];
+      for (let x = 0; x < N; x++) {
+        const kx = k1[x], idx = y * N + x, k2 = kx * kx + ky * ky;
+        const wr = wRe[idx], wi = wIm[idx];
+        // wx = i kx w, wy = i ky w
+        wxR[idx] = -kx * wi; wxI[idx] = kx * wr;
+        wyR[idx] = -ky * wi; wyI[idx] = ky * wr;
+        if (k2 > 0) {
+          const pr = wr / k2, pi = wi / k2;
+          // u = i ky psi, v = -i kx psi
+          uRe[idx] = -ky * pi; uIm[idx] = ky * pr;
+          vRe[idx] = kx * pi; vIm[idx] = -kx * pr;
+        }
+      }
+    }
+    fft2(uRe, uIm, true); fft2(vRe, vIm, true); fft2(wxR, wxI, true); fft2(wyR, wyI, true);
+    const advR = new Float64Array(M), advI = new Float64Array(M);
+    for (let i = 0; i < M; i++) advR[i] = -(uRe[i] * wxR[i] + vRe[i] * wyR[i]);
+    fft2(advR, advI, false);
+
+    // Semi-implicit Crank-Nicolson diffusion + explicit advection + 2/3 dealiasing
+    for (let y = 0; y < N; y++) {
+      const ky = k1[y];
+      for (let x = 0; x < N; x++) {
+        const kx = k1[x], idx = y * N + x;
+        if (Math.abs(kx) >= N / 3 || Math.abs(ky) >= N / 3) { wRe[idx] = 0; wIm[idx] = 0; continue; }
+        const k2 = kx * kx + ky * ky;
+        const num = 1 - 0.5 * dt * nu * k2;
+        const den = 1 + 0.5 * dt * nu * k2;
+        wRe[idx] = (wRe[idx] * num + dt * advR[idx]) / den;
+        wIm[idx] = (wIm[idx] * num + dt * advI[idx]) / den;
+      }
+    }
+    tSim += dt;
+  }
+
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  const off = document.createElement('canvas'); off.width = N; off.height = N;
+  const octx = off.getContext('2d');
+  const img = octx.createImageData(N, N);
+
+  function draw() {
+    if (running) { step(); step(); }
+    const w = Float64Array.from(wRe), wi = Float64Array.from(wIm);
+    fft2(w, wi, true);
+    let enst = 0, wMax = 0;
+    for (let i = 0; i < M; i++) {
+      const v = w[i]; enst += 0.5 * v * v / M;
+      if (Math.abs(v) > wMax) wMax = Math.abs(v);
+      const t = Math.max(-1, Math.min(1, v / 3.2));
+      const p = i * 4;
+      if (t >= 0) {
+        img.data[p] = Math.round(14 + t * 238);
+        img.data[p + 1] = Math.round(24 + t * 170);
+        img.data[p + 2] = Math.round(48 + t * 24);
+      } else {
+        const s = -t;
+        img.data[p] = Math.round(14 + s * 42);
+        img.data[p + 1] = Math.round(24 + s * 175);
+        img.data[p + 2] = Math.round(48 + s * 204);
+      }
+      img.data[p + 3] = 255;
+    }
+    octx.putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(off, 0, 0, 448, 448);
+
+    // Kinetic energy from Fourier modes: 0.5 * sum |w_hat|^2 / k^2 / M^2
+    let ke = 0;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const k2 = k1[x] * k1[x] + k1[y] * k1[y];
+      if (k2 > 0) { const id = y * N + x; ke += 0.5 * (wRe[id] * wRe[id] + wIm[id] * wIm[id]) / (k2 * M * M); }
+    }
+    document.getElementById('kpis').innerHTML =
+      `<div class="k">Time t<b>${tSim.toFixed(2)}</b></div>` +
+      `<div class="k">Kinetic Energy<b>${ke.toFixed(4)}</b></div>` +
+      `<div class="k">Enstrophy Z<b>${enst.toFixed(4)}</b></div>` +
+      `<div class="k">Peak |omega|<b>${wMax.toFixed(3)}</b></div>`;
+    requestAnimationFrame(draw);
+  }
+
+  document.getElementById('playBtn').onclick = () => { running = !running; document.getElementById('playBtn').textContent = running ? 'Pause' : 'Play'; };
+  document.getElementById('resetBtn').onclick = init;
+  document.getElementById('preset').onchange = init;
+  document.getElementById('nu').oninput = () => { nu = +document.getElementById('nu').value; document.getElementById('nuV').textContent = nu.toFixed(3); };
+  init();
+  draw();
+})();
+</script>
+</body>
+</html>

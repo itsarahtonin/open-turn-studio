@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Act 2,970 - KdV Two-Soliton Elastic Collision &amp; Hirota Phase-Shift Studio</title>
+<style>
+  :root { --bg:#070d18; --panel:#101a2e; --border:#253a60; --text:#eaf2ff; --muted:#93a9ce; --gold:#f5bd48; --teal:#34d399; --sky:#38bdf8; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:radial-gradient(circle at top,#142544 0%,#070d18 70%); color:var(--text); font-family:'Segoe UI',system-ui,sans-serif; padding:18px; }
+  .wrap { max-width:1080px; margin:0 auto; }
+  h1 { color:var(--gold); text-align:center; font-size:1.58rem; margin-bottom:4px; }
+  .sub { text-align:center; color:var(--muted); font-size:0.86rem; margin-bottom:14px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px; margin-bottom:14px; }
+  .ctrls { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-bottom:10px; font-size:0.84rem; }
+  input[type=range] { accent-color:var(--gold); width:130px; }
+  button { background:#1b2c4f; color:var(--text); border:1px solid var(--border); border-radius:7px; padding:6px 12px; font-weight:600; cursor:pointer; }
+  button:hover { border-color:var(--gold); color:var(--gold); }
+  canvas { width:100%; height:340px; background:#050912; border:1px solid #1f3154; border-radius:9px; display:block; }
+  .metrics { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-top:10px; font-family:ui-monospace,monospace; font-size:0.8rem; }
+  @media (max-width:720px) { .metrics { grid-template-columns:repeat(2,1fr); } }
+  .m { background:#0b1324; border:1px solid #22355a; border-radius:8px; padding:8px 10px; }
+  .m b { color:var(--teal); display:block; font-size:0.95rem; margin-top:2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act 2,970: 1D Korteweg-de Vries (KdV) Two-Soliton Elastic Collision Studio</h1>
+  <div class="sub">Real-Time Pseudospectral Integrating-Factor RK4 Integration of u_t + 6 u u_x + u_xxx = 0 with Exact Hirota Phase-Shift &amp; Conserved Invariants</div>
+  <div class="card">
+    <div class="ctrls">
+      <button id="playBtn">Pause</button>
+      <button id="resetBtn">Reset Collision</button>
+      <label>Fast Speed c1: <input id="c1" type="range" min="2.2" max="5.0" step="0.1" value="4.0"><span id="c1V">4.0</span></label>
+      <label>Slow Speed c2: <input id="c2" type="range" min="0.8" max="2.0" step="0.1" value="1.5"><span id="c2V">1.5</span></label>
+    </div>
+    <canvas id="cv" width="1024" height="340"></canvas>
+    <div class="metrics" id="metrics"></div>
+  </div>
+</div>
+<script>
+(() => {
+  const N = 128, L = 40.0, dx = L / N, dt = 0.004;
+  const k = new Float64Array(N);
+  for (let i = 0; i < N; i++) k[i] = (i < N / 2 ? i : i - N) * (2 * Math.PI / L);
+
+  function fft(re, im, inv) {
+    const n = re.length;
+    for (let i = 1, j = 0; i < n; i++) {
+      let bit = n >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
+    }
+    const sign = inv ? 1 : -1;
+    for (let len = 2; len <= n; len <<= 1) {
+      const ang = sign * 2 * Math.PI / len;
+      const wRe = Math.cos(ang), wIm = Math.sin(ang);
+      for (let i = 0; i < n; i += len) {
+        let uRe = 1, uIm = 0;
+        for (let j = 0; j < len / 2; j++) {
+          const a = i + j, b = a + len / 2;
+          const vRe = re[b] * uRe - im[b] * uIm;
+          const vIm = re[b] * uIm + im[b] * uRe;
+          re[b] = re[a] - vRe; im[b] = im[a] - vIm;
+          re[a] += vRe; im[a] += vIm;
+          const nRe = uRe * wRe - uIm * wIm;
+          uIm = uRe * wIm + uIm * wRe; uRe = nRe;
+        }
+      }
+    }
+    if (inv) for (let i = 0; i < n; i++) { re[i] /= n; im[i] /= n; }
+  }
+
+  let uRe = new Float64Array(N), uIm = new Float64Array(N);
+  let tSim = 0, running = true, I1_0 = 0, I2_0 = 0, c1 = 4.0, c2 = 1.5;
+
+  function sech2(z) { const e = Math.cosh(z); return 1 / (e * e); }
+  function init() {
+    c1 = +document.getElementById('c1').value;
+    c2 = +document.getElementById('c2').value;
+    document.getElementById('c1V').textContent = c1.toFixed(1);
+    document.getElementById('c2V').textContent = c2.toFixed(1);
+    tSim = 0;
+    const u = new Float64Array(N);
+    for (let i = 0; i < N; i++) {
+      const x = i * dx;
+      const d1 = ((x - 10 + 0.5 * L) % L + L) % L - 0.5 * L;
+      const d2 = ((x - 21 + 0.5 * L) % L + L) % L - 0.5 * L;
+      u[i] = 0.5 * c1 * sech2(0.5 * Math.sqrt(c1) * d1) + 0.5 * c2 * sech2(0.5 * Math.sqrt(c2) * d2);
+    }
+    I1_0 = u.reduce((a, b) => a + b, 0) * dx;
+    I2_0 = u.reduce((a, b) => a + b * b, 0) * dx;
+    uRe.set(u); uIm.fill(0);
+    fft(uRe, uIm, false);
+  }
+
+  function nonlin(hr, hi) {
+    const xr = Float64Array.from(hr), xi = Float64Array.from(hi);
+    fft(xr, xi, true);
+    for (let i = 0; i < N; i++) { xr[i] = xr[i] * xr[i]; xi[i] = 0; }
+    fft(xr, xi, false);
+    const or = new Float64Array(N), oi = new Float64Array(N);
+    for (let i = 0; i < N; i++) {
+      // -3 i k * FFT(u^2) = 3 k * im - 3 i k * re
+      or[i] = 3 * k[i] * xi[i];
+      oi[i] = -3 * k[i] * xr[i];
+    }
+    return [or, oi];
+  }
+
+  function mulExp(ar, ai, s) {
+    const or = new Float64Array(N), oi = new Float64Array(N);
+    for (let i = 0; i < N; i++) {
+      const th = s * k[i] * k[i] * k[i];
+      const cs = Math.cos(th), sn = Math.sin(th);
+      or[i] = ar[i] * cs - ai[i] * sn;
+      oi[i] = ar[i] * sn + ai[i] * cs;
+    }
+    return [or, oi];
+  }
+
+  function step() {
+    const [k1r, k1i] = nonlin(uRe, uIm);
+    const t2r = new Float64Array(N), t2i = new Float64Array(N);
+    for (let i = 0; i < N; i++) { t2r[i] = uRe[i] + 0.5 * dt * k1r[i]; t2i[i] = uIm[i] + 0.5 * dt * k1i[i]; }
+    const [e2r, e2i] = mulExp(t2r, t2i, 0.5 * dt);
+    const [k2r, k2i] = nonlin(e2r, e2i);
+
+    const [uhR, uhI] = mulExp(uRe, uIm, 0.5 * dt);
+    const t3r = new Float64Array(N), t3i = new Float64Array(N);
+    for (let i = 0; i < N; i++) { t3r[i] = uhR[i] + 0.5 * dt * k2r[i]; t3i[i] = uhI[i] + 0.5 * dt * k2i[i]; }
+    const [k3r, k3i] = nonlin(t3r, t3i);
+
+    const [ufR, ufI] = mulExp(uRe, uIm, dt);
+    const [ek3r, ek3i] = mulExp(k3r, k3i, 0.5 * dt);
+    const t4r = new Float64Array(N), t4i = new Float64Array(N);
+    for (let i = 0; i < N; i++) { t4r[i] = ufR[i] + dt * ek3r[i]; t4i[i] = ufI[i] + dt * ek3i[i]; }
+    const [k4r, k4i] = nonlin(t4r, t4i);
+
+    const [ek1r, ek1i] = mulExp(k1r, k1i, dt);
+    const [ek2r, ek2i] = mulExp(k2r, k2i, 0.5 * dt);
+    for (let i = 0; i < N; i++) {
+      uRe[i] = ufR[i] + (dt / 6) * (ek1r[i] + 2 * (ek2r[i] + ek3r[i]) + k4r[i]);
+      uIm[i] = ufI[i] + (dt / 6) * (ek1i[i] + 2 * (ek2i[i] + ek3i[i]) + k4i[i]);
+    }
+    tSim += dt;
+  }
+
+  const ctx = document.getElementById('cv').getContext('2d');
+  function draw() {
+    if (running) for (let s = 0; s < 5; s++) step();
+    const u = Float64Array.from(uRe), ui = Float64Array.from(uIm);
+    fft(u, ui, true);
+
+    ctx.fillStyle = '#050912'; ctx.fillRect(0, 0, 1024, 340);
+    ctx.strokeStyle = '#182848'; ctx.lineWidth = 1;
+    for (let y = 40; y <= 300; y += 65) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(1024, y); ctx.stroke(); }
+
+    // Reference unshifted free-travel ghost position of fast soliton
+    const xFree = ((10 + c1 * tSim) % L + L) % L;
+    ctx.strokeStyle = 'rgba(245,189,72,0.45)'; ctx.setLineDash([5, 5]);
+    ctx.beginPath(); ctx.moveTo((xFree / L) * 1024, 20); ctx.lineTo((xFree / L) * 1024, 310); ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.6; ctx.beginPath();
+    for (let i = 0; i < N; i++) {
+      const px = (i / N) * 1024, py = 305 - (u[i] / 2.8) * 265;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+
+    const I1 = u.reduce((a, b) => a + b, 0) * dx;
+    const I2 = u.reduce((a, b) => a + b * b, 0) * dx;
+    const s1 = Math.sqrt(c1), s2 = Math.sqrt(c2);
+    const hirota = (2 / s1) * Math.log((s1 + s2) / (s1 - s2));
+    document.getElementById('metrics').innerHTML =
+      `<div class="m">Sim Time t<b>${tSim.toFixed(2)}</b></div>` +
+      `<div class="m">Mass Drift |dI1|<b>${Math.abs(I1 - I1_0).toExponential(2)}</b></div>` +
+      `<div class="m">Momentum |dI2/I2|<b>${(Math.abs(I2 - I2_0) / I2_0).toExponential(2)}</b></div>` +
+      `<div class="m">Hirota Phase Shift<b>+${hirota.toFixed(3)} units</b></div>`;
+    requestAnimationFrame(draw);
+  }
+
+  document.getElementById('playBtn').onclick = () => { running = !running; document.getElementById('playBtn').textContent = running ? 'Pause' : 'Play'; };
+  document.getElementById('resetBtn').onclick = init;
+  document.getElementById('c1').oninput = init;
+  document.getElementById('c2').oninput = init;
+  init();
+  draw();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Act 2,980 - Chebyshev Spectral Collocation &amp; Bratu-Gelfand Bifurcation Studio</title>
+<style>
+  :root { --bg:#080d1a; --panel:#101a30; --border:#243a62; --text:#eaf2ff; --muted:#93a8cc; --gold:#f5bd48; --teal:#34d399; --sky:#38bdf8; --coral:#fb7185; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:radial-gradient(circle at top,#142546 0%,#080d1a 70%); color:var(--text); font-family:'Segoe UI',system-ui,sans-serif; padding:18px; }
+  .wrap { max-width:1100px; margin:0 auto; }
+  h1 { color:var(--gold); text-align:center; font-size:1.56rem; margin-bottom:4px; }
+  .sub { text-align:center; color:var(--muted); font-size:0.86rem; margin-bottom:14px; }
+  .grid { display:grid; grid-template-columns:1.1fr 1fr; gap:14px; }
+  @media (max-width:860px) { .grid { grid-template-columns:1fr; } }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px; }
+  .card h2 { color:var(--sky); font-size:0.95rem; margin-bottom:8px; }
+  .ctrls { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-bottom:10px; font-size:0.83rem; }
+  input[type=range] { accent-color:var(--gold); width:160px; }
+  canvas { width:100%; height:300px; background:#050912; border:1px solid #1e3156; border-radius:8px; display:block; }
+  .kpis { display:grid; grid-template-columns:repeat(2,1fr); gap:8px; margin-top:10px; font-family:ui-monospace,monospace; font-size:0.8rem; }
+  .kpi { background:#0b1324; border:1px solid #22355a; border-radius:8px; padding:8px; }
+  .kpi b { color:var(--teal); display:block; font-size:0.98rem; margin-top:2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act 2,980: Chebyshev Spectral Collocation &amp; Bratu-Gelfand Fold Bifurcation Studio</h1>
+  <div class="sub">Live Newton-Kantorovich Solution of u'' + lambda exp(u) = 0 on [-1, 1] with Exact Fold Limit lambda_c = 0.87845768</div>
+  <div class="grid">
+    <div class="card">
+      <h2>Solution Profile u(x) (Lower &amp; Upper Branches)</h2>
+      <div class="ctrls">
+        <label>lambda: <input id="lam" type="range" min="0.05" max="0.875" step="0.005" value="0.50"><b id="lamV">0.500</b></label>
+        <label>Chebyshev N: <input id="nNode" type="range" min="8" max="24" step="2" value="18"><b id="nV">18</b></label>
+      </div>
+      <canvas id="cv1" width="560" height="300"></canvas>
+      <div class="kpis" id="kpis"></div>
+    </div>
+    <div class="card">
+      <h2>Bifurcation Curve: Peak u(0) vs Parameter lambda (Fold at 0.8785)</h2>
+      <canvas id="cv2" width="520" height="350"></canvas>
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+  function solveAlpha(lam, upper) {
+    // 2 a^2 = lam cosh^2(a) -> sqrt(2/lam)*a - cosh(a) = 0
+    let a = upper ? 2.4 : 0.4;
+    const k = Math.sqrt(2 / lam);
+    for (let it = 0; it < 35; it++) {
+      const f = k * a - Math.cosh(a), df = k - Math.sinh(a);
+      if (Math.abs(df) < 1e-12) break;
+      a -= f / df;
+    }
+    return a;
+  }
+
+  function chebD2(N) {
+    const x = [], c = [];
+    for (let i = 0; i <= N; i++) {
+      x.push(Math.cos(Math.PI * i / N));
+      c.push(((i === 0 || i === N) ? 2 : 1) * (i % 2 ? -1 : 1));
+    }
+    const D = Array.from({length: N + 1}, () => new Float64Array(N + 1));
+    for (let i = 0; i <= N; i++) {
+      let rowSum = 0;
+      for (let j = 0; j <= N; j++) {
+        if (i !== j) { D[i][j] = (c[i] / c[j]) / (x[i] - x[j]); rowSum += D[i][j]; }
+      }
+      D[i][i] = -rowSum;
+    }
+    const M = N - 1;
+    const D2 = Array.from({length: M}, () => new Float64Array(M));
+    for (let i = 0; i < M; i++) for (let j = 0; j < M; j++) {
+      let s = 0;
+      for (let k = 0; k <= N; k++) s += D[i + 1][k] * D[k][j + 1];
+      D2[i][j] = s;
+    }
+    return { x, D2 };
+  }
+
+  function gaussSolve(A, b) {
+    const n = b.length;
+    const M = A.map((r, i) => [...r, b[i]]);
+    for (let i = 0; i < n; i++) {
+      let piv = i;
+      for (let r = i + 1; r < n; r++) if (Math.abs(M[r][i]) > Math.abs(M[piv][i])) piv = r;
+      [M[i], M[piv]] = [M[piv], M[i]];
+      const d = M[i][i];
+      for (let j = i; j <= n; j++) M[i][j] /= d;
+      for (let r = 0; r < n; r++) if (r !== i) {
+        const f = M[r][i];
+        for (let j = i; j <= n; j++) M[r][j] -= f * M[i][j];
+      }
+    }
+    return M.map(r => r[n]);
+  }
+
+  function solveSpectral(N, lam) {
+    const { x, D2 } = chebD2(N);
+    const M = N - 1;
+    let u = new Float64Array(M);
+    for (let it = 0; it < 14; it++) {
+      const F = new Float64Array(M);
+      const J = Array.from({length: M}, () => new Float64Array(M));
+      for (let i = 0; i < M; i++) {
+        let s = 0;
+        for (let j = 0; j < M; j++) { s += D2[i][j] * u[j]; J[i][j] = D2[i][j]; }
+        const eu = lam * Math.exp(u[i]);
+        F[i] = -(s + eu);
+        J[i][i] += eu;
+      }
+      const du = gaussSolve(J, F);
+      let nrm = 0;
+      for (let i = 0; i < M; i++) { u[i] += du[i]; nrm += du[i] * du[i]; }
+      if (Math.sqrt(nrm) < 1e-13) break;
+    }
+    return { x, u };
+  }
+
+  function render() {
+    const lam = +document.getElementById('lam').value;
+    const N = +document.getElementById('nNode').value;
+    document.getElementById('lamV').textContent = lam.toFixed(3);
+    document.getElementById('nV').textContent = String(N);
+
+    const aLo = solveAlpha(lam, false), aHi = solveAlpha(lam, true);
+    const { x, u } = solveSpectral(N, lam);
+    let maxErr = 0;
+    for (let i = 0; i < N - 1; i++) {
+      const ex = -2 * Math.log(Math.cosh(aLo * x[i + 1]) / Math.cosh(aLo));
+      maxErr = Math.max(maxErr, Math.abs(u[i] - ex));
+    }
+
+    const c1 = document.getElementById('cv1').getContext('2d');
+    c1.fillStyle = '#050912'; c1.fillRect(0, 0, 560, 300);
+    c1.strokeStyle = '#192a4d'; c1.lineWidth = 1;
+    for (let y = 40; y <= 260; y += 55) { c1.beginPath(); c1.moveTo(40, y); c1.lineTo(540, y); c1.stroke(); }
+
+    const uMax = Math.max(1.5, 2 * Math.log(Math.cosh(aHi)) * 1.12);
+    const mapX = xv => 40 + ((xv + 1) / 2) * 500;
+    const mapY = yv => 270 - (yv / uMax) * 240;
+
+    // Upper branch dashed
+    c1.strokeStyle = '#fb7185'; c1.lineWidth = 2; c1.setLineDash([5, 4]); c1.beginPath();
+    for (let s = 0; s <= 120; s++) {
+      const xv = -1 + 2 * s / 120;
+      const yv = -2 * Math.log(Math.cosh(aHi * xv) / Math.cosh(aHi));
+      if (s === 0) c1.moveTo(mapX(xv), mapY(yv)); else c1.lineTo(mapX(xv), mapY(yv));
+    }
+    c1.stroke(); c1.setLineDash([]);
+
+    // Lower branch exact solid
+    c1.strokeStyle = '#38bdf8'; c1.lineWidth = 2.5; c1.beginPath();
+    for (let s = 0; s <= 120; s++) {
+      const xv = -1 + 2 * s / 120;
+      const yv = -2 * Math.log(Math.cosh(aLo * xv) / Math.cosh(aLo));
+      if (s === 0) c1.moveTo(mapX(xv), mapY(yv)); else c1.lineTo(mapX(xv), mapY(yv));
+    }
+    c1.stroke();
+
+    // Chebyshev collocation nodes
+    c1.fillStyle = '#f5bd48';
+    for (let i = 0; i < N - 1; i++) {
+      c1.beginPath(); c1.arc(mapX(x[i + 1]), mapY(u[i]), 3.5, 0, Math.PI * 2); c1.fill();
+    }
+
+    // Bifurcation curve (cv2)
+    const c2 = document.getElementById('cv2').getContext('2d');
+    c2.fillStyle = '#050912'; c2.fillRect(0, 0, 520, 350);
+    c2.strokeStyle = '#34d399'; c2.lineWidth = 2.5; c2.beginPath();
+    let started = false;
+    for (let ai = 0.05; ai <= 2.9; ai += 0.03) {
+      const lm = (2 * ai * ai) / (Math.cosh(ai) * Math.cosh(ai));
+      const u0 = 2 * Math.log(Math.cosh(ai));
+      const px = 45 + (lm / 0.95) * 450, py = 315 - (u0 / 4.8) * 280;
+      if (!started) { c2.moveTo(px, py); started = true; } else c2.lineTo(px, py);
+    }
+    c2.stroke();
+    // Fold vertical marker
+    const foldX = 45 + (0.87845768 / 0.95) * 450;
+    c2.strokeStyle = 'rgba(251,113,133,0.5)'; c2.setLineDash([4, 4]);
+    c2.beginPath(); c2.moveTo(foldX, 25); c2.lineTo(foldX, 315); c2.stroke(); c2.setLineDash([]);
+    // Current lower & upper markers
+    const curX = 45 + (lam / 0.95) * 450;
+    const u0Lo = 2 * Math.log(Math.cosh(aLo)), u0Hi = 2 * Math.log(Math.cosh(aHi));
+    c2.fillStyle = '#38bdf8'; c2.beginPath(); c2.arc(curX, 315 - (u0Lo / 4.8) * 280, 5.5, 0, Math.PI * 2); c2.fill();
+    c2.fillStyle = '#fb7185'; c2.beginPath(); c2.arc(curX, 315 - (u0Hi / 4.8) * 280, 5.5, 0, Math.PI * 2); c2.fill();
+
+    document.getElementById('kpis').innerHTML =
+      `<div class="kpi">Spectral Max Error (N=${N})<b>${maxErr.toExponential(2)}</b></div>` +
+      `<div class="kpi">Lower / Upper Peak u(0)<b>${u0Lo.toFixed(4)} / ${u0Hi.toFixed(4)}</b></div>`;
+  }
+
+  document.getElementById('lam').oninput = render;
+  document.getElementById('nNode').oninput = render;
+  render();
+})();
+</script>
+</body>
+</html>
