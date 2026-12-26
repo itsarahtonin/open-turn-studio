@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Act 3,080 - 1D Godunov Finite-Volume Riemann Solver (Burgers Shock &amp; Rarefaction Studio)</title>
+<style>
+  :root { --bg: #070b14; --panel: #10192b; --border: #283d66; --text: #eef4ff; --muted: #93accf; --gold: #f5bd48; --teal: #34d399; --sky: #38bdf8; --coral: #fb7185; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: radial-gradient(circle at top, #162646 0%, #070b14 68%); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; line-height: 1.5; }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { font-size: 1.48rem; color: var(--gold); margin-bottom: 4px; }
+  .sub { font-size: 0.85rem; color: var(--muted); margin-bottom: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+  .ctrls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; font-size: 0.83rem; }
+  button, select { background: #192b4c; color: var(--text); border: 1px solid #3c5c94; border-radius: 7px; padding: 6px 11px; font-weight: 600; cursor: pointer; font-size: 0.8rem; }
+  button:hover { background: #243e6b; border-color: var(--gold); }
+  input[type=range] { width: 130px; accent-color: var(--gold); }
+  canvas { width: 100%; background: #050912; border: 1px solid #263c65; border-radius: 10px; display: block; }
+  .stats { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+  .pill { background: #0a1222; border: 1px solid #213457; border-radius: 999px; padding: 5px 12px; font-family: ui-monospace, monospace; font-size: 0.78rem; color: var(--sky); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act 3,080: 1D Godunov Finite-Volume Riemann Solver (Inviscid Burgers Studio)</h1>
+  <div class="sub">Compare numerical Godunov upwind flux u_t + (u^2/2)_x = 0 against the exact Rankine-Hugoniot shock speed s = (u_L + u_R)/2 and entropy-satisfying rarefaction fan x/t.</div>
+  <div class="card">
+    <div class="ctrls">
+      <select id="selPreset">
+        <option value="shock">Rankine-Hugoniot Shock (uL=2.0, uR=0.4)</option>
+        <option value="rare">Transonic Rarefaction (uL=-1.0, uR=1.5)</option>
+        <option value="sine">Sine Wave -> Shock Formation</option>
+        <option value="nwave">N-Wave Decay</option>
+      </select>
+      <label>u_L <input id="slL" type="range" min="-2" max="2.5" step="0.1" value="2.0"><span id="vL" style="font-family:monospace;">2.0</span></label>
+      <label>u_R <input id="slR" type="range" min="-2" max="2.5" step="0.1" value="0.4"><span id="vR" style="font-family:monospace;">0.4</span></label>
+      <button id="btnPlay">Pause</button>
+      <button id="btnReset">Reset t=0</button>
+    </div>
+    <canvas id="cv" width="1040" height="400"></canvas>
+    <div class="stats" id="stats"></div>
+  </div>
+</div>
+
+<script>
+const N = 260;
+const xMin = -1.5, xMax = 2.5;
+const dx = (xMax - xMin) / N;
+let u = new Float64Array(N);
+let t = 0, running = true, mass0 = 0;
+
+function godunovFlux(uL, uR) {
+  const fL = 0.5 * uL * uL, fR = 0.5 * uR * uR;
+  if (uL >= uR) return Math.max(fL, fR);
+  if (uL < 0 && uR > 0) return 0;
+  return Math.min(fL, fR);
+}
+
+function initField() {
+  const pr = document.getElementById("selPreset").value;
+  const uL = +document.getElementById("slL").value;
+  const uR = +document.getElementById("slR").value;
+  t = 0;
+  for (let i = 0; i < N; i++) {
+    const x = xMin + (i + 0.5) * dx;
+    if (pr === "shock" || pr === "rare") u[i] = x < 0 ? uL : uR;
+    else if (pr === "sine") u[i] = 0.5 + 1.2 * Math.sin(Math.PI * (x - xMin) / (xMax - xMin) * 2);
+    else u[i] = Math.abs(x) < 0.7 ? (x < 0 ? -1.4 * (1 + x / 0.7) : 1.4 * (1 - x / 0.7)) : 0;
+  }
+  mass0 = u.reduce((a, b) => a + b, 0) * dx;
+}
+
+function stepSim() {
+  const pr = document.getElementById("selPreset").value;
+  let umax = 0.2;
+  for (let i = 0; i < N; i++) umax = Math.max(umax, Math.abs(u[i]));
+  const dt = 0.42 * dx / umax;
+  const F = new Float64Array(N + 1);
+  for (let i = 0; i <= N; i++) {
+    let L, R;
+    if (pr === "sine") {
+      L = u[(i - 1 + N) % N]; R = u[i % N];
+    } else {
+      L = i === 0 ? u[0] : u[i - 1];
+      R = i === N ? u[N - 1] : u[i];
+    }
+    F[i] = godunovFlux(L, R);
+  }
+  for (let i = 0; i < N; i++) u[i] -= (dt / dx) * (F[i + 1] - F[i]);
+  t += dt;
+  if (t > 1.25 && (pr === "shock" || pr === "rare")) initField();
+}
+
+function exactVal(x) {
+  const pr = document.getElementById("selPreset").value;
+  const uL = +document.getElementById("slL").value;
+  const uR = +document.getElementById("slR").value;
+  if (pr !== "shock" && pr !== "rare") return null;
+  if (t <= 1e-9) return x < 0 ? uL : uR;
+  if (uL >= uR) {
+    const s = 0.5 * (uL + uR);
+    return x < s * t ? uL : uR;
+  }
+  if (x < uL * t) return uL;
+  if (x > uR * t) return uR;
+  return x / t;
+}
+
+function draw() {
+  const cv = document.getElementById("cv");
+  const ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const padL = 56, padR = 24, padT = 26, padB = 38;
+  const W = cv.width - padL - padR, H = cv.height - padT - padB;
+  const mapX = x => padL + ((x - xMin) / (xMax - xMin)) * W;
+  const mapY = y => padT + ((2.6 - y) / 5.0) * H;
+
+  // Grid
+  ctx.strokeStyle = "rgba(147,172,207,0.16)"; ctx.lineWidth = 1;
+  for (let y = -2; y <= 2; y++) {
+    ctx.beginPath(); ctx.moveTo(padL, mapY(y)); ctx.lineTo(padL + W, mapY(y)); ctx.stroke();
+    ctx.fillStyle = "#93accf"; ctx.font = "11px monospace"; ctx.fillText(y.toFixed(1), 16, mapY(y) + 4);
+  }
+  ctx.strokeStyle = "rgba(245,189,72,0.35)";
+  ctx.beginPath(); ctx.moveTo(mapX(0), padT); ctx.lineTo(mapX(0), padT + H); ctx.stroke();
+
+  // Exact curve (dashed gold)
+  const pr = document.getElementById("selPreset").value;
+  let l1Err = 0;
+  if (pr === "shock" || pr === "rare") {
+    ctx.strokeStyle = "#f5bd48"; ctx.lineWidth = 2.2; ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    for (let i = 0; i < N; i++) {
+      const x = xMin + (i + 0.5) * dx;
+      const ex = exactVal(x);
+      l1Err += Math.abs(u[i] - ex) * dx;
+      const px = mapX(x), py = mapY(ex);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+
+  // Godunov numerical curve (solid sky)
+  ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2.8;
+  ctx.beginPath();
+  for (let i = 0; i < N; i++) {
+    const x = xMin + (i + 0.5) * dx;
+    const px = mapX(x), py = mapY(u[i]);
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+
+  const uL = +document.getElementById("slL").value;
+  const uR = +document.getElementById("slR").value;
+  const mass = u.reduce((a, b) => a + b, 0) * dx;
+  const regime = (pr === "shock" || pr === "rare") ? (uL >= uR ? "SHOCK s=" + (0.5*(uL+uR)).toFixed(2) : "RAREFACTION FAN") : pr.toUpperCase();
+  document.getElementById("stats").innerHTML =
+    '<div class="pill">t = ' + t.toFixed(3) + '</div>' +
+    '<div class="pill">Regime: ' + regime + '</div>' +
+    '<div class="pill">L1 Error vs Exact: ' + (pr === "shock" || pr === "rare" ? l1Err.toFixed(4) : "n/a") + '</div>' +
+    '<div class="pill">Mass: ' + mass.toFixed(4) + ' (dM=' + (mass - mass0).toExponential(2) + ')</div>';
+}
+
+function loop() {
+  if (running) { stepSim(); stepSim(); }
+  draw();
+  requestAnimationFrame(loop);
+}
+
+document.getElementById("selPreset").onchange = e => {
+  if (e.target.value === "shock") { document.getElementById("slL").value = 2.0; document.getElementById("slR").value = 0.4; }
+  if (e.target.value === "rare") { document.getElementById("slL").value = -1.0; document.getElementById("slR").value = 1.5; }
+  document.getElementById("vL").textContent = (+document.getElementById("slL").value).toFixed(1);
+  document.getElementById("vR").textContent = (+document.getElementById("slR").value).toFixed(1);
+  initField();
+};
+document.getElementById("slL").oninput = e => { document.getElementById("vL").textContent = (+e.target.value).toFixed(1); initField(); };
+document.getElementById("slR").oninput = e => { document.getElementById("vR").textContent = (+e.target.value).toFixed(1); initField(); };
+document.getElementById("btnPlay").onclick = function() { running = !running; this.textContent = running ? "Pause" : "Resume"; };
+document.getElementById("btnReset").onclick = initField;
+initField();
+loop();
+</script>
+</body>
+</html>

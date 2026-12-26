@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Act 3,090 - 2D Optimal Transport (Sinkhorn-Knopp) &amp; Wasserstein Coupling Studio</title>
+<style>
+  :root { --bg: #070b14; --panel: #10192b; --border: #283d66; --text: #eef4ff; --muted: #93accf; --gold: #f5bd48; --teal: #34d399; --sky: #38bdf8; --coral: #fb7185; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: radial-gradient(circle at top, #172748 0%, #070b14 68%); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; line-height: 1.5; }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { font-size: 1.48rem; color: var(--gold); margin-bottom: 4px; }
+  .sub { font-size: 0.85rem; color: var(--muted); margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: 1.25fr 0.75fr; gap: 14px; align-items: start; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  canvas { width: 100%; background: #050912; border: 1px solid #263c65; border-radius: 10px; display: block; cursor: crosshair; }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 0.83rem; }
+  input[type=range] { flex: 1; accent-color: var(--gold); }
+  button { background: #192b4c; color: var(--text); border: 1px solid #3c5c94; border-radius: 7px; padding: 6px 11px; font-weight: 600; cursor: pointer; font-size: 0.8rem; margin: 0 5px 8px 0; }
+  button:hover { background: #243e6b; border-color: var(--gold); }
+  .stat { background: #0a1222; border: 1px solid #1e3154; border-radius: 8px; padding: 9px 11px; margin-bottom: 8px; font-family: ui-monospace, monospace; font-size: 0.8rem; color: var(--sky); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act 3,090: 2D Optimal Transport (Log-Stabilized Sinkhorn-Knopp) Coupling Studio</h1>
+  <div class="sub">Slide entropic regularization eps to watch diffuse Schrodinger-bridge heat couplings sharpen into sparse Kantorovich / Wasserstein Earth Mover's geodesics! Click the canvas to add new points.</div>
+  <div class="grid">
+    <div class="card">
+      <canvas id="cv" width="660" height="480"></canvas>
+    </div>
+    <div class="card">
+      <div class="row"><span style="width:110px;">Regularization eps</span><input id="slEps" type="range" min="-2.7" max="-0.5" step="0.05" value="-1.7"><span id="vEps" style="font-family:monospace;">0.020</span></div>
+      <div class="row"><span style="width:110px;">Ground Cost</span>
+        <select id="selCost" style="background:#162542;color:#fff;border:1px solid #3b5a90;border-radius:6px;padding:4px 8px;">
+          <option value="L2">Euclidean W_1 (||x - y||)</option>
+          <option value="L2sq" selected>Quadratic W_2^2 (||x - y||^2)</option>
+        </select>
+      </div>
+      <div class="row"><span style="width:110px;">Click Mode</span>
+        <select id="selAdd" style="background:#162542;color:#fff;border:1px solid #3b5a90;border-radius:6px;padding:4px 8px;">
+          <option value="src">Add Source Point (Teal)</option>
+          <option value="dst">Add Target Point (Coral)</option>
+        </select>
+      </div>
+      <div>
+        <button id="btnRand">Random Clouds</button>
+        <button id="btnRing">Circle -> Cross</button>
+        <button id="btnTwo">Two Clusters</button>
+      </div>
+      <div class="stat" id="stCost">Transport Cost &lt;C, P&gt;: 0.0000</div>
+      <div class="stat" id="stEnt">Coupling Entropy H(P): 0.0000 nats</div>
+      <div class="stat" id="stMarg">Max Marginal Error: 0.00e+0</div>
+      <div style="font-size:0.79rem;color:var(--muted);margin-top:6px;">
+        Teal circles = source distribution <code>a</code>; Coral circles = target distribution <code>b</code>. Golden edges show optimal mass transfer <code>P[i,j]</code> scaled by thickness &amp; brightness. As <code>eps -> 0.002</code>, entropy drops and the coupling snaps to a sparse optimal assignment!
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+let src = [], dst = [];
+
+function presetRand() {
+  src = []; dst = [];
+  for (let i = 0; i < 9; i++) {
+    src.push([0.12 + Math.random() * 0.34, 0.14 + Math.random() * 0.72]);
+    dst.push([0.54 + Math.random() * 0.34, 0.14 + Math.random() * 0.72]);
+  }
+  solveAndDraw();
+}
+
+function presetRing() {
+  src = []; dst = [];
+  for (let i = 0; i < 12; i++) {
+    const th = (2 * Math.PI * i) / 12;
+    src.push([0.5 + 0.34 * Math.cos(th), 0.5 + 0.34 * Math.sin(th)]);
+  }
+  for (let i = 0; i < 6; i++) {
+    dst.push([0.24 + i * 0.104, 0.5]);
+    dst.push([0.5, 0.24 + i * 0.104]);
+  }
+  solveAndDraw();
+}
+
+function presetTwo() {
+  src = []; dst = [];
+  for (let i = 0; i < 5; i++) {
+    src.push([0.18 + Math.random() * 0.16, 0.20 + Math.random() * 0.20]);
+    src.push([0.18 + Math.random() * 0.16, 0.62 + Math.random() * 0.20]);
+    dst.push([0.66 + Math.random() * 0.16, 0.20 + Math.random() * 0.20]);
+    dst.push([0.66 + Math.random() * 0.16, 0.62 + Math.random() * 0.20]);
+  }
+  solveAndDraw();
+}
+
+function solveAndDraw() {
+  const n = src.length, m = dst.length;
+  const eps = Math.pow(10, +document.getElementById("slEps").value);
+  document.getElementById("vEps").textContent = eps.toFixed(4);
+  const quad = document.getElementById("selCost").value === "L2sq";
+
+  const C = Array.from({ length: n }, (_, i) => Array.from({ length: m }, (_, j) => {
+    const dx = src[i][0] - dst[j][0], dy = src[i][1] - dst[j][1];
+    return quad ? (dx * dx + dy * dy) : Math.hypot(dx, dy);
+  }));
+  const logA = Math.log(1 / n), logB = Math.log(1 / m);
+  const f = new Float64Array(n), g = new Float64Array(m);
+
+  for (let it = 0; it < 220; it++) {
+    for (let i = 0; i < n; i++) {
+      let mx = -1e30;
+      for (let j = 0; j < m; j++) { const v = (g[j] - C[i][j]) / eps; if (v > mx) mx = v; }
+      let s = 0;
+      for (let j = 0; j < m; j++) s += Math.exp((g[j] - C[i][j]) / eps - mx);
+      f[i] = eps * (logA - (mx + Math.log(s)));
+    }
+    for (let j = 0; j < m; j++) {
+      let mx = -1e30;
+      for (let i = 0; i < n; i++) { const v = (f[i] - C[i][j]) / eps; if (v > mx) mx = v; }
+      let s = 0;
+      for (let i = 0; i < n; i++) s += Math.exp((f[i] - C[i][j]) / eps - mx);
+      g[j] = eps * (logB - (mx + Math.log(s)));
+    }
+  }
+
+  let cost = 0, ent = 0, maxP = 0, maxME = 0;
+  const P = Array.from({ length: n }, (_, i) => Array.from({ length: m }, (_, j) => {
+    const p = Math.exp((f[i] + g[j] - C[i][j]) / eps);
+    cost += p * C[i][j];
+    if (p > 1e-15) ent -= p * Math.log(p);
+    if (p > maxP) maxP = p;
+    return p;
+  }));
+  for (let i = 0; i < n; i++) maxME = Math.max(maxME, Math.abs(P[i].reduce((a, b) => a + b, 0) - 1 / n));
+  for (let j = 0; j < m; j++) {
+    let s = 0; for (let i = 0; i < n; i++) s += P[i][j];
+    maxME = Math.max(maxME, Math.abs(s - 1 / m));
+  }
+
+  const cv = document.getElementById("cv");
+  const ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+
+  // Draw transport flow lines
+  for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) {
+    const rel = P[i][j] / (maxP + 1e-12);
+    if (rel < 0.03) continue;
+    ctx.beginPath();
+    ctx.moveTo(src[i][0] * cv.width, src[i][1] * cv.height);
+    ctx.lineTo(dst[j][0] * cv.width, dst[j][1] * cv.height);
+    ctx.strokeStyle = "rgba(245,189,72," + (0.12 + 0.85 * rel).toFixed(3) + ")";
+    ctx.lineWidth = 0.8 + 4.8 * rel;
+    ctx.stroke();
+  }
+  // Draw sources & targets
+  src.forEach(([x, y]) => {
+    ctx.beginPath(); ctx.arc(x * cv.width, y * cv.height, 8, 0, Math.PI * 2);
+    ctx.fillStyle = "#34d399"; ctx.fill(); ctx.strokeStyle = "#ecfdf5"; ctx.lineWidth = 2; ctx.stroke();
+  });
+  dst.forEach(([x, y]) => {
+    ctx.beginPath(); ctx.arc(x * cv.width, y * cv.height, 8, 0, Math.PI * 2);
+    ctx.fillStyle = "#fb7185"; ctx.fill(); ctx.strokeStyle = "#fff1f2"; ctx.lineWidth = 2; ctx.stroke();
+  });
+
+  document.getElementById("stCost").textContent = "Transport Cost <C, P>: " + cost.toFixed(6);
+  document.getElementById("stEnt").textContent = "Coupling Entropy H(P): " + ent.toFixed(4) + " nats";
+  document.getElementById("stMarg").textContent = "Max Marginal Error: " + maxME.toExponential(2);
+}
+
+document.getElementById("cv").onclick = e => {
+  const r = e.target.getBoundingClientRect();
+  const x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height;
+  if (document.getElementById("selAdd").value === "src") src.push([x, y]);
+  else dst.push([x, y]);
+  solveAndDraw();
+};
+document.getElementById("slEps").oninput = solveAndDraw;
+document.getElementById("selCost").onchange = solveAndDraw;
+document.getElementById("btnRand").onclick = presetRand;
+document.getElementById("btnRing").onclick = presetRing;
+document.getElementById("btnTwo").onclick = presetTwo;
+presetRing();
+</script>
+</body>
+</html>
