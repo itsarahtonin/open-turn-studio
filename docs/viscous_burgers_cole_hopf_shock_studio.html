@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 2,930 - 1D Viscous Burgers PDE &amp; Cole-Hopf Shock Studio</title>
+<style>
+  :root {
+    --bg: #0b1019; --panel: #141c2b; --ink: #eaf1fb; --muted: #93a4be;
+    --gold: #f4be55; --teal: #34d399; --sky: #38bdf8; --rose: #fb7185;
+    --border: #25344d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--ink); padding: 18px; }
+  .wrap { max-width: 1160px; margin: 0 auto; }
+  h1 { margin: 0 0 6px; font-size: 21px; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: 310px 1fr; gap: 16px; }
+  @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  label { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin: 8px 0 3px; }
+  label span { color: var(--ink); font-weight: 600; }
+  input[type=range] { width: 100%; accent-color: var(--gold); }
+  .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  button { background: #1e2a3f; color: var(--ink); border: 1px solid #334866; border-radius: 6px; padding: 6px 10px; font-size: 12px; cursor: pointer; }
+  button:hover { border-color: var(--gold); color: var(--gold); }
+  canvas { width: 100%; height: 390px; background: #080d16; border: 1px solid var(--border); border-radius: 8px; display: block; }
+  .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+  .kpi { background: #0e1624; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+  .kpi .k { font-size: 11px; color: var(--muted); }
+  .kpi .v { font-size: 16px; font-weight: 800; color: var(--teal); margin-top: 2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act 2,930: 1D Viscous Burgers Shock-Wave PDE &amp; Cole-Hopf Transformation Studio</h1>
+  <div class="sub">Exact analytical Cole-Hopf solution u(x,t) = -2*nu * phi_x / phi solving nonlinear u_t + u*u_x = nu*u_xx via the linear Heat Equation phi_t = nu*phi_xx!</div>
+  <div class="grid">
+    <div class="card">
+      <div style="font-size:13px;font-weight:700;color:var(--gold);">Wave &amp; Viscosity Controls</div>
+      <label>Viscosity &nu; <span id="lblNu">0.050</span></label>
+      <input id="slNu" type="range" min="0.015" max="0.25" step="0.005" value="0.05">
+      <label>Evolution Time t <span id="lblT">0.80 s</span></label>
+      <input id="slT" type="range" min="0.0" max="4.0" step="0.02" value="0.80">
+      <label>Wave Amplitude A <span id="lblA">0.78</span></label>
+      <input id="slA" type="range" min="0.20" max="0.92" step="0.02" value="0.78">
+      <div class="btns">
+        <button id="btnPlay">Play / Pause</button>
+        <button id="btnShock">Sharp Shock (&nu;=0.02)</button>
+        <button id="btnDiff">Viscous Decay (&nu;=0.20)</button>
+      </div>
+      <div style="margin-top:12px;font-size:12px;color:var(--muted);line-height:1.5;">
+        <strong>Cole-Hopf Miracle (1950-1951):</strong> Setting u = -2&nu; &part;_x(ln &phi;) transforms the nonlinear steepening Burgers equation into the exact linear Heat Equation &phi;_t = &nu; &phi;_xx, revealing both sharp viscous shock fronts and exact mass conservation &int; u dx = 0!
+      </div>
+    </div>
+    <div class="card">
+      <canvas id="cv" width="760" height="390"></canvas>
+      <div class="kpis">
+        <div class="kpi"><div class="k">Peak Gradient max |u_x|</div><div class="v" id="stGrad" style="color:var(--rose);">-</div></div>
+        <div class="kpi"><div class="k">Kinetic Energy 0.5 &lt;u^2&gt;</div><div class="v" id="stEng">-</div></div>
+        <div class="kpi"><div class="k">Mass &int; u dx (Conserved!)</div><div class="v" id="stMass" style="color:var(--sky);">-</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  const slNu = document.getElementById("slNu");
+  const slT = document.getElementById("slT");
+  const slA = document.getElementById("slA");
+  const cv = document.getElementById("cv");
+  const ctx = cv.getContext("2d");
+  let timer = null;
+
+  function evalBurgers(x, t, nu, A) {
+    // Exact Cole-Hopf from positive 2-harmonic heat potential phi(x,0) = 1.15 + A*cos(x) + 0.15*sin(2x)
+    const e1 = Math.exp(-nu * t);
+    const e2 = Math.exp(-4 * nu * t);
+    const phi = 1.15 + A * e1 * Math.cos(x) + 0.14 * e2 * Math.sin(2 * x);
+    const phix = -A * e1 * Math.sin(x) + 0.28 * e2 * Math.cos(2 * x);
+    const u = -2 * nu * (phix / phi);
+    return { u, phi };
+  }
+
+  function render() {
+    const nu = parseFloat(slNu.value);
+    const t = parseFloat(slT.value);
+    const A = parseFloat(slA.value);
+    document.getElementById("lblNu").textContent = nu.toFixed(3);
+    document.getElementById("lblT").textContent = t.toFixed(2) + " s";
+    document.getElementById("lblA").textContent = A.toFixed(2);
+
+    const N = 360;
+    const xs = [], us = [], u0s = [], phis = [];
+    let eng = 0, mass = 0, maxG = 0, maxU = 0.05;
+    for (let i = 0; i < N; i++) {
+      const x = (2 * Math.PI * i) / N;
+      const cur = evalBurgers(x, t, nu, A);
+      const init = evalBurgers(x, 0, nu, A);
+      xs.push(x); us.push(cur.u); u0s.push(init.u); phis.push(cur.phi);
+      eng += 0.5 * cur.u * cur.u;
+      mass += cur.u;
+      if (Math.abs(cur.u) > maxU) maxU = Math.abs(cur.u);
+      if (Math.abs(init.u) > maxU) maxU = Math.abs(init.u);
+    }
+    const dx = (2 * Math.PI) / N;
+    for (let i = 0; i < N; i++) {
+      const g = Math.abs((us[(i + 1) % N] - us[(i - 1 + N) % N]) / (2 * dx));
+      if (g > maxG) maxG = g;
+    }
+    eng /= N; mass /= N;
+
+    document.getElementById("stGrad").textContent = maxG.toFixed(3);
+    document.getElementById("stEng").textContent = eng.toFixed(5);
+    document.getElementById("stMass").textContent = Math.abs(mass) < 1e-12 ? "0.000e+0" : mass.toExponential(1);
+
+    const W = cv.width, H = cv.height;
+    ctx.clearRect(0, 0, W, H);
+    const padL = 52, padR = 20, padT = 24, padB = 34;
+    const xOf = x => padL + (x / (2 * Math.PI)) * (W - padL - padR);
+    const yMid = padT + (H - padT - padB) * 0.5;
+    const yScale = (H - padT - padB) * 0.44 / (maxU * 1.08);
+    const yOf = u => yMid - u * yScale;
+
+    ctx.strokeStyle = "#1c283a"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(padL, yMid); ctx.lineTo(W - padR, yMid); ctx.stroke();
+
+    // Draw Cole-Hopf heat potential phi(x,t) subtly in background
+    ctx.strokeStyle = "rgba(56,189,248,0.32)"; ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    phis.forEach((p, i) => {
+      const px = xOf(xs[i]), py = H - padB - ((p - 0.1) / 2.3) * (H - padT - padB);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+
+    // Draw initial t=0 profile (dashed)
+    ctx.strokeStyle = "rgba(148,163,184,0.45)"; ctx.lineWidth = 1.6; ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    u0s.forEach((u, i) => {
+      const px = xOf(xs[i]), py = yOf(u);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke(); ctx.setLineDash([]);
+
+    // Draw live viscous Burgers velocity u(x,t)
+    ctx.strokeStyle = "#f4be55"; ctx.lineWidth = 3;
+    ctx.beginPath();
+    us.forEach((u, i) => {
+      const px = xOf(xs[i]), py = yOf(u);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+
+    ctx.fillStyle = "#eaf1fb"; ctx.font = "11.5px Segoe UI, sans-serif";
+    ctx.fillText("Gold = u(x,t) Exact Burgers Velocity | Dashed = Initial u(x,0) | Cyan = Linear Heat Potential phi(x,t)", 56, 16);
+    ctx.fillStyle = "#93a4be";
+    ctx.fillText("x in [0, 2*pi] (Periodic Domain)", W / 2 - 70, H - 10);
+  }
+
+  slNu.addEventListener("input", render);
+  slT.addEventListener("input", render);
+  slA.addEventListener("input", render);
+  document.getElementById("btnPlay").onclick = () => {
+    if (timer) { clearInterval(timer); timer = null; return; }
+    timer = setInterval(() => {
+      let t = parseFloat(slT.value) + 0.04;
+      if (t > 4.0) t = 0.0;
+      slT.value = t.toFixed(2);
+      render();
+    }, 55);
+  };
+  document.getElementById("btnShock").onclick = () => { slNu.value = "0.020"; slA.value = "0.90"; slT.value = "1.10"; render(); };
+  document.getElementById("btnDiff").onclick = () => { slNu.value = "0.200"; slA.value = "0.78"; slT.value = "1.60"; render(); };
+  render();
+})();
+</script>
+</body>
+</html>

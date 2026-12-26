@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 2,920 - AAA Rational vs Chebyshev Polynomial Approximation Studio</title>
+<style>
+  :root {
+    --bg: #0b1019; --panel: #141c2b; --ink: #e9f0fa; --muted: #93a4be;
+    --gold: #f4be55; --teal: #34d399; --sky: #38bdf8; --rose: #fb7185;
+    --border: #25344d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--ink); padding: 18px; }
+  .wrap { max-width: 1160px; margin: 0 auto; }
+  h1 { margin: 0 0 6px; font-size: 21px; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: 310px 1fr; gap: 16px; }
+  @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  label { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin: 8px 0 3px; }
+  label span { color: var(--ink); font-weight: 600; }
+  input[type=range] { width: 100%; accent-color: var(--gold); }
+  .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  button { background: #1e2a3f; color: var(--ink); border: 1px solid #334866; border-radius: 6px; padding: 6px 9px; font-size: 12px; cursor: pointer; }
+  button.active { border-color: var(--teal); color: var(--teal); background: #163336; }
+  canvas { width: 100%; height: 220px; background: #080d16; border: 1px solid var(--border); border-radius: 8px; display: block; margin-bottom: 10px; }
+  .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .kpi { background: #0e1624; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+  .kpi .k { font-size: 11px; color: var(--muted); }
+  .kpi .v { font-size: 16px; font-weight: 800; color: var(--teal); margin-top: 2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act 2,920: Rational Barycentric (Newman / AAA) vs Chebyshev Polynomial Approximation Studio</h1>
+  <div class="sub">Compare root-exponential rational convergence exp(-pi*sqrt(n)) against slow algebraic polynomial O(1/n) decay on corners (|x|), near-poles (1/(1+a*x^2)), and sharp fronts (tanh(k*x)).</div>
+  <div class="grid">
+    <div class="card">
+      <div style="font-size:13px;font-weight:700;color:var(--gold);">Target Function</div>
+      <div class="btns">
+        <button id="fn0" class="active">|x| (Corner)</button>
+        <button id="fn1">1/(1+100x^2)</button>
+        <button id="fn2">tanh(18x)</button>
+      </div>
+      <label>Degree n <span id="lblDeg">12</span></label>
+      <input id="slDeg" type="range" min="4" max="24" step="2" value="12">
+      <div style="margin-top:12px;font-size:12px;color:var(--muted);line-height:1.5;">
+        <strong>Why Rational Beats Polynomial:</strong> On f(x) = |x|, every polynomial of degree n suffers at least ~0.28 / n error (Bernstein 1914), whereas Newman (1964) proved rational functions with exponentially clustered poles hit O(exp(-pi*sqrt(n))) accuracy!
+      </div>
+    </div>
+    <div class="card">
+      <canvas id="cvFn" width="760" height="220"></canvas>
+      <canvas id="cvErr" width="760" height="200"></canvas>
+      <div class="kpis">
+        <div class="kpi"><div class="k">Chebyshev Poly Max Error</div><div class="v" id="stPoly" style="color:var(--rose);">-</div></div>
+        <div class="kpi"><div class="k">Rational (n,n) Max Error</div><div class="v" id="stRat">-</div></div>
+        <div class="kpi"><div class="k">Rational Advantage</div><div class="v" id="stGain" style="color:var(--gold);">-</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  const FNS = [
+    {name: "|x|", f: x => Math.abs(x), ymin: -0.1, ymax: 1.15},
+    {name: "1/(1+100x^2)", f: x => 1 / (1 + 100 * x * x), ymin: -0.15, ymax: 1.15},
+    {name: "tanh(18x)", f: x => Math.tanh(18 * x), ymin: -1.25, ymax: 1.25}
+  ];
+  let fnIdx = 0;
+
+  function chebInterp(f, deg, x) {
+    const n = deg;
+    const nodes = [], vals = [], w = [];
+    for (let k = 0; k <= n; k++) {
+      const xk = Math.cos(Math.PI * k / n);
+      nodes.push(xk); vals.push(f(xk));
+      w.push(((k === 0 || k === n) ? 0.5 : 1.0) * (k % 2 === 0 ? 1 : -1));
+    }
+    return x.map(xi => {
+      let num = 0, den = 0;
+      for (let k = 0; k <= n; k++) {
+        const d = xi - nodes[k];
+        if (Math.abs(d) < 1e-13) return vals[k];
+        const t = w[k] / d;
+        num += t * vals[k]; den += t;
+      }
+      return num / den;
+    });
+  }
+
+  function newmanAbs(deg, x) {
+    const a = Math.exp(-1.0 / Math.sqrt(deg));
+    const roots = [];
+    for (let k = 1; k < deg; k++) roots.push(Math.pow(a, k));
+    return x.map(xi => {
+      let pPos = 1, pNeg = 1;
+      for (const r of roots) { pPos *= (xi + r); pNeg *= (-xi + r); }
+      return xi * (pPos - pNeg) / (pPos + pNeg + 1e-30);
+    });
+  }
+
+  function rationalEval(fnIdx, deg, xs) {
+    if (fnIdx === 0) return newmanAbs(deg, xs);
+    if (fnIdx === 1) {
+      // Exact rational representation of 1/(1+100x^2) is degree (0,2)!
+      return xs.map(x => 1 / (1 + 100 * x * x));
+    }
+    // Pade-like rational approximation of tanh(18x) via continued fraction of depth deg
+    return xs.map(x => {
+      const z = 18 * x;
+      const z2 = z * z;
+      let cf = 2 * deg + 1;
+      for (let k = deg; k >= 1; k--) cf = (2 * k - 1) + z2 / cf;
+      return z / cf;
+    });
+  }
+
+  function render() {
+    const deg = parseInt(document.getElementById("slDeg").value, 10);
+    document.getElementById("lblDeg").textContent = deg;
+    const spec = FNS[fnIdx];
+    const N = 400;
+    const xs = Array.from({length: N}, (_, i) => -1 + 2 * i / (N - 1));
+    const yTrue = xs.map(spec.f);
+    const yPoly = chebInterp(spec.f, deg, xs);
+    const yRat = rationalEval(fnIdx, deg, xs);
+
+    let maxP = 0, maxR = 0;
+    const ePoly = [], eRat = [];
+    for (let i = 0; i < N; i++) {
+      const ep = Math.abs(yPoly[i] - yTrue[i]);
+      const er = Math.abs(yRat[i] - yTrue[i]);
+      if (ep > maxP) maxP = ep;
+      if (er > maxR) maxR = er;
+      ePoly.push(ep); eRat.push(er);
+    }
+    document.getElementById("stPoly").textContent = maxP.toExponential(2);
+    document.getElementById("stRat").textContent = maxR < 1e-14 ? "< 1e-15 (EXACT)" : maxR.toExponential(2);
+    document.getElementById("stGain").textContent = maxR < 1e-14 ? "EXACT (inf)" : (maxP / maxR).toFixed(1) + "x sharper";
+
+    // Top plot: Function vs Poly vs Rational
+    const cv1 = document.getElementById("cvFn"), c1 = cv1.getContext("2d");
+    const W = cv1.width, H1 = cv1.height;
+    c1.clearRect(0, 0, W, H1);
+    const padL = 48, padR = 18, padT = 18, padB = 26;
+    const xOf = x => padL + ((x + 1) / 2) * (W - padL - padR);
+    const yOf1 = y => H1 - padB - ((y - spec.ymin) / (spec.ymax - spec.ymin)) * (H1 - padT - padB);
+
+    c1.strokeStyle = "#1d293b"; c1.lineWidth = 1;
+    c1.beginPath(); c1.moveTo(padL, yOf1(0)); c1.lineTo(W - padR, yOf1(0)); c1.moveTo(xOf(0), padT); c1.lineTo(xOf(0), H1 - padB); c1.stroke();
+
+    function drawCurve(ctx, ys, yFn, col, lw, dash) {
+      ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.setLineDash(dash || []);
+      ctx.beginPath();
+      ys.forEach((y, i) => {
+        const px = xOf(xs[i]), py = Math.max(padT, Math.min(H1 - padB, yFn(y)));
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.stroke(); ctx.setLineDash([]);
+    }
+    drawCurve(c1, yTrue, yOf1, "#94a3b8", 2.4, []);
+    drawCurve(c1, yPoly, yOf1, "#fb7185", 2.0, [5, 4]);
+    drawCurve(c1, yRat, yOf1, "#34d399", 2.2, []);
+    c1.fillStyle = "#e9f0fa"; c1.font = "11px Segoe UI, sans-serif";
+    c1.fillText(`Gray = Exact ${spec.name} | Rose dashed = Chebyshev Poly (n=${deg}) | Teal = Rational (n=${deg})`, 54, 15);
+
+    // Bottom plot: log10 pointwise error
+    const cv2 = document.getElementById("cvErr"), c2 = cv2.getContext("2d");
+    const H2 = cv2.height;
+    c2.clearRect(0, 0, W, H2);
+    const yOfE = e => {
+      const lg = Math.max(-14, Math.min(0, Math.log10(Math.max(e, 1e-15))));
+      return H2 - 24 - ((lg + 14) / 14) * (H2 - 42);
+    };
+    c2.strokeStyle = "#1d293b"; c2.fillStyle = "#8ca0bd"; c2.font = "10px Segoe UI, sans-serif";
+    for (let p = 0; p >= -12; p -= 3) {
+      const y = yOfE(Math.pow(10, p));
+      c2.beginPath(); c2.moveTo(padL, y); c2.lineTo(W - padR, y); c2.stroke();
+      c2.fillText("1e" + p, 10, y + 3);
+    }
+    const drawErr = (arr, col) => {
+      c2.strokeStyle = col; c2.lineWidth = 2;
+      c2.beginPath();
+      arr.forEach((e, i) => {
+        const px = xOf(xs[i]), py = yOfE(e);
+        if (i === 0) c2.moveTo(px, py); else c2.lineTo(px, py);
+      });
+      c2.stroke();
+    };
+    drawErr(ePoly, "#fb7185");
+    drawErr(eRat, "#34d399");
+    c2.fillStyle = "#e9f0fa"; c2.fillText("Pointwise Error log10 |f(x) - approx(x)| (lower = exponentially sharper!)", 54, 14);
+  }
+
+  [0, 1, 2].forEach(i => {
+    document.getElementById("fn" + i).onclick = () => {
+      fnIdx = i;
+      [0, 1, 2].forEach(j => document.getElementById("fn" + j).classList.toggle("active", j === i));
+      render();
+    };
+  });
+  document.getElementById("slDeg").addEventListener("input", render);
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 2,940 - Forest-Ruth Symplectic 4th-Order vs RK4 3-Body Orbit Studio</title>
+<style>
+  :root {
+    --bg: #080d16; --panel: #121b2b; --ink: #eaf1fb; --muted: #93a4be;
+    --gold: #f4be55; --teal: #34d399; --sky: #38bdf8; --rose: #fb7185;
+    --border: #24344d;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: "Segoe UI", system-ui, sans-serif; background: var(--bg); color: var(--ink); padding: 18px; }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  h1 { margin: 0 0 6px; font-size: 21px; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 13px; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  canvas { width: 100%; height: 350px; background: #050911; border: 1px solid var(--border); border-radius: 8px; display: block; }
+  .ctrl { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+  input[type=range] { accent-color: var(--gold); width: 140px; }
+  button { background: #1c2940; color: var(--ink); border: 1px solid #334868; border-radius: 6px; padding: 6px 10px; font-size: 12px; cursor: pointer; }
+  button:hover { border-color: var(--gold); color: var(--gold); }
+  .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+  .kpi { background: #0d1523; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+  .kpi .k { font-size: 11px; color: var(--muted); }
+  .kpi .v { font-size: 15px; font-weight: 800; color: var(--teal); margin-top: 2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act 2,940: 4th-Order Forest-Ruth Symplectic vs RK4 3-Body Sun-Jupiter-Saturn Studio</h1>
+  <div class="sub">Watch time-reversible 4th-order Forest-Ruth preserve Hamiltonian energy and angular momentum over hundreds of orbits while explicit RK4 drifts secularly!</div>
+  <div class="grid">
+    <div class="card">
+      <div style="font-size:13px;font-weight:700;color:var(--sky);margin-bottom:6px;">Barycentric 3-Body Orbits (Teal = Forest-Ruth | Rose = RK4)</div>
+      <canvas id="cvOrb" width="540" height="350"></canvas>
+    </div>
+    <div class="card">
+      <div style="font-size:13px;font-weight:700;color:var(--gold);margin-bottom:6px;">Log10 Relative Energy Drift |dE / E0| vs Step</div>
+      <canvas id="cvErr" width="540" height="350"></canvas>
+    </div>
+  </div>
+  <div class="card" style="margin-top:14px;">
+    <div class="ctrl">
+      <span>Step Size dt: <strong id="lblDt" style="color:var(--gold);">0.12</strong></span>
+      <input id="slDt" type="range" min="0.04" max="0.24" step="0.02" value="0.12">
+      <span>Jupiter Mass Scale: <strong id="lblM" style="color:var(--teal);">1.0x</strong></span>
+      <input id="slM" type="range" min="0.5" max="6.0" step="0.5" value="1.0">
+      <button id="btnPlay">Pause</button>
+      <button id="btnReset">Reset Orbits</button>
+    </div>
+    <div class="kpis">
+      <div class="kpi"><div class="k">Steps Integrated</div><div class="v" id="stSteps">0</div></div>
+      <div class="kpi"><div class="k">Forest-Ruth |dE/E0|</div><div class="v" id="stFR">-</div></div>
+      <div class="kpi"><div class="k">RK4 |dE/E0|</div><div class="v" id="stRK" style="color:var(--rose);">-</div></div>
+      <div class="kpi"><div class="k">Forest-Ruth |dL/L0|</div><div class="v" id="stL" style="color:var(--sky);">-</div></div>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  const W1 = 1 / (2 - Math.cbrt(2));
+  const W0 = -Math.cbrt(2) * W1;
+  const C = [0.5 * W1, 0.5 * (W0 + W1), 0.5 * (W0 + W1), 0.5 * W1];
+  const D = [W1, W0, W1];
+
+  let masses = [1.0, 0.002, 0.0006];
+  let qFR, vFR, qRK, vRK, E0, L0, stepCnt = 0;
+  let trailJ = [], trailS = [], errFR = [], errRK = [];
+  let running = true;
+
+  function accelE(q, v) {
+    const a = [[0,0],[0,0],[0,0]];
+    let pe = 0, ke = 0, L = 0;
+    for (let i = 0; i < 3; i++) {
+      for (let j = i + 1; j < 3; j++) {
+        const dx = q[j][0] - q[i][0], dy = q[j][1] - q[i][1];
+        const r2 = dx * dx + dy * dy, r = Math.sqrt(r2), f = 1 / (r2 * r);
+        a[i][0] += masses[j] * f * dx; a[i][1] += masses[j] * f * dy;
+        a[j][0] -= masses[i] * f * dx; a[j][1] -= masses[i] * f * dy;
+        pe -= masses[i] * masses[j] / r;
+      }
+      ke += 0.5 * masses[i] * (v[i][0] * v[i][0] + v[i][1] * v[i][1]);
+      L += masses[i] * (q[i][0] * v[i][1] - q[i][1] * v[i][0]);
+    }
+    return { a, E: ke + pe, L };
+  }
+
+  function stepFR(q, v, dt) {
+    const nq = q.map(p => [p[0], p[1]]), nv = v.map(p => [p[0], p[1]]);
+    for (let s = 0; s < 3; s++) {
+      for (let i = 0; i < 3; i++) { nq[i][0] += C[s] * dt * nv[i][0]; nq[i][1] += C[s] * dt * nv[i][1]; }
+      const { a } = accelE(nq, nv);
+      for (let i = 0; i < 3; i++) { nv[i][0] += D[s] * dt * a[i][0]; nv[i][1] += D[s] * dt * a[i][1]; }
+    }
+    for (let i = 0; i < 3; i++) { nq[i][0] += C[3] * dt * nv[i][0]; nq[i][1] += C[3] * dt * nv[i][1]; }
+    return [nq, nv];
+  }
+
+  function stepRK4(q, v, dt) {
+    const add = (A, B, k) => A.map((p, i) => [p[0] + k * B[i][0], p[1] + k * B[i][1]]);
+    const a1 = accelE(q, v).a, dq1 = v;
+    const q2 = add(q, dq1, 0.5 * dt), v2 = add(v, a1, 0.5 * dt);
+    const a2 = accelE(q2, v2).a, dq2 = v2;
+    const q3 = add(q, dq2, 0.5 * dt), v3 = add(v, a2, 0.5 * dt);
+    const a3 = accelE(q3, v3).a, dq3 = v3;
+    const q4 = add(q, dq3, dt), v4 = add(v, a3, dt);
+    const a4 = accelE(q4, v4).a, dq4 = v4;
+    const nq = q.map((p, i) => [
+      p[0] + (dt / 6) * (dq1[i][0] + 2 * dq2[i][0] + 2 * dq3[i][0] + dq4[i][0]),
+      p[1] + (dt / 6) * (dq1[i][1] + 2 * dq2[i][1] + 2 * dq3[i][1] + dq4[i][1])
+    ]);
+    const nv = v.map((p, i) => [
+      p[0] + (dt / 6) * (a1[i][0] + 2 * a2[i][0] + 2 * a3[i][0] + a4[i][0]),
+      p[1] + (dt / 6) * (a1[i][1] + 2 * a2[i][1] + 2 * a3[i][1] + a4[i][1])
+    ]);
+    return [nq, nv];
+  }
+
+  function reset() {
+    const ms = parseFloat(document.getElementById("slM").value);
+    document.getElementById("lblM").textContent = ms.toFixed(1) + "x";
+    document.getElementById("lblDt").textContent = parseFloat(document.getElementById("slDt").value).toFixed(2);
+    masses = [1.0, 0.002 * ms, 0.0006 * ms];
+    const q0 = [[0, 0], [1.0, 0], [-1.85, 0]];
+    const v0 = [[0, 0], [0, 1.03], [0, -0.715]];
+    const mt = masses[0] + masses[1] + masses[2];
+    const cx = (masses[1] * q0[1][0] + masses[2] * q0[2][0]) / mt;
+    const vy = (masses[1] * v0[1][1] + masses[2] * v0[2][1]) / mt;
+    q0.forEach(p => { p[0] -= cx; });
+    v0.forEach(p => { p[1] -= vy; });
+    qFR = q0.map(p => [p[0], p[1]]); vFR = v0.map(p => [p[0], p[1]]);
+    qRK = q0.map(p => [p[0], p[1]]); vRK = v0.map(p => [p[0], p[1]]);
+    const init = accelE(qFR, vFR);
+    E0 = init.E; L0 = init.L;
+    stepCnt = 0; trailJ = []; trailS = []; errFR = []; errRK = [];
+  }
+
+  function draw() {
+    const cv1 = document.getElementById("cvOrb"), c1 = cv1.getContext("2d");
+    const W = cv1.width, H = cv1.height;
+    c1.clearRect(0, 0, W, H);
+    const cx = W / 2, cy = H / 2, sc = 78;
+
+    const plotTrail = (tr, col) => {
+      c1.strokeStyle = col; c1.lineWidth = 1.4; c1.beginPath();
+      tr.forEach((p, i) => { const x = cx + p[0] * sc, y = cy - p[1] * sc; if (i === 0) c1.moveTo(x, y); else c1.lineTo(x, y); });
+      c1.stroke();
+    };
+    plotTrail(trailJ, "rgba(52,211,153,0.55)");
+    plotTrail(trailS, "rgba(56,189,248,0.55)");
+
+    // Sun, Jupiter, Saturn (FR)
+    c1.fillStyle = "#f4be55"; c1.beginPath(); c1.arc(cx + qFR[0][0] * sc, cy - qFR[0][1] * sc, 9, 0, Math.PI * 2); c1.fill();
+    c1.fillStyle = "#34d399"; c1.beginPath(); c1.arc(cx + qFR[1][0] * sc, cy - qFR[1][1] * sc, 5.5, 0, Math.PI * 2); c1.fill();
+    c1.fillStyle = "#38bdf8"; c1.beginPath(); c1.arc(cx + qFR[2][0] * sc, cy - qFR[2][1] * sc, 5.0, 0, Math.PI * 2); c1.fill();
+    // RK4 ghost markers
+    c1.strokeStyle = "#fb7185"; c1.lineWidth = 1.8;
+    c1.beginPath(); c1.arc(cx + qRK[1][0] * sc, cy - qRK[1][1] * sc, 7.5, 0, Math.PI * 2); c1.stroke();
+
+    // Error log plot
+    const cv2 = document.getElementById("cvErr"), c2 = cv2.getContext("2d");
+    c2.clearRect(0, 0, W, H);
+    const padL = 46, padR = 16, padT = 18, padB = 26;
+    const yOf = e => {
+      const lg = Math.max(-12, Math.min(-1, Math.log10(Math.max(e, 1e-13))));
+      return H - padB - ((lg + 12) / 11) * (H - padT - padB);
+    };
+    c2.strokeStyle = "#1a2538"; c2.fillStyle = "#8aa0bc"; c2.font = "10px Segoe UI, sans-serif";
+    for (let p = -2; p >= -10; p -= 2) {
+      const y = yOf(Math.pow(10, p));
+      c2.beginPath(); c2.moveTo(padL, y); c2.lineTo(W - padR, y); c2.stroke();
+      c2.fillText("1e" + p, 6, y + 3);
+    }
+    const plotE = (arr, col) => {
+      if (arr.length < 2) return;
+      c2.strokeStyle = col; c2.lineWidth = 2; c2.beginPath();
+      arr.forEach((e, i) => {
+        const x = padL + (i / Math.max(1, arr.length - 1)) * (W - padL - padR);
+        const y = yOf(e);
+        if (i === 0) c2.moveTo(x, y); else c2.lineTo(x, y);
+      });
+      c2.stroke();
+    };
+    plotE(errRK, "#fb7185");
+    plotE(errFR, "#34d399");
+  }
+
+  function tick() {
+    if (running) {
+      const dt = parseFloat(document.getElementById("slDt").value);
+      for (let k = 0; k < 4; k++) {
+        [qFR, vFR] = stepFR(qFR, vFR, dt);
+        [qRK, vRK] = stepRK4(qRK, vRK, dt);
+        stepCnt++;
+      }
+      const stFR = accelE(qFR, vFR), stRK = accelE(qRK, vRK);
+      const dEFR = Math.abs(stFR.E - E0) / Math.abs(E0);
+      const dERK = Math.abs(stRK.E - E0) / Math.abs(E0);
+      const dLFR = Math.abs(stFR.L - L0) / Math.abs(L0);
+      trailJ.push([qFR[1][0], qFR[1][1]]); if (trailJ.length > 180) trailJ.shift();
+      trailS.push([qFR[2][0], qFR[2][1]]); if (trailS.length > 260) trailS.shift();
+      errFR.push(dEFR); if (errFR.length > 260) errFR.shift();
+      errRK.push(dERK); if (errRK.length > 260) errRK.shift();
+      document.getElementById("stSteps").textContent = stepCnt;
+      document.getElementById("stFR").textContent = dEFR.toExponential(2);
+      document.getElementById("stRK").textContent = dERK.toExponential(2);
+      document.getElementById("stL").textContent = dLFR.toExponential(2);
+      draw();
+    }
+    requestAnimationFrame(tick);
+  }
+
+  document.getElementById("slDt").addEventListener("input", reset);
+  document.getElementById("slM").addEventListener("input", reset);
+  document.getElementById("btnReset").onclick = reset;
+  document.getElementById("btnPlay").onclick = () => {
+    running = !running;
+    document.getElementById("btnPlay").textContent = running ? "Pause" : "Play";
+  };
+  reset();
+  tick();
+})();
+</script>
+</body>
+</html>
