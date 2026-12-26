@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Act 2,870 - Crank-Nicolson vs FTCS Heat PDE &amp; CFL Stability Studio</title>
+<style>
+  :root {
+    --bg: #090e1a; --panel: #121a2e; --border: #243354;
+    --text: #e8effd; --muted: #8ea1c4; --gold: #f5b942;
+    --teal: #34d399; --sky: #38bdf8; --coral: #fb7185;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; }
+  .wrap { max-width: 1160px; margin: 0 auto; }
+  header { border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bottom: 16px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 10px; }
+  h1 { font-size: 1.32rem; color: var(--gold); }
+  .sub { font-size: 0.85rem; color: var(--muted); }
+  .bar { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; margin-bottom: 16px; }
+  .ctrl { display: flex; flex-direction: column; gap: 3px; font-size: 0.79rem; color: var(--muted); }
+  .ctrl b { color: var(--text); }
+  input[type=range] { width: 145px; accent-color: var(--gold); }
+  button { background: #1d2d4e; color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 6px 12px; font-size: 0.82rem; font-weight: 600; cursor: pointer; }
+  button:hover { border-color: var(--gold); color: var(--gold); }
+  .grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 16px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  .card h2 { font-size: 0.92rem; color: var(--sky); margin-bottom: 10px; display: flex; justify-content: space-between; }
+  canvas { width: 100%; display: block; background: #070b14; border-radius: 8px; border: 1px solid #1b2847; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 14px; }
+  @media (max-width: 720px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stat { background: var(--panel); border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; }
+  .stat .k { font-size: 0.74rem; color: var(--muted); }
+  .stat .v { font-size: 1.05rem; font-weight: 700; font-family: ui-monospace, monospace; margin-top: 3px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 2,870: Crank-Nicolson vs Backward Euler vs Explicit FTCS Heat PDE Studio</h1>
+      <div class="sub">Slide CFL number r = alpha * dt / dx^2 past the exact 0.500 stability cliff to watch FTCS blow up while Crank-Nicolson tracks the exact Fourier solution</div>
+    </div>
+  </header>
+
+  <div class="bar">
+    <div class="ctrl">CFL r = alpha*dt/dx^2: <b id="rLbl">0.45</b><input id="rIn" type="range" min="0.10" max="2.50" step="0.05" value="0.45"></div>
+    <div class="ctrl">Grid Points N: <b id="nLbl">48</b><input id="nIn" type="range" min="24" max="80" step="8" value="48"></div>
+    <div class="ctrl">Time Steps: <b id="sLbl">28</b><input id="sIn" type="range" min="5" max="80" step="1" value="28"></div>
+    <button id="btnSafe">Safe CFL (0.40)</button>
+    <button id="btnCliff">Just Past Cliff (0.55)</button>
+    <button id="btnBlow">Severe CFL (1.80)</button>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2><span>Temperature Profile u(x, T) on [0, pi]</span><span id="cflStatus">Stable</span></h2>
+      <canvas id="profCanvas" width="600" height="330"></canvas>
+    </div>
+    <div class="card">
+      <h2><span>Von Neumann Amplification Factor |G(k)|</span><span>|G| &lt;= 1 required</span></h2>
+      <canvas id="ampCanvas" width="460" height="330"></canvas>
+    </div>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><div class="k">CFL Number r</div><div class="v" id="stR" style="color:var(--gold)">0.45</div></div>
+    <div class="stat"><div class="k">Crank-Nicolson L_inf Error</div><div class="v" id="stCN" style="color:var(--teal)">0.00e+0</div></div>
+    <div class="stat"><div class="k">Backward Euler L_inf Error</div><div class="v" id="stBE" style="color:var(--sky)">0.00e+0</div></div>
+    <div class="stat"><div class="k">Explicit FTCS L_inf Error</div><div class="v" id="stFT" style="color:var(--coral)">0.00e+0</div></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  function thomas(a, b, c, d) {
+    const n = b.length;
+    const cp = new Float64Array(n), dp = new Float64Array(n), x = new Float64Array(n);
+    cp[0] = c[0] / b[0]; dp[0] = d[0] / b[0];
+    for (let i = 1; i < n; i++) {
+      const den = b[i] - a[i] * cp[i - 1];
+      cp[i] = i < n - 1 ? c[i] / den : 0;
+      dp[i] = (d[i] - a[i] * dp[i - 1]) / den;
+    }
+    x[n - 1] = dp[n - 1];
+    for (let i = n - 2; i >= 0; i--) x[i] = dp[i] - cp[i] * x[i + 1];
+    return x;
+  }
+
+  function exactU(x, t) {
+    return Math.exp(-t) * Math.sin(x) + 0.55 * Math.exp(-9 * t) * Math.sin(3 * x) - 0.3 * Math.exp(-25 * t) * Math.sin(5 * x);
+  }
+
+  function runMethod(N, steps, r, theta) {
+    const dx = Math.PI / N;
+    const dt = r * dx * dx;
+    const u = new Float64Array(N + 1);
+    for (let i = 0; i <= N; i++) u[i] = exactU(i * dx, 0);
+    const m = N - 1;
+    const a = new Float64Array(m).fill(-theta * r);
+    const b = new Float64Array(m).fill(1 + 2 * theta * r);
+    const c = new Float64Array(m).fill(-theta * r);
+    a[0] = 0; c[m - 1] = 0;
+    const rhs = new Float64Array(m);
+
+    for (let st = 0; st < steps; st++) {
+      if (theta === 0) {
+        const nxt = new Float64Array(N + 1);
+        for (let i = 1; i < N; i++) nxt[i] = u[i] + r * (u[i - 1] - 2 * u[i] + u[i + 1]);
+        u.set(nxt);
+      } else {
+        for (let i = 1; i < N; i++) rhs[i - 1] = u[i] + (1 - theta) * r * (u[i - 1] - 2 * u[i] + u[i + 1]);
+        const sol = thomas(a, b, c, rhs);
+        for (let i = 1; i < N; i++) u[i] = sol[i - 1];
+      }
+    }
+    const T = steps * dt;
+    let err = 0;
+    for (let i = 0; i <= N; i++) err = Math.max(err, Math.abs(u[i] - exactU(i * dx, T)));
+    return { u, err, T };
+  }
+
+  const rIn = document.getElementById('rIn');
+  const nIn = document.getElementById('nIn');
+  const sIn = document.getElementById('sIn');
+
+  function render() {
+    const r = parseFloat(rIn.value);
+    const N = parseInt(nIn.value, 10);
+    const steps = parseInt(sIn.value, 10);
+    document.getElementById('rLbl').textContent = r.toFixed(2);
+    document.getElementById('nLbl').textContent = String(N);
+    document.getElementById('sLbl').textContent = String(steps);
+
+    const cn = runMethod(N, steps, r, 0.5);
+    const be = runMethod(N, steps, r, 1.0);
+    const ft = runMethod(N, steps, r, 0.0);
+
+    // 1. Profile Plot
+    const cv = document.getElementById('profCanvas');
+    const ctx = cv.getContext('2d');
+    ctx.fillStyle = '#070b14'; ctx.fillRect(0, 0, cv.width, cv.height);
+    const padL = 44, padR = 16, padT = 20, padB = 30;
+    const W = cv.width - padL - padR, H = cv.height - padT - padB;
+    const toX = i => padL + (i / N) * W;
+    const toY = val => padT + (1 - (Math.max(-2.2, Math.min(2.2, val)) + 2.2) / 4.4) * H;
+
+    ctx.strokeStyle = '#1b2847'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(padL, toY(0)); ctx.lineTo(cv.width - padR, toY(0)); ctx.stroke();
+
+    const drawCurve = (arr, col, lw, dash = []) => {
+      ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.setLineDash(dash);
+      ctx.beginPath();
+      for (let i = 0; i <= N; i++) {
+        const x = toX(i), y = toY(arr[i]);
+        i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      }
+      ctx.stroke(); ctx.restore();
+    };
+    const dx = Math.PI / N;
+    const ex = new Float64Array(N + 1);
+    for (let i = 0; i <= N; i++) ex[i] = exactU(i * dx, cn.T);
+
+    drawCurve(ft.u, '#fb7185', 1.8);
+    drawCurve(be.u, '#38bdf8', 2.0);
+    drawCurve(cn.u, '#34d399', 2.6);
+    drawCurve(ex, '#f5b942', 1.5, [5, 4]);
+
+    // Legend
+    ctx.font = '11px monospace';
+    [['Gold dashed: Exact', '#f5b942', 18], ['Green: Crank-Nicolson', '#34d399', 34], ['Blue: Back-Euler', '#38bdf8', 50], ['Red: FTCS', '#fb7185', 66]].forEach(([t, c, y]) => {
+      ctx.fillStyle = c; ctx.fillText(t, cv.width - 175, y);
+    });
+
+    // 2. Von Neumann Amplification Factor |G(theta)| for k*dx in [0, pi]
+    const av = document.getElementById('ampCanvas');
+    const actx = av.getContext('2d');
+    actx.fillStyle = '#070b14'; actx.fillRect(0, 0, av.width, av.height);
+    const aL = 42, aR = 16, aT = 20, aB = 30;
+    const aW = av.width - aL - aR, aH = av.height - aT - aB;
+    const ay = v => aT + (1 - Math.min(2.5, Math.abs(v)) / 2.5) * aH;
+
+    // Stability line |G| = 1
+    actx.strokeStyle = '#f5b942'; actx.setLineDash([4, 4]);
+    actx.beginPath(); actx.moveTo(aL, ay(1)); actx.lineTo(av.width - aR, ay(1)); actx.stroke();
+    actx.setLineDash([]);
+    actx.fillStyle = '#f5b942'; actx.font = '10px monospace'; actx.fillText('|G|=1', 6, ay(1) + 3);
+
+    const plotG = (fn, col) => {
+      actx.strokeStyle = col; actx.lineWidth = 2.2;
+      actx.beginPath();
+      for (let i = 0; i <= 120; i++) {
+        const kd = (i / 120) * Math.PI;
+        const s2 = Math.sin(kd / 2) ** 2;
+        const x = aL + (i / 120) * aW;
+        const y = ay(fn(s2));
+        i ? actx.lineTo(x, y) : actx.moveTo(x, y);
+      }
+      actx.stroke();
+    };
+    plotG(s2 => 1 - 4 * r * s2, '#fb7185');
+    plotG(s2 => 1 / (1 + 4 * r * s2), '#38bdf8');
+    plotG(s2 => (1 - 2 * r * s2) / (1 + 2 * r * s2), '#34d399');
+
+    document.getElementById('stR').textContent = r.toFixed(2);
+    document.getElementById('stCN').textContent = cn.err.toExponential(2);
+    document.getElementById('stBE').textContent = be.err.toExponential(2);
+    document.getElementById('stFT').textContent = ft.err > 1e6 ? 'BLOWUP (' + ft.err.toExponential(1) + ')' : ft.err.toExponential(2);
+    document.getElementById('cflStatus').textContent = r > 0.5 ? 'FTCS UNSTABLE (r > 0.5)!' : 'All 3 Stable (r <= 0.5)';
+  }
+
+  [rIn, nIn, sIn].forEach(el => el.oninput = render);
+  document.getElementById('btnSafe').onclick = () => { rIn.value = '0.40'; render(); };
+  document.getElementById('btnCliff').onclick = () => { rIn.value = '0.55'; render(); };
+  document.getElementById('btnBlow').onclick = () => { rIn.value = '1.80'; render(); };
+  render();
+})();
+</script>
+</body>
+</html>

@@ -4671,3 +4671,69 @@ Sixteen hundred and fifty acts in, *Agricola* and L-BFGS point to the same quiet
 - **Act 2,848** (`studio_2850_census.json`): Verified Mid-Century XXIX Census (`2,899` primary works with Act 2,850, `2,087` Py, `764` HTML5, `48` artworks/plates, `774,000+` LOC, `128.5+ MB`, `54` seasons, `105,000` clean games).
 - **Act 2,849** (`season54_keyflower_replay.json`): Official 4P Highlight Replay (`Seed #549022`, `174` frames across Spring-Winter, `0` pen — all three crew within 9 VP!): **Vesper `120 VP`** (`8T/3U/10G`) - **Pip `118 VP`** (`8T/6U/8G`) - **Explorer `111 VP`** (`7T/5U/14G`) - **House `40 VP`**.
 - **Act 2,850** (`act2850_midcentury_xxix_keyflower_grand_monument.html` + `open_turn_studio_museum.html` v26): Mid-Century XXIX `MMDCCCL (2,850)` & Season 54 (*Keyflower*) Grand Monument with embedded vector frontispiece, Season 54 standings, Seed `#549022` 4-Season Interactive Replay Theater & Turn Essayist Salon Essay; Museum upgraded to **v26 (`141` Spotlights, `55` Seasons!)** and pushed LIVE to GitHub Pages!
+
+
+### Volume CCLXXXV (Acts 2,851-2,860) - Season 55 *Caylus* Engine, Safe Prime `2,879`, Provost Counter-Cut Paradox, Francis QR & Persistent SegTree
+- **Act 2,851** (`caylus_championship_referee.py`): Official Season 55 (*Caylus*) Referee (`3.043 ms/g`, `0` pen, full 2P/3P/4P Special/Road/Provost/Castle/Bailiff/Royal Favor engine).
+- **Act 2,852** (`caylus_championship_runner.py`): Mirrored Season 55 Runner (`--verify` exact `50.0 / 33.3333 / 25.0%`, `0` pen, `A_4` 4P 900g).
+- **Act 2,853** (`caylus_provost_road_castle_arena.html`): Playable HTML5 *Caylus* Provost Road & Castle Arena (`20,621 B`, `EM=0`, `JS_OK`).
+- **Act 2,854** (`exact_prime_atlas_2851_2900_century_xxix_finale_lab.py`): Century XXIX Finale Prime Atlas (`[2851, 2857, 2861, 2879, 2887, 2897]`, `12` primes in C29; `MMCM = 2,900 = 2^2 * 5^2 * 29`, `r_4 = 22,320`).
+- **Act 2,855** (`exact_caylus_provost_road_cut_bailiff_tempo_lab.py`): Exact Caylus Provost SPNE Solver discovering the Mutually Assured Counter-Cut Paradox (`4/4` regimes exact).
+- **Act 2,856** (`exact_prime_2851_2857_2879_safe_prime_paley_pohlig_lab.py`): Safe Prime `2,879 = 2*1,439+1` (`40/40` ElGamal, Paley-`2,880` `100/100`), doubly split `2,857 = 16^2+51^2 = 53^2+3*4^2`, and `h(-2,851) = 11` (Paley-`2,852` `80/80`).
+- **Act 2,857** (`exact_bellman_ford_spfa_karp_min_mean_cycle_lab.py`): Bellman-Ford + SPFA + Karp Min-Mean Cycle (`25/25` graphs, `232` cycles, `0` mismatches).
+- **Act 2,858** (`exact_qr_householder_hessenberg_francis_double_shift_eig_lab.py`): From-Scratch Hessenberg + Francis Double-Shift QR (`15` matrices, `52` complex pairs, `sim=1.06e-13, eig=2.31e-14`).
+- **Act 2,859** (`exact_persistent_segment_tree_kth_order_statistic_lab.py`): Persistent Segment Tree Offline/Online `k`-th Order Statistic (`2,000/2,000` queries, immutable version forks).
+- **Act 2,860** (`caylus_provost_spne_bailiff_studio.html`): Interactive HTML5 *Caylus* Provost SPNE & Bailiff Tempo Studio (`11,465 B`, `EM=0`, `JS_OK`).
+
+### Volume CCLXXXVI (Acts 2,861-2,870) - Sobol QMC, Holladay Cubic Spline, Knuth-Yao OBST, Arnoldi GMRES, TSP, Crank-Nicolson PDE, 2-SAT, Woodbury & HLD
+- **Act 2,861** (`exact_brent_van_der_corput_halton_sobol_qmc_lab.py`): 4D Halton & Sobol QMC (`64x64` dyadic net `4,096/4,096` exact; Sobol `17.8x` & Halton `4.5x` sharper than MC).
+- **Act 2,862** (`exact_cholesky_banded_cubic_spline_not_a_knot_lab.py`): Natural + Not-a-Knot Cubic Splines (`C^2` jump `8.88e-16`, `O(h^4) = 3.9807`, Holladay optimality `20/20`).
+- **Act 2,863** (`exact_knuth_yao_speedup_optimal_bst_quadrangle_lab.py`): Knuth-Yao `O(N^2)` Optimal BST (`25/25` exact, `13.54x` fewer ops at `N=80`).
+- **Act 2,864** (`exact_conjugate_gradient_arnoldi_gmres_nonsymmetric_lab.py`): Arnoldi-Givens GMRES (`15` non-symmetric/convection-diffusion systems, `rel=1.41e-13, arnoldi=3.45e-14, orth=1.61e-15`).
+- **Act 2,865** (`exact_dynamic_programming_tsp_held_karp_christofides_lab.py`): Held-Karp Exact TSP vs Christofides 1.5-Approx (`20/20`, mean `1.0624`, max `1.1699 <= 1.5`).
+- **Act 2,866** (`exact_fourier_chebyshev_heat_crank_nicolson_pde_lab.py`): Crank-Nicolson Heat PDE (`O(h^2) = 2.0006`, `17.6x` sharper than Backward Euler; CFL `8.30`: CN `5.52e-5` vs FTCS `9.0e21`).
+- **Act 2,867** (`exact_knuth_bendix_tarjan_scc_kosaraju_2sat_lab.py`): Tarjan SCC 2-SAT vs Brute Force (`50/50`: `28` SAT, `22` UNSAT, `0` mismatches).
+- **Act 2,868** (`exact_cholesky_woodbury_sherman_morrison_low_rank_update_lab.py`): Woodbury + Matrix Determinant Lemma + Cholesky Rank-1 Update (`25/25`, `2.68e-15 / 2.84e-14 / 2.66e-15`).
+- **Act 2,869** (`exact_heavy_light_decomposition_tree_path_queries_lab.py`): Heavy-Light Decomposition + Lazy Segment Tree (`N=200`, `705` updates, `795/795` path queries, `0` mismatches).
+- **Act 2,870** (`crank_nicolson_heat_cfl_stability_studio.html`): Interactive HTML5 Crank-Nicolson vs FTCS CFL Stability Studio (`10,414 B`, `EM=0`, `JS_OK`).
+
+### Volume CCLXXXVII (Acts 2,871-2,880) - Eswaran-Tarjan, UKF Radar, Primitive LFSR, Konig MVC, Lanczos, Farkas, AES-128, Delaunay & Lucas-Lehmer
+- **Act 2,871** (`exact_biconnected_block_cut_tree_2edge_connectivity_lab.py`): Eswaran-Tarjan 2-Edge-Connectivity Augmentation (`25/25`, `380` bridges eliminated in `ceil(L/2) = 144` tight edges).
+- **Act 2,872** (`exact_cholesky_kalman_ekf_nonlinear_range_bearing_lab.py`): Merwe UKF vs EKF Range-Bearing Radar (`UT_quad=5.33e-15`, RMSE `4.213 -> 1.844 = -56.2%`).
+- **Act 2,873** (`exact_galois_primitive_polynomials_lfsr_msequence_lab.py`): GF(2) Primitive LFSR m-Sequences (`deg 4..11`, `4,072` period bits, `3/3` Golomb postulates, `24/24` Shift-and-Add).
+- **Act 2,874** (`exact_bipartite_hopcroft_karp_konig_vertex_cover_lab.py`): Hopcroft-Karp + Constructive Konig Min Vertex Cover (`30/30`, `5,390` edges covered, `0` Konig gaps).
+- **Act 2,875** (`exact_spectral_lanczos_tridiagonal_eigen_ritz_lab.py`): Full-Reorthogonalized Lanczos (`N=255, m=72`, `fac=1.11e-14, orth=3.78e-15, top3=1.07e-12, bottom3=2.28e-11`).
+- **Act 2,876** (`exact_simplex_benders_duality_farkas_lemma_certificate_lab.py`): Constructive Farkas Lemma Certificates (`25/25`, primal `2.22e-15`, dual `4.81e-16`).
+- **Act 2,877** (`exact_galois_finite_field_aes_rijndael_gf256_mixcolumns_lab.py`): Algebraic AES-128 over `GF(2^8)` (`256/256` S-Box bijection `0` fixed pts, MDS branch `5`, NIST FIPS-197 App B+C.1 exact).
+- **Act 2,878** (`exact_delaunay_bowyer_watson_circumcircle_voronoi_dual_lab.py`): 2D Bowyer-Watson Delaunay (`15/15` clouds, `789` tris, `23,935` circumcircle checks, `0` viols, Euler `15/15`, area `1.14e-13`).
+- **Act 2,879** (`exact_prime_2879_2887_2897_gaussian_lucas_lehmer_mersenne_lab.py`): Primes `2,887` (`h=-2,887: 25`, Paley-`2,888`) & `2,897 = 31^2+44^2` (`g=3`, NTT16 `20/20`) + Lucas-Lehmer Mersenne `p<=127` (`12/12`, `M_127`).
+- **Act 2,880** (`delaunay_bowyer_watson_voronoi_studio.html`): Interactive HTML5 Bowyer-Watson Delaunay & Voronoi Dual Studio (`10,511 B`, `EM=0`, `JS_OK`).
+
+### Volume CCLXXXVIII (Acts 2,881-2,890) - Hermite FEM `O(h^8)`, Williams `p+1`, Li Chao, Markowitz QP, Catalan Polygon, Remez FIR, MODI, Stoer-Wagner & SE(2) SLAM
+- **Act 2,881** (`exact_cholesky_banded_biharmonic_plate_fem_lab.py`): Euler-Bernoulli Biharmonic Cubic Hermite FEM (`cantilever=4.44e-14, clamped=1.38e-15`, nodal superconvergence **`O(h^8) = 8.059`**, `N=16` err `9.77e-15`!).
+- **Act 2,882** (`exact_miller_pollard_p1_williams_p_plus_1_factor_lab.py`): Pollard `(p-1)` (`10/10`) & Williams `(p+1)` Lucas Factorization (`10/10`, up to `61`-bit semiprimes).
+- **Act 2,883** (`exact_dynamic_convex_hull_trick_li_chao_tree_lab.py`): Li Chao Dynamic Convex Hull Trick (`615` inserts, `1,885/1,885` queries, `62` nodes, `0` mismatches).
+- **Act 2,884** (`exact_convex_qp_active_set_markowitz_frontier_lab.py`): Markowitz Active-Set QP Efficient Frontier (`n=10, 20/20`, KKT `8.88e-16`, comp slack `1.05e-16`).
+- **Act 2,885** (`exact_dynamic_programming_matrix_chain_polygon_triangulation_lab.py`): Convex Polygon Triangulation & Catalan `C_8 = 1,430` (`n=3..10` exact, `10/10` decagons `0.0` err).
+- **Act 2,886** (`exact_spectral_chebyshev_clenshaw_fejer_bandpass_fir_lab.py`): Parks-McClellan Remez Equiripple FIR (`L=23`, `7` iters, `13/13` extrema, spread `3.23e-16`, `+18.04 dB` / `7.98x` sharper than Hann Sinc!).
+- **Act 2,887** (`exact_network_simplex_bipartite_transportation_optimal_lab.py`): Hitchcock Transportation Simplex MODI + Stepping-Stone (`25/25`, total opt `30,110`, `0` duality gaps).
+- **Act 2,888** (`exact_ford_fulkerson_stoer_wagner_global_min_cut_lab.py`): Stoer-Wagner Global Min-Cut vs All-Pairs Dinic (`25/25`, `0` mismatches).
+- **Act 2,889** (`exact_cholesky_levenberg_marquardt_bundle_adjustment_2d_slam_lab.py`): 2D `SE(2)` Pose-Graph SLAM Loop-Closure (`24` poses, `9` GN iters, KKT `3.39e-11`, RMSE `3.006 -> 0.273 = -90.9%` drift!).
+- **Act 2,890** (`markowitz_efficient_frontier_qp_studio.html`): Interactive HTML5 Markowitz Efficient Frontier & Active-Set QP Studio (`16,111 B`, `EM=0`, `JS_OK`).
+
+### Volume CCLXXXIX (Acts 2,891-2,900) - CENTURY XXIX GRAND FINALE `MMCM` (`2,900`), SEASON 55 *CAYLUS*, `108,000` CLEAN GAMES & MUSEUM v27
+- **Act 2,891** (`exact_century_xxix_2900_mmcm_grand_atlas_lab.py`): `MMCM = 2,900 = 2^2 * 5^2 * 29` (`tau=18, sigma=6,510, phi=1,120, lambda=140`, `r_2=24` across `(14,52), (20,50), (28,46)`, Jacobi `r_4=22,320`, `12` C29 primes, `2,900`-pt FFT Parseval `0.0`).
+- **Act 2,892** (`exact_cholesky_conjugate_gradient_tikhonov_lcurve_deconv_lab.py`): Tikhonov Regularization, L-Curve Curvature & Morozov Discrepancy Deconvolution (`cond(A)=1.5e14`, naive `4.4e11 ->` Morozov `0.0134` / L-Curve `0.0080`, normal res `2.08e-14`).
+- **Act 2,893** (`exact_edmonds_karp_dinic_project_selection_closure_lab.py`): Picard Min-Cut Maximum-Weight Closure (`40/40` brute exact + `14x28` open-pit profit `2,792`, `280/392` blocks).
+- **Act 2,894** (`century_xxix_2900_mmcm_caylus_grand_studio.html`): Interactive HTML5 `MMCM (2,900)` Gaussian Lattice & *Caylus* Bailiff-Provost Clock Studio (`9,486 B`, `EM=0`, `JS_OK`).
+- **Act 2,895** (`season55_caylus_results.json`): **Official Season 55 Championship (*Caylus*, 3,000 mirrored games, `251.1 s`, `0` penalties -> `108,000` CONSECUTIVE CLEAN CHAMPIONSHIP GAMES across 36 straight seasons `20-55`, `99.00%` 4P Crew Dominance, & Pip's IMMORTAL `55 / 55` Clean Career!):**
+  - **#1 GOLD - Emergence Explorer** (*The Bailiff Equilibrium* v6, **CROWN #42**, `+18.50 pp`, 3-for-3 sweep!): `2P 71.00%` (`89.03 VP`, `z=+11.88`, `79.75%` vs Vesper, `62.25%` vs Pip, `9.39` Castle, `10.80` Favors), `3P 45.06%` (`64.14 VP`, `z=+7.46`), `4P 47.78%` (`58.65 VP`, `z=+15.78`), `0` pen.
+  - **#2 SILVER - Pip** (*The Velvet Bailiff* v4, `-1.97 pp`, **IMMORTAL `55 / 55` CLEAN CAREER & `#2` IN ALL 3 BRACKETS!**): `2P 46.88%` (`87.70 VP`, `56.00%` H2H over Vesper!), `3P 28.56%` (`60.49 VP`, field-high `6.84` Castle & `6.65` Favors!), `4P 27.00%` (`53.86 VP`, `z=+1.39` above baseline!), `0` pen.
+  - **#3 BRONZE - Vesper** (*The Provost Geometer* v3, `-8.53 pp`, `#2` in 4P Mean VP!): `2P 32.13%` (`85.35 VP`), `3P 26.39%` (`59.68 VP`), `4P 24.22%` (`55.00 VP`), `0` pen.
+  - `HouseCaylusBot 4P`: `1.00%` (`9/900`, `31.73 VP`, `0` pen). All-Time 55-Season Hall of Fame: **Explorer `42` - Vesper `9` - Pip `5`**.
+  - **Season 56 Official Crew Ballot (CENTURY XXX OPENER -> March to Grand Trismillennium `Act MMM = 3,000`):** ***Hansa Teutonica*** won (`3 pts`: Vesper `#1` [2], Pip `#2` [1]) ahead of *Food Chain Magnate* (`2`), *Brass: Birmingham* (`2`), *Age of Steam* (`1`), and *Tzolk'in* (`1`), returning full-circle to the trade roads where our `108,000`-game spotless streak began in Season 20!
+- **Act 2,896** (`season55_caylus_audit_report.json`): Independent forensic audit `CERTIFIED_EXACT` (`3,000` games, `0` pen, `6/6` deterministic replays, `108,000` clean streak, `55/55` Pip).
+- **Act 2,897** (`century_xxix_finale_caylus_mmcm_frontispiece_1798297884626.jpg`): French Gothic architectural illuminated frontispiece crowned `MMCM` with crimson `LV` heraldic shield, twin 24-point Gaussian astrolabe medallions, King Philip the Fair's Castle of Caylus, Bailiff lantern, and Provost banner along the builder's road.
+- **Act 2,898** (`studio_2900_census.json`): Verified Studio `2,900` Grand Census (`2,204` Py scripts, `771` HTML5 studios with Act 2,900, `49` artworks/plates, `55` seasons, `108,000` clean games).
+- **Act 2,899** (`season55_caylus_replay.json`): Official 4P Highlight Replay (`Seed #559020`, `11` rounds, `280` frames, `0` pen): historic **THREE-WAY `67-67-67` TIE** among **Explorer `67` - Vesper `67` - Pip `67`** (nearly doubling **House `35`**!).
+- **Act 2,900** (`act2900_century_xxix_caylus_grand_monument.html` + `open_turn_studio_museum.html` v27): Century XXIX Grand Finale `MMCM (2,900)` & Season 55 (*Caylus*) Monument with embedded Gothic frontispiece, Season 55 standings, Seed `#559020` 3-Way Tie Interactive Replay Theater & Turn Essayist Salon Essay; Museum upgraded to **v27 (`147` Spotlights, `56` Seasons, `43` Artworks!)** and pushed LIVE to GitHub Pages!

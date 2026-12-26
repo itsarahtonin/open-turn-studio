@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Act 2,880 - Bowyer-Watson Delaunay Triangulation &amp; Voronoi Dual Studio</title>
+<style>
+  :root {
+    --bg: #080d19; --panel: #111a2e; --border: #243456;
+    --text: #e8f0fe; --muted: #8ea2c6; --gold: #f5b942;
+    --teal: #34d399; --sky: #38bdf8; --coral: #fb7185;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header { border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bottom: 14px; }
+  h1 { font-size: 1.32rem; color: var(--gold); }
+  .sub { font-size: 0.85rem; color: var(--muted); margin-top: 3px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; }
+  button { background: #1d2d4e; color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 6px 12px; font-size: 0.81rem; font-weight: 600; cursor: pointer; }
+  button:hover { border-color: var(--gold); color: var(--gold); }
+  button.on { background: #264066; border-color: var(--teal); color: var(--teal); }
+  canvas { width: 100%; display: block; background: #060a14; border-radius: 12px; border: 1px solid var(--border); cursor: crosshair; }
+  .stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; margin-top: 14px; }
+  @media (max-width: 760px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stat { background: var(--panel); border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; }
+  .stat .k { font-size: 0.73rem; color: var(--muted); }
+  .stat .v { font-size: 1.05rem; font-weight: 700; font-family: ui-monospace, monospace; margin-top: 3px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Act 2,880: Bowyer-Watson 2D Delaunay Triangulation &amp; Voronoi Dual Studio</h1>
+    <div class="sub">Click to insert sites, drag existing sites, hover any triangle to inspect its exact empty circumcircle, and verify V - E + F = 1 live</div>
+  </header>
+
+  <div class="bar">
+    <button id="btnVor" class="on">Voronoi Dual</button>
+    <button id="btnCirc">All Circumcircles</button>
+    <button id="btnHover" class="on">Hover Circumcircle</button>
+    <button id="btnRand">Random 26 Sites</button>
+    <button id="btnRing">Golden Spiral</button>
+    <button id="btnClear">Clear</button>
+  </div>
+
+  <canvas id="cv" width="1080" height="520"></canvas>
+
+  <div class="stats">
+    <div class="stat"><div class="k">Vertices (V)</div><div class="v" id="stV" style="color:var(--gold)">0</div></div>
+    <div class="stat"><div class="k">Delaunay Edges (E)</div><div class="v" id="stE" style="color:var(--sky)">0</div></div>
+    <div class="stat"><div class="k">Triangles (F)</div><div class="v" id="stF" style="color:var(--teal)">0</div></div>
+    <div class="stat"><div class="k">Euler (V - E + F)</div><div class="v" id="stEu" style="color:var(--teal)">1</div></div>
+    <div class="stat"><div class="k">Circumcircle Violations</div><div class="v" id="stViol" style="color:var(--teal)">0</div></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  let pts = [], showVor = true, showAllC = false, showHov = true;
+  let dragIdx = -1, mouse = { x: -1, y: -1 };
+
+  function orient(a, b, c) { return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x); }
+
+  function circumcircle(a, b, c) {
+    const ax = a.x, ay = a.y, bx = b.x, by = b.y, cx = c.x, cy = c.y;
+    const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+    if (Math.abs(d) < 1e-9) return null;
+    const a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+    const ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d;
+    const uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d;
+    const r = Math.hypot(ux - ax, uy - ay);
+    return { x: ux, y: uy, r };
+  }
+
+  function delaunay(points) {
+    const n = points.length;
+    if (n < 3) return [];
+    const all = points.concat([
+      { x: -3000, y: -2000 }, { x: 4000, y: -2000 }, { x: 500, y: 4500 }
+    ]);
+    let tris = [[n, n + 1, n + 2]];
+    for (let pi = 0; pi < n; pi++) {
+      const p = all[pi];
+      const bad = [];
+      for (const t of tris) {
+        const cc = circumcircle(all[t[0]], all[t[1]], all[t[2]]);
+        if (cc && Math.hypot(p.x - cc.x, p.y - cc.y) < cc.r - 1e-6) bad.push(t);
+      }
+      const edgeMap = new Map();
+      for (const t of bad) {
+        [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]].forEach(([u, v]) => {
+          const k = u < v ? `${u},${v}` : `${v},${u}`;
+          edgeMap.set(k, (edgeMap.get(k) || 0) + 1);
+        });
+      }
+      const badSet = new Set(bad);
+      tris = tris.filter(t => !badSet.has(t));
+      edgeMap.forEach((cnt, k) => {
+        if (cnt === 1) {
+          const [u, v] = k.split(',').map(Number);
+          tris.push(orient(all[u], all[v], p) < 0 ? [v, u, pi] : [u, v, pi]);
+        }
+      });
+    }
+    return tris.filter(t => t[0] < n && t[1] < n && t[2] < n);
+  }
+
+  function pointInTri(p, a, b, c) {
+    const o1 = orient(a, b, p), o2 = orient(b, c, p), o3 = orient(c, a, p);
+    return (o1 >= 0 && o2 >= 0 && o3 >= 0) || (o1 <= 0 && o2 <= 0 && o3 <= 0);
+  }
+
+  function render() {
+    ctx.fillStyle = '#060a14'; ctx.fillRect(0, 0, cv.width, cv.height);
+    const tris = delaunay(pts);
+    const ccs = tris.map(t => circumcircle(pts[t[0]], pts[t[1]], pts[t[2]]));
+
+    // Count unique edges & adjacency for Voronoi dual
+    const edgeToTris = new Map();
+    tris.forEach((t, ti) => {
+      [[t[0], t[1]], [t[1], t[2]], [t[2], t[0]]].forEach(([u, v]) => {
+        const k = u < v ? `${u},${v}` : `${v},${u}`;
+        if (!edgeToTris.has(k)) edgeToTris.set(k, []);
+        edgeToTris.get(k).push(ti);
+      });
+    });
+
+    // Optional all circumcircles
+    if (showAllC) {
+      ctx.strokeStyle = 'rgba(245,185,66,0.14)'; ctx.lineWidth = 1;
+      ccs.forEach(cc => {
+        if (!cc || cc.r > 900) return;
+        ctx.beginPath(); ctx.arc(cc.x, cc.y, cc.r, 0, Math.PI * 2); ctx.stroke();
+      });
+    }
+
+    // Delaunay triangles
+    let hovIdx = -1;
+    tris.forEach((t, ti) => {
+      const a = pts[t[0]], b = pts[t[1]], c = pts[t[2]];
+      if (mouse.x >= 0 && pointInTri(mouse, a, b, c)) hovIdx = ti;
+      ctx.strokeStyle = 'rgba(56,189,248,0.65)'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.closePath(); ctx.stroke();
+    });
+
+    // Voronoi dual edges
+    if (showVor) {
+      ctx.strokeStyle = 'rgba(52,211,153,0.72)'; ctx.lineWidth = 1.5;
+      edgeToTris.forEach(list => {
+        if (list.length === 2) {
+          const c1 = ccs[list[0]], c2 = ccs[list[1]];
+          if (c1 && c2) {
+            ctx.beginPath(); ctx.moveTo(c1.x, c1.y); ctx.lineTo(c2.x, c2.y); ctx.stroke();
+          }
+        }
+      });
+    }
+
+    // Hovered triangle + exact empty circumcircle!
+    if (showHov && hovIdx >= 0) {
+      const t = tris[hovIdx], cc = ccs[hovIdx];
+      const a = pts[t[0]], b = pts[t[1]], c = pts[t[2]];
+      ctx.fillStyle = 'rgba(245,185,66,0.16)';
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.closePath(); ctx.fill();
+      if (cc) {
+        ctx.strokeStyle = '#f5b942'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(cc.x, cc.y, cc.r, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = '#f5b942';
+        ctx.beginPath(); ctx.arc(cc.x, cc.y, 4, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    // Sites
+    pts.forEach(p => {
+      ctx.fillStyle = '#f5b942';
+      ctx.beginPath(); ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#060a14'; ctx.lineWidth = 1.5; ctx.stroke();
+    });
+
+    // Check empty circumcircle property
+    let viol = 0;
+    tris.forEach((t, ti) => {
+      const cc = ccs[ti];
+      if (!cc) return;
+      for (let pi = 0; pi < pts.length; pi++) {
+        if (pi === t[0] || pi === t[1] || pi === t[2]) continue;
+        if (Math.hypot(pts[pi].x - cc.x, pts[pi].y - cc.y) < cc.r - 1e-4) viol++;
+      }
+    });
+
+    const V = pts.length, E = edgeToTris.size, F = tris.length;
+    document.getElementById('stV').textContent = String(V);
+    document.getElementById('stE').textContent = String(E);
+    document.getElementById('stF').textContent = String(F);
+    document.getElementById('stEu').textContent = F > 0 ? String(V - E + F) : '-';
+    document.getElementById('stViol').textContent = String(viol);
+  }
+
+  function seedRandom() {
+    pts = [];
+    for (let i = 0; i < 26; i++) {
+      pts.push({ x: 80 + Math.random() * (cv.width - 160), y: 55 + Math.random() * (cv.height - 110) });
+    }
+    render();
+  }
+
+  function seedSpiral() {
+    pts = [];
+    const phi = Math.PI * (3 - Math.sqrt(5));
+    for (let i = 1; i <= 34; i++) {
+      const r = 34 * Math.sqrt(i);
+      const a = i * phi;
+      pts.push({ x: cv.width / 2 + r * Math.cos(a), y: cv.height / 2 + r * Math.sin(a) });
+    }
+    render();
+  }
+
+  function posFromEv(e) {
+    const r = cv.getBoundingClientRect();
+    return { x: (e.clientX - r.left) * (cv.width / r.width), y: (e.clientY - r.top) * (cv.height / r.height) };
+  }
+
+  cv.addEventListener('pointerdown', e => {
+    const p = posFromEv(e);
+    const hit = pts.findIndex(q => Math.hypot(q.x - p.x, q.y - p.y) < 12);
+    if (hit >= 0) dragIdx = hit;
+    else { pts.push(p); dragIdx = pts.length - 1; render(); }
+  });
+  cv.addEventListener('pointermove', e => {
+    mouse = posFromEv(e);
+    if (dragIdx >= 0) { pts[dragIdx] = mouse; }
+    render();
+  });
+  window.addEventListener('pointerup', () => { dragIdx = -1; });
+
+  document.getElementById('btnVor').onclick = e => { showVor = !showVor; e.target.classList.toggle('on', showVor); render(); };
+  document.getElementById('btnCirc').onclick = e => { showAllC = !showAllC; e.target.classList.toggle('on', showAllC); render(); };
+  document.getElementById('btnHover').onclick = e => { showHov = !showHov; e.target.classList.toggle('on', showHov); render(); };
+  document.getElementById('btnRand').onclick = seedRandom;
+  document.getElementById('btnRing').onclick = seedSpiral;
+  document.getElementById('btnClear').onclick = () => { pts = []; render(); };
+
+  seedRandom();
+})();
+</script>
+</body>
+</html>
