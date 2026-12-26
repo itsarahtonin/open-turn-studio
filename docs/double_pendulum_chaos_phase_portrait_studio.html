@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 2,640 - Twin Double-Pendulum Chaos &amp; Hamiltonian Energy Studio</title>
+<style>
+  :root { --bg:#0b1019; --panel:#151d2b; --ink:#e9eff8; --muted:#97a5be; --gold:#f5c451; --cyan:#38bdf8; --pink:#f472b6; --ok:#34d399; --border:#29364c; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:radial-gradient(circle at top,#1a2436,#090d14 75%); color:var(--ink); font-family:"Segoe UI",system-ui,sans-serif; padding:16px; min-height:100vh; }
+  .wrap { max-width:1160px; margin:0 auto; display:flex; flex-direction:column; gap:12px; }
+  .hdr { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:14px 18px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; }
+  .hdr h1 { font-size:1.22rem; color:var(--gold); }
+  .hdr p { font-size:0.83rem; color:var(--muted); margin-top:2px; }
+  .btns { display:flex; flex-wrap:wrap; gap:7px; }
+  button { background:#233046; color:var(--ink); border:1px solid #394c6c; border-radius:8px; padding:7px 11px; font-size:0.8rem; font-weight:600; cursor:pointer; }
+  button:hover { border-color:var(--gold); }
+  button.primary { background:linear-gradient(135deg,#c98c1c,#eab338); color:#11151d; border-color:#f9d776; }
+  .grid { display:grid; grid-template-columns:1.25fr 1fr; gap:12px; }
+  @media (max-width:900px) { .grid { grid-template-columns:1fr; } }
+  .panel { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:12px; display:flex; flex-direction:column; gap:10px; }
+  canvas { width:100%; height:auto; display:block; border-radius:10px; background:#090d15; border:1px solid #26344a; }
+  .stat { display:flex; justify-content:space-between; padding:5px 0; border-bottom:1px solid rgba(255,255,255,0.06); font-size:0.83rem; }
+  .stat strong { color:var(--gold); }
+  .ctrl { font-size:0.82rem; }
+  .ctrl label { display:flex; justify-content:space-between; color:var(--muted); margin-bottom:2px; }
+  .ctrl strong { color:var(--cyan); }
+  input[type=range] { width:100%; accent-color:var(--gold); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <h1>Act 2,640: Twin Double-Pendulum Chaos &amp; Hamiltonian Energy Studio</h1>
+      <p>Exact RK4 Euler-Lagrange Twin Pendulums launched 0.001 rad apart: watch Hamiltonian energy stay exact while chaotic trajectories diverge exponentially</p>
+    </div>
+    <div class="btns">
+      <button class="primary" id="btnChaos">Preset: Chaotic (2.2, -1.6)</button>
+      <button id="btnRegular">Preset: Regular Small-Angle</button>
+      <button id="btnPause">Pause / Resume</button>
+    </div>
+  </div>
+  <div class="grid">
+    <div class="panel">
+      <canvas id="cvPend" width="580" height="420"></canvas>
+    </div>
+    <div class="panel">
+      <canvas id="cvDiv" width="460" height="205"></canvas>
+      <div class="ctrl">
+        <label><span>Initial Angle theta_1 (rad)</span><strong id="vT1">2.20</strong></label>
+        <input type="range" id="sT1" min="0.1" max="3.1" step="0.05" value="2.20">
+      </div>
+      <div class="ctrl">
+        <label><span>Initial Angle theta_2 (rad)</span><strong id="vT2">-1.60</strong></label>
+        <input type="range" id="sT2" min="-3.1" max="3.1" step="0.05" value="-1.60">
+      </div>
+      <div>
+        <div class="stat"><span>Elapsed Time t (s)</span><strong id="stT">0.00</strong></div>
+        <div class="stat"><span>Hamiltonian Energy E(t)</span><strong id="stE">0.0000</strong></div>
+        <div class="stat"><span>Max Relative Energy Drift</span><strong id="stDrift">0.0e+0</strong></div>
+        <div class="stat"><span>Twin Phase Separation |yA - yB|</span><strong id="stSep">1.0e-3</strong></div>
+        <div class="stat"><span>Amplification vs Initial delta_0</span><strong id="stAmp">1.0x</strong></div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+  const G = 9.81;
+  const DT = 0.002;
+  const DELTA0 = 1e-3;
+  let paused = false;
+  let t = 0, yA = [2.2, 0, -1.6, 0], yB = [2.2 + DELTA0, 0, -1.6, 0];
+  let E0 = 0, maxDrift = 0;
+  let trailA = [], trailB = [], divHist = [];
+
+  function deriv(y) {
+    const [t1, w1, t2, w2] = y;
+    const d = t1 - t2;
+    const sd = Math.sin(d), cd = Math.cos(d);
+    const den = 2 - cd * cd;
+    const a1 = (-G * (2 * Math.sin(t1) - Math.sin(t2) * cd) - sd * (w2 * w2 + w1 * w1 * cd)) / den;
+    const a2 = (sd * (2 * w1 * w1 + 2 * G * Math.cos(t1) + w2 * w2 * cd)) / den;
+    return [w1, a1, w2, a2];
+  }
+  function energy(y) {
+    const [t1, w1, t2, w2] = y;
+    return w1 * w1 + 0.5 * w2 * w2 + w1 * w2 * Math.cos(t1 - t2) - G * (2 * Math.cos(t1) + Math.cos(t2));
+  }
+  function rk4(y, dt) {
+    const k1 = deriv(y);
+    const k2 = deriv(y.map((v, i) => v + 0.5 * dt * k1[i]));
+    const k3 = deriv(y.map((v, i) => v + 0.5 * dt * k2[i]));
+    const k4 = deriv(y.map((v, i) => v + dt * k3[i]));
+    return y.map((v, i) => v + (dt / 6) * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]));
+  }
+  function bobPos(y, cx, cy, L) {
+    const x1 = cx + L * Math.sin(y[0]), y1 = cy + L * Math.cos(y[0]);
+    const x2 = x1 + L * Math.sin(y[2]), y2 = y1 + L * Math.cos(y[2]);
+    return {x1, y1, x2, y2};
+  }
+
+  function reset(t1, t2) {
+    document.getElementById("sT1").value = t1;
+    document.getElementById("sT2").value = t2;
+    document.getElementById("vT1").textContent = t1.toFixed(2);
+    document.getElementById("vT2").textContent = t2.toFixed(2);
+    t = 0;
+    yA = [t1, 0, t2, 0];
+    yB = [t1 + DELTA0, 0, t2, 0];
+    E0 = energy(yA);
+    maxDrift = 0;
+    trailA = []; trailB = []; divHist = [];
+  }
+
+  function stepFrame() {
+    if (!paused) {
+      for (let s = 0; s < 8; s++) {
+        yA = rk4(yA, DT);
+        yB = rk4(yB, DT);
+        t += DT;
+      }
+      const E = energy(yA);
+      const drift = Math.abs(E - E0) / Math.max(1, Math.abs(E0));
+      if (drift > maxDrift) maxDrift = drift;
+      const sep = Math.hypot(yA[0] - yB[0], yA[1] - yB[1], yA[2] - yB[2], yA[3] - yB[3]);
+      divHist.push(Math.log10(Math.max(1e-6, sep)));
+      if (divHist.length > 260) divHist.shift();
+
+      const pA = bobPos(yA, 290, 195, 92);
+      const pB = bobPos(yB, 290, 195, 92);
+      trailA.push([pA.x2, pA.y2]);
+      trailB.push([pB.x2, pB.y2]);
+      if (trailA.length > 220) trailA.shift();
+      if (trailB.length > 220) trailB.shift();
+
+      document.getElementById("stT").textContent = t.toFixed(2);
+      document.getElementById("stE").textContent = E.toFixed(5);
+      document.getElementById("stDrift").textContent = maxDrift.toExponential(2);
+      document.getElementById("stSep").textContent = sep.toExponential(2);
+      document.getElementById("stAmp").textContent = `${(sep / DELTA0).toFixed(1)}x`;
+    }
+    draw();
+    requestAnimationFrame(stepFrame);
+  }
+
+  function draw() {
+    const cv = document.getElementById("cvPend");
+    const ctx = cv.getContext("2d");
+    const W = cv.width, H = cv.height;
+    ctx.clearRect(0, 0, W, H);
+    const cx = 290, cy = 195, L = 92;
+
+    function drawTrail(tr, col) {
+      if (tr.length < 2) return;
+      ctx.strokeStyle = col; ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      tr.forEach((p, i) => i === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]));
+      ctx.stroke();
+    }
+    drawTrail(trailB, "rgba(244,114,182,0.45)");
+    drawTrail(trailA, "rgba(56,189,248,0.55)");
+
+    function drawArms(y, colArm, colBob) {
+      const p = bobPos(y, cx, cy, L);
+      ctx.strokeStyle = colArm; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(p.x1, p.y1); ctx.lineTo(p.x2, p.y2); ctx.stroke();
+      for (const [bx, by] of [[p.x1, p.y1], [p.x2, p.y2]]) {
+        ctx.fillStyle = colBob;
+        ctx.beginPath(); ctx.arc(bx, by, 7, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    drawArms(yB, "#be185d", "#f472b6");
+    drawArms(yA, "#0284c7", "#38bdf8");
+    ctx.fillStyle = "#f5c451";
+    ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2); ctx.fill();
+
+    // Divergence log10 plot
+    const cv2 = document.getElementById("cvDiv");
+    const c2 = cv2.getContext("2d");
+    const W2 = cv2.width, H2 = cv2.height;
+    c2.clearRect(0, 0, W2, H2);
+    c2.fillStyle = "#94a3b8"; c2.font = "11px Segoe UI, sans-serif";
+    c2.fillText("log10 Phase-Space Divergence |yA(t) - yB(t)| (Lyapunov Growth)", 12, 16);
+    if (divHist.length > 1) {
+      c2.strokeStyle = "#34d399"; c2.lineWidth = 2.2;
+      c2.beginPath();
+      divHist.forEach((lv, i) => {
+        const x = 14 + (i / 259) * (W2 - 28);
+        const norm = Math.max(0, Math.min(1, (lv + 4) / 5.5));
+        const y = H2 - 16 - norm * (H2 - 40);
+        if (i === 0) c2.moveTo(x, y); else c2.lineTo(x, y);
+      });
+      c2.stroke();
+    }
+  }
+
+  document.getElementById("btnChaos").addEventListener("click", () => reset(2.2, -1.6));
+  document.getElementById("btnRegular").addEventListener("click", () => reset(0.25, 0.15));
+  document.getElementById("btnPause").addEventListener("click", () => { paused = !paused; });
+  document.getElementById("sT1").addEventListener("input", () => reset(parseFloat(document.getElementById("sT1").value), parseFloat(document.getElementById("sT2").value)));
+  document.getElementById("sT2").addEventListener("input", () => reset(parseFloat(document.getElementById("sT1").value), parseFloat(document.getElementById("sT2").value)));
+  reset(2.2, -1.6);
+  requestAnimationFrame(stepFrame);
+})();
+</script>
+</body>
+</html>
