@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act CDXLVII — 2D Optimization Race: BFGS vs. Adam vs. Momentum vs. GD</title>
+<style>
+  :root {
+    --bg: #070a12;
+    --panel: #0f1524;
+    --border: #253252;
+    --text: #eef3ff;
+    --muted: #8a9dc4;
+    --gold: #f6c445;
+    --cyan: #38e8ff;
+    --violet: #b07cff;
+    --rose: #ff5580;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 25% 0%, #16203d 0%, var(--bg) 65%);
+    color: var(--text);
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    min-height: 100vh;
+    padding: 16px;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+    gap: 8px; margin-bottom: 12px;
+  }
+  h1 { font-size: 1.3rem; font-weight: 700; }
+  h1 span { color: var(--gold); }
+  .subtitle { color: var(--muted); font-size: 0.85rem; }
+  .grid { display: grid; grid-template-columns: 1.18fr 0.82fr; gap: 14px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px;
+    box-shadow: 0 14px 34px rgba(0,0,0,0.5);
+  }
+  canvas {
+    display: block; width: 100%; background: #060912;
+    border: 1px solid #1e2c48; border-radius: 9px;
+  }
+  #mapCanvas { aspect-ratio: 1.12 / 1; cursor: crosshair; }
+  #lossCanvas { aspect-ratio: 1.6 / 1; margin-top: 8px; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  button {
+    background: #17233f; color: var(--text); border: 1px solid #2e426e;
+    border-radius: 7px; padding: 7px 10px; font-size: 0.8rem; font-weight: 600;
+    cursor: pointer; transition: all 0.14s ease;
+  }
+  button:hover { background: #23355e; border-color: var(--cyan); }
+  button.active { background: #2d2612; border-color: var(--gold); color: var(--gold); }
+  .opt-table {
+    width: 100%; border-collapse: collapse; margin-top: 10px;
+    font-family: "JetBrains Mono", Consolas, monospace; font-size: 0.78rem;
+  }
+  .opt-table th, .opt-table td {
+    padding: 6px 6px; text-align: left; border-bottom: 1px solid #1e2b45;
+  }
+  .opt-table th { color: var(--muted); font-weight: 600; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Act CDXLVII — <span>2D Optimization Race</span>: BFGS vs. Adam vs. Nesterov vs. GD</h1>
+    <div class="subtitle">Click anywhere on the contour landscape to drop all 4 optimizers from the exact same starting point (x<sub>0</sub>, y<sub>0</sub>)</div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <div class="row">
+        <button class="active" data-fn="rosen">Rosenbrock Banana</button>
+        <button data-fn="himmel">Himmelblau (4 Minima)</button>
+        <button data-fn="beale">Beale Ravine</button>
+        <button data-fn="saddle">Twin-Well Saddle</button>
+        <button id="btnReplay" style="margin-left:auto;border-color:var(--cyan);color:var(--cyan);">Relaunch</button>
+      </div>
+      <canvas id="mapCanvas" width="600" height="535"></canvas>
+    </div>
+
+    <div class="card">
+      <div style="font-size:0.86rem;font-weight:700;color:var(--gold);">Log<sub>10</sub> Loss Convergence Race</div>
+      <canvas id="lossCanvas" width="420" height="262"></canvas>
+
+      <table class="opt-table">
+        <thead>
+          <tr><th>Optimizer</th><th>Loss f(x)</th><th>Steps</th><th>Status</th></tr>
+        </thead>
+        <tbody id="scoreBody"></tbody>
+      </table>
+
+      <div id="fnFormula" style="margin-top:10px;font-size:0.78rem;color:var(--muted);line-height:1.5;"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const mCanvas = document.getElementById('mapCanvas');
+  const mCtx = mCanvas.getContext('2d');
+  const lCanvas = document.getElementById('lossCanvas');
+  const lCtx = lCanvas.getContext('2d');
+  const W = mCanvas.width, H = mCanvas.height;
+
+  const LANDSCAPES = {
+    rosen: {
+      name: 'Rosenbrock Banana Valley',
+      formula: 'f(x,y) = 100(y - x²)² + (1 - x)² · Narrow curved valley; minimum at ★ (1, 1)',
+      bounds: [-2.0, 2.2, -1.0, 3.0],
+      start: [-1.45, 1.95],
+      minima: [[1, 1]],
+      lrGD: 0.0012, lrNest: 0.0011, lrAdam: 0.06,
+      fg(x, y) {
+        const t1 = y - x * x, t2 = 1 - x;
+        return [
+          100 * t1 * t1 + t2 * t2,
+          -400 * x * t1 - 2 * t2,
+          200 * t1,
+        ];
+      },
+    },
+    himmel: {
+      name: 'Himmelblau 4-Minima Basin',
+      formula: 'f(x,y) = (x² + y - 11)² + (x + y² - 7)² · Four identical global minima (f=0)!',
+      bounds: [-4.6, 4.6, -4.6, 4.6],
+      start: [-0.25, -0.45],
+      minima: [[3, 2], [-2.8051, 3.1313], [-3.7793, -3.2832], [3.5844, -1.8481]],
+      lrGD: 0.008, lrNest: 0.006, lrAdam: 0.14,
+      fg(x, y) {
+        const a = x * x + y - 11, b = x + y * y - 7;
+        return [
+          a * a + b * b,
+          4 * x * a + 2 * b,
+          2 * a + 4 * y * b,
+        ];
+      },
+    },
+    beale: {
+      name: 'Beale Flat Ravine',
+      formula: 'f(x,y) = (1.5-x+xy)² + (2.25-x+xy²)² + (2.625-x+xy³)² · Flat plateau + steep cliffs; ★ (3, 0.5)',
+      bounds: [-3.5, 4.4, -2.5, 3.2],
+      start: [0.8, 2.2],
+      minima: [[3, 0.5]],
+      lrGD: 0.0025, lrNest: 0.002, lrAdam: 0.09,
+      fg(x, y) {
+        const a = 1.5 - x + x * y;
+        const b = 2.25 - x + x * y * y;
+        const c = 2.625 - x + x * y * y * y;
+        return [
+          a * a + b * b + c * c,
+          2 * a * (y - 1) + 2 * b * (y * y - 1) + 2 * c * (y * y * y - 1),
+          2 * a * x + 4 * b * x * y + 6 * c * x * y * y,
+        ];
+      },
+    },
+    saddle: {
+      name: 'Twin-Well Saddle Ridge',
+      formula: 'f(x,y) = (x² - 1.5)² + 2.4y² + 0.12x · Watch optimizers escape the central saddle!',
+      bounds: [-2.4, 2.4, -2.0, 2.0],
+      start: [0.06, 1.55],
+      minima: [[-1.236, 0], [1.212, 0]],
+      lrGD: 0.04, lrNest: 0.03, lrAdam: 0.09,
+      fg(x, y) {
+        const u = x * x - 1.5;
+        return [
+          u * u + 2.4 * y * y + 0.12 * x + 0.148,
+          4 * x * u + 0.12,
+          4.8 * y,
+        ];
+      },
+    },
+  };
+
+  let curKey = 'rosen';
+  let curFn = LANDSCAPES[curKey];
+  let startPt = curFn.start.slice();
+  let racers = [];
+  let stepTick = 0;
+
+  // Offscreen rendered contour bitmap
+  const bgCanvas = document.createElement('canvas');
+  bgCanvas.width = W; bgCanvas.height = H;
+  const bgCtx = bgCanvas.getContext('2d');
+
+  function toSX(x) { const [x0, x1] = curFn.bounds; return ((x - x0) / (x1 - x0)) * W; }
+  function toSY(y) { const [, , y0, y1] = curFn.bounds; return ((y1 - y) / (y1 - y0)) * H; }
+  function fromSX(sx) { const [x0, x1] = curFn.bounds; return x0 + (sx / W) * (x1 - x0); }
+  function fromSY(sy) { const [, , y0, y1] = curFn.bounds; return y1 - (sy / H) * (y1 - y0); }
+
+  function renderBackdrop() {
+    const img = bgCtx.createImageData(W, H);
+    for (let py = 0; py < H; py++) {
+      const y = fromSY(py);
+      for (let px = 0; px < W; px++) {
+        const x = fromSX(px);
+        const f = curFn.fg(x, y)[0];
+        const lv = Math.log10(1.0 + f * 3.0);
+        const u = Math.min(1.0, lv / 3.2);
+        // Subtle crisp topographic contour bands
+        const band = Math.abs((lv * 3.5) - Math.round(lv * 3.5)) < 0.045 ? 24 : 0;
+        const r = Math.min(255, Math.round(10 + u * 62 + band));
+        const g = Math.min(255, Math.round(16 + u * 38 + band * 1.1));
+        const b = Math.min(255, Math.round(38 + (1 - u) * 52 + u * 85 + band * 1.3));
+        const idx = (py * W + px) * 4;
+        img.data[idx] = r; img.data[idx + 1] = g; img.data[idx + 2] = b; img.data[idx + 3] = 255;
+      }
+    }
+    bgCtx.putImageData(img, 0, 0);
+  }
+
+  function resetRace() {
+    stepTick = 0;
+    const [sx, sy] = startPt;
+    const f0 = curFn.fg(sx, sy)[0];
+    racers = [
+      { id: 'gd',   name: 'Gradient Descent', col: '#ff5580', x: sx, y: sy, path: [[sx, sy]], losses: [f0], done: false },
+      { id: 'nest', name: 'Nesterov Mom.',    col: '#b07cff', x: sx, y: sy, vx: 0, vy: 0, path: [[sx, sy]], losses: [f0], done: false },
+      { id: 'adam', name: 'Adam',             col: '#38e8ff', x: sx, y: sy, mx: 0, my: 0, vx: 0, vy: 0, t: 0, path: [[sx, sy]], losses: [f0], done: false },
+      { id: 'bfgs', name: 'Quasi-Newton BFGS',col: '#f6c445', x: sx, y: sy, H: [[1, 0], [0, 1]], path: [[sx, sy]], losses: [f0], done: false },
+    ];
+    document.getElementById('fnFormula').textContent = curFn.formula;
+  }
+
+  function clampStep(dx, dy, maxLen) {
+    const d = Math.hypot(dx, dy);
+    return d > maxLen ? [dx * (maxLen / d), dy * (maxLen / d)] : [dx, dy];
+  }
+
+  function stepRacer(r) {
+    if (r.done) return;
+    const [f, gx, gy] = curFn.fg(r.x, r.y);
+    if (Math.hypot(gx, gy) < 1e-6 || f < 1e-12) {
+      r.done = true;
+      return;
+    }
+    let nx = r.x, ny = r.y;
+
+    if (r.id === 'gd') {
+      const [dx, dy] = clampStep(-curFn.lrGD * gx, -curFn.lrGD * gy, 0.35);
+      nx += dx; ny += dy;
+    } else if (r.id === 'nest') {
+      const mu = 0.88;
+      const [, lgx, lgy] = curFn.fg(r.x + mu * r.vx, r.y + mu * r.vy);
+      r.vx = mu * r.vx - curFn.lrNest * lgx;
+      r.vy = mu * r.vy - curFn.lrNest * lgy;
+      const [dx, dy] = clampStep(r.vx, r.vy, 0.4);
+      nx += dx; ny += dy;
+    } else if (r.id === 'adam') {
+      r.t++;
+      const b1 = 0.9, b2 = 0.999, eps = 1e-8;
+      r.mx = b1 * r.mx + (1 - b1) * gx;
+      r.my = b1 * r.my + (1 - b1) * gy;
+      r.vx = b2 * r.vx + (1 - b2) * gx * gx;
+      r.vy = b2 * r.vy + (1 - b2) * gy * gy;
+      const mhx = r.mx / (1 - Math.pow(b1, r.t)), mhy = r.my / (1 - Math.pow(b1, r.t));
+      const vhx = r.vx / (1 - Math.pow(b2, r.t)), vhy = r.vy / (1 - Math.pow(b2, r.t));
+      nx -= curFn.lrAdam * mhx / (Math.sqrt(vhx) + eps);
+      ny -= curFn.lrAdam * mhy / (Math.sqrt(vhy) + eps);
+    } else if (r.id === 'bfgs') {
+      const H = r.H;
+      let px = -(H[0][0] * gx + H[0][1] * gy);
+      let py = -(H[1][0] * gx + H[1][1] * gy);
+      let dg = gx * px + gy * py;
+      if (dg >= 0) { px = -gx; py = -gy; dg = -(gx * gx + gy * gy); }
+      // Armijo backtracking line search
+      let alpha = 1.0, fn = f, ngx = gx, ngy = gy;
+      for (let ls = 0; ls < 24; ls++) {
+        const cx = r.x + alpha * px, cy = r.y + alpha * py;
+        const [fc, gcx, gcy] = curFn.fg(cx, cy);
+        if (fc <= f + 1e-4 * alpha * dg) {
+          nx = cx; ny = cy; fn = fc; ngx = gcx; ngy = gcy;
+          break;
+        }
+        alpha *= 0.5;
+      }
+      const sx = nx - r.x, sy = ny - r.y;
+      const yx = ngx - gx, yy = ngy - gy;
+      const syDot = sx * yx + sy * yy;
+      if (syDot > 1e-12) {
+        const rho = 1.0 / syDot;
+        // Exact 2x2 BFGS inverse-Hessian update: H <- (I - rho s y^T) H (I - rho y s^T) + rho s s^T
+        const A00 = 1 - rho * sx * yx, A01 = -rho * sx * yy;
+        const A10 = -rho * sy * yx,    A11 = 1 - rho * sy * yy;
+        const M00 = A00 * H[0][0] + A01 * H[1][0], M01 = A00 * H[0][1] + A01 * H[1][1];
+        const M10 = A10 * H[0][0] + A11 * H[1][0], M11 = A10 * H[0][1] + A11 * H[1][1];
+        r.H = [
+          [M00 * A00 + M01 * A01 + rho * sx * sx, M00 * A10 + M01 * A11 + rho * sx * sy],
+          [M10 * A00 + M11 * A01 + rho * sy * sx, M10 * A10 + M11 * A11 + rho * sy * sy],
+        ];
+      }
+    }
+
+    if (isFinite(nx) && isFinite(ny) && Math.abs(nx) < 25 && Math.abs(ny) < 25) {
+      r.x = nx; r.y = ny;
+      const nf = curFn.fg(nx, ny)[0];
+      r.path.push([nx, ny]);
+      r.losses.push(nf);
+      if (r.path.length > 420) r.done = true;
+    } else {
+      r.done = true;
+    }
+  }
+
+  function drawMap() {
+    mCtx.drawImage(bgCanvas, 0, 0);
+
+    // Minima stars
+    for (const [mx, my] of curFn.minima) {
+      const sx = toSX(mx), sy = toSY(my);
+      mCtx.fillStyle = '#34d399';
+      mCtx.font = 'bold 16px sans-serif';
+      mCtx.textAlign = 'center';
+      mCtx.textBaseline = 'middle';
+      mCtx.fillText('★', sx, sy);
+    }
+
+    // Start marker
+    mCtx.strokeStyle = '#ffffff';
+    mCtx.lineWidth = 2;
+    mCtx.beginPath();
+    mCtx.arc(toSX(startPt[0]), toSY(startPt[1]), 6, 0, Math.PI * 2);
+    mCtx.stroke();
+
+    // Racer trails & heads
+    for (const r of racers) {
+      if (r.path.length > 1) {
+        mCtx.strokeStyle = r.col;
+        mCtx.lineWidth = r.id === 'bfgs' ? 2.8 : 2.1;
+        mCtx.beginPath();
+        for (let i = 0; i < r.path.length; i++) {
+          const sx = toSX(r.path[i][0]), sy = toSY(r.path[i][1]);
+          if (i === 0) mCtx.moveTo(sx, sy);
+          else mCtx.lineTo(sx, sy);
+        }
+        mCtx.stroke();
+      }
+      const hx = toSX(r.x), hy = toSY(r.y);
+      mCtx.fillStyle = r.col;
+      mCtx.beginPath();
+      mCtx.arc(hx, hy, 5.2, 0, Math.PI * 2);
+      mCtx.fill();
+      mCtx.strokeStyle = '#070a12';
+      mCtx.lineWidth = 1.5;
+      mCtx.stroke();
+    }
+  }
+
+  function drawLossChart() {
+    const CW = lCanvas.width, CH = lCanvas.height;
+    lCtx.clearRect(0, 0, CW, CH);
+    const padL = 42, padR = 12, padT = 14, padB = 24;
+    const pw = CW - padL - padR, ph = CH - padT - padB;
+
+    // Axes: y = log10(loss) from -12 to +3
+    lCtx.strokeStyle = '#263556';
+    lCtx.lineWidth = 1;
+    for (let lv = -12; lv <= 3; lv += 3) {
+      const y = padT + ((3 - lv) / 15) * ph;
+      lCtx.beginPath(); lCtx.moveTo(padL, y); lCtx.lineTo(padL + pw, y); lCtx.stroke();
+      lCtx.fillStyle = '#7e93bc';
+      lCtx.font = '10px Consolas, monospace';
+      lCtx.textAlign = 'right';
+      lCtx.fillText(`1e${lv}`, padL - 5, y + 3);
+    }
+
+    const maxSteps = Math.max(40, ...racers.map((r) => r.losses.length));
+    for (const r of racers) {
+      lCtx.strokeStyle = r.col;
+      lCtx.lineWidth = r.id === 'bfgs' ? 2.6 : 1.9;
+      lCtx.beginPath();
+      for (let i = 0; i < r.losses.length; i++) {
+        const x = padL + (i / (maxSteps - 1)) * pw;
+        const lv = Math.max(-12, Math.min(3, Math.log10(Math.max(1e-13, r.losses[i]))));
+        const y = padT + ((3 - lv) / 15) * ph;
+        if (i === 0) lCtx.moveTo(x, y);
+        else lCtx.lineTo(x, y);
+      }
+      lCtx.stroke();
+    }
+
+    // Score table
+    const tbody = document.getElementById('scoreBody');
+    tbody.innerHTML = racers.map((r) => {
+      const fl = r.losses[r.losses.length - 1];
+      const st = fl < 1e-10 ? '<span style="color:#34d399;">CONVERGED!</span>' : (r.done ? 'Stopped' : 'Racing...');
+      return `<tr><td><span class="dot" style="background:${r.col};"></span>${r.name}</td>` +
+        `<td>${fl.toExponential(2)}</td><td>${r.losses.length - 1}</td><td>${st}</td></tr>`;
+    }).join('');
+  }
+
+  function tick() {
+    stepTick++;
+    if (stepTick % 2 === 0) {
+      for (const r of racers) stepRacer(r);
+    }
+    drawMap();
+    drawLossChart();
+    requestAnimationFrame(tick);
+  }
+
+  mCanvas.addEventListener('pointerdown', (e) => {
+    const rect = mCanvas.getBoundingClientRect();
+    const sx = ((e.clientX - rect.left) / rect.width) * W;
+    const sy = ((e.clientY - rect.top) / rect.height) * H;
+    startPt = [fromSX(sx), fromSY(sy)];
+    resetRace();
+  });
+
+  document.querySelectorAll('[data-fn]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      curKey = btn.dataset.fn;
+      curFn = LANDSCAPES[curKey];
+      startPt = curFn.start.slice();
+      document.querySelectorAll('[data-fn]').forEach((b) => b.classList.toggle('active', b === btn));
+      renderBackdrop();
+      resetRace();
+    });
+  });
+
+  document.getElementById('btnReplay').addEventListener('click', resetRace);
+
+  renderBackdrop();
+  resetRace();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

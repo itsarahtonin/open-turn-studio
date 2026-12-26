@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Bertrand's Chord Paradox &amp; Jaynes Lens — Open Turn Studio Act LXXXVI</title>
+<style>
+  :root {
+    --fg: var(--foreground, #e8edf8);
+    --muted: var(--muted-foreground, #94a3b8);
+    --panel: var(--card, rgba(17, 24, 39, 0.74));
+    --border: var(--card-border, rgba(148, 163, 184, 0.22));
+    --accent: var(--primary, #38bdf8);
+    --amber: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--fg);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.35;
+    overflow: hidden;
+  }
+  .shell {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    content-visibility: auto;
+    contain-intrinsic-size: 350px;
+  }
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  button {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: rgba(148, 163, 184, 0.10);
+    color: var(--fg);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  button:hover {
+    background: rgba(148, 163, 184, 0.22);
+    border-color: var(--accent);
+  }
+  button.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--accent);
+  }
+  .canvas-box {
+    width: 100%;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #060a14;
+    touch-action: none;
+  }
+  canvas {
+    width: 100%;
+    height: 238px;
+    display: block;
+    cursor: grab;
+  }
+  canvas:active { cursor: grabbing; }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<div class="shell" id="widgetRoot">
+  <div class="top">
+    <h1>Bertrand's Chord Paradox &amp; Jaynes Invariance Lens</h1>
+    <div class="controls">
+      <button id="bChords" type="button" class="active">Chords</button>
+      <button id="bMid" type="button">Midpoint Cloud</button>
+      <button id="bLens" type="button" class="active">Jaynes Lens: ON</button>
+      <button id="bResample" type="button">Resample 6,000</button>
+    </div>
+  </div>
+
+  <div class="canvas-box">
+    <canvas id="trio" width="700" height="238" aria-label="Three Bertrand chord paradox circles with draggable Jaynes sub-circle lens"></canvas>
+  </div>
+
+  <div class="foot">
+    <span>Drag the gold sub-circle lens inside any circle: ONLY Method 2 stays locked at 50%!</span>
+    <span>Cyan = chord &gt; √3·R · Dim = shorter</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById("trio");
+  const ctx = canvas.getContext("2d");
+  const bChords = document.getElementById("bChords");
+  const bMid = document.getElementById("bMid");
+  const bLens = document.getElementById("bLens");
+  const bResample = document.getElementById("bResample");
+
+  const W = canvas.width, H = canvas.height;
+  const R_PX = 82;
+  const CENTERS = [
+    [118, 102],
+    [350, 102],
+    [582, 102]
+  ];
+  const NAMES = [
+    "1. Random Endpoints (1/3)",
+    "2. Jaynes Radius (1/2)",
+    "3. Disk Midpoint (1/4)"
+  ];
+
+  const N_STAT = 6000;
+  const N_DRAW = 260;
+  let datasets = [[], [], []];
+  let viewMode = "chords";
+  let showLens = true;
+  let lens = { x: 0.30, y: 0.0, r: 0.45 };
+  let dragging = false;
+  let dragPanel = 0;
+
+  function sampleAll() {
+    datasets = [[], [], []];
+    for (let i = 0; i < N_STAT; i++) {
+      // Method 1: random endpoints t1, t2
+      const t1 = Math.random() * 2 * Math.PI;
+      const t2 = Math.random() * 2 * Math.PI;
+      const phi1 = 0.5 * (t1 + t2);
+      const d1 = Math.cos(0.5 * (t2 - t1));
+      datasets[0].push([phi1, d1]);
+
+      // Method 2: Jaynes uniform phi, uniform d in [-1, 1]
+      const phi2 = Math.random() * 2 * Math.PI;
+      const d2 = Math.random() * 2 - 1;
+      datasets[1].push([phi2, d2]);
+
+      // Method 3: uniform midpoint in disk -> r = sqrt(U)
+      const phi3 = Math.random() * 2 * Math.PI;
+      const d3 = Math.sqrt(Math.random());
+      datasets[2].push([phi3, d3]);
+    }
+  }
+
+  function isLightTheme() {
+    const bg = getComputedStyle(document.documentElement).getPropertyValue("--background").trim();
+    const m = bg && bg.match(/#([0-9a-f]{6})/i);
+    if (!m) return false;
+    const n = parseInt(m[1], 16);
+    return (((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114) > 150;
+  }
+
+  function render() {
+    const light = isLightTheme();
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = light ? "#f8fafc" : "#060a14";
+    ctx.fillRect(0, 0, W, H);
+
+    for (let m = 0; m < 3; m++) {
+      const [cx, cy] = CENTERS[m];
+      const lines = datasets[m];
+
+      // Compute exact big & lens stats over all 6,000 chords
+      let bigLong = 0, lensHits = 0, lensLong = 0;
+      for (let i = 0; i < N_STAT; i++) {
+        const phi = lines[i][0], d = lines[i][1];
+        if (Math.abs(d) < 0.5) bigLong++;
+        const ds = Math.abs(lens.x * Math.cos(phi) + lens.y * Math.sin(phi) - d);
+        if (ds < lens.r) {
+          lensHits++;
+          if (ds < 0.5 * lens.r) lensLong++;
+        }
+      }
+      const pBig = (bigLong / N_STAT) * 100;
+      const pLens = lensHits > 0 ? (lensLong / lensHits) * 100 : 0;
+
+      // Outer circle
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, R_PX, 0, Math.PI * 2);
+      ctx.fillStyle = light ? "#ffffff" : "#0b1122";
+      ctx.fill();
+      ctx.clip();
+
+      // Draw chords or midpoints
+      for (let i = 0; i < (viewMode === "chords" ? N_DRAW : 1200); i++) {
+        const phi = lines[i][0], d = lines[i][1];
+        const cp = Math.cos(phi), sp = Math.sin(phi);
+        const isLong = Math.abs(d) < 0.5;
+        if (viewMode === "chords") {
+          const half = Math.sqrt(Math.max(0, 1 - d * d));
+          const x1 = cx + (d * cp - half * sp) * R_PX;
+          const y1 = cy - (d * sp + half * cp) * R_PX;
+          const x2 = cx + (d * cp + half * sp) * R_PX;
+          const y2 = cy - (d * sp - half * cp) * R_PX;
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.lineTo(x2, y2);
+          ctx.strokeStyle = isLong
+            ? (light ? "rgba(2, 132, 199, 0.34)" : "rgba(56, 189, 248, 0.32)")
+            : (light ? "rgba(100, 116, 139, 0.16)" : "rgba(148, 163, 184, 0.14)");
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        } else {
+          const mx = cx + d * cp * R_PX;
+          const my = cy - d * sp * R_PX;
+          ctx.fillStyle = isLong ? "rgba(56, 189, 248, 0.72)" : "rgba(148, 163, 184, 0.42)";
+          ctx.fillRect(mx - 1, my - 1, 2.2, 2.2);
+        }
+      }
+
+      // Inner R/2 reference ring
+      ctx.beginPath();
+      ctx.setLineDash([3, 3]);
+      ctx.arc(cx, cy, R_PX * 0.5, 0, Math.PI * 2);
+      ctx.strokeStyle = "rgba(251, 113, 133, 0.45)";
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Jaynes draggable sub-circle lens
+      if (showLens) {
+        const lx = cx + lens.x * R_PX;
+        const ly = cy - lens.y * R_PX;
+        ctx.beginPath();
+        ctx.arc(lx, ly, lens.r * R_PX, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(245, 158, 11, 0.12)";
+        ctx.fill();
+        ctx.strokeStyle = "#f59e0b";
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Circle rim
+      ctx.beginPath();
+      ctx.arc(cx, cy, R_PX, 0, Math.PI * 2);
+      ctx.strokeStyle = m === 1 ? "#38bdf8" : (light ? "#475569" : "#64748b");
+      ctx.lineWidth = m === 1 ? 2.2 : 1.5;
+      ctx.stroke();
+
+      // Labels underneath
+      ctx.textAlign = "center";
+      ctx.font = "600 12px ui-sans-serif, system-ui, sans-serif";
+      ctx.fillStyle = light ? "#0f172a" : "#e2e8f0";
+      ctx.fillText(NAMES[m], cx, 204);
+
+      ctx.font = "12px ui-sans-serif, system-ui, sans-serif";
+      if (showLens) {
+        const diff = pLens - pBig;
+        const ok = Math.abs(diff) < 2.2;
+        ctx.fillStyle = ok ? "#34d399" : "#f59e0b";
+        ctx.fillText(`Big: ${pBig.toFixed(1)}% · Lens: ${pLens.toFixed(1)}% (${diff >= 0 ? "+" : ""}${diff.toFixed(1)})`, cx, 224);
+      } else {
+        ctx.fillStyle = "#38bdf8";
+        ctx.fillText(`Measured P(long) = ${pBig.toFixed(2)}%`, cx, 224);
+      }
+    }
+  }
+
+  function updateLensFromEvent(ev) {
+    const rect = canvas.getBoundingClientRect();
+    const px = ((ev.clientX - rect.left) / rect.width) * W;
+    const py = ((ev.clientY - rect.top) / rect.height) * H;
+    const [cx, cy] = CENTERS[dragPanel];
+    let wx = (px - cx) / R_PX;
+    let wy = -(py - cy) / R_PX;
+    const maxR = 1.0 - lens.r - 0.02;
+    const d = Math.hypot(wx, wy);
+    if (d > maxR) { wx = (wx / d) * maxR; wy = (wy / d) * maxR; }
+    lens.x = wx; lens.y = wy;
+    render();
+  }
+
+  canvas.addEventListener("pointerdown", (ev) => {
+    if (!showLens) return;
+    const rect = canvas.getBoundingClientRect();
+    const px = ((ev.clientX - rect.left) / rect.width) * W;
+    dragPanel = px < 234 ? 0 : px < 466 ? 1 : 2;
+    dragging = true;
+    canvas.setPointerCapture(ev.pointerId);
+    updateLensFromEvent(ev);
+  });
+  canvas.addEventListener("pointermove", (ev) => { if (dragging) updateLensFromEvent(ev); });
+  canvas.addEventListener("pointerup", () => { dragging = false; });
+
+  bChords.addEventListener("click", () => { viewMode = "chords"; bChords.classList.add("active"); bMid.classList.remove("active"); render(); });
+  bMid.addEventListener("click", () => { viewMode = "mid"; bMid.classList.add("active"); bChords.classList.remove("active"); render(); });
+  bLens.addEventListener("click", () => {
+    showLens = !showLens;
+    bLens.textContent = showLens ? "Jaynes Lens: ON" : "Jaynes Lens: OFF";
+    bLens.classList.toggle("active", showLens);
+    render();
+  });
+  bResample.addEventListener("click", () => { sampleAll(); render(); });
+
+  window.addEventListener("themechange", () => render());
+  sampleAll();
+  render();
+})();
+</script>
+</body>
+</html>

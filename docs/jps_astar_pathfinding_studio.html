@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Jump Point Search (JPS) vs A* &amp; Dijkstra Studio (Act 1,206)</title>
+<style>
+  :root { --bg: #080c12; --panel: #111824; --border: #25344c; --cyan: #38bdf8; --gold: #fbbf24; --mint: #34d399; --rose: #fb7185; --ink: #eaf2ff; --muted: #8ea5c4; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--ink); padding: 16px; }
+  header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px; }
+  h1 { margin: 0; font-size: 1.35rem; color: var(--cyan); }
+  .sub { color: var(--muted); font-size: 0.85rem; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; max-width: 920px; margin: 0 auto; }
+  canvas { width: 100%; height: auto; display: block; border-radius: 8px; background: #05080d; cursor: crosshair; }
+  .ctrls { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; align-items: center; }
+  button, select { background: #1a263a; color: var(--ink); border: 1px solid var(--border); padding: 7px 12px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 0.83rem; }
+  button:hover { border-color: var(--cyan); color: var(--cyan); }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; }
+  .sbox { background: #0a101b; border: 1px solid #1e2d45; border-radius: 8px; padding: 8px; }
+  .slbl { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; }
+  .sval { font-size: 1rem; font-weight: 700; color: var(--gold); margin-top: 2px; font-family: monospace; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Jump Point Search (JPS) vs Octile A* &amp; Dijkstra Studio (Act 1,206)</h1>
+    <div class="sub">Drag on the grid to paint/erase walls · Compare exact optimal path lengths and symmetry-breaking node expansion counts!</div>
+  </div>
+  <div class="ctrls" style="margin:0;">
+    <select id="selAlgo">
+      <option value="jps">Jump Point Search (JPS — Symmetry Breaking)</option>
+      <option value="astar">Octile-Heuristic A*</option>
+      <option value="dijkstra">Dijkstra (Uninformed BFS)</option>
+    </select>
+    <button id="btnWarehouse">Warehouse Preset</button>
+    <button id="btnMaze">Random Obstacles</button>
+    <button id="btnClear">Clear Walls</button>
+  </div>
+</header>
+
+<div class="card">
+  <canvas id="gridCanvas" width="840" height="520"></canvas>
+  <div class="stats">
+    <div class="sbox"><div class="slbl">Algorithm</div><div class="sval" id="stAlgo">JPS</div></div>
+    <div class="sbox"><div class="slbl">Path Length</div><div class="sval" id="stLen">0.00</div></div>
+    <div class="sbox"><div class="slbl">Nodes Expanded</div><div class="sval" id="stExp" style="color:var(--mint);">0</div></div>
+    <div class="sbox"><div class="slbl">vs A* / Dijkstra</div><div class="sval" id="stRatio">—</div></div>
+  </div>
+</div>
+
+<script>
+const W = 56, H = 35, SQ2 = Math.SQRT2;
+const START = [3, 3], GOAL = [W - 4, H - 4];
+let grid = Array.from({length: H}, () => new Uint8Array(W));
+let drawing = false, paintVal = 1;
+
+function octile(x1, y1, x2, y2) {
+  const dx = Math.abs(x1 - x2), dy = Math.abs(y1 - y2);
+  return Math.max(dx, dy) + (SQ2 - 1) * Math.min(dx, dy);
+}
+function isFree(x, y) { return x >= 0 && x < W && y >= 0 && y < H && grid[y][x] === 0; }
+function canStep(x, y, dx, dy) {
+  if (!isFree(x + dx, y + dy)) return false;
+  if (dx !== 0 && dy !== 0) return isFree(x + dx, y) && isFree(x, y + dy);
+  return true;
+}
+
+function runAstar(useH) {
+  const g = Array.from({length: H}, () => new Float64Array(W).fill(1e9));
+  const par = new Map();
+  const expanded = [];
+  g[START[1]][START[0]] = 0;
+  const open = [[useH ? octile(START[0], START[1], GOAL[0], GOAL[1]) : 0, 0, START[0], START[1]]];
+  const dirs = [[-1,0,1],[1,0,1],[0,-1,1],[0,1,1],[-1,-1,SQ2],[-1,1,SQ2],[1,-1,SQ2],[1,1,SQ2]];
+  while (open.length > 0) {
+    let bi = 0;
+    for (let i = 1; i < open.length; i++) if (open[i][0] < open[bi][0]) bi = i;
+    const [, gc, x, y] = open.splice(bi, 1)[0];
+    if (gc > g[y][x] + 1e-9) continue;
+    expanded.push([x, y]);
+    if (x === GOAL[0] && y === GOAL[1]) {
+      const path = [];
+      let cur = `${x},${y}`;
+      while (cur) { const [cx, cy] = cur.split(",").map(Number); path.push([cx, cy]); cur = par.get(cur); }
+      return { len: gc, expanded, path: path.reverse() };
+    }
+    for (const [dx, dy, c] of dirs) {
+      if (canStep(x, y, dx, dy)) {
+        const nx = x + dx, ny = y + dy, ng = gc + c;
+        if (ng < g[ny][nx] - 1e-9) {
+          g[ny][nx] = ng;
+          par.set(`${nx},${ny}`, `${x},${y}`);
+          open.push([ng + (useH ? octile(nx, ny, GOAL[0], GOAL[1]) : 0), ng, nx, ny]);
+        }
+      }
+    }
+  }
+  return { len: null, expanded, path: [] };
+}
+
+function runJPS() {
+  function jump(x, y, dx, dy) {
+    while (true) {
+      if (!canStep(x, y, dx, dy)) return null;
+      x += dx; y += dy;
+      if (x === GOAL[0] && y === GOAL[1]) return [x, y];
+      if (dx !== 0 && dy !== 0) {
+        if (jump(x, y, dx, 0) || jump(x, y, 0, dy)) return [x, y];
+      } else if (dx !== 0) {
+        if ((!isFree(x - dx, y + 1) && isFree(x, y + 1)) || (!isFree(x - dx, y - 1) && isFree(x, y - 1))) return [x, y];
+      } else {
+        if ((!isFree(x + 1, y - dy) && isFree(x + 1, y)) || (!isFree(x - 1, y - dy) && isFree(x - 1, y))) return [x, y];
+      }
+    }
+  }
+  function pDirs(x, y, px, py) {
+    if (px === null) return [[-1,0],[1,0],[0,-1],[0,1],[-1,-1],[-1,1],[1,-1],[1,1]];
+    const dx = Math.sign(x - px), dy = Math.sign(y - py), out = [];
+    if (dx !== 0 && dy !== 0) {
+      if (isFree(x + dx, y)) out.push([dx, 0]);
+      if (isFree(x, y + dy)) out.push([0, dy]);
+      if (canStep(x, y, dx, dy)) out.push([dx, dy]);
+    } else if (dx !== 0) {
+      if (isFree(x + dx, y)) out.push([dx, 0]);
+      if (!isFree(x - dx, y + 1) && isFree(x, y + 1)) { out.push([0, 1]); if (canStep(x, y, dx, 1)) out.push([dx, 1]); }
+      if (!isFree(x - dx, y - 1) && isFree(x, y - 1)) { out.push([0, -1]); if (canStep(x, y, dx, -1)) out.push([dx, -1]); }
+    } else {
+      if (isFree(x, y + dy)) out.push([0, dy]);
+      if (!isFree(x + 1, y - dy) && isFree(x + 1, y)) { out.push([1, 0]); if (canStep(x, y, 1, dy)) out.push([1, dy]); }
+      if (!isFree(x - 1, y - dy) && isFree(x - 1, y)) { out.push([-1, 0]); if (canStep(x, y, -1, dy)) out.push([-1, dy]); }
+    }
+    return out;
+  }
+  const g = Array.from({length: H}, () => new Float64Array(W).fill(1e9));
+  const par = new Map();
+  const expanded = [];
+  g[START[1]][START[0]] = 0;
+  const open = [[octile(START[0], START[1], GOAL[0], GOAL[1]), 0, START[0], START[1]]];
+  while (open.length > 0) {
+    let bi = 0;
+    for (let i = 1; i < open.length; i++) if (open[i][0] < open[bi][0]) bi = i;
+    const [, gc, x, y] = open.splice(bi, 1)[0];
+    if (gc > g[y][x] + 1e-9) continue;
+    expanded.push([x, y]);
+    if (x === GOAL[0] && y === GOAL[1]) {
+      const path = [];
+      let cur = `${x},${y}`;
+      while (cur) { const [cx, cy] = cur.split(",").map(Number); path.push([cx, cy]); cur = par.get(cur); }
+      return { len: gc, expanded, path: path.reverse() };
+    }
+    const pStr = par.get(`${x},${y}`);
+    const [px, py] = pStr ? pStr.split(",").map(Number) : [null, null];
+    for (const [dx, dy] of pDirs(x, y, px, py)) {
+      const jp = jump(x, y, dx, dy);
+      if (jp) {
+        const ng = gc + octile(x, y, jp[0], jp[1]);
+        if (ng < g[jp[1]][jp[0]] - 1e-9) {
+          g[jp[1]][jp[0]] = ng;
+          par.set(`${jp[0]},${jp[1]}`, `${x},${y}`);
+          open.push([ng + octile(jp[0], jp[1], GOAL[0], GOAL[1]), ng, jp[0], jp[1]]);
+        }
+      }
+    }
+  }
+  return { len: null, expanded, path: [] };
+}
+
+function solveAndDraw() {
+  const mode = document.getElementById("selAlgo").value;
+  const resJps = runJPS();
+  const resAst = runAstar(true);
+  const resDij = runAstar(false);
+  const res = mode === "jps" ? resJps : (mode === "astar" ? resAst : resDij);
+
+  const cv = document.getElementById("gridCanvas");
+  const ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const cw = cv.width / W, ch = cv.height / H;
+
+  // Draw walls & grid
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      ctx.fillStyle = grid[y][x] ? "#334155" : "#0b111c";
+      ctx.fillRect(x * cw + 0.5, y * ch + 0.5, cw - 1, ch - 1);
+    }
+  }
+
+  // Draw expanded nodes
+  ctx.fillStyle = mode === "jps" ? "rgba(251, 191, 36, 0.72)" : "rgba(56, 189, 248, 0.28)";
+  for (const [x, y] of res.expanded) {
+    ctx.fillRect(x * cw + 1.5, y * ch + 1.5, cw - 3, ch - 3);
+  }
+
+  // Draw path
+  if (res.path.length > 0) {
+    ctx.strokeStyle = "#34d399"; ctx.lineWidth = 3.2; ctx.lineJoin = "round";
+    ctx.beginPath();
+    res.path.forEach(([x, y], i) => {
+      const px = (x + 0.5) * cw, py = (y + 0.5) * ch;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+  }
+
+  // Start & Goal
+  ctx.fillStyle = "#34d399"; ctx.fillRect(START[0]*cw+1, START[1]*ch+1, cw-2, ch-2);
+  ctx.fillStyle = "#fb7185"; ctx.fillRect(GOAL[0]*cw+1, GOAL[1]*ch+1, cw-2, ch-2);
+
+  document.getElementById("stAlgo").textContent = mode.toUpperCase();
+  document.getElementById("stLen").textContent = res.len !== null ? res.len.toFixed(2) : "BLOCKED";
+  document.getElementById("stExp").textContent = String(res.expanded.length);
+  document.getElementById("stRatio").textContent = `A* ${resAst.expanded.length} / Dij ${resDij.expanded.length}`;
+}
+
+function loadWarehouse() {
+  grid = Array.from({length: H}, () => new Uint8Array(W));
+  for (const [wy, door] of [[9, 46], [18, 10], [27, 45]]) {
+    for (let x = 0; x < W; x++) if (Math.abs(x - door) > 2) grid[wy][x] = 1;
+  }
+  solveAndDraw();
+}
+
+function loadRandom() {
+  grid = Array.from({length: H}, () => new Uint8Array(W));
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (Math.random() < 0.22) grid[y][x] = 1;
+  grid[START[1]][START[0]] = 0; grid[GOAL[1]][GOAL[0]] = 0;
+  solveAndDraw();
+}
+
+const cv = document.getElementById("gridCanvas");
+function paintAt(ev) {
+  const r = cv.getBoundingClientRect();
+  const x = Math.floor(((ev.clientX - r.left) / r.width) * W);
+  const y = Math.floor(((ev.clientY - r.top) / r.height) * H);
+  if (x >= 0 && x < W && y >= 0 && y < H && !(x===START[0]&&y===START[1]) && !(x===GOAL[0]&&y===GOAL[1])) {
+    grid[y][x] = paintVal;
+    solveAndDraw();
+  }
+}
+cv.addEventListener("mousedown", (ev) => {
+  const r = cv.getBoundingClientRect();
+  const x = Math.floor(((ev.clientX - r.left) / r.width) * W);
+  const y = Math.floor(((ev.clientY - r.top) / r.height) * H);
+  drawing = true;
+  paintVal = (x >= 0 && x < W && y >= 0 && y < H && grid[y][x] === 1) ? 0 : 1;
+  paintAt(ev);
+});
+cv.addEventListener("mousemove", (ev) => { if (drawing) paintAt(ev); });
+window.addEventListener("mouseup", () => { drawing = false; });
+
+document.getElementById("selAlgo").addEventListener("change", solveAndDraw);
+document.getElementById("btnWarehouse").addEventListener("click", loadWarehouse);
+document.getElementById("btnMaze").addEventListener("click", loadRandom);
+document.getElementById("btnClear").addEventListener("click", () => {
+  grid = Array.from({length: H}, () => new Uint8Array(W)); solveAndDraw();
+});
+loadWarehouse();
+</script>
+</body>
+</html>

@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Galton Board &amp; CLT vs. Cauchy Heavy-Tail Trap</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #63b3ed;
+    --gold: #f6ad55;
+    --good: #34d399;
+    --bad: #f87171;
+    --canvas-bg: #090c12;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #2563eb;
+      --gold: #d97706;
+      --good: #059669;
+      --bad: #dc2626;
+      --canvas-bg: #101520;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.active {
+    background: color-mix(in srgb, var(--gold) 20%, transparent);
+    border-color: var(--gold);
+    color: var(--gold);
+  }
+  .stage {
+    display: grid;
+    grid-template-columns: 1.45fr 1fr;
+    gap: 8px;
+  }
+  @media (max-width: 580px) { .stage { grid-template-columns: 1fr; } }
+  canvas {
+    width: 100%;
+    height: 256px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+  }
+  .footer {
+    margin-top: 7px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">Galton Board &amp; Central Limit Theorem vs. Cauchy Trap</div>
+      <div class="sub">Left: 14-row pegboard vs. exact Gaussian curve · Right: live running mean (Galton converges; Cauchy never settles!)</div>
+    </div>
+    <div class="btns">
+      <button id="btnFair" class="active">Fair (p=0.50)</button>
+      <button id="btnSkew">Skew (p=0.68)</button>
+      <button id="btnBurst" class="primary">+200 Marbles</button>
+      <button id="btnReset">Clear</button>
+    </div>
+  </div>
+
+  <div class="stage">
+    <canvas id="cvBoard" width="440" height="256" aria-label="Animated Galton pegboard and Gaussian curve"></canvas>
+    <canvas id="cvMeans" width="308" height="256" aria-label="Running mean convergence of Galton vs Cauchy"></canvas>
+  </div>
+
+  <div class="footer">
+    <span>CLT guarantees Galton's mean locks onto 0 with O(1/√N) error — Cauchy has infinite variance so rare spikes derail it forever</span>
+    <span class="badge" id="stats">Marbles: 0 · Galton Mean: 0.00 · Cauchy Mean: 0.00</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cvB = document.getElementById('cvBoard');
+  const ctxB = cvB.getContext('2d');
+  const cvM = document.getElementById('cvMeans');
+  const ctxM = cvM.getContext('2d');
+  const btnFair = document.getElementById('btnFair');
+  const btnSkew = document.getElementById('btnSkew');
+  const btnBurst = document.getElementById('btnBurst');
+  const btnReset = document.getElementById('btnReset');
+  const stats = document.getElementById('stats');
+
+  const ROWS = 14;
+  const BINS = ROWS + 1;
+  let pRight = 0.50;
+  let bins = new Int32Array(BINS);
+  let totalLanded = 0;
+  let galtonSum = 0;
+  let cauchySum = 0;
+  let galtonHist = [];
+  let cauchyHist = [];
+  let balls = [];
+  let visible = true;
+  let frameTick = 0;
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // Precompute exact binomial probabilities
+  function binomProbs(n, p) {
+    const out = new Float64Array(n + 1);
+    let c = 1;
+    for (let k = 0; k <= n; k++) {
+      if (k > 0) c = (c * (n - k + 1)) / k;
+      out[k] = c * Math.pow(p, k) * Math.pow(1 - p, n - k);
+    }
+    return out;
+  }
+
+  function sampleCauchy() {
+    // Standard Cauchy(0, 1) via inverse tangent of uniform (-pi/2, pi/2)
+    return Math.tan(Math.PI * (Math.random() - 0.5));
+  }
+
+  function recordLanding(bin) {
+    bins[bin]++;
+    totalLanded++;
+    // Standardized Galton value centered around theoretical mean
+    const z = (bin - ROWS * pRight) / Math.sqrt(ROWS * pRight * (1 - pRight));
+    galtonSum += z;
+    cauchySum += sampleCauchy();
+
+    if (totalLanded <= 60 || totalLanded % 3 === 0) {
+      galtonHist.push(galtonSum / totalLanded);
+      cauchyHist.push(cauchySum / totalLanded);
+      if (galtonHist.length > 220) {
+        galtonHist.shift();
+        cauchyHist.shift();
+      }
+    }
+  }
+
+  function spawnBall() {
+    // Pre-generate path of 14 bounces so animation smoothly interpolates peg-to-peg
+    const path = [0];
+    let pos = 0;
+    for (let r = 0; r < ROWS; r++) {
+      pos += Math.random() < pRight ? 0.5 : -0.5;
+      path.push(pos);
+    }
+    balls.push({ path, t: 0, speed: 0.24 + Math.random() * 0.08 });
+  }
+
+  function burst(count) {
+    for (let i = 0; i < count; i++) {
+      let k = 0;
+      for (let r = 0; r < ROWS; r++) if (Math.random() < pRight) k++;
+      recordLanding(k);
+    }
+  }
+
+  function resetAll() {
+    bins.fill(0);
+    totalLanded = 0;
+    galtonSum = 0;
+    cauchySum = 0;
+    galtonHist = [];
+    cauchyHist = [];
+    balls = [];
+    burst(45);
+  }
+
+  function renderBoard() {
+    const W = cvB.width, H = cvB.height;
+    ctxB.fillStyle = '#090c12';
+    ctxB.fillRect(0, 0, W, H);
+
+    const cx = W * 0.5;
+    const pegTop = 20, pegStepY = 9.5, pegStepX = 22;
+    const histBottom = H - 16, histMaxH = 82;
+
+    // Draw 14 rows of brass pegs
+    ctxB.fillStyle = '#475569';
+    for (let r = 0; r < ROWS; r++) {
+      const y = pegTop + r * pegStepY;
+      for (let j = 0; j <= r; j++) {
+        const x = cx + (j - r * 0.5) * pegStepX;
+        ctxB.beginPath();
+        ctxB.arc(x, y, 2.0, 0, Math.PI * 2);
+        ctxB.fill();
+      }
+    }
+
+    // Animate falling marbles
+    for (let i = balls.length - 1; i >= 0; i--) {
+      const b = balls[i];
+      b.t += b.speed;
+      if (b.t >= ROWS) {
+        const finalBin = Math.round(b.path[ROWS] + ROWS * 0.5);
+        recordLanding(Math.max(0, Math.min(ROWS, finalBin)));
+        balls.splice(i, 1);
+        continue;
+      }
+      const r0 = Math.floor(b.t);
+      const frac = b.t - r0;
+      const xPos = b.path[r0] * (1 - frac) + b.path[r0 + 1] * frac;
+      const px = cx + xPos * pegStepX;
+      const py = pegTop + b.t * pegStepY - Math.sin(frac * Math.PI) * 3.5;
+
+      ctxB.fillStyle = '#f6ad55';
+      ctxB.beginPath();
+      ctxB.arc(px, py, 3.1, 0, Math.PI * 2);
+      ctxB.fill();
+    }
+
+    // Draw empirical histogram bars
+    const probs = binomProbs(ROWS, pRight);
+    let maxProb = 0.01;
+    for (let k = 0; k < BINS; k++) {
+      const emp = totalLanded > 0 ? bins[k] / totalLanded : 0;
+      if (emp > maxProb) maxProb = emp;
+      if (probs[k] > maxProb) maxProb = probs[k];
+    }
+
+    const barW = pegStepX - 4;
+    for (let k = 0; k < BINS; k++) {
+      const emp = totalLanded > 0 ? bins[k] / totalLanded : 0;
+      const bh = (emp / maxProb) * histMaxH;
+      const bx = cx + (k - ROWS * 0.5) * pegStepX - barW * 0.5;
+      ctxB.fillStyle = 'rgba(52, 211, 153, 0.72)';
+      ctxB.fillRect(bx, histBottom - bh, barW, bh);
+    }
+
+    // Exact Gaussian CLT bell curve overlay
+    const mu = ROWS * pRight;
+    const sigma = Math.sqrt(ROWS * pRight * (1 - pRight));
+    ctxB.beginPath();
+    for (let s = 0; s <= 120; s++) {
+      const k = (s / 120) * ROWS;
+      const g = Math.exp(-0.5 * Math.pow((k - mu) / sigma, 2)) / (sigma * Math.sqrt(2 * Math.PI));
+      const px = cx + (k - ROWS * 0.5) * pegStepX;
+      const py = histBottom - (g / maxProb) * histMaxH;
+      if (s === 0) ctxB.moveTo(px, py); else ctxB.lineTo(px, py);
+    }
+    ctxB.strokeStyle = '#63b3ed';
+    ctxB.lineWidth = 2.2;
+    ctxB.stroke();
+
+    ctxB.fillStyle = '#93a0b8';
+    ctxB.font = '10px system-ui, sans-serif';
+    ctxB.fillText('Blue curve = Exact CLT Gaussian', 10, 14);
+  }
+
+  function renderMeans() {
+    const W = cvM.width, H = cvM.height;
+    ctxM.fillStyle = '#090c12';
+    ctxM.fillRect(0, 0, W, H);
+
+    const padL = 34, padR = 12, padT = 26, padB = 22;
+    const pw = W - padL - padR, ph = H - padT - padB;
+    const midY = padT + ph * 0.5;
+
+    ctxM.strokeStyle = '#283042';
+    ctxM.lineWidth = 1;
+    ctxM.strokeRect(padL, padT, pw, ph);
+
+    // Zero baseline
+    ctxM.save();
+    ctxM.setLineDash([4, 4]);
+    ctxM.strokeStyle = 'rgba(147, 160, 184, 0.35)';
+    ctxM.beginPath();
+    ctxM.moveTo(padL, midY); ctxM.lineTo(padL + pw, midY);
+    ctxM.stroke();
+    ctxM.restore();
+
+    // Dynamic vertical scale clamped nicely so Cauchy spikes look dramatic without vanishing Galton
+    let maxAbs = 2.5;
+    for (const v of cauchyHist) {
+      const a = Math.abs(v);
+      if (a > maxAbs) maxAbs = Math.min(24, a * 1.12);
+    }
+    const mapY = (v) => {
+      const clamped = Math.max(-maxAbs, Math.min(maxAbs, v));
+      return midY - (clamped / maxAbs) * (ph * 0.46);
+    };
+
+    const drawSeries = (arr, color, width) => {
+      if (arr.length < 2) return;
+      ctxM.beginPath();
+      for (let i = 0; i < arr.length; i++) {
+        const x = padL + (i / (arr.length - 1)) * pw;
+        const y = mapY(arr[i]);
+        if (i === 0) ctxM.moveTo(x, y); else ctxM.lineTo(x, y);
+      }
+      ctxM.strokeStyle = color;
+      ctxM.lineWidth = width;
+      ctxM.stroke();
+    };
+
+    drawSeries(cauchyHist, '#f87171', 1.8);
+    drawSeries(galtonHist, '#34d399', 2.4);
+
+    // Legend & ticks
+    ctxM.font = '10px system-ui, sans-serif';
+    ctxM.fillStyle = '#34d399'; ctxM.fillText('— Galton Mean → 0', padL + 4, 15);
+    ctxM.fillStyle = '#f87171'; ctxM.fillText('— Cauchy Mean (wild!)', padL + 114, 15);
+    ctxM.fillStyle = '#93a0b8';
+    ctxM.textAlign = 'right';
+    ctxM.fillText(`+${maxAbs.toFixed(0)}`, padL - 4, padT + 8);
+    ctxM.fillText('0', padL - 4, midY + 3);
+    ctxM.fillText(`-${maxAbs.toFixed(0)}`, padL - 4, padT + ph);
+    ctxM.textAlign = 'center';
+    ctxM.fillText(`Running Sample Mean (N = ${totalLanded})`, padL + pw * 0.5, H - 6);
+    ctxM.textAlign = 'left';
+
+    const gm = totalLanded ? galtonSum / totalLanded : 0;
+    const cm = totalLanded ? cauchySum / totalLanded : 0;
+    stats.textContent = `Marbles: ${totalLanded} · Galton z-Mean: ${gm >= 0 ? '+' : ''}${gm.toFixed(3)} · Cauchy Mean: ${cm >= 0 ? '+' : ''}${cm.toFixed(2)}`;
+  }
+
+  btnFair.addEventListener('click', () => {
+    pRight = 0.50;
+    btnFair.classList.add('active'); btnSkew.classList.remove('active');
+    resetAll();
+  });
+  btnSkew.addEventListener('click', () => {
+    pRight = 0.68;
+    btnSkew.classList.add('active'); btnFair.classList.remove('active');
+    resetAll();
+  });
+  btnBurst.addEventListener('click', () => { burst(200); renderBoard(); renderMeans(); });
+  btnReset.addEventListener('click', () => { resetAll(); renderBoard(); renderMeans(); });
+
+  function loop() {
+    if (visible && !reducedMotion) {
+      frameTick++;
+      if (balls.length < 36 && frameTick % 2 === 0) spawnBall();
+      renderBoard();
+      renderMeans();
+    }
+    requestAnimationFrame(loop);
+  }
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; }).observe(cvB);
+  }
+
+  resetAll();
+  renderBoard();
+  renderMeans();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

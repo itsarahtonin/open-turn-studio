@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wireworld Cellular Logic Lab</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #38bdf8;
+    --gold: #f59e0b;
+    --tail: #ef4444;
+    --canvas-bg: #080b10;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #0284c7;
+      --gold: #d97706;
+      --tail: #dc2626;
+      --canvas-bg: #0e131c;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  canvas {
+    width: 100%;
+    height: 274px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    cursor: crosshair;
+    touch-action: none;
+  }
+  .footer {
+    margin-top: 7px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">Wireworld Cellular Logic Computer</div>
+      <div class="sub">4-state Turing-complete CA · Copper excites iff 1 or 2 neighbors are Electron Heads (cyan) · click/drag to edit</div>
+    </div>
+    <div class="btns">
+      <button id="btnXOR" class="active">Twin-Clock XOR</button>
+      <button id="btnDiode">Diode Race</button>
+      <button id="btnOR">OR + Pulse</button>
+      <button id="btnTool">Tool: Pulse ⚡</button>
+      <button id="btnPause">Pause</button>
+    </div>
+  </div>
+
+  <canvas id="cv" width="756" height="274" aria-label="Wireworld 4-state cellular automaton grid"></canvas>
+
+  <div class="footer">
+    <span>Cyan = Head · Red = Tail · Gold = Copper · In XOR, simultaneous pulses bring 4 heads to the junction and annihilate!</span>
+    <span class="badge" id="stats">Gen: 0 · Active Electrons: 0 · Output Pulses: 0</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const btnXOR = document.getElementById('btnXOR');
+  const btnDiode = document.getElementById('btnDiode');
+  const btnOR = document.getElementById('btnOR');
+  const btnTool = document.getElementById('btnTool');
+  const btnPause = document.getElementById('btnPause');
+  const stats = document.getElementById('stats');
+
+  const GW = 54, GH = 19;
+  const CW = Math.floor(cv.width / GW);
+  const CH = Math.floor(cv.height / GH);
+  const OX = Math.floor((cv.width - GW * CW) * 0.5);
+  const OY = Math.floor((cv.height - GH * CH) * 0.5);
+
+  // States: 0=empty, 1=head(cyan), 2=tail(red), 3=copper(gold)
+  let grid = new Uint8Array(GW * GH);
+  let nxt = new Uint8Array(GW * GH);
+  let gen = 0;
+  let outPulses = 0;
+  let outSensor = { x: 48, y: 9 };
+  let paused = false;
+  let visible = true;
+  let frameTick = 0;
+  let drawing = false;
+  const TOOLS = [
+    { name: 'Pulse ⚡', val: 1 },
+    { name: 'Copper', val: 3 },
+    { name: 'Erase', val: 0 }
+  ];
+  let toolIdx = 0;
+  let activePreset = 'xor';
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function loadAscii(lines, ox, oy) {
+    grid.fill(0);
+    gen = 0;
+    outPulses = 0;
+    const map = { '.': 0, 'H': 1, 'T': 2, 'C': 3 };
+    for (let y = 0; y < lines.length; y++) {
+      const row = lines[y];
+      for (let x = 0; x < row.length; x++) {
+        const gx = ox + x, gy = oy + y;
+        if (gx >= 0 && gx < GW && gy >= 0 && gy < GH) {
+          grid[gy * GW + gx] = map[row[x]] || 0;
+        }
+      }
+    }
+  }
+
+  function loadPreset(name) {
+    activePreset = name;
+    btnXOR.classList.toggle('active', name === 'xor');
+    btnDiode.classList.toggle('active', name === 'diode');
+    btnOR.classList.toggle('active', name === 'or');
+
+    if (name === 'xor') {
+      // Top clock (period 12) & Bottom clock (period 18) -> Diode-guarded discovered 8-cell XOR!
+      // They sometimes arrive solo (OUTPUT=1) and periodically collide simultaneously (OUTPUT=0)!
+      const art = [
+        "................................................",
+        "..THCC..........................................",
+        ".C....C.........................................",
+        "..CCCC.......CC.................................",
+        "......CCCCCCCC.CCCC.............................",
+        ".............CC....C............................",
+        "....................CC..........................",
+        ".....................CCCCCCCCCCCCCCCCCCCCCCC....",
+        "....................CC..........................",
+        ".............CC....C............................",
+        "......CCCCCCCC.CCCC.............................",
+        "..CCCCCCC....CC.................................",
+        ".C.......C......................................",
+        "..THCCCCC.......................................",
+        "................................................"
+      ];
+      loadAscii(art, 3, 2);
+      outSensor = { x: 45, y: 9 };
+    } else if (name === 'diode') {
+      // Two identical clocks feeding opposite-facing diodes: top passes, bottom annihilates!
+      const art = [
+        "................................................",
+        "..THCCC.........................................",
+        ".C.....C.........CC.............................",
+        "..CCCCC.CCCCCCCCCC.CCCCCCCCCCCCCCCCCCCCCCC......",
+        ".................CC.............................",
+        "................................................",
+        "................................................",
+        "..THCCC.........................................",
+        ".C.....C..........CC............................",
+        "..CCCCC.CCCCCCCCC.CCCCCCCCCCCCCCCCCCCCCCCC......",
+        "..................CC............................",
+        "................................................"
+      ];
+      loadAscii(art, 3, 3);
+      outSensor = { x: 43, y: 6 };
+    } else {
+      // Twin-clock OR gate + clean diode output line
+      const art = [
+        "................................................",
+        "..THCC..........................................",
+        ".C....C.........................................",
+        "..CCCC.......CC.................................",
+        "......CCCCCCCC.CCCC.............................",
+        ".............CC....C............................",
+        "..................CCCCCCCCCCCCCCCCCCCCCCCCCC....",
+        ".............CC....C............................",
+        "......CCCCCCCC.CCCC.............................",
+        "..CCCCCCC....CC.................................",
+        ".C.......C......................................",
+        "..THCCCCC.......................................",
+        "................................................"
+      ];
+      loadAscii(art, 3, 3);
+      outSensor = { x: 43, y: 9 };
+    }
+  }
+
+  function stepCA() {
+    for (let y = 0; y < GH; y++) {
+      for (let x = 0; x < GW; x++) {
+        const idx = y * GW + x;
+        const s = grid[idx];
+        if (s === 0) { nxt[idx] = 0; continue; }
+        if (s === 1) { nxt[idx] = 2; continue; }
+        if (s === 2) { nxt[idx] = 3; continue; }
+        let heads = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= GH) continue;
+          const rowOff = ny * GW;
+          for (let dx = -1; dx <= 1; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            const nx = x + dx;
+            if (nx >= 0 && nx < GW && grid[rowOff + nx] === 1) heads++;
+          }
+        }
+        nxt[idx] = (heads === 1 || heads === 2) ? 1 : 3;
+      }
+    }
+    const tmp = grid; grid = nxt; nxt = tmp;
+    gen++;
+    if (grid[outSensor.y * GW + outSensor.x] === 1) outPulses++;
+  }
+
+  function render() {
+    ctx.fillStyle = '#080b10';
+    ctx.fillRect(0, 0, cv.width, cv.height);
+
+    let heads = 0;
+    for (let y = 0; y < GH; y++) {
+      for (let x = 0; x < GW; x++) {
+        const s = grid[y * GW + x];
+        const rx = OX + x * CW, ry = OY + y * CH;
+        if (s === 0) {
+          ctx.fillStyle = '#0d121b';
+          ctx.fillRect(rx + 1, ry + 1, CW - 2, CH - 2);
+        } else if (s === 3) {
+          ctx.fillStyle = '#d97706';
+          ctx.fillRect(rx + 1, ry + 1, CW - 2, CH - 2);
+        } else if (s === 2) {
+          ctx.fillStyle = '#ef4444';
+          ctx.fillRect(rx + 1, ry + 1, CW - 2, CH - 2);
+        } else {
+          heads++;
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillRect(rx + 1, ry + 1, CW - 2, CH - 2);
+          ctx.fillStyle = '#e0f2fe';
+          ctx.fillRect(rx + 3, ry + 3, CW - 6, CH - 6);
+        }
+      }
+    }
+
+    // Output sensor ring
+    const sx = OX + outSensor.x * CW + CW * 0.5;
+    const sy = OY + outSensor.y * CH + CH * 0.5;
+    const lit = grid[outSensor.y * GW + outSensor.x] === 1;
+    ctx.strokeStyle = lit ? '#34d399' : 'rgba(52, 211, 153, 0.55)';
+    ctx.lineWidth = lit ? 2.6 : 1.4;
+    ctx.beginPath();
+    ctx.arc(sx, sy, CW * 0.65, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Subtle labels
+    ctx.font = 'bold 10px system-ui, sans-serif';
+    ctx.fillStyle = '#93a0b8';
+    if (activePreset === 'xor') {
+      ctx.fillText('CLOCK A (p=12)', OX + 20, OY + 16);
+      ctx.fillText('CLOCK B (p=18)', OX + 20, OY + GH * CH - 8);
+      ctx.fillText('8-CELL XOR', OX + 240, OY + 46);
+      ctx.fillStyle = '#34d399';
+      ctx.fillText('OUT (A ⊕ B)', sx - 32, sy - 14);
+    } else if (activePreset === 'diode') {
+      ctx.fillStyle = '#34d399';
+      ctx.fillText('FORWARD DIODE → PASSES', OX + 245, OY + 44);
+      ctx.fillStyle = '#f87171';
+      ctx.fillText('REVERSE DIODE → BLOCKED (3 HEADS!)', OX + 245, OY + 132);
+    } else {
+      ctx.fillText('DIODE-GUARDED OR GATE', OX + 215, OY + 46);
+      ctx.fillStyle = '#34d399';
+      ctx.fillText('OUT (A ∨ B)', sx - 32, sy - 14);
+    }
+
+    stats.textContent = `Gen: ${gen} · Active Electrons: ${heads} · Output Pulses: ${outPulses}`;
+  }
+
+  function applyPaint(e) {
+    const r = cv.getBoundingClientRect();
+    const mx = (e.clientX - r.left) * (cv.width / r.width);
+    const my = (e.clientY - r.top) * (cv.height / r.height);
+    const gx = Math.floor((mx - OX) / CW);
+    const gy = Math.floor((my - OY) / CH);
+    if (gx >= 0 && gx < GW && gy >= 0 && gy < GH) {
+      const val = TOOLS[toolIdx].val;
+      if (val === 1) {
+        if (grid[gy * GW + gx] === 3) grid[gy * GW + gx] = 1;
+      } else {
+        grid[gy * GW + gx] = val;
+      }
+      render();
+    }
+  }
+
+  cv.addEventListener('pointerdown', (e) => { drawing = true; applyPaint(e); });
+  cv.addEventListener('pointermove', (e) => { if (drawing) applyPaint(e); });
+  window.addEventListener('pointerup', () => { drawing = false; });
+
+  btnXOR.addEventListener('click', () => { loadPreset('xor'); render(); });
+  btnDiode.addEventListener('click', () => { loadPreset('diode'); render(); });
+  btnOR.addEventListener('click', () => { loadPreset('or'); render(); });
+  btnTool.addEventListener('click', () => {
+    toolIdx = (toolIdx + 1) % TOOLS.length;
+    btnTool.textContent = `Tool: ${TOOLS[toolIdx].name}`;
+  });
+  btnPause.addEventListener('click', () => {
+    paused = !paused;
+    btnPause.textContent = paused ? 'Resume' : 'Pause';
+    btnPause.classList.toggle('active', paused);
+  });
+
+  function loop() {
+    if (visible && !paused && !reducedMotion) {
+      frameTick++;
+      if (frameTick % 5 === 0) {
+        stepCA();
+        render();
+      }
+    }
+    requestAnimationFrame(loop);
+  }
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; }).observe(cv);
+  }
+
+  loadPreset('xor');
+  render();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

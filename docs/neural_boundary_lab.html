@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Act CCXLVII — Live Neural Network Decision-Boundary Sculptor</title>
+<style>
+  :root {
+    --bg: #070b15; --panel: #101729; --border: #233154;
+    --text: #e6eefc; --muted: #8fa3c6; --accent: #38bdf8;
+    --gold: #fbbf24; --green: #34d399; --coral: #fb7185;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f4f7fb; --panel: #ffffff; --border: #d5dfee;
+      --text: #0f172a; --muted: #475569; --accent: #0284c7;
+      --gold: #d97706; --green: #059669; --coral: #e11d48;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 10px 12px; max-width: 900px; margin: 0 auto;
+    content-visibility: auto;
+  }
+  .hdr { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  h1 { font-size: 15px; font-weight: 700; }
+  .sub { font-size: 11.5px; color: var(--muted); }
+  .layout { display: grid; grid-template-columns: 335px 1fr; gap: 10px; align-items: start; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 9px;
+  }
+  canvas { width: 315px; height: 315px; display: block; border-radius: 7px; margin: 0 auto; cursor: crosshair; }
+  .side { display: flex; flex-direction: column; gap: 8px; }
+  .box {
+    padding: 8px 10px; border-radius: 8px;
+    background: rgba(56,189,248,0.10); border: 1px solid var(--border);
+    font-size: 12px; line-height: 1.55;
+  }
+  .box b { color: var(--gold); font-variant-numeric: tabular-nums; }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  button {
+    background: transparent; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 9px; font-size: 11.5px; cursor: pointer; font-weight: 600;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.go { background: var(--green); color: #052e16; border-color: var(--green); }
+  .spark { width: 100%; height: 82px; display: block; border-radius: 6px; }
+  .note { font-size: 11px; color: var(--muted); line-height: 1.45; }
+  @media (max-width: 680px) { .layout { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="hdr">
+  <h1>Act CCXLVII — Live Neural Network Decision-Boundary Sculptor</h1>
+  <div class="sub">Real-time backprop + Adam (<code>2 &rarr; 10 &rarr; 10 &rarr; 1</code> tanh MLP) &middot; Left-click adds Cyan (0), Shift/Right-click adds Coral (1)!</div>
+</div>
+
+<div class="layout">
+  <div class="card">
+    <canvas id="cv" width="240" height="240"></canvas>
+  </div>
+  <div class="card side">
+    <div class="box" id="statBox">Epoch: <b>0</b> &middot; Loss: <b>—</b> &middot; Accuracy: <b>—</b></div>
+    <div class="btn-row">
+      <button id="dSpiral" class="active">Twin Spirals</button>
+      <button id="dRings">Concentric Rings</button>
+      <button id="dXor">XOR Quadrants</button>
+    </div>
+    <div class="btn-row">
+      <button id="aMlp" class="active">MLP [2-10-10-1]</button>
+      <button id="aLin">Linear [2-1]</button>
+      <button id="btnPlay" class="go">Pause</button>
+      <button id="btnReset">Re-Init Weights</button>
+    </div>
+    <canvas id="sparkCv" class="spark" width="320" height="82"></canvas>
+    <div class="note">
+      Switch to <b>Linear [2-1]</b> to see why a single hyperplane gets trapped at ~50% on XOR, Rings, and Spirals—then switch back to <b>MLP [2-10-10-1]</b> to watch hidden <code>tanh</code> layers fold 2D space around the spirals!
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const spCv = document.getElementById('sparkCv');
+  const spCtx = spCv.getContext('2d');
+  const S = cv.width;
+  const GRID = 48; // 48x48 probability heatmap upscaled smoothly!
+
+  const heatCv = document.createElement('canvas');
+  heatCv.width = GRID; heatCv.height = GRID;
+  const hCtx = heatCv.getContext('2d');
+  const hImg = hCtx.createImageData(GRID, GRID);
+
+  let datasetName = 'spiral';
+  let arch = 'mlp'; // 'mlp' | 'lin'
+  let playing = true;
+  let visible = true;
+  let data = [];
+  let lossHist = [];
+  let epoch = 0;
+
+  let dims = [2, 10, 10, 1];
+  let W = [], b = [], mW = [], vW = [], mb = [], vb = [], adamT = 0;
+
+  function sigmoid(z) { return z >= 0 ? 1 / (1 + Math.exp(-z)) : Math.exp(z) / (1 + Math.exp(z)); }
+
+  function initNet() {
+    dims = arch === 'mlp' ? [2, 10, 10, 1] : [2, 1];
+    W = []; b = []; mW = []; vW = []; mb = []; vb = [];
+    adamT = 0; epoch = 0; lossHist = [];
+    for (let l = 0; l < dims.length - 1; l++) {
+      const ni = dims[l], no = dims[l + 1];
+      const sc = Math.sqrt(2 / (ni + no));
+      W.push(Array.from({ length: no }, () => Float64Array.from({ length: ni }, () => (Math.random() * 2 - 1) * sc * 1.4)));
+      b.push(new Float64Array(no));
+      mW.push(Array.from({ length: no }, () => new Float64Array(ni)));
+      vW.push(Array.from({ length: no }, () => new Float64Array(ni)));
+      mb.push(new Float64Array(no));
+      vb.push(new Float64Array(no));
+    }
+  }
+
+  function forward(x0, x1) {
+    const acts = [[x0, x1]];
+    let cur = [x0, x1];
+    const L = W.length;
+    for (let l = 0; l < L; l++) {
+      const Wl = W[l], bl = b[l], no = bl.length;
+      const nxt = new Array(no);
+      for (let i = 0; i < no; i++) {
+        let s = bl[i];
+        const row = Wl[i];
+        for (let j = 0; j < cur.length; j++) s += row[j] * cur[j];
+        nxt[i] = l < L - 1 ? Math.tanh(s) : sigmoid(s);
+      }
+      cur = nxt;
+      acts.push(cur);
+    }
+    return [cur[0], acts];
+  }
+
+  function trainEpoch() {
+    const L = W.length;
+    const gW = W.map((Wl) => Wl.map((r) => new Float64Array(r.length)));
+    const gb = b.map((bl) => new Float64Array(bl.length));
+    let loss = 0, hits = 0;
+    const n = data.length;
+
+    for (let k = 0; k < n; k++) {
+      const [x0, x1, y] = data[k];
+      const [p, acts] = forward(x0, x1);
+      loss += -(y * Math.log(Math.max(1e-9, p)) + (1 - y) * Math.log(Math.max(1e-9, 1 - p)));
+      if ((p >= 0.5) === (y >= 0.5)) hits++;
+
+      let delta = [p - y];
+      for (let l = L - 1; l >= 0; l--) {
+        const ap = acts[l];
+        for (let i = 0; i < delta.length; i++) {
+          const di = delta[i];
+          gb[l][i] += di;
+          for (let j = 0; j < ap.length; j++) gW[l][i][j] += di * ap[j];
+        }
+        if (l > 0) {
+          const nxtD = new Array(ap.length);
+          for (let j = 0; j < ap.length; j++) {
+            let s = 0;
+            for (let i = 0; i < delta.length; i++) s += W[l][i][j] * delta[i];
+            nxtD[j] = s * (1 - ap[j] * ap[j]);
+          }
+          delta = nxtD;
+        }
+      }
+    }
+
+    adamT++;
+    const lr = arch === 'mlp' ? 0.045 : 0.08;
+    const b1 = 0.9, b2 = 0.999, eps = 1e-8;
+    const c1 = 1 - Math.pow(b1, adamT), c2 = 1 - Math.pow(b2, adamT);
+    const invN = 1 / n;
+    for (let l = 0; l < L; l++) {
+      for (let i = 0; i < b[l].length; i++) {
+        const g = gb[l][i] * invN;
+        mb[l][i] = b1 * mb[l][i] + (1 - b1) * g;
+        vb[l][i] = b2 * vb[l][i] + (1 - b2) * g * g;
+        b[l][i] -= lr * (mb[l][i] / c1) / (Math.sqrt(vb[l][i] / c2) + eps);
+        for (let j = 0; j < W[l][i].length; j++) {
+          const gw = gW[l][i][j] * invN;
+          mW[l][i][j] = b1 * mW[l][i][j] + (1 - b1) * gw;
+          vW[l][i][j] = b2 * vW[l][i][j] + (1 - b2) * gw * gw;
+          W[l][i][j] -= lr * (mW[l][i][j] / c1) / (Math.sqrt(vW[l][i][j] / c2) + eps);
+        }
+      }
+    }
+
+    epoch++;
+    const avgLoss = loss * invN;
+    lossHist.push(avgLoss);
+    if (lossHist.length > 180) lossHist.shift();
+    return [avgLoss, (100 * hits) / n];
+  }
+
+  function buildDataset(name) {
+    datasetName = name;
+    data = [];
+    if (name === 'spiral') {
+      const m = 34;
+      for (let i = 0; i < m; i++) {
+        const r = 0.14 + 0.78 * (i / (m - 1));
+        const th = 1.25 * 2 * Math.PI * (i / (m - 1));
+        data.push([r * Math.cos(th), r * Math.sin(th), 0]);
+        data.push([r * Math.cos(th + Math.PI), r * Math.sin(th + Math.PI), 1]);
+      }
+    } else if (name === 'rings') {
+      for (let i = 0; i < 32; i++) {
+        const a = (2 * Math.PI * i) / 32;
+        data.push([0.36 * Math.cos(a) + (Math.random() - 0.5) * 0.08, 0.36 * Math.sin(a) + (Math.random() - 0.5) * 0.08, 0]);
+        data.push([0.78 * Math.cos(a) + (Math.random() - 0.5) * 0.09, 0.78 * Math.sin(a) + (Math.random() - 0.5) * 0.09, 1]);
+      }
+    } else {
+      for (let i = 0; i < 48; i++) {
+        const sx = i % 2 === 0 ? 1 : -1;
+        const sy = (i >> 1) % 2 === 0 ? 1 : -1;
+        const x = sx * (0.32 + Math.random() * 0.48);
+        const y = sy * (0.32 + Math.random() * 0.48);
+        data.push([x, y, sx * sy > 0 ? 0 : 1]);
+      }
+    }
+    ['dSpiral', 'dRings', 'dXor'].forEach((id) => document.getElementById(id).classList.toggle('active', id.toLowerCase().slice(1) === name));
+    initNet();
+    draw(0.693, 50);
+  }
+
+  function draw(loss, acc) {
+    // 1. Probability decision landscape heatmap
+    const d = hImg.data;
+    for (let gy = 0; gy < GRID; gy++) {
+      const y = 1.1 - (gy / (GRID - 1)) * 2.2;
+      for (let gx = 0; gx < GRID; gx++) {
+        const x = -1.1 + (gx / (GRID - 1)) * 2.2;
+        const [p] = forward(x, y);
+        const idx = (gy * GRID + gx) * 4;
+        // Cyan (p=0) <-> Crisp white/gold contour at p=0.5 <-> Coral (p=1)
+        const boundary = Math.exp(-Math.pow((p - 0.5) * 18, 2));
+        d[idx]     = Math.min(255, Math.round(18 + 218 * p + 75 * boundary));
+        d[idx + 1] = Math.min(255, Math.round(140 * (1 - p) + 52 * p + 95 * boundary));
+        d[idx + 2] = Math.min(255, Math.round(215 * (1 - p) + 88 * p + 55 * boundary));
+        d[idx + 3] = 255;
+      }
+    }
+    hCtx.putImageData(hImg, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(heatCv, 0, 0, S, S);
+
+    // 2. Training data dots
+    for (let i = 0; i < data.length; i++) {
+      const [x, y, lbl] = data[i];
+      const px = ((x + 1.1) / 2.2) * S;
+      const py = ((1.1 - y) / 2.2) * S;
+      ctx.fillStyle = lbl === 0 ? '#38bdf8' : '#fb7185';
+      ctx.beginPath(); ctx.arc(px, py, 4.1, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#070b15'; ctx.lineWidth = 1.4; ctx.stroke();
+    }
+
+    // 3. Loss curve sparkline
+    const dark = !window.matchMedia('(prefers-color-scheme: light)').matches;
+    spCtx.fillStyle = dark ? '#060b16' : '#f1f5f9';
+    spCtx.fillRect(0, 0, spCv.width, spCv.height);
+    if (lossHist.length > 1) {
+      spCtx.strokeStyle = '#34d399'; spCtx.lineWidth = 2;
+      spCtx.beginPath();
+      for (let i = 0; i < lossHist.length; i++) {
+        const x = 8 + (i / (lossHist.length - 1)) * (spCv.width - 16);
+        const y = spCv.height - 10 - Math.min(1, lossHist[i] / 0.85) * (spCv.height - 22);
+        if (i === 0) spCtx.moveTo(x, y); else spCtx.lineTo(x, y);
+      }
+      spCtx.stroke();
+    }
+    spCtx.fillStyle = dark ? '#93a4c8' : '#475569';
+    spCtx.font = '600 10px system-ui, sans-serif';
+    spCtx.fillText('Binary Cross-Entropy Loss Curve', 8, 13);
+
+    document.getElementById('statBox').innerHTML =
+      `Epoch: <b>${epoch}</b> &middot; BCE Loss: <b>${loss.toFixed(4)}</b><br>` +
+      `Training Accuracy: <b style="color:${acc >= 97 ? 'var(--green)' : 'var(--gold)'}">${acc.toFixed(1)}%</b> (${data.length} pts)`;
+  }
+
+  cv.addEventListener('click', (e) => {
+    const r = cv.getBoundingClientRect();
+    const x = -1.1 + ((e.clientX - r.left) / r.width) * 2.2;
+    const y = 1.1 - ((e.clientY - r.top) / r.height) * 2.2;
+    data.push([x, y, e.shiftKey ? 1 : 0]);
+    if (!playing) draw(lossHist[lossHist.length - 1] || 0.5, 50);
+  });
+  cv.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    const r = cv.getBoundingClientRect();
+    const x = -1.1 + ((e.clientX - r.left) / r.width) * 2.2;
+    const y = 1.1 - ((e.clientY - r.top) / r.height) * 2.2;
+    data.push([x, y, 1]);
+  });
+
+  document.getElementById('dSpiral').onclick = () => buildDataset('spiral');
+  document.getElementById('dRings').onclick = () => buildDataset('rings');
+  document.getElementById('dXor').onclick = () => buildDataset('xor');
+  document.getElementById('aMlp').onclick = () => {
+    arch = 'mlp';
+    document.getElementById('aMlp').classList.add('active');
+    document.getElementById('aLin').classList.remove('active');
+    initNet();
+  };
+  document.getElementById('aLin').onclick = () => {
+    arch = 'lin';
+    document.getElementById('aLin').classList.add('active');
+    document.getElementById('aMlp').classList.remove('active');
+    initNet();
+  };
+  document.getElementById('btnPlay').onclick = (e) => {
+    playing = !playing;
+    e.target.textContent = playing ? 'Pause' : 'Train';
+  };
+  document.getElementById('btnReset').onclick = initNet;
+
+  const io = new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; }, { threshold: 0.05 });
+  io.observe(cv);
+
+  buildDataset('spiral');
+  function tick() {
+    if (visible && playing && epoch < 600) {
+      let l = 0, a = 0;
+      for (let s = 0; s < 3; s++) [l, a] = trainEpoch();
+      draw(l, a);
+    }
+    requestAnimationFrame(tick);
+  }
+  tick();
+})();
+</script>
+</body>
+</html>

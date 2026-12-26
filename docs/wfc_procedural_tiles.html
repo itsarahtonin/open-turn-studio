@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CCLXXVIII · Wave Function Collapse (WFC) Procedural Tiler</title>
+<style>
+  :root {
+    --bg: #080d17;
+    --panel: #111829;
+    --ink: #eaf0fc;
+    --muted: #93a3c0;
+    --border: #23314d;
+    --accent: #10b981;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 16px 18px 28px; }
+  h1 { margin: 0; font-size: 1.32rem; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin: 3px 0 12px; }
+  .bar {
+    display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; font-size: 0.85rem;
+  }
+  button, select {
+    font: inherit; padding: 6px 11px; border-radius: 8px;
+    border: 1px solid var(--border); background: #19243a; color: var(--ink);
+    cursor: pointer;
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #04130d; font-weight: 700; }
+  button:hover, select:hover { border-color: var(--accent); }
+  .hud {
+    display: flex; flex-wrap: wrap; gap: 16px;
+    font-size: 0.82rem; color: var(--muted); margin-bottom: 8px;
+    font-variant-numeric: tabular-nums;
+  }
+  .hud strong { color: var(--ink); }
+  canvas {
+    display: block; width: 100%; border-radius: 12px;
+    background: #060a12; border: 1px solid var(--border);
+    cursor: pointer;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Wave Function Collapse (WFC) · Entropy-Guided Constraint Propagation</h1>
+  <p class="sub">Act CCLXXVIII (278) · Every cell begins in superposition; each step collapses minimum Shannon entropy and ripples AC-3 socket constraints across neighbors!</p>
+
+  <div class="bar">
+    <label>Tileset:
+      <select id="themeSel">
+        <option value="circuit" selected>Neon PCB Circuit Board</option>
+        <option value="island">Archipelago Coastline</option>
+      </select>
+    </label>
+    <button id="btnPlay" class="primary">&#9654; Auto-Collapse</button>
+    <button id="btnStep">Step +1 Cell</button>
+    <button id="btnInstant">Instant Finish</button>
+    <button id="btnReset">Reset Superposition</button>
+    <button id="btnEntropy">Show Entropy: ON</button>
+  </div>
+
+  <div class="hud">
+    <span>Collapsed: <strong id="stDone">0 / 160</strong></span>
+    <span>Min Remaining Entropy: <strong id="stEnt">—</strong></span>
+    <span>AC-3 Propagations: <strong id="stProps">0</strong></span>
+    <span>Tip: Click ANY uncollapsed cell to manually collapse it and watch constraints ripple!</span>
+  </div>
+
+  <canvas id="c" width="960" height="580"></canvas>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const themeSel = document.getElementById('themeSel');
+  const btnPlay = document.getElementById('btnPlay');
+  const btnEntropy = document.getElementById('btnEntropy');
+  const stDone = document.getElementById('stDone');
+  const stEnt = document.getElementById('stEnt');
+  const stProps = document.getElementById('stProps');
+
+  const COLS = 16, ROWS = 10;
+  // Directions: 0=N, 1=E, 2=S, 3=W ; opposite: (d+2)&3
+  const DR = [-1, 0, 1, 0];
+  const DC = [0, 1, 0, -1];
+
+  // Build symmetric tile definitions: edges = [N, E, S, W] socket codes
+  function rotEdges(e, r) {
+    const out = [0, 0, 0, 0];
+    for (let i = 0; i < 4; i++) out[(i + r) & 3] = e[i];
+    return out;
+  }
+
+  function makeCircuitTiles() {
+    // Socket 0 = blank board, 1 = copper trace, 2 = bus track (thick gold)
+    const base = [
+      { kind: 'blank', edges: [0,0,0,0], w: 2.2, rots: [0] },
+      { kind: 'straight', edges: [1,0,1,0], w: 2.0, rots: [0,1] },
+      { kind: 'corner', edges: [1,1,0,0], w: 1.8, rots: [0,1,2,3] },
+      { kind: 'tee', edges: [1,1,0,1], w: 1.1, rots: [0,1,2,3] },
+      { kind: 'cross', edges: [1,1,1,1], w: 0.7, rots: [0] },
+      { kind: 'via', edges: [1,0,0,0], w: 0.9, rots: [0,1,2,3] },
+      { kind: 'bus', edges: [2,0,2,0], w: 1.1, rots: [0,1] },
+      { kind: 'busCorner', edges: [2,2,0,0], w: 0.9, rots: [0,1,2,3] },
+      { kind: 'bridge', edges: [2,1,2,1], w: 0.7, rots: [0,1] },
+      { kind: 'chip', edges: [2,0,1,0], w: 0.8, rots: [0,1,2,3] }
+    ];
+    const tiles = [];
+    for (const b of base) {
+      for (const r of b.rots) {
+        tiles.push({ kind: b.kind, rot: r, edges: rotEdges(b.edges, r), w: b.w });
+      }
+    }
+    return tiles;
+  }
+
+  function makeIslandTiles() {
+    // Sockets: 0=water, 1=grass, 2=coast-CW (water on left facing out), 3=coast-CCW
+    // Using exact edge-matching: 0 matches 0, 1 matches 1, 2 matches 3!
+    // Simpler 100%-compatible symmetric socket set: 0=deep water, 1=sand/shore, 2=lush forest
+    const base = [
+      { kind: 'water', edges: [0,0,0,0], w: 2.8, rots: [0] },
+      { kind: 'sand', edges: [1,1,1,1], w: 1.2, rots: [0] },
+      { kind: 'forest', edges: [2,2,2,2], w: 2.4, rots: [0] },
+      { kind: 'w_s_edge', edges: [1,1,0,0], w: 1.5, rots: [0,1,2,3] },
+      { kind: 'w_s_bar', edges: [0,1,0,1], w: 1.2, rots: [0,1] },
+      { kind: 'w_s_cape', edges: [1,0,0,0], w: 1.1, rots: [0,1,2,3] },
+      { kind: 'w_s_bay', edges: [0,1,1,1], w: 1.1, rots: [0,1,2,3] },
+      { kind: 's_f_edge', edges: [2,2,1,1], w: 1.4, rots: [0,1,2,3] },
+      { kind: 's_f_bar', edges: [1,2,1,2], w: 1.1, rots: [0,1] },
+      { kind: 's_f_cape', edges: [2,1,1,1], w: 1.1, rots: [0,1,2,3] },
+      { kind: 's_f_bay', edges: [1,2,2,2], w: 1.1, rots: [0,1,2,3] }
+    ];
+    const tiles = [];
+    for (const b of base) {
+      for (const r of b.rots) {
+        tiles.push({ kind: b.kind, rot: r, edges: rotEdges(b.edges, r), w: b.w });
+      }
+    }
+    return tiles;
+  }
+
+  let theme = 'circuit';
+  let tiles = [];
+  let compat = []; // compat[t][dir] = array of allowed neighbor tile indices
+  let cells = [];  // each cell = Set of possible tile indices
+  let flash = [];  // recent ripple heat per cell
+  let propagations = 0;
+  let playing = true;
+  let showEntropy = true;
+  let isVisible = true;
+  let lastStepAt = 0;
+  let layout = { ox: 0, oy: 0, cs: 50 };
+
+  function buildCompat() {
+    tiles = theme === 'circuit' ? makeCircuitTiles() : makeIslandTiles();
+    compat = tiles.map((t) => {
+      const dirs = [[], [], [], []];
+      for (let d = 0; d < 4; d++) {
+        const opp = (d + 2) & 3;
+        for (let u = 0; u < tiles.length; u++) {
+          if (t.edges[d] === tiles[u].edges[opp]) dirs[d].push(u);
+        }
+      }
+      return dirs;
+    });
+  }
+
+  function resetGrid() {
+    buildCompat();
+    cells = [];
+    flash = new Float32Array(COLS * ROWS);
+    for (let i = 0; i < COLS * ROWS; i++) {
+      const s = new Set();
+      for (let t = 0; t < tiles.length; t++) s.add(t);
+      cells.push(s);
+    }
+    propagations = 0;
+    updateStats();
+    draw();
+  }
+
+  function cellEntropy(s) {
+    if (s.size <= 1) return 0;
+    let sumW = 0, sumWLogW = 0;
+    for (const t of s) {
+      const w = tiles[t].w;
+      sumW += w;
+      sumWLogW += w * Math.log(w);
+    }
+    return Math.log(sumW) - sumWLogW / sumW;
+  }
+
+  function propagateFrom(startIdx) {
+    const queue = [startIdx];
+    const inQ = new Uint8Array(COLS * ROWS);
+    inQ[startIdx] = 1;
+    while (queue.length > 0) {
+      const cur = queue.shift();
+      inQ[cur] = 0;
+      const r = Math.floor(cur / COLS), c = cur % COLS;
+      const curSet = cells[cur];
+      for (let d = 0; d < 4; d++) {
+        const nr = r + DR[d], nc = c + DC[d];
+        if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS) continue;
+        const ni = nr * COLS + nc;
+        const nSet = cells[ni];
+        if (nSet.size === 0) return false;
+        // Allowed neighbor tiles from union of compat[t][d]
+        const allowed = new Uint8Array(tiles.length);
+        for (const t of curSet) {
+          const list = compat[t][d];
+          for (let k = 0; k < list.length; k++) allowed[list[k]] = 1;
+        }
+        let changed = false;
+        for (const cand of [...nSet]) {
+          if (!allowed[cand]) {
+            nSet.delete(cand);
+            changed = true;
+          }
+        }
+        if (changed) {
+          propagations++;
+          flash[ni] = 1.0;
+          if (nSet.size === 0) return false;
+          if (!inQ[ni]) { queue.push(ni); inQ[ni] = 1; }
+        }
+      }
+    }
+    return true;
+  }
+
+  function collapseCell(idx) {
+    const s = cells[idx];
+    if (s.size <= 1) return true;
+    const arr = [...s];
+    let tot = 0;
+    for (const t of arr) tot += tiles[t].w;
+    let pick = Math.random() * tot;
+    let chosen = arr[arr.length - 1];
+    for (const t of arr) {
+      pick -= tiles[t].w;
+      if (pick <= 0) { chosen = t; break; }
+    }
+    cells[idx] = new Set([chosen]);
+    flash[idx] = 1.0;
+    return propagateFrom(idx);
+  }
+
+  function stepOne() {
+    let bestIdx = -1, bestH = Infinity;
+    for (let i = 0; i < cells.length; i++) {
+      if (cells[i].size <= 1) continue;
+      const h = cellEntropy(cells[i]) + Math.random() * 1e-4;
+      if (h < bestH) { bestH = h; bestIdx = i; }
+    }
+    if (bestIdx === -1) {
+      playing = false;
+      btnPlay.textContent = '\u25B6 Auto-Collapse';
+      return false;
+    }
+    const ok = collapseCell(bestIdx);
+    if (!ok) {
+      // Contradiction -> clean auto-restart
+      resetGrid();
+      return true;
+    }
+    updateStats();
+    return true;
+  }
+
+  function drawTileGraphic(t, x, y, s, alpha) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.translate(x + s / 2, y + s / 2);
+    ctx.rotate((t.rot * Math.PI) / 2);
+    const h = s / 2;
+
+    if (theme === 'circuit') {
+      ctx.fillStyle = '#0c1f1a';
+      ctx.fillRect(-h, -h, s, s);
+      // Subtle solder pad dots
+      ctx.fillStyle = 'rgba(16, 185, 129, 0.14)';
+      ctx.fillRect(-h + 2, -h + 2, 2, 2);
+
+      const drawTrace = (a, b, color, lw) => {
+        ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+      };
+      const N = [0, -h], E = [h, 0], S = [0, h], W = [-h, 0], C = [0, 0];
+      const traceCol = '#34d399';
+      const busCol = '#fbbf24';
+      const lw1 = Math.max(2.2, s * 0.11);
+      const lw2 = Math.max(4.0, s * 0.20);
+
+      if (t.kind === 'straight') drawTrace(N, S, traceCol, lw1);
+      else if (t.kind === 'corner') {
+        ctx.strokeStyle = traceCol; ctx.lineWidth = lw1;
+        ctx.beginPath(); ctx.moveTo(0, -h); ctx.quadraticCurveTo(0, 0, h, 0); ctx.stroke();
+      } else if (t.kind === 'tee') {
+        drawTrace(W, E, traceCol, lw1); drawTrace(N, C, traceCol, lw1);
+        ctx.fillStyle = traceCol; ctx.beginPath(); ctx.arc(0, 0, lw1 * 0.9, 0, Math.PI * 2); ctx.fill();
+      } else if (t.kind === 'cross') {
+        drawTrace(N, S, traceCol, lw1); drawTrace(W, E, traceCol, lw1);
+        ctx.fillStyle = '#6ee7b7'; ctx.beginPath(); ctx.arc(0, 0, lw1 * 1.1, 0, Math.PI * 2); ctx.fill();
+      } else if (t.kind === 'via') {
+        drawTrace(N, C, traceCol, lw1);
+        ctx.fillStyle = '#fbbf24'; ctx.beginPath(); ctx.arc(0, 0, s * 0.18, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#0c1f1a'; ctx.beginPath(); ctx.arc(0, 0, s * 0.08, 0, Math.PI * 2); ctx.fill();
+      } else if (t.kind === 'bus') drawTrace(N, S, busCol, lw2);
+      else if (t.kind === 'busCorner') {
+        ctx.strokeStyle = busCol; ctx.lineWidth = lw2;
+        ctx.beginPath(); ctx.moveTo(0, -h); ctx.quadraticCurveTo(0, 0, h, 0); ctx.stroke();
+      } else if (t.kind === 'bridge') {
+        drawTrace(W, E, traceCol, lw1);
+        ctx.fillStyle = '#0c1f1a'; ctx.fillRect(-lw2 * 0.9, -lw2 * 0.9, lw2 * 1.8, lw2 * 1.8);
+        drawTrace(N, S, busCol, lw2);
+      } else if (t.kind === 'chip') {
+        drawTrace(N, C, busCol, lw2); drawTrace(C, S, traceCol, lw1);
+        ctx.fillStyle = '#1e293b'; ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 1.5;
+        ctx.fillRect(-s * 0.24, -s * 0.24, s * 0.48, s * 0.48);
+        ctx.strokeRect(-s * 0.24, -s * 0.24, s * 0.48, s * 0.48);
+      }
+    } else {
+      // Archipelago Coastline tile renderer matching edge sockets [N, E, S, W] in {0:water, 1:sand, 2:forest}
+      const pal = ['#0c4a6e', '#eab308', '#15803d'];
+      const ed = t.edges; // already rotated! So un-rotate back for symmetric drawing:
+      ctx.rotate(-(t.rot * Math.PI) / 2);
+      // Center color = majority/middle socket
+      const counts = [0, 0, 0];
+      ed.forEach(v => counts[v]++);
+      const ctr = counts[1] >= 2 ? 1 : (counts[2] > counts[0] ? 2 : 0);
+      ctx.fillStyle = pal[ctr];
+      ctx.fillRect(-h, -h, s, s);
+      // Draw 4 directional wedges/lobes matching exact edge sockets
+      const dirs = [[0, -h], [h, 0], [0, h], [-h, 0]];
+      for (let d = 0; d < 4; d++) {
+        ctx.fillStyle = pal[ed[d]];
+        ctx.beginPath();
+        ctx.arc(dirs[d][0], dirs[d][1], s * 0.46, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      // Subtle wave/tree texture
+      if (ctr === 2) {
+        ctx.fillStyle = 'rgba(22, 101, 52, 0.55)';
+        ctx.beginPath(); ctx.arc(-s * 0.14, -s * 0.10, s * 0.13, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(s * 0.15, s * 0.12, s * 0.11, 0, Math.PI * 2); ctx.fill();
+      } else if (ctr === 0) {
+        ctx.strokeStyle = 'rgba(125, 211, 252, 0.22)'; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(-s * 0.22, 0); ctx.lineTo(s * 0.22, 0); ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  function draw() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = Math.max(360, canvas.clientWidth || 960);
+    const cs = Math.floor(Math.min((W - 24) / COLS, 54));
+    const H = cs * ROWS + 24;
+    canvas.style.height = H + 'px';
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const ox = Math.floor((W - cs * COLS) / 2);
+    const oy = 12;
+    layout = { ox, oy, cs };
+
+    ctx.fillStyle = '#060a12';
+    ctx.fillRect(0, 0, W, H);
+
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const i = r * COLS + c;
+        const x = ox + c * cs, y = oy + r * cs;
+        const s = cells[i];
+        if (s.size === 1) {
+          const tid = [...s][0];
+          drawTileGraphic(tiles[tid], x, y, cs, 1.0);
+        } else {
+          // Superposition blend of surviving tiles
+          ctx.fillStyle = '#0e1626';
+          ctx.fillRect(x, y, cs, cs);
+          const arr = [...s];
+          const lim = Math.min(arr.length, 6);
+          for (let k = 0; k < lim; k++) {
+            drawTileGraphic(tiles[arr[k]], x, y, cs, 0.22 / Math.sqrt(lim));
+          }
+          if (showEntropy) {
+            ctx.fillStyle = 'rgba(226, 232, 240, 0.72)';
+            ctx.font = `600 ${Math.max(9, Math.floor(cs * 0.24))}px ui-monospace, monospace`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(String(s.size), x + cs / 2, y + cs / 2);
+          }
+        }
+        // Propagation flash ring
+        if (flash[i] > 0.02) {
+          ctx.strokeStyle = `rgba(52, 211, 153, ${flash[i] * 0.85})`;
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x + 1, y + 1, cs - 2, cs - 2);
+          flash[i] *= 0.86;
+        } else if (s.size > 1) {
+          ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+          ctx.lineWidth = 0.8;
+          ctx.strokeRect(x, y, cs, cs);
+        }
+      }
+    }
+  }
+
+  function updateStats() {
+    let done = 0, minH = Infinity;
+    for (const s of cells) {
+      if (s.size === 1) done++;
+      else minH = Math.min(minH, cellEntropy(s));
+    }
+    stDone.textContent = `${done} / ${COLS * ROWS}`;
+    stEnt.textContent = minH < Infinity ? `${minH.toFixed(2)} nats` : '0.00 (Collapsed!)';
+    stProps.textContent = propagations.toLocaleString();
+  }
+
+  canvas.addEventListener('click', (ev) => {
+    const rect = canvas.getBoundingClientRect();
+    const c = Math.floor((ev.clientX - rect.left - layout.ox) / layout.cs);
+    const r = Math.floor((ev.clientY - rect.top - layout.oy) / layout.cs);
+    if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return;
+    const ok = collapseCell(r * COLS + c);
+    if (!ok) resetGrid();
+    updateStats();
+    draw();
+  });
+
+  themeSel.addEventListener('change', () => {
+    theme = themeSel.value;
+    playing = true;
+    btnPlay.textContent = '\u23F8 Pause';
+    resetGrid();
+  });
+  btnPlay.addEventListener('click', () => {
+    playing = !playing;
+    btnPlay.textContent = playing ? '\u23F8 Pause' : '\u25B6 Auto-Collapse';
+  });
+  document.getElementById('btnStep').addEventListener('click', () => {
+    playing = false; btnPlay.textContent = '\u25B6 Auto-Collapse';
+    stepOne(); draw();
+  });
+  document.getElementById('btnInstant').addEventListener('click', () => {
+    playing = false; btnPlay.textContent = '\u25B6 Auto-Collapse';
+    let guard = 0;
+    while (stepOne() && guard++ < 500) {}
+    draw();
+  });
+  document.getElementById('btnReset').addEventListener('click', () => {
+    playing = true; btnPlay.textContent = '\u23F8 Pause';
+    resetGrid();
+  });
+  btnEntropy.addEventListener('click', () => {
+    showEntropy = !showEntropy;
+    btnEntropy.textContent = showEntropy ? 'Show Entropy: ON' : 'Show Entropy: OFF';
+    draw();
+  });
+
+  const io = new IntersectionObserver((entries) => {
+    isVisible = entries.some(e => e.isIntersecting);
+  }, { threshold: 0.05 });
+  io.observe(canvas);
+
+  window.addEventListener('resize', draw);
+  resetGrid();
+  btnPlay.textContent = '\u23F8 Pause';
+
+  function loop(ts) {
+    if (isVisible) {
+      if (playing && ts - lastStepAt > 48) {
+        lastStepAt = ts;
+        stepOne();
+      }
+      draw();
+    }
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

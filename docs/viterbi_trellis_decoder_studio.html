@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 936 — Convolutional Trellis &amp; Viterbi ML Decoder Studio</title>
+<style>
+  :root {
+    --bg: #080c15;
+    --panel: #111827;
+    --border: #23304a;
+    --text: #e6edf7;
+    --muted: #93a4c3;
+    --ok: #10b981;
+    --err: #f43f5e;
+    --b0: #38bdf8;
+    --b1: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: radial-gradient(circle at 20% 0%, #152139 0%, var(--bg) 68%);
+    color: var(--text);
+    padding: 16px 20px 26px;
+  }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+    gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px;
+  }
+  h1 { margin: 0; font-size: 1.3rem; }
+  .sub { color: var(--muted); font-size: 0.85rem; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+    box-shadow: 0 10px 26px rgba(0,0,0,0.36); margin-bottom: 14px;
+  }
+  .card h2 {
+    margin: 0 0 9px; font-size: 0.94rem; color: #c7d6f0;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  canvas { width: 100%; display: block; border-radius: 8px; background: #070b13; border: 1px solid #1d2940; }
+  .bit-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; align-items: center; }
+  .bit-btn {
+    font-family: ui-monospace, monospace; font-size: 0.85rem; font-weight: 700;
+    min-width: 34px; padding: 6px 8px; border-radius: 7px; border: 1px solid #304266;
+    background: #152036; color: var(--text); cursor: pointer; text-align: center;
+  }
+  .bit-btn.flipped { background: #4c1122; border-color: var(--err); color: #fda4af; }
+  .bit-btn.msg-1 { background: #2c2210; border-color: var(--b1); color: #fde68a; }
+  .bit-btn.msg-0 { background: #10253a; border-color: var(--b0); color: #bae6fd; }
+  .bit-btn.flush { opacity: 0.55; cursor: default; }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  button.ctrl-btn {
+    background: #1a243a; color: var(--text); border: 1px solid #304266; border-radius: 7px;
+    padding: 6px 11px; font-size: 0.8rem; cursor: pointer;
+  }
+  button.ctrl-btn:hover { background: #243352; }
+  .status-bar {
+    display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
+    padding: 9px 12px; border-radius: 8px; background: #0b111e; border: 1px solid #1f2c46;
+    font-size: 0.86rem; margin-top: 10px; font-variant-numeric: tabular-nums;
+  }
+  .ok { color: var(--ok); font-weight: 700; }
+  .bad { color: var(--err); font-weight: 700; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act 936 — Convolutional Code Trellis &amp; Viterbi ML Sequence Decoder</h1>
+    <div class="sub">Rate-1/2, K = 3, G = [7<sub>8</sub>, 5<sub>8</sub>] (d<sub>free</sub> = 5 &rarr; heals any &le; 2 flips!) &bull; Click any received channel pair below to flip bits and watch Viterbi heal!</div>
+  </div>
+  <div class="sub">Solid = input 0 &bull; Dashed = input 1 &bull; Emerald = ML Traceback</div>
+</header>
+
+<div class="card">
+  <h2>
+    <span>4-State Viterbi Trellis &amp; Accumulated Hamming Path Metrics</span>
+    <span class="sub" id="metricBadge">Final Metric: 0</span>
+  </h2>
+  <canvas id="trellisCanvas" width="880" height="310"></canvas>
+  <div class="status-bar" id="statusBar">—</div>
+</div>
+
+<div class="card">
+  <h2>
+    <span>Interactive Message &amp; Noisy Channel Controls</span>
+    <span class="sub">Click message bits to toggle &bull; Click channel bits to inject noise!</span>
+  </h2>
+  <div class="sub">Message Bits (6 info + 2 zero-flush tail):</div>
+  <div class="bit-strip" id="msgStrip"></div>
+  <div class="sub" style="margin-top:10px">Received Channel Bits (16 bits — click any bit to flip!):</div>
+  <div class="bit-strip" id="rxStrip"></div>
+  <div class="btn-row">
+    <button class="ctrl-btn" id="btnClr">Clear Channel Errors</button>
+    <button class="ctrl-btn" id="btnFlip2">Inject 2 Random Flips (Guaranteed Heal!)</button>
+    <button class="ctrl-btn" id="btnFlip3">Inject 3 Random Flips (Stress d_free=5)</button>
+    <button class="ctrl-btn" id="btnRand">New Random Message</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  // K = 3, Rate 1/2, G0 = 111 (7_8), G1 = 101 (5_8), 4 states (00, 01, 10, 11)
+  const STATE_LABELS = ["00", "01", "10", "11"];
+  const N_INFO = 6, N_STEPS = 8; // 6 info + 2 flush zeros
+
+  const st = {
+    msg: [1, 0, 1, 1, 0, 1],
+    flips: new Uint8Array(N_STEPS * 2)
+  };
+
+  function stepEncoder(state, bit) {
+    const reg = (state << 1) | bit; // 3 bits: b2 b1 b0
+    const b2 = (reg >> 2) & 1, b1 = (reg >> 1) & 1, b0 = reg & 1;
+    const o0 = b2 ^ b1 ^ b0; // 111
+    const o1 = b2 ^ b0;      // 101
+    return { next: reg & 3, out: [o0, o1] };
+  }
+
+  function encodeAll() {
+    const full = [...st.msg, 0, 0];
+    let s = 0;
+    const coded = [];
+    const trueStates = [0];
+    for (let t = 0; t < N_STEPS; t++) {
+      const { next, out } = stepEncoder(s, full[t]);
+      coded.push(out[0], out[1]);
+      s = next;
+      trueStates.push(s);
+    }
+    return { full, coded, trueStates };
+  }
+
+  function runViterbi(rx) {
+    const INF = 1e9;
+    const pm = Array.from({ length: N_STEPS + 1 }, () => [INF, INF, INF, INF]);
+    const prev = Array.from({ length: N_STEPS + 1 }, () => [-1, -1, -1, -1]);
+    const survBit = Array.from({ length: N_STEPS + 1 }, () => [-1, -1, -1, -1]);
+    pm[0][0] = 0;
+
+    for (let t = 0; t < N_STEPS; t++) {
+      const r0 = rx[2 * t], r1 = rx[2 * t + 1];
+      for (let s = 0; s < 4; s++) {
+        if (pm[t][s] >= INF) continue;
+        const maxBit = (t >= N_INFO) ? 0 : 1; // known zero-flush tail!
+        for (let b = 0; b <= maxBit; b++) {
+          const { next, out } = stepEncoder(s, b);
+          const bm = (out[0] !== r0 ? 1 : 0) + (out[1] !== r1 ? 1 : 0);
+          const cand = pm[t][s] + bm;
+          if (cand < pm[t + 1][next]) {
+            pm[t + 1][next] = cand;
+            prev[t + 1][next] = s;
+            survBit[t + 1][next] = b;
+          }
+        }
+      }
+    }
+    // Traceback from state 0
+    const path = Array(N_STEPS + 1).fill(0);
+    const dec = Array(N_STEPS).fill(0);
+    let cur = 0;
+    for (let t = N_STEPS; t >= 1; t--) {
+      path[t] = cur;
+      dec[t - 1] = survBit[t][cur];
+      cur = prev[t][cur];
+    }
+    path[0] = 0;
+    return { pm, prev, survBit, path, dec: dec.slice(0, N_INFO) };
+  }
+
+  const can = document.getElementById("trellisCanvas");
+  const ctx = can.getContext("2d");
+
+  function render() {
+    const { coded, trueStates } = encodeAll();
+    const rx = coded.map((b, i) => b ^ st.flips[i]);
+    const vit = runViterbi(rx);
+
+    // Build message buttons
+    const mEl = document.getElementById("msgStrip");
+    mEl.innerHTML = "";
+    for (let i = 0; i < N_STEPS; i++) {
+      const btn = document.createElement("button");
+      const val = i < N_INFO ? st.msg[i] : 0;
+      btn.className = "bit-btn " + (i >= N_INFO ? "flush" : (val ? "msg-1" : "msg-0"));
+      btn.textContent = i < N_INFO ? `b${i}=${val}` : "0";
+      if (i < N_INFO) {
+        btn.onclick = () => { st.msg[i] ^= 1; render(); };
+      }
+      mEl.appendChild(btn);
+    }
+
+    // Build channel buttons
+    const rEl = document.getElementById("rxStrip");
+    rEl.innerHTML = "";
+    for (let i = 0; i < rx.length; i++) {
+      const btn = document.createElement("button");
+      btn.className = "bit-btn" + (st.flips[i] ? " flipped" : "");
+      btn.textContent = String(rx[i]);
+      btn.title = `Channel bit #${i} (sent ${coded[i]}) — click to flip`;
+      btn.onclick = () => { st.flips[i] ^= 1; render(); };
+      rEl.appendChild(btn);
+    }
+
+    // Draw trellis
+    const W = can.width, H = can.height;
+    ctx.clearRect(0, 0, W, H);
+    const padL = 62, padR = 32, padT = 34, padB = 34;
+    const xAt = t => padL + (t / N_STEPS) * (W - padL - padR);
+    const yAt = s => padT + (s / 3) * (H - padT - padB);
+
+    // State labels
+    ctx.fillStyle = "#93a4c3"; ctx.font = "700 12px ui-monospace"; ctx.textAlign = "right";
+    for (let s = 0; s < 4; s++) ctx.fillText("S=" + STATE_LABELS[s], padL - 14, yAt(s) + 4);
+
+    // Time labels + received pairs
+    ctx.textAlign = "center";
+    for (let t = 0; t < N_STEPS; t++) {
+      const mx = 0.5 * (xAt(t) + xAt(t + 1));
+      const e0 = st.flips[2 * t], e1 = st.flips[2 * t + 1];
+      ctx.fillStyle = (e0 || e1) ? "#fda4af" : "#7f93b5";
+      ctx.font = "700 12px ui-monospace";
+      ctx.fillText(`rx:${rx[2 * t]}${rx[2 * t + 1]}`, mx, 18);
+    }
+
+    // Faint background trellis edges
+    for (let t = 0; t < N_STEPS; t++) {
+      for (let s = 0; s < 4; s++) {
+        if (vit.pm[t][s] >= 1e8) continue;
+        const maxB = t >= N_INFO ? 0 : 1;
+        for (let b = 0; b <= maxB; b++) {
+          const { next } = stepEncoder(s, b);
+          ctx.save();
+          ctx.strokeStyle = b === 0 ? "rgba(56,189,248,0.18)" : "rgba(245,158,11,0.18)";
+          ctx.lineWidth = 1.2;
+          if (b === 1) ctx.setLineDash([4, 4]);
+          ctx.beginPath(); ctx.moveTo(xAt(t), yAt(s)); ctx.lineTo(xAt(t + 1), yAt(next)); ctx.stroke();
+          ctx.restore();
+        }
+      }
+    }
+
+    // Survivor edges (blue/amber subtle)
+    for (let t = 1; t <= N_STEPS; t++) {
+      for (let s = 0; s < 4; s++) {
+        const ps = vit.prev[t][s];
+        if (ps < 0) continue;
+        const b = vit.survBit[t][s];
+        ctx.save();
+        ctx.strokeStyle = b === 0 ? "rgba(56,189,248,0.45)" : "rgba(245,158,11,0.45)";
+        ctx.lineWidth = 1.8;
+        if (b === 1) ctx.setLineDash([5, 3]);
+        ctx.beginPath(); ctx.moveTo(xAt(t - 1), yAt(ps)); ctx.lineTo(xAt(t), yAt(s)); ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Glowing Emerald ML Traceback Path
+    ctx.save();
+    ctx.strokeStyle = "#10b981";
+    ctx.lineWidth = 4.0;
+    ctx.beginPath();
+    for (let t = 0; t <= N_STEPS; t++) {
+      const px = xAt(t), py = yAt(vit.path[t]);
+      if (t === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+    ctx.restore();
+
+    // Nodes + Path Metric badges
+    for (let t = 0; t <= N_STEPS; t++) {
+      for (let s = 0; s < 4; s++) {
+        const m = vit.pm[t][s];
+        const onPath = vit.path[t] === s;
+        ctx.beginPath();
+        ctx.arc(xAt(t), yAt(s), onPath ? 10 : 7.5, 0, Math.PI * 2);
+        ctx.fillStyle = onPath ? "#064e3b" : (m < 1e8 ? "#131f34" : "#0a0f1a");
+        ctx.fill();
+        ctx.strokeStyle = onPath ? "#10b981" : (m < 1e8 ? "#475d8c" : "#1e293b");
+        ctx.lineWidth = onPath ? 2.4 : 1.3;
+        ctx.stroke();
+        if (m < 1e8) {
+          ctx.fillStyle = onPath ? "#a7f3d0" : "#cbd5e1";
+          ctx.font = "700 10px ui-monospace";
+          ctx.textAlign = "center";
+          ctx.fillText(String(m), xAt(t), yAt(s) + 3.5);
+        }
+      }
+    }
+
+    const flipsCount = st.flips.reduce((a, b) => a + b, 0);
+    const bitErrs = st.msg.reduce((acc, b, i) => acc + (b !== vit.dec[i] ? 1 : 0), 0);
+    document.getElementById("metricBadge").textContent = `ML Hamming Distance: ${vit.pm[N_STEPS][0]}`;
+    document.getElementById("statusBar").innerHTML =
+      `<span>Sent: <strong>${st.msg.join("")}</strong></span>` +
+      `<span>Decoded: <strong>${vit.dec.join("")}</strong></span>` +
+      `<span>Channel Flips: <strong>${flipsCount}</strong></span>` +
+      `<span class="${bitErrs === 0 ? "ok" : "bad"}">${bitErrs === 0 ? "100% EXACT RECOVERY!" : bitErrs + " BIT ERROR(S)"}</span>`;
+  }
+
+  function injectFlips(k) {
+    st.flips.fill(0);
+    const idxs = Array.from({ length: N_STEPS * 2 }, (_, i) => i);
+    for (let i = 0; i < k; i++) {
+      const pick = i + Math.floor(Math.random() * (idxs.length - i));
+      [idxs[i], idxs[pick]] = [idxs[pick], idxs[i]];
+      st.flips[idxs[i]] = 1;
+    }
+    render();
+  }
+
+  document.getElementById("btnClr").onclick = () => { st.flips.fill(0); render(); };
+  document.getElementById("btnFlip2").onclick = () => injectFlips(2);
+  document.getElementById("btnFlip3").onclick = () => injectFlips(3);
+  document.getElementById("btnRand").onclick = () => {
+    st.msg = st.msg.map(() => (Math.random() < 0.5 ? 0 : 1));
+    st.flips.fill(0);
+    render();
+  };
+
+  // Start with 2 channel flips already healed on load!
+  st.flips[3] = 1; st.flips[10] = 1;
+  render();
+})();
+</script>
+</body>
+</html>

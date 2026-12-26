@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 1,463 - 2D Gaussian Mixture EM & Covariance Ellipses Studio</title>
+<style>
+  :root { --bg:#070b14; --panel:#0f172a; --border:#243554; --cyan:#22d3ee; --amber:#fbbf24; --rose:#fb7185; --mint:#34d399; --violet:#a78bfa; --text:#e2e8f0; --muted:#94a3b8; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:radial-gradient(circle at 20% 10%, #14223d, var(--bg) 65%); color:var(--text); font-family:'Segoe UI',system-ui,sans-serif; padding:18px; min-height:100vh; }
+  .wrap { max-width:1180px; margin:0 auto; display:flex; flex-direction:column; gap:14px; }
+  header { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:16px 20px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; }
+  h1 { font-size:21px; color:var(--cyan); }
+  .sub { font-size:13px; color:var(--muted); margin-top:3px; }
+  .grid { display:grid; grid-template-columns:1.4fr 1fr; gap:14px; }
+  @media (max-width:920px) { .grid { grid-template-columns:1fr; } }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px; display:flex; flex-direction:column; gap:10px; }
+  .card h2 { font-size:14px; color:var(--amber); }
+  canvas { width:100%; border-radius:10px; background:#050911; border:1px solid #1e2d48; display:block; cursor:crosshair; }
+  .btns { display:flex; flex-wrap:wrap; gap:8px; align-items:center; font-size:12px; }
+  button { background:#182742; color:var(--text); border:1px solid #354c73; border-radius:8px; padding:6px 12px; font-size:12px; font-weight:600; cursor:pointer; }
+  button:hover { border-color:var(--cyan); }
+  button.primary { background:linear-gradient(135deg,#0284c7,#22d3ee); color:#050911; border-color:#67e8f9; }
+  .mono { font-family:ui-monospace,Consolas,monospace; font-size:12px; color:var(--mint); background:#070d19; border:1px solid #1e2d48; border-radius:8px; padding:10px; line-height:1.5; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Multivariate 2D Gaussian Mixture EM &amp; Soft-Responsibility Ellipses</h1>
+      <div class="sub">Act 1,463 | Step E-Step &amp; M-Step Iterations, Click Canvas to Drop Points, and Watch Monotonic Log-Likelihood Climb</div>
+    </div>
+    <div style="font-size:12px;color:var(--mint);font-weight:700;">L(theta^(t+1)) &gt;= L(theta^(t))</div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <h2>2D Anisotropic Clusters &amp; 1-Sigma / 2-Sigma Covariance Ellipses</h2>
+      <canvas id="gmmCanvas" width="660" height="440"></canvas>
+      <div class="btns">
+        <button class="primary" id="btnStep">EM Step (+1)</button>
+        <button id="btnRun">Auto-Converge</button>
+        <button id="btnReinit">Randomize Init</button>
+        <button id="btnNewData">New 4-Cluster Data</button>
+        <label style="color:var(--muted);">K: <strong id="kLbl" style="color:var(--amber);">4</strong></label>
+        <input id="kSlider" type="range" min="2" max="6" value="4" style="accent-color:var(--cyan);">
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Monotonic Log-Likelihood Curve L(theta)</h2>
+      <canvas id="llCanvas" width="440" height="240"></canvas>
+      <div class="mono" id="infoBox">Ready to run EM!</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function() {
+  const COLORS = ['#22d3ee', '#fbbf24', '#fb7185', '#34d399', '#a78bfa', '#f97316'];
+  const gmmCanvas = document.getElementById('gmmCanvas');
+  const gctx = gmmCanvas.getContext('2d');
+  const llCanvas = document.getElementById('llCanvas');
+  const lctx = llCanvas.getContext('2d');
+  const infoBox = document.getElementById('infoBox');
+  const kSlider = document.getElementById('kSlider');
+  const kLbl = document.getElementById('kLbl');
+
+  let K = 4;
+  let pts = [];
+  let mus = [], covs = [], pis = [], resp = [], llHist = [];
+  let autoTimer = null;
+
+  function randn() {
+    let u = 0, v = 0;
+    while (u === 0) u = Math.random();
+    while (v === 0) v = Math.random();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  }
+
+  function genData() {
+    pts = [];
+    const specs = [
+      { mx: 190, my: 150, sx: 46, sy: 24, ang: 0.55, n: 65 },
+      { mx: 470, my: 145, sx: 38, sy: 26, ang: -0.65, n: 60 },
+      { mx: 215, my: 315, sx: 52, sy: 22, ang: -0.3, n: 65 },
+      { mx: 455, my: 310, sx: 36, sy: 30, ang: 0.8, n: 60 }
+    ];
+    for (const sp of specs) {
+      const ca = Math.cos(sp.ang), sa = Math.sin(sp.ang);
+      for (let i = 0; i < sp.n; i++) {
+        const a = randn() * sp.sx, b = randn() * sp.sy;
+        pts.push({ x: sp.mx + ca * a - sa * b, y: sp.my + sa * a + ca * b });
+      }
+    }
+    initParams();
+  }
+
+  function initParams() {
+    if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+    mus = []; covs = []; pis = []; llHist = [];
+    for (let k = 0; k < K; k++) {
+      const p = pts[Math.floor(Math.random() * pts.length)];
+      mus.push([p.x + randn() * 20, p.y + randn() * 20]);
+      covs.push([[2400, 0], [0, 2400]]);
+      pis.push(1 / K);
+    }
+    eStep();
+    render();
+  }
+
+  function logGauss(x, y, mu, cov) {
+    const dx = x - mu[0], dy = y - mu[1];
+    const det = Math.max(1e-6, cov[0][0] * cov[1][1] - cov[0][1] * cov[1][0]);
+    const inv00 = cov[1][1] / det, inv11 = cov[0][0] / det, inv01 = -cov[0][1] / det;
+    const q = dx * dx * inv00 + 2 * dx * dy * inv01 + dy * dy * inv11;
+    return -0.5 * (Math.log(2 * Math.PI * 2 * Math.PI * det) + q);
+  }
+
+  function eStep() {
+    resp = [];
+    let ll = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const ljs = [];
+      let mx = -Infinity;
+      for (let k = 0; k < K; k++) {
+        const v = Math.log(Math.max(pis[k], 1e-12)) + logGauss(p.x, p.y, mus[k], covs[k]);
+        ljs.push(v);
+        if (v > mx) mx = v;
+      }
+      let s = 0;
+      for (let k = 0; k < K; k++) s += Math.exp(ljs[k] - mx);
+      const lse = mx + Math.log(s);
+      ll += lse;
+      resp.push(ljs.map(function(v) { return Math.exp(v - lse); }));
+    }
+    llHist.push(ll);
+  }
+
+  function emStep() {
+    const N = pts.length;
+    for (let k = 0; k < K; k++) {
+      let nk = 1e-9, mx = 0, my = 0;
+      for (let i = 0; i < N; i++) {
+        const r = resp[i][k];
+        nk += r;
+        mx += r * pts[i].x;
+        my += r * pts[i].y;
+      }
+      mx /= nk; my /= nk;
+      let sxx = 25, sxy = 0, syy = 25;
+      for (let i = 0; i < N; i++) {
+        const r = resp[i][k];
+        const dx = pts[i].x - mx, dy = pts[i].y - my;
+        sxx += r * dx * dx;
+        sxy += r * dx * dy;
+        syy += r * dy * dy;
+      }
+      mus[k] = [mx, my];
+      covs[k] = [[sxx / nk, sxy / nk], [sxy / nk, syy / nk]];
+      pis[k] = nk / N;
+    }
+    eStep();
+    render();
+  }
+
+  function drawEllipse(mu, cov, scale, color) {
+    const a = cov[0][0], b = cov[0][1], d = cov[1][1];
+    const tr = a + d;
+    const disc = Math.sqrt(Math.max(0, (a - d) * (a - d) + 4 * b * b));
+    const l1 = Math.max(1, 0.5 * (tr + disc));
+    const l2 = Math.max(1, 0.5 * (tr - disc));
+    const ang = 0.5 * Math.atan2(2 * b, a - d);
+    gctx.save();
+    gctx.translate(mu[0], mu[1]);
+    gctx.rotate(ang);
+    gctx.beginPath();
+    gctx.ellipse(0, 0, Math.sqrt(l1) * scale, Math.sqrt(l2) * scale, 0, 0, Math.PI * 2);
+    gctx.strokeStyle = color;
+    gctx.lineWidth = scale === 1 ? 2.2 : 1.3;
+    gctx.stroke();
+    gctx.restore();
+  }
+
+  function render() {
+    gctx.clearRect(0, 0, gmmCanvas.width, gmmCanvas.height);
+    for (let i = 0; i < pts.length; i++) {
+      let bestK = 0, bestR = -1;
+      for (let k = 0; k < K; k++) if (resp[i][k] > bestR) { bestR = resp[i][k]; bestK = k; }
+      gctx.beginPath();
+      gctx.arc(pts[i].x, pts[i].y, 3.2, 0, Math.PI * 2);
+      gctx.fillStyle = COLORS[bestK % COLORS.length];
+      gctx.globalAlpha = 0.45 + 0.55 * bestR;
+      gctx.fill();
+    }
+    gctx.globalAlpha = 1;
+
+    for (let k = 0; k < K; k++) {
+      const col = COLORS[k % COLORS.length];
+      drawEllipse(mus[k], covs[k], 1.0, col);
+      drawEllipse(mus[k], covs[k], 2.0, col + '88');
+      gctx.beginPath();
+      gctx.arc(mus[k][0], mus[k][1], 5.5, 0, Math.PI * 2);
+      gctx.fillStyle = '#ffffff';
+      gctx.fill();
+      gctx.strokeStyle = col;
+      gctx.lineWidth = 2;
+      gctx.stroke();
+    }
+
+    // Log-likelihood chart
+    lctx.clearRect(0, 0, llCanvas.width, llCanvas.height);
+    lctx.strokeStyle = '#334155';
+    lctx.strokeRect(42, 16, 382, 190);
+    if (llHist.length > 1) {
+      const mn = Math.min.apply(null, llHist), mx = Math.max.apply(null, llHist);
+      const span = Math.max(1e-6, mx - mn);
+      lctx.strokeStyle = '#34d399';
+      lctx.lineWidth = 2.5;
+      lctx.beginPath();
+      llHist.forEach(function(v, idx) {
+        const px = 48 + (idx / (llHist.length - 1)) * 370;
+        const py = 198 - ((v - mn) / span) * 170;
+        if (idx === 0) lctx.moveTo(px, py); else lctx.lineTo(px, py);
+      });
+      lctx.stroke();
+    }
+    lctx.fillStyle = '#94a3b8';
+    lctx.font = '11px monospace';
+    lctx.fillText('EM Iteration 0 -> ' + (llHist.length - 1), 50, 224);
+
+    const lastLL = llHist[llHist.length - 1];
+    const bic = -2 * lastLL + (6 * K - 1) * Math.log(pts.length);
+    infoBox.textContent =
+      'Iter: ' + (llHist.length - 1) + ' | N = ' + pts.length + ' pts | K = ' + K + '\n' +
+      'Log-Likelihood L = ' + lastLL.toFixed(2) + ' | BIC = ' + bic.toFixed(1) + '\n' +
+      'Weights pi = [' + pis.map(function(v) { return v.toFixed(2); }).join(', ') + ']';
+  }
+
+  gmmCanvas.addEventListener('click', function(ev) {
+    const r = gmmCanvas.getBoundingClientRect();
+    const x = (ev.clientX - r.left) * (gmmCanvas.width / r.width);
+    const y = (ev.clientY - r.top) * (gmmCanvas.height / r.height);
+    for (let i = 0; i < 12; i++) pts.push({ x: x + randn() * 14, y: y + randn() * 14 });
+    eStep();
+    render();
+  });
+
+  document.getElementById('btnStep').addEventListener('click', emStep);
+  document.getElementById('btnRun').addEventListener('click', function() {
+    if (autoTimer) { clearInterval(autoTimer); autoTimer = null; return; }
+    let steps = 0;
+    autoTimer = setInterval(function() {
+      emStep();
+      steps++;
+      if (steps >= 28) { clearInterval(autoTimer); autoTimer = null; }
+    }, 90);
+  });
+  document.getElementById('btnReinit').addEventListener('click', initParams);
+  document.getElementById('btnNewData').addEventListener('click', genData);
+  kSlider.addEventListener('input', function() { K = Number(kSlider.value); kLbl.textContent = String(K); initParams(); });
+
+  genData();
+})();
+</script>
+</body>
+</html>

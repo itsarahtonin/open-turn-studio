@@ -1,0 +1,554 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act DCXXII (622) — Dynamical Billiards: Confocal Caustics vs. Stadium Chaos</title>
+<style>
+  :root {
+    --bg: #090d16;
+    --panel: #111829;
+    --border: #23304d;
+    --text: #e6eefc;
+    --muted: #8ea1c2;
+    --cyan: #38bdf8;
+    --rose: #fb7185;
+    --gold: #fbbf24;
+    --mint: #34d399;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+  }
+  header {
+    padding: 13px 20px;
+    background: #0e1422;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  header h1 { margin: 0; font-size: 1.12rem; }
+  header span { color: var(--muted); font-size: 0.84rem; }
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    padding: 10px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+  }
+  button {
+    background: #1b2740;
+    color: var(--text);
+    border: 1px solid #30446e;
+    border-radius: 7px;
+    padding: 7px 12px;
+    font-size: 0.82rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { background: #263659; }
+  button.active { background: #1c3d5a; border-color: var(--cyan); color: #bae6fd; }
+  .ctrl {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.8rem;
+    color: var(--muted);
+    margin-left: 8px;
+  }
+  input[type=range] { width: 105px; accent-color: var(--cyan); }
+  main {
+    display: grid;
+    grid-template-columns: 1.25fr 1fr;
+    gap: 12px;
+    padding: 12px;
+    flex: 1;
+  }
+  @media (max-width: 920px) { main { grid-template-columns: 1fr; } }
+  .card {
+    background: #070b13;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    min-height: 490px;
+  }
+  .card-head {
+    padding: 8px 12px;
+    background: #101727;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  .card-head b { color: var(--text); }
+  canvas { display: block; width: 100%; flex: 1; }
+  .stats-bar {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    padding: 0 12px 12px;
+  }
+  .stat {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 12px;
+  }
+  .stat .k { font-size: 0.72rem; color: var(--muted); }
+  .stat .v { font-size: 0.96rem; font-weight: 700; font-family: ui-monospace, Consolas, monospace; margin-top: 2px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DCXXII (622) — Dynamical Billiards: Integrable Caustics vs. Bunimovich &amp; Sinai Chaos</h1>
+  <span>Twin rays launched 0.001 rad apart • Real-space caustic geometry + Birkhoff (s, sin θ) Poincaré Section</span>
+</header>
+
+<div class="toolbar">
+  <button id="btn-ellipse" class="active" onclick="setTable('ellipse')">Ellipse (Integrable Caustic)</button>
+  <button id="btn-stadium" onclick="setTable('stadium')">Bunimovich Stadium (Chaotic)</button>
+  <button id="btn-sinai" onclick="setTable('sinai')">Sinai Dispersing Square (Chaotic)</button>
+  <button id="btn-circle" onclick="setTable('circle')">Circle (Trivial)</button>
+  <button onclick="launchRandomPair()">New Twin Launch</button>
+  <button onclick="togglePause()" id="btn-pause">Pause</button>
+  <button onclick="clearPhase()">Clear Phase Map</button>
+  <div class="ctrl">
+    <span>Launch Angle</span>
+    <input type="range" id="sl-ang" min="5" max="175" value="38" oninput="relaunchFromSliders()" />
+    <span id="val-ang">38°</span>
+  </div>
+  <div class="ctrl">
+    <span>Speed</span>
+    <input type="range" id="sl-spd" min="1" max="12" value="4" />
+  </div>
+</div>
+
+<main>
+  <div class="card">
+    <div class="card-head">
+      <b>Real-Space Billiard Table (click anywhere inside to aim &amp; fire!)</b>
+      <span id="table-note">Ellipse: every ray stays tangent to a confocal conic!</span>
+    </div>
+    <canvas id="c-table"></canvas>
+  </div>
+  <div class="card">
+    <div class="card-head">
+      <b>Birkhoff Phase-Space Poincaré Section (boundary s vs sin θ)</b>
+      <span id="phase-note">Horizontal curves = integrable invariant; speckled sea = ergodic chaos</span>
+    </div>
+    <canvas id="c-phase"></canvas>
+  </div>
+</main>
+
+<div class="stats-bar">
+  <div class="stat"><div class="k">Table Regime</div><div class="v" id="st-regime">Integrable (KAM)</div></div>
+  <div class="stat"><div class="k">Total Bounces</div><div class="v" id="st-bounces">0</div></div>
+  <div class="stat"><div class="k">Twin Ray Separation |Δr|</div><div class="v" id="st-sep">0.0000</div></div>
+  <div class="stat"><div class="k">Phase-Space Coverage</div><div class="v" id="st-cov">0.0%</div></div>
+</div>
+
+<script>
+const cTable = document.getElementById('c-table');
+const ctxT = cTable.getContext('2d');
+const cPhase = document.getElementById('c-phase');
+const ctxP = cPhase.getContext('2d');
+
+let tableKind = 'ellipse';
+let paused = false;
+let rays = [];
+let phasePts = [];
+let coverageGrid = new Uint8Array(40 * 24);
+let totalBounces = 0;
+
+// Geometry parameters (normalized coordinates roughly [-1.5, 1.5] x [-1, 1])
+const ELL_A = 1.42, ELL_B = 0.92;
+const STAD_L = 0.72, STAD_R = 0.78;
+const SINAI_H = 1.05, SINAI_R = 0.42;
+const CIRC_R = 1.02;
+
+function resizeAll() {
+  for (const [c, ctx] of [[cTable, ctxT], [cPhase, ctxP]]) {
+    const r = c.parentElement.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    c.width = Math.max(260, Math.floor(r.width * dpr));
+    c.height = Math.max(260, Math.floor((r.height - 34) * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+}
+window.addEventListener('resize', resizeAll);
+
+function getTableView() {
+  const w = cTable.clientWidth || 600;
+  const h = cTable.clientHeight || 440;
+  const scale = Math.min(w / 3.4, h / 2.5);
+  return { cx: w / 2, cy: h / 2, scale };
+}
+function toScreenT(x, y, v) { return { x: v.cx + x * v.scale, y: v.cy - y * v.scale }; }
+
+function intersectRayCircle(ox, oy, dx, dy, cx, cy, R) {
+  const rx = ox - cx, ry = oy - cy;
+  const b = 2 * (rx * dx + ry * dy);
+  const c = rx * rx + ry * ry - R * R;
+  const disc = b * b - 4 * c;
+  if (disc < 0) return [];
+  const s = Math.sqrt(disc);
+  return [(-b - s) * 0.5, (-b + s) * 0.5].filter(t => t > 1e-7);
+}
+
+function nextHit(x, y, vx, vy) {
+  const EPS = 1e-6;
+  let bestT = Infinity, hitX = x, hitY = y, nx = 0, ny = 0, sNorm = 0;
+
+  if (tableKind === 'ellipse') {
+    const A = (vx * vx) / (ELL_A * ELL_A) + (vy * vy) / (ELL_B * ELL_B);
+    const B = 2 * ((x * vx) / (ELL_A * ELL_A) + (y * vy) / (ELL_B * ELL_B));
+    const C = (x * x) / (ELL_A * ELL_A) + (y * y) / (ELL_B * ELL_B) - 1;
+    const disc = Math.max(0, B * B - 4 * A * C);
+    const t = (-B + Math.sqrt(disc)) / (2 * A);
+    bestT = t;
+    hitX = x + t * vx; hitY = y + t * vy;
+    // Inward normal
+    nx = -hitX / (ELL_A * ELL_A);
+    ny = -hitY / (ELL_B * ELL_B);
+    const nl = Math.hypot(nx, ny);
+    nx /= nl; ny /= nl;
+    sNorm = (Math.atan2(hitY / ELL_B, hitX / ELL_A) + Math.PI) / (2 * Math.PI);
+  } else if (tableKind === 'circle') {
+    const ts = intersectRayCircle(x, y, vx, vy, 0, 0, CIRC_R);
+    bestT = ts[ts.length - 1] || 0.01;
+    hitX = x + bestT * vx; hitY = y + bestT * vy;
+    nx = -hitX / CIRC_R; ny = -hitY / CIRC_R;
+    sNorm = (Math.atan2(hitY, hitX) + Math.PI) / (2 * Math.PI);
+  } else if (tableKind === 'stadium') {
+    // Top & bottom straight walls: y = +-STAD_R, x in [-STAD_L, STAD_L]
+    for (const yWall of [STAD_R, -STAD_R]) {
+      if (Math.abs(vy) > 1e-9) {
+        const t = (yWall - y) / vy;
+        if (t > EPS && t < bestT) {
+          const hx = x + t * vx;
+          if (hx >= -STAD_L - 1e-6 && hx <= STAD_L + 1e-6) {
+            bestT = t; hitX = hx; hitY = yWall;
+            nx = 0; ny = yWall > 0 ? -1 : 1;
+            const perim = 4 * STAD_L + 2 * Math.PI * STAD_R;
+            const arc = yWall > 0 ? (STAD_L - hx) : (2 * STAD_L + Math.PI * STAD_R + (hx + STAD_L));
+            sNorm = ((arc % perim) + perim) % perim / perim;
+          }
+        }
+      }
+    }
+    // Right semicircle (cx = +STAD_L, hx >= STAD_L) & Left semicircle (cx = -STAD_L, hx <= -STAD_L)
+    for (const side of [1, -1]) {
+      const cx = side * STAD_L;
+      for (const t of intersectRayCircle(x, y, vx, vy, cx, 0, STAD_R)) {
+        if (t > EPS && t < bestT) {
+          const hx = x + t * vx, hy = y + t * vy;
+          if ((side === 1 && hx >= STAD_L - 1e-5) || (side === -1 && hx <= -STAD_L + 1e-5)) {
+            bestT = t; hitX = hx; hitY = hy;
+            nx = -(hx - cx) / STAD_R; ny = -hy / STAD_R;
+            const perim = 4 * STAD_L + 2 * Math.PI * STAD_R;
+            let arc = 0;
+            if (side === -1) {
+              const ang = Math.atan2(hy, hx - cx); // in [pi/2..pi] or [-pi..-pi/2]
+              const delta = ang >= 0 ? (ang - Math.PI / 2) : (ang + 1.5 * Math.PI);
+              arc = 2 * STAD_L + delta * STAD_R;
+            } else {
+              const ang = Math.atan2(hy, hx - cx); // in [-pi/2..pi/2]
+              arc = 4 * STAD_L + Math.PI * STAD_R + (ang + Math.PI / 2) * STAD_R;
+            }
+            sNorm = ((arc % perim) + perim) % perim / perim;
+          }
+        }
+      }
+    }
+  } else if (tableKind === 'sinai') {
+    // Outer square [-SINAI_H, SINAI_H]^2
+    const walls = [
+      { axis: 'x', val: SINAI_H, nx: -1, ny: 0, base: 0 },
+      { axis: 'y', val: SINAI_H, nx: 0, ny: -1, base: 1 },
+      { axis: 'x', val: -SINAI_H, nx: 1, ny: 0, base: 2 },
+      { axis: 'y', val: -SINAI_H, nx: 0, ny: 1, base: 3 },
+    ];
+    for (const wl of walls) {
+      const vComp = wl.axis === 'x' ? vx : vy;
+      const pComp = wl.axis === 'x' ? x : y;
+      if (Math.abs(vComp) > 1e-9) {
+        const t = (wl.val - pComp) / vComp;
+        if (t > EPS && t < bestT) {
+          const hx = x + t * vx, hy = y + t * vy;
+          if (Math.abs(hx) <= SINAI_H + 1e-5 && Math.abs(hy) <= SINAI_H + 1e-5) {
+            bestT = t; hitX = hx; hitY = hy; nx = wl.nx; ny = wl.ny;
+            const u = wl.axis === 'x' ? (hy + SINAI_H) / (2 * SINAI_H) : (hx + SINAI_H) / (2 * SINAI_H);
+            sNorm = (wl.base + (wl.base >= 2 ? 1 - u : u)) / 4;
+          }
+        }
+      }
+    }
+    // Inner dispersing disk radius SINAI_R (outward normal!)
+    for (const t of intersectRayCircle(x, y, vx, vy, 0, 0, SINAI_R)) {
+      if (t > EPS && t < bestT) {
+        bestT = t; hitX = x + t * vx; hitY = y + t * vy;
+        nx = hitX / SINAI_R; ny = hitY / SINAI_R;
+        sNorm = (Math.atan2(hitY, hitX) + Math.PI) / (2 * Math.PI);
+      }
+    }
+  }
+
+  // Reflect velocity across normal (nx, ny)
+  const vn = vx * nx + vy * ny;
+  const rvx = vx - 2 * vn * nx;
+  const rvy = vy - 2 * vn * ny;
+  // Tangent vector (-ny, nx); sin(theta) = projection of outgoing ray onto tangent
+  const sinTheta = rvx * (-ny) + rvy * nx;
+  return { t: bestT, x: hitX, y: hitY, vx: rvx, vy: rvy, s: sNorm, sinTheta };
+}
+
+function makeRay(x, y, ang, color) {
+  return {
+    x, y, vx: Math.cos(ang), vy: Math.sin(ang),
+    color,
+    segs: [{ x, y }],
+    remDist: 0,
+    next: null
+  };
+}
+
+function launchPair(x, y, angDeg) {
+  const rad = angDeg * Math.PI / 180;
+  rays = [
+    makeRay(x, y, rad, '#38bdf8'),
+    makeRay(x, y, rad + 0.001, '#fb7185')
+  ];
+  totalBounces = 0;
+  document.getElementById('val-ang').textContent = `${Math.round(angDeg)}°`;
+  document.getElementById('sl-ang').value = Math.round(angDeg);
+}
+
+function defaultStartForTable() {
+  if (tableKind === 'sinai') return { x: -0.78, y: -0.52 };
+  if (tableKind === 'ellipse') return { x: 0.0, y: 0.62 };
+  return { x: -0.35, y: 0.25 };
+}
+
+function relaunchFromSliders() {
+  const p = defaultStartForTable();
+  const ang = parseFloat(document.getElementById('sl-ang').value);
+  clearPhase();
+  launchPair(p.x, p.y, ang);
+}
+
+function launchRandomPair() {
+  const p = defaultStartForTable();
+  const ang = 12 + Math.random() * 156;
+  launchPair(p.x, p.y, ang);
+}
+
+function clearPhase() {
+  phasePts = [];
+  coverageGrid.fill(0);
+}
+
+function setTable(kind) {
+  tableKind = kind;
+  for (const k of ['ellipse', 'stadium', 'sinai', 'circle']) {
+    document.getElementById('btn-' + k).classList.toggle('active', k === kind);
+  }
+  const notes = {
+    ellipse: ['Ellipse: rays outside foci stay tangent to a confocal ellipse; between foci, a hyperbola!', 'Integrable (KAM)'],
+    stadium: ['Bunimovich Stadium: defocusing semicircles create provably chaotic exponential divergence!', 'Ergodic K-Chaos'],
+    sinai: ['Sinai Billiard: central convex obstacle scatters nearby rays exponentially apart!', 'Hyperbolic Chaos'],
+    circle: ['Circle: exact angular momentum conservation -> constant sin(θ) horizontal line!', 'Trivial Integrable']
+  };
+  document.getElementById('table-note').textContent = notes[kind][0];
+  document.getElementById('st-regime').textContent = notes[kind][1];
+  clearPhase();
+  const p = defaultStartForTable();
+  launchPair(p.x, p.y, parseFloat(document.getElementById('sl-ang').value));
+}
+
+function togglePause() {
+  paused = !paused;
+  document.getElementById('btn-pause').textContent = paused ? 'Resume' : 'Pause';
+}
+
+function advanceRay(r, distBudget) {
+  let rem = distBudget;
+  let guard = 0;
+  while (rem > 1e-6 && guard++ < 20) {
+    const h = nextHit(r.x, r.y, r.vx, r.vy);
+    if (h.t <= rem) {
+      r.x = h.x; r.y = h.y; r.vx = h.vx; r.vy = h.vy;
+      r.segs.push({ x: r.x, y: r.y });
+      if (r.segs.length > 260) r.segs.shift();
+      phasePts.push({ s: h.s, st: h.sinTheta, color: r.color });
+      if (phasePts.length > 5000) phasePts.shift();
+      const gx = Math.min(39, Math.max(0, Math.floor(h.s * 40)));
+      const gy = Math.min(23, Math.max(0, Math.floor((h.sinTheta + 1) * 0.5 * 24)));
+      coverageGrid[gy * 40 + gx] = 1;
+      totalBounces++;
+      rem -= h.t;
+    } else {
+      r.x += rem * r.vx;
+      r.y += rem * r.vy;
+      rem = 0;
+    }
+  }
+}
+
+function drawTable() {
+  const w = cTable.clientWidth || 600, h = cTable.clientHeight || 440;
+  ctxT.clearRect(0, 0, w, h);
+  const v = getTableView();
+
+  // Boundary
+  ctxT.save();
+  ctxT.strokeStyle = '#64748b';
+  ctxT.fillStyle = '#0c1322';
+  ctxT.lineWidth = 2.4;
+  ctxT.beginPath();
+  if (tableKind === 'ellipse') {
+    ctxT.ellipse(v.cx, v.cy, ELL_A * v.scale, ELL_B * v.scale, 0, 0, Math.PI * 2);
+    ctxT.fill(); ctxT.stroke();
+    // Draw the two foci!
+    const f = Math.sqrt(ELL_A * ELL_A - ELL_B * ELL_B);
+    for (const sx of [-f, f]) {
+      const p = toScreenT(sx, 0, v);
+      ctxT.fillStyle = '#fbbf24';
+      ctxT.beginPath(); ctxT.arc(p.x, p.y, 4.2, 0, Math.PI * 2); ctxT.fill();
+    }
+  } else if (tableKind === 'circle') {
+    ctxT.arc(v.cx, v.cy, CIRC_R * v.scale, 0, Math.PI * 2);
+    ctxT.fill(); ctxT.stroke();
+  } else if (tableKind === 'stadium') {
+    const r = STAD_R * v.scale, L = STAD_L * v.scale;
+    ctxT.arc(v.cx + L, v.cy, r, -Math.PI / 2, Math.PI / 2);
+    ctxT.arc(v.cx - L, v.cy, r, Math.PI / 2, -Math.PI / 2);
+    ctxT.closePath();
+    ctxT.fill(); ctxT.stroke();
+  } else if (tableKind === 'sinai') {
+    const H = SINAI_H * v.scale;
+    ctxT.rect(v.cx - H, v.cy - H, 2 * H, 2 * H);
+    ctxT.fill(); ctxT.stroke();
+    ctxT.beginPath();
+    ctxT.fillStyle = '#1f2937';
+    ctxT.strokeStyle = '#fbbf24';
+    ctxT.arc(v.cx, v.cy, SINAI_R * v.scale, 0, Math.PI * 2);
+    ctxT.fill(); ctxT.stroke();
+  }
+  ctxT.restore();
+
+  // Rays
+  for (const r of rays) {
+    const n = r.segs.length;
+    for (let i = 1; i < n; i++) {
+      const alpha = 0.08 + 0.72 * (i / n);
+      ctxT.strokeStyle = r.color === '#38bdf8' ? `rgba(56,189,248,${alpha})` : `rgba(251,113,133,${alpha})`;
+      ctxT.lineWidth = 1.35;
+      const p1 = toScreenT(r.segs[i - 1].x, r.segs[i - 1].y, v);
+      const p2 = toScreenT(r.segs[i].x, r.segs[i].y, v);
+      ctxT.beginPath(); ctxT.moveTo(p1.x, p1.y); ctxT.lineTo(p2.x, p2.y); ctxT.stroke();
+    }
+    const last = r.segs[n - 1];
+    const pL = toScreenT(last.x, last.y, v);
+    const pC = toScreenT(r.x, r.y, v);
+    ctxT.strokeStyle = r.color;
+    ctxT.lineWidth = 1.9;
+    ctxT.beginPath(); ctxT.moveTo(pL.x, pL.y); ctxT.lineTo(pC.x, pC.y); ctxT.stroke();
+    ctxT.fillStyle = r.color;
+    ctxT.beginPath(); ctxT.arc(pC.x, pC.y, 4.5, 0, Math.PI * 2); ctxT.fill();
+  }
+}
+
+function drawPhase() {
+  const w = cPhase.clientWidth || 460, h = cPhase.clientHeight || 440;
+  ctxP.clearRect(0, 0, w, h);
+  const pad = 34;
+  const pw = w - pad * 1.5, ph = h - pad * 1.8;
+  const ox = pad + 8, oy = pad * 0.6;
+
+  ctxP.fillStyle = '#0b1120';
+  ctxP.fillRect(ox, oy, pw, ph);
+  ctxP.strokeStyle = '#253252';
+  ctxP.strokeRect(ox, oy, pw, ph);
+
+  // Midline sin(theta) = 0
+  ctxP.strokeStyle = 'rgba(148,163,184,0.22)';
+  ctxP.setLineDash([4, 4]);
+  ctxP.beginPath(); ctxP.moveTo(ox, oy + ph / 2); ctxP.lineTo(ox + pw, oy + ph / 2); ctxP.stroke();
+  ctxP.setLineDash([]);
+
+  ctxP.fillStyle = '#8ea1c2';
+  ctxP.font = '11px ui-monospace, Consolas, monospace';
+  ctxP.fillText('+1', 8, oy + 9);
+  ctxP.fillText(' 0', 8, oy + ph / 2 + 4);
+  ctxP.fillText('-1', 8, oy + ph);
+  ctxP.fillText('s = 0', ox, oy + ph + 16);
+  ctxP.fillText('Boundary arclength s ∈ [0, 1]', ox + pw * 0.34, oy + ph + 16);
+  ctxP.fillText('1', ox + pw - 8, oy + ph + 16);
+
+  for (const pt of phasePts) {
+    const px = ox + pt.s * pw;
+    const py = oy + (1 - (pt.st + 1) * 0.5) * ph;
+    ctxP.fillStyle = pt.color;
+    ctxP.fillRect(px - 1.3, py - 1.3, 2.6, 2.6);
+  }
+}
+
+cTable.addEventListener('pointerdown', (e) => {
+  const rect = cTable.getBoundingClientRect();
+  const v = getTableView();
+  const wx = (e.clientX - rect.left - v.cx) / v.scale;
+  const wy = (v.cy - (e.clientY - rect.top)) / v.scale;
+  // Validate inside table
+  let inside = false;
+  if (tableKind === 'ellipse') inside = (wx * wx) / (ELL_A * ELL_A) + (wy * wy) / (ELL_B * ELL_B) < 0.96;
+  else if (tableKind === 'circle') inside = wx * wx + wy * wy < CIRC_R * CIRC_R * 0.96;
+  else if (tableKind === 'stadium') {
+    const dx = Math.max(0, Math.abs(wx) - STAD_L);
+    inside = dx * dx + wy * wy < STAD_R * STAD_R * 0.96;
+  } else if (tableKind === 'sinai') {
+    inside = Math.abs(wx) < SINAI_H * 0.97 && Math.abs(wy) < SINAI_H * 0.97 && (wx * wx + wy * wy > SINAI_R * SINAI_R * 1.06);
+  }
+  if (inside) {
+    const ang = parseFloat(document.getElementById('sl-ang').value);
+    launchPair(wx, wy, ang);
+  }
+});
+
+function tick() {
+  if (!paused) {
+    const spd = parseFloat(document.getElementById('sl-spd').value) * 0.032;
+    for (const r of rays) advanceRay(r, spd);
+  }
+  drawTable();
+  drawPhase();
+  if (rays.length === 2) {
+    const sep = Math.hypot(rays[0].x - rays[1].x, rays[0].y - rays[1].y);
+    document.getElementById('st-sep').textContent = sep.toFixed(4);
+    document.getElementById('st-bounces').textContent = totalBounces.toString();
+    let hit = 0;
+    for (let i = 0; i < coverageGrid.length; i++) hit += coverageGrid[i];
+    document.getElementById('st-cov').textContent = ((100 * hit) / coverageGrid.length).toFixed(1) + '%';
+  }
+  requestAnimationFrame(tick);
+}
+
+resizeAll();
+setTable('ellipse');
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

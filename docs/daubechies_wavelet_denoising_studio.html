@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Daubechies-4 (db4) vs Haar Wavelet Denoising Studio (Act 1,173)</title>
+<style>
+  :root { --bg: #090d14; --panel: #111826; --border: #24334a; --cyan: #38bdf8; --emerald: #34d399; --amber: #fbbf24; --rose: #fb7185; --ink: #e8f1fb; --muted: #8fa6c2; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--ink); padding: 16px; }
+  header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px; }
+  h1 { margin: 0; font-size: 1.35rem; color: var(--cyan); }
+  .sub { color: var(--muted); font-size: 0.85rem; }
+  .grid { display: grid; grid-template-columns: 1.45fr 1fr; gap: 14px; }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  canvas { width: 100%; height: auto; display: block; border-radius: 8px; background: #060a10; }
+  .ctrls { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; align-items: center; }
+  button, select { background: #1a263a; color: var(--ink); border: 1px solid var(--border); padding: 7px 12px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 0.84rem; }
+  button:hover { border-color: var(--cyan); color: var(--cyan); }
+  .sg { display: flex; flex-direction: column; gap: 2px; font-size: 0.8rem; color: var(--muted); }
+  input[type="range"] { accent-color: var(--cyan); width: 130px; }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 10px; }
+  .sbox { background: #0b111c; border: 1px solid #1e2d45; border-radius: 8px; padding: 8px; }
+  .slbl { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; }
+  .sval { font-size: 1rem; font-weight: 700; color: var(--amber); margin-top: 2px; font-family: monospace; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Daubechies-4 (db4) vs Haar Multi-Resolution Wavelet Studio (Act 1,173)</h1>
+    <div class="sub">2 vanishing moments annihilate linear ramps identically · Nonlinear soft thresholding preserves sharp jumps where linear filters smear</div>
+  </div>
+  <div class="ctrls" style="margin:0;">
+    <select id="selWavelet">
+      <option value="db4">Daubechies-4 (p = 2 vanishing moments)</option>
+      <option value="haar">Haar Wavelet (p = 1 vanishing moment)</option>
+    </select>
+    <select id="selSig">
+      <option value="step">Sinusoid + Sharp Step Jump</option>
+      <option value="ramp">Piecewise Linear Ramp (db4 Annihilation)</option>
+      <option value="chirp">Frequency-Swept Chirp</option>
+    </select>
+    <button id="btnReseed">New Noise Draw</button>
+  </div>
+</header>
+
+<div class="grid">
+  <div class="card">
+    <div style="font-weight:700;color:var(--cyan);margin-bottom:6px;">Signal Reconstruction — Clean (dashed) · Noisy (faint) · Wavelet (emerald) · Linear Low-Pass (rose)</div>
+    <canvas id="sigCanvas" width="640" height="360"></canvas>
+    <div class="ctrls">
+      <div class="sg"><label>Noise σ: <span id="lblSig">0.25</span></label><input type="range" id="rngSig" min="0.00" max="0.60" step="0.02" value="0.25"></div>
+      <div class="sg"><label>Threshold λ: <span id="lblThr">0.62</span></label><input type="range" id="rngThr" min="0.00" max="1.60" step="0.02" value="0.62"></div>
+      <div class="sg"><label>Mode:</label>
+        <select id="selThresh"><option value="soft">Soft Threshold (SureShrink)</option><option value="hard">Hard Threshold</option></select>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div style="font-weight:700;color:var(--amber);margin-bottom:6px;">4-Level Wavelet Detail Spectrum (Before vs After Shrinkage)</div>
+    <canvas id="specCanvas" width="380" height="250"></canvas>
+    <div class="stats">
+      <div class="sbox"><div class="slbl">Wavelet SNR Gain</div><div class="sval" id="stGain">+0.0 dB</div></div>
+      <div class="sbox"><div class="slbl">Wavelet vs Linear MSE</div><div class="sval" id="stMse">0.000</div></div>
+      <div class="sbox"><div class="slbl">Sparse Coefficients Kept</div><div class="sval" id="stSparsity">0%</div></div>
+      <div class="sbox"><div class="slbl">Parseval Energy Error</div><div class="sval" id="stParseval">0.0e+0</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const N = 256;
+const S3 = Math.sqrt(3), DEN = 4 * Math.SQRT2;
+const DB4_H = [(1+S3)/DEN, (3+S3)/DEN, (3-S3)/DEN, (1-S3)/DEN];
+const DB4_G = [DB4_H[3], -DB4_H[2], DB4_H[1], -DB4_H[0]];
+const HAAR_H = [1/Math.SQRT2, 1/Math.SQRT2];
+const HAAR_G = [1/Math.SQRT2, -1/Math.SQRT2];
+
+let noiseBase = new Float64Array(N);
+function reseedNoise() {
+  for (let i = 0; i < N; i++) {
+    let u = 0, v = 0;
+    while (u === 0) u = Math.random();
+    while (v === 0) v = Math.random();
+    noiseBase[i] = Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  }
+  update();
+}
+
+function makeClean(kind) {
+  const arr = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    const t = i / N;
+    if (kind === "step") arr[i] = Math.sin(4*Math.PI*t) + 0.5*Math.cos(8*Math.PI*t) + (t >= 0.45 ? 2.2 : 0.0);
+    else if (kind === "ramp") arr[i] = t < 0.5 ? 4.0 * t : 4.0 * (1.0 - t);
+    else arr[i] = Math.sin(2 * Math.PI * (2 + 12 * t) * t);
+  }
+  return arr;
+}
+
+function dwtStep(x, h, g) {
+  const n = x.length, half = n >> 1, L = h.length;
+  const a = new Float64Array(half), d = new Float64Array(half);
+  for (let k = 0; k < half; k++) {
+    let sa = 0, sd = 0, b = 2 * k;
+    for (let m = 0; m < L; m++) {
+      const v = x[(b + m) % n];
+      sa += h[m] * v; sd += g[m] * v;
+    }
+    a[k] = sa; d[k] = sd;
+  }
+  return [a, d];
+}
+
+function idwtStep(a, d, h, g) {
+  const half = a.length, n = half << 1, L = h.length;
+  const out = new Float64Array(n);
+  for (let k = 0; k < half; k++) {
+    const b = 2 * k, ak = a[k], dk = d[k];
+    for (let m = 0; m < L; m++) out[(b + m) % n] += h[m] * ak + g[m] * dk;
+  }
+  return out;
+}
+
+function update() {
+  const wKind = document.getElementById("selWavelet").value;
+  const sKind = document.getElementById("selSig").value;
+  const tKind = document.getElementById("selThresh").value;
+  const sigma = Number(document.getElementById("rngSig").value);
+  const thr = Number(document.getElementById("rngThr").value);
+  document.getElementById("lblSig").textContent = sigma.toFixed(2);
+  document.getElementById("lblThr").textContent = thr.toFixed(2);
+
+  const h = wKind === "db4" ? DB4_H : HAAR_H;
+  const g = wKind === "db4" ? DB4_G : HAAR_G;
+  const clean = makeClean(sKind);
+  const noisy = new Float64Array(N);
+  for (let i = 0; i < N; i++) noisy[i] = clean[i] + sigma * noiseBase[i];
+
+  // 4-level DWT
+  let cur = noisy;
+  const details = [];
+  for (let lv = 0; lv < 4; lv++) {
+    const [a, d] = dwtStep(cur, h, g);
+    details.push(d); cur = a;
+  }
+  const approx = cur;
+
+  // Parseval check
+  let eSig = 0, eWav = 0;
+  for (let i = 0; i < N; i++) eSig += noisy[i] * noisy[i];
+  for (let i = 0; i < approx.length; i++) eWav += approx[i] * approx[i];
+  for (const d of details) for (let i = 0; i < d.length; i++) eWav += d[i] * d[i];
+  const parsevalErr = Math.abs(eSig - eWav);
+
+  // Thresholding
+  let kept = approx.length;
+  const thrDetails = details.map(d => {
+    const out = new Float64Array(d.length);
+    for (let i = 0; i < d.length; i++) {
+      const av = Math.abs(d[i]);
+      if (av > thr) {
+        out[i] = tKind === "soft" ? Math.sign(d[i]) * (av - thr) : d[i];
+        kept++;
+      }
+    }
+    return out;
+  });
+
+  // Inverse DWT
+  let rec = approx;
+  for (let lv = 3; lv >= 0; lv--) rec = idwtStep(rec, thrDetails[lv], h, g);
+
+  // Linear moving-average baseline (window = 9)
+  const lin = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    let s = 0;
+    for (let k = -4; k <= 4; k++) s += noisy[Math.max(0, Math.min(N - 1, i + k))];
+    lin[i] = s / 9;
+  }
+
+  // MSE & SNR
+  let mseNoisy = 0, mseWav = 0, mseLin = 0;
+  for (let i = 0; i < N; i++) {
+    mseNoisy += (noisy[i] - clean[i]) ** 2;
+    mseWav += (rec[i] - clean[i]) ** 2;
+    mseLin += (lin[i] - clean[i]) ** 2;
+  }
+  mseNoisy /= N; mseWav /= N; mseLin /= N;
+  const gainDb = mseNoisy > 1e-12 ? 10 * Math.log10(mseNoisy / Math.max(mseWav, 1e-12)) : 0;
+
+  // Draw signals
+  const sc = document.getElementById("sigCanvas");
+  const ctx = sc.getContext("2d");
+  ctx.clearRect(0, 0, sc.width, sc.height);
+  const yMin = -2.2, yMax = 4.2;
+  const tx = i => (i / (N - 1)) * sc.width;
+  const ty = v => sc.height - ((v - yMin) / (yMax - yMin)) * sc.height;
+
+  function drawCurve(arr, color, width, dash) {
+    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash || []);
+    ctx.beginPath();
+    for (let i = 0; i < N; i++) {
+      if (i === 0) ctx.moveTo(tx(i), ty(arr[i])); else ctx.lineTo(tx(i), ty(arr[i]));
+    }
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+  drawCurve(noisy, "rgba(148,163,184,0.35)", 1.2);
+  drawCurve(lin, "rgba(251,113,133,0.75)", 1.6);
+  drawCurve(rec, "#34d399", 2.4);
+  drawCurve(clean, "#f8fafc", 1.4, [5, 4]);
+
+  // Draw wavelet spectrum
+  const spc = document.getElementById("specCanvas");
+  const sctx = spc.getContext("2d");
+  sctx.clearRect(0, 0, spc.width, spc.height);
+  const rawAll = [].concat(...details.slice().reverse().map(d => Array.from(d)));
+  const thrAll = [].concat(...thrDetails.slice().reverse().map(d => Array.from(d)));
+  const maxC = Math.max(1.5, ...rawAll.map(Math.abs));
+  const midY = spc.height / 2;
+  const bw = spc.width / rawAll.length;
+  for (let i = 0; i < rawAll.length; i++) {
+    const x = i * bw;
+    const hRaw = (Math.abs(rawAll[i]) / maxC) * (midY - 12);
+    const hThr = (Math.abs(thrAll[i]) / maxC) * (midY - 12);
+    sctx.fillStyle = "rgba(148,163,184,0.35)";
+    sctx.fillRect(x, midY - hRaw, Math.max(1, bw - 0.3), hRaw);
+    sctx.fillStyle = "#38bdf8";
+    sctx.fillRect(x, midY, Math.max(1, bw - 0.3), hThr);
+  }
+  const thrY = (thr / maxC) * (midY - 12);
+  sctx.strokeStyle = "#fbbf24"; sctx.setLineDash([4, 3]);
+  sctx.beginPath(); sctx.moveTo(0, midY - thrY); sctx.lineTo(spc.width, midY - thrY); sctx.stroke();
+  sctx.setLineDash([]);
+
+  document.getElementById("stGain").textContent = (gainDb >= 0 ? "+" : "") + gainDb.toFixed(2) + " dB";
+  document.getElementById("stMse").textContent = `${mseWav.toFixed(4)} vs ${mseLin.toFixed(4)}`;
+  document.getElementById("stSparsity").textContent = `${kept}/${N} (${(100*kept/N).toFixed(1)}%)`;
+  document.getElementById("stParseval").textContent = parsevalErr.toExponential(1);
+}
+
+["selWavelet","selSig","selThresh","rngSig","rngThr"].forEach(id => {
+  document.getElementById(id).addEventListener("input", update);
+  document.getElementById(id).addEventListener("change", update);
+});
+document.getElementById("btnReseed").addEventListener("click", reseedNoise);
+reseedNoise();
+</script>
+</body>
+</html>

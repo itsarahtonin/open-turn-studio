@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DCLXXXII (682) — Interactive 2D k-d Tree Spatial Pruning X-Ray</title>
+<style>
+  :root {
+    --bg: #080d16;
+    --panel: #111927;
+    --cyan: #38bdf8;
+    --gold: #fbbf24;
+    --emerald: #34d399;
+    --rose: #fb7185;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --border: rgba(56,189,248,0.22);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 25% 0%, #14223a 0%, var(--bg) 70%);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    min-height: 100vh;
+    padding: 16px;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 18px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    margin-bottom: 14px;
+  }
+  header h1 { font-size: 1.24rem; color: var(--cyan); }
+  header p { font-size: 0.82rem; color: var(--muted); margin-top: 2px; }
+  .layout { display: grid; grid-template-columns: 1fr 310px; gap: 14px; }
+  @media (max-width: 920px) { .layout { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 14px;
+    padding: 14px;
+  }
+  canvas {
+    width: 100%;
+    aspect-ratio: 4/3;
+    border-radius: 10px;
+    background: #060a12;
+    border: 1px solid rgba(255,255,255,0.1);
+    display: block;
+    cursor: crosshair;
+  }
+  .metrics { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; }
+  .m { background: rgba(255,255,255,0.04); border-radius: 9px; padding: 8px; text-align: center; }
+  .m .k { font-size: 0.68rem; color: var(--muted); text-transform: uppercase; }
+  .m .v { font-size: 0.98rem; font-weight: 700; color: var(--gold); margin-top: 2px; }
+  .side { display: flex; flex-direction: column; gap: 12px; }
+  h2 { font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--cyan); margin-bottom: 9px; }
+  .ctrl { margin-bottom: 10px; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 0.8rem; color: var(--muted); margin-bottom: 4px; }
+  select, input[type=range] {
+    width: 100%;
+    background: #0c1322;
+    color: var(--text);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 8px;
+    padding: 6px 8px;
+    font-size: 0.83rem;
+  }
+  input[type=range] { padding: 0; border: none; accent-color: var(--cyan); }
+  button {
+    cursor: pointer;
+    background: #0284c7;
+    color: #fff;
+    border: 1px solid #7dd3fc;
+    border-radius: 9px;
+    padding: 8px 12px;
+    font-size: 0.82rem;
+    font-weight: 600;
+  }
+  button:hover { background: #0369a1; }
+  .note { font-size: 0.77rem; color: var(--muted); line-height: 1.48; }
+  .note b { color: var(--text); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act DCLXXXII (682) — Interactive 2D k-d Tree Spatial Pruning X-Ray</h1>
+      <p>Move cursor to trace exact branch-and-bound hypersphere pruning live · Click anywhere to insert a new point into the tree</p>
+    </div>
+    <button id="regenBtn">↻ Regenerate Cloud</button>
+  </header>
+
+  <div class="layout">
+    <div class="card">
+      <canvas id="kdCanvas" width="760" height="570"></canvas>
+      <div class="metrics">
+        <div class="m"><div class="k">Total Points</div><div class="v" id="stN">0</div></div>
+        <div class="m"><div class="k">Nodes Visited</div><div class="v" id="stVis">0</div></div>
+        <div class="m"><div class="k">Branches Pruned</div><div class="v" id="stPruned">0%</div></div>
+        <div class="m"><div class="k">Pruning Speedup</div><div class="v" id="stGain">1.0×</div></div>
+      </div>
+    </div>
+
+    <div class="side">
+      <div class="card">
+        <h2>Tree &amp; Query Settings</h2>
+        <div class="ctrl">
+          <label><span>Distribution</span></label>
+          <select id="distSelect">
+            <option value="uniform">Uniform Random Cloud</option>
+            <option value="clusters">5 Gaussian Star Clusters</option>
+            <option value="spiral">Archimedean Spiral</option>
+            <option value="ring">Hollow Ring + Core</option>
+          </select>
+        </div>
+        <div class="ctrl">
+          <label><span>Query Mode</span></label>
+          <select id="modeSelect">
+            <option value="knn">k-Nearest Neighbors</option>
+            <option value="radius">Euclidean Radius Ball</option>
+          </select>
+        </div>
+        <div class="ctrl">
+          <label><span>Points N</span><span id="nVal">240</span></label>
+          <input type="range" id="nSlider" min="40" max="700" step="20" value="240">
+        </div>
+        <div class="ctrl" id="kCtrl">
+          <label><span>Neighbors k</span><span id="kVal">5</span></label>
+          <input type="range" id="kSlider" min="1" max="20" value="5">
+        </div>
+        <div class="ctrl" id="rCtrl" style="display:none;">
+          <label><span>Ball Radius R</span><span id="rVal">90 px</span></label>
+          <input type="range" id="rSlider" min="25" max="200" step="5" value="90">
+        </div>
+        <div class="ctrl">
+          <label style="justify-content:flex-start;gap:8px;cursor:pointer;">
+            <input type="checkbox" id="splitsCheck" checked>
+            <span>Draw Recursive Split Hyperplanes</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Branch-and-Bound X-Ray</h2>
+        <p class="note">
+          <b>Cyan vertical</b> and <b>amber horizontal</b> lines partition the plane at median points. During a query, boxes glowing <b>emerald</b> were inspected, while dark regions were <b>provably pruned</b> because the splitting line lay completely outside the gold query circle!
+        </p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('kdCanvas');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+
+  let distKind = 'uniform';
+  let queryMode = 'knn';
+  let N = 240;
+  let K = 5;
+  let R = 90;
+  let showSplits = true;
+  let pts = [];
+  let root = null;
+  let cursor = { x: W * 0.52, y: H * 0.48 };
+
+  function randn() {
+    let u = 0, v = 0;
+    while (u === 0) u = Math.random();
+    while (v === 0) v = Math.random();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  }
+
+  function generatePoints() {
+    pts = [];
+    const pad = 26;
+    if (distKind === 'uniform') {
+      for (let i = 0; i < N; i++) pts.push([pad + Math.random() * (W - 2 * pad), pad + Math.random() * (H - 2 * pad)]);
+    } else if (distKind === 'clusters') {
+      const centers = [[180, 160], [560, 150], [380, 300], [190, 440], [580, 420]];
+      for (let i = 0; i < N; i++) {
+        const c = centers[i % centers.length];
+        const x = Math.min(W - pad, Math.max(pad, c[0] + randn() * 44));
+        const y = Math.min(H - pad, Math.max(pad, c[1] + randn() * 44));
+        pts.push([x, y]);
+      }
+    } else if (distKind === 'spiral') {
+      for (let i = 0; i < N; i++) {
+        const t = (i / N) * 4.5 * Math.PI;
+        const rad = 22 + (i / N) * 225;
+        pts.push([W / 2 + rad * Math.cos(t) + randn() * 10, H / 2 + rad * Math.sin(t) + randn() * 10]);
+      }
+    } else {
+      for (let i = 0; i < N; i++) {
+        if (i < N * 0.25) {
+          pts.push([W / 2 + randn() * 34, H / 2 + randn() * 34]);
+        } else {
+          const ang = Math.random() * Math.PI * 2;
+          const rad = 195 + randn() * 18;
+          pts.push([W / 2 + rad * Math.cos(ang), H / 2 + rad * Math.sin(ang)]);
+        }
+      }
+    }
+    rebuild();
+  }
+
+  function buildNode(indices, depth, minX, maxX, minY, maxY) {
+    if (indices.length === 0) return null;
+    const axis = depth & 1;
+    indices.sort((a, b) => pts[a][axis] - pts[b][axis]);
+    const mid = indices.length >> 1;
+    const idx = indices[mid];
+    const p = pts[idx];
+    const leftBox = axis === 0 ? [minX, p[0], minY, maxY] : [minX, maxX, minY, p[1]];
+    const rightBox = axis === 0 ? [p[0], maxX, minY, maxY] : [minX, maxX, p[1], maxY];
+    return {
+      idx, axis, split: p[axis], depth,
+      box: [minX, maxX, minY, maxY],
+      left: buildNode(indices.slice(0, mid), depth + 1, ...leftBox),
+      right: buildNode(indices.slice(mid + 1), depth + 1, ...rightBox)
+    };
+  }
+
+  function rebuild() {
+    const idxs = pts.map((_, i) => i);
+    root = buildNode(idxs, 0, 0, W, 0, H);
+    render();
+  }
+
+  function runQuery() {
+    const visited = new Set();
+    const hits = [];
+    let rad = R;
+
+    if (queryMode === 'knn') {
+      // Maintain sorted list of up to K best {d2, idx}
+      const best = [];
+      function search(node) {
+        if (!node) return;
+        visited.add(node.idx);
+        const p = pts[node.idx];
+        const dx = p[0] - cursor.x, dy = p[1] - cursor.y;
+        const d2 = dx * dx + dy * dy;
+        if (best.length < K) {
+          best.push({ d2, idx: node.idx });
+          best.sort((a, b) => a.d2 - b.d2);
+        } else if (d2 < best[best.length - 1].d2) {
+          best[best.length - 1] = { d2, idx: node.idx };
+          best.sort((a, b) => a.d2 - b.d2);
+        }
+        const delta = (node.axis === 0 ? cursor.x : cursor.y) - node.split;
+        const near = delta <= 0 ? node.left : node.right;
+        const far = delta <= 0 ? node.right : node.left;
+        search(near);
+        if (best.length < K || delta * delta < best[best.length - 1].d2) {
+          search(far);
+        }
+      }
+      search(root);
+      best.forEach(b => hits.push(b.idx));
+      rad = best.length > 0 ? Math.sqrt(best[best.length - 1].d2) : 0;
+    } else {
+      const r2 = R * R;
+      function searchR(node) {
+        if (!node) return;
+        visited.add(node.idx);
+        const p = pts[node.idx];
+        const dx = p[0] - cursor.x, dy = p[1] - cursor.y;
+        if (dx * dx + dy * dy <= r2) hits.push(node.idx);
+        const delta = (node.axis === 0 ? cursor.x : cursor.y) - node.split;
+        if (delta <= 0) {
+          searchR(node.left);
+          if (delta * delta <= r2) searchR(node.right);
+        } else {
+          searchR(node.right);
+          if (delta * delta <= r2) searchR(node.left);
+        }
+      }
+      searchR(root);
+    }
+    return { visited, hits: new Set(hits), rad };
+  }
+
+  function render() {
+    ctx.clearRect(0, 0, W, H);
+    const { visited, hits, rad } = runQuery();
+
+    // Draw visited node bounding boxes & split hyperplanes
+    function drawTree(node) {
+      if (!node) return;
+      const [x0, x1, y0, y1] = node.box;
+      if (visited.has(node.idx)) {
+        ctx.fillStyle = 'rgba(52,211,153,0.065)';
+        ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+      }
+      if (showSplits) {
+        const alpha = Math.max(0.10, 0.52 - node.depth * 0.055);
+        ctx.strokeStyle = node.axis === 0 ? `rgba(56,189,248,${alpha})` : `rgba(251,191,36,${alpha})`;
+        ctx.lineWidth = node.depth < 2 ? 1.5 : 0.9;
+        ctx.beginPath();
+        if (node.axis === 0) { ctx.moveTo(node.split, y0); ctx.lineTo(node.split, y1); }
+        else { ctx.moveTo(x0, node.split); ctx.lineTo(x1, node.split); }
+        ctx.stroke();
+      }
+      drawTree(node.left);
+      drawTree(node.right);
+    }
+    drawTree(root);
+
+    // Draw query hypersphere
+    ctx.fillStyle = 'rgba(251,191,36,0.08)';
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cursor.x, cursor.y, rad, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Draw points
+    for (let i = 0; i < pts.length; i++) {
+      const [x, y] = pts[i];
+      if (hits.has(i)) {
+        ctx.strokeStyle = 'rgba(52,211,153,0.5)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(cursor.x, cursor.y); ctx.lineTo(x, y); ctx.stroke();
+        ctx.fillStyle = '#34d399';
+        ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill();
+      } else if (visited.has(i)) {
+        ctx.fillStyle = '#38bdf8';
+        ctx.beginPath(); ctx.arc(x, y, 3.3, 0, Math.PI * 2); ctx.fill();
+      } else {
+        ctx.fillStyle = 'rgba(148,163,184,0.32)';
+        ctx.beginPath(); ctx.arc(x, y, 2.3, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    // Cursor marker
+    ctx.fillStyle = '#fb7185';
+    ctx.beginPath(); ctx.arc(cursor.x, cursor.y, 4.5, 0, Math.PI * 2); ctx.fill();
+
+    const total = pts.length;
+    const vis = visited.size;
+    const prunedPct = total > 0 ? ((1 - vis / total) * 100).toFixed(1) : '0.0';
+    const gain = vis > 0 ? (total / vis).toFixed(1) : '1.0';
+    document.getElementById('stN').textContent = String(total);
+    document.getElementById('stVis').textContent = `${vis} (${hits.size} hits)`;
+    document.getElementById('stPruned').textContent = `${prunedPct}%`;
+    document.getElementById('stGain').textContent = `${gain}×`;
+  }
+
+  canvas.addEventListener('mousemove', e => {
+    const rect = canvas.getBoundingClientRect();
+    cursor.x = ((e.clientX - rect.left) / rect.width) * W;
+    cursor.y = ((e.clientY - rect.top) / rect.height) * H;
+    render();
+  });
+  canvas.addEventListener('click', e => {
+    const rect = canvas.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * W;
+    const y = ((e.clientY - rect.top) / rect.height) * H;
+    pts.push([x, y]);
+    rebuild();
+  });
+
+  document.getElementById('regenBtn').onclick = generatePoints;
+  document.getElementById('distSelect').onchange = e => { distKind = e.target.value; generatePoints(); };
+  document.getElementById('modeSelect').onchange = e => {
+    queryMode = e.target.value;
+    document.getElementById('kCtrl').style.display = queryMode === 'knn' ? 'block' : 'none';
+    document.getElementById('rCtrl').style.display = queryMode === 'radius' ? 'block' : 'none';
+    render();
+  };
+  document.getElementById('nSlider').oninput = e => {
+    N = Number(e.target.value);
+    document.getElementById('nVal').textContent = String(N);
+    generatePoints();
+  };
+  document.getElementById('kSlider').oninput = e => {
+    K = Number(e.target.value);
+    document.getElementById('kVal').textContent = String(K);
+    render();
+  };
+  document.getElementById('rSlider').oninput = e => {
+    R = Number(e.target.value);
+    document.getElementById('rVal').textContent = `${R} px`;
+    render();
+  };
+  document.getElementById('splitsCheck').onchange = e => { showSplits = e.target.checked; render(); };
+
+  generatePoints();
+})();
+</script>
+</body>
+</html>

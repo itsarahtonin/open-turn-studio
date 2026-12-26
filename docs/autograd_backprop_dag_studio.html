@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act MXXVI (1,026) — Reverse-Mode Autograd DAG Studio</title>
+<style>
+  :root {
+    --bg: #0b1019;
+    --panel: #141c2b;
+    --border: #2a3752;
+    --ink: #eef4ff;
+    --muted: #93a4c3;
+    --gold: #f5bf4f;
+    --cyan: #48d6ce;
+    --rose: #ff6b8b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at top, #17233a 0%, var(--bg) 72%);
+    color: var(--ink);
+    padding: 20px;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1140px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 1.5rem; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 0.9rem; margin-bottom: 16px; }
+  .grid { display: grid; grid-template-columns: 1.65fr 1fr; gap: 18px; align-items: start; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+  }
+  canvas {
+    width: 100%;
+    height: 460px;
+    background: #090e17;
+    border-radius: 10px;
+    border: 1px solid #2e3e5d;
+    display: block;
+  }
+  .controls { display: grid; gap: 11px; }
+  label { display: flex; justify-content: space-between; font-size: 0.86rem; color: var(--muted); margin-bottom: 3px; }
+  label strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: var(--gold); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  button, select {
+    background: #1d283d;
+    color: var(--ink);
+    border: 1px solid #394d72;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 0.86rem;
+    cursor: pointer;
+  }
+  button.primary { background: var(--gold); color: #111622; font-weight: 700; border-color: var(--gold); }
+  .table {
+    margin-top: 12px;
+    background: #0d1320;
+    border: 1px solid #25334e;
+    border-radius: 10px;
+    padding: 10px;
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 0.8rem;
+    line-height: 1.55;
+  }
+  .cyan { color: var(--cyan); }
+  .rose { color: var(--rose); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act MXXVI (1,026) — Reverse-Mode Autograd Computation DAG Studio</h1>
+  <div class="sub">Watch <span style="color:#48d6ce;">forward primal values</span> flow left-to-right and <span style="color:#ff6b8b;">reverse-mode adjoint gradients &part;L/&part;v</span> flow right-to-left!</div>
+
+  <div class="grid">
+    <div class="card">
+      <canvas id="dagCanvas" width="700" height="460"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="controls">
+        <div class="row">
+          <select id="exprSel">
+            <option value="neuron" selected>Neuron Loss: (tanh(w1&middot;x1 + w2&middot;x2 + b) &minus; 1)&sup2;</option>
+            <option value="rosen">Rosenbrock: (1 &minus; x1)&sup2; + 4(x2 &minus; x1&sup2;)&sup2;</option>
+          </select>
+          <button id="stepBtn" class="primary">Gradient Step (&minus;&eta;&nabla;L)</button>
+          <button id="resetBtn">Reset</button>
+        </div>
+        <div>
+          <label><span>x<sub>1</sub></span><strong id="x1Val">0.80</strong></label>
+          <input id="x1S" type="range" min="-2" max="2" step="0.05" value="0.80" />
+        </div>
+        <div>
+          <label><span>x<sub>2</sub></span><strong id="x2Val">-0.60</strong></label>
+          <input id="x2S" type="range" min="-2" max="2" step="0.05" value="-0.60" />
+        </div>
+        <div id="wBox">
+          <div>
+            <label><span>w<sub>1</sub> (learnable)</span><strong id="w1Val">0.70</strong></label>
+            <input id="w1S" type="range" min="-2" max="2" step="0.05" value="0.70" />
+          </div>
+          <div style="margin-top:8px;">
+            <label><span>w<sub>2</sub> (learnable)</span><strong id="w2Val">-0.90</strong></label>
+            <input id="w2S" type="range" min="-2" max="2" step="0.05" value="-0.90" />
+          </div>
+          <div style="margin-top:8px;">
+            <label><span>b (learnable bias)</span><strong id="bVal">0.10</strong></label>
+            <input id="bS" type="range" min="-2" max="2" step="0.05" value="0.10" />
+          </div>
+        </div>
+      </div>
+
+      <div class="table" id="gradTable"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById("dagCanvas");
+const ctx = canvas.getContext("2d");
+const exprSel = document.getElementById("exprSel");
+const x1S = document.getElementById("x1S"), x2S = document.getElementById("x2S");
+const w1S = document.getElementById("w1S"), w2S = document.getElementById("w2S"), bS = document.getElementById("bS");
+
+class Val {
+  constructor(data, label, op = "", prev = []) {
+    this.data = data;
+    this.grad = 0;
+    this.label = label;
+    this.op = op;
+    this.prev = prev;
+    this._bw = () => {};
+  }
+}
+
+function add(a, b, label) {
+  const out = new Val(a.data + b.data, label, "+", [a, b]);
+  out._bw = () => { a.grad += out.grad; b.grad += out.grad; };
+  return out;
+}
+function sub(a, b, label) {
+  const out = new Val(a.data - b.data, label, "-", [a, b]);
+  out._bw = () => { a.grad += out.grad; b.grad -= out.grad; };
+  return out;
+}
+function mul(a, b, label) {
+  const out = new Val(a.data * b.data, label, "*", [a, b]);
+  out._bw = () => { a.grad += b.data * out.grad; b.grad += a.data * out.grad; };
+  return out;
+}
+function sq(a, label) {
+  const out = new Val(a.data * a.data, label, "^2", [a]);
+  out._bw = () => { a.grad += 2 * a.data * out.grad; };
+  return out;
+}
+function tanhV(a, label) {
+  const t = Math.tanh(a.data);
+  const out = new Val(t, label, "tanh", [a]);
+  out._bw = () => { a.grad += (1 - t * t) * out.grad; };
+  return out;
+}
+
+function backward(root) {
+  const topo = [], seen = new Set();
+  function dfs(v) {
+    if (seen.has(v)) return;
+    seen.add(v);
+    for (const p of v.prev) dfs(p);
+    topo.push(v);
+  }
+  dfs(root);
+  root.grad = 1.0;
+  for (let i = topo.length - 1; i >= 0; i--) topo[i]._bw();
+  return topo;
+}
+
+function buildGraph(x1v, x2v, w1v, w2v, bv) {
+  if (exprSel.value === "neuron") {
+    const x1 = new Val(x1v, "x1"), w1 = new Val(w1v, "w1");
+    const x2 = new Val(x2v, "x2"), w2 = new Val(w2v, "w2");
+    const b = new Val(bv, "b");
+    const m1 = mul(w1, x1, "w1*x1");
+    const m2 = mul(w2, x2, "w2*x2");
+    const s1 = add(m1, m2, "dot");
+    const z = add(s1, b, "z");
+    const a = tanhV(z, "a=tanh");
+    const one = new Val(1.0, "y=1");
+    const diff = sub(a, one, "a-1");
+    const L = sq(diff, "Loss");
+    backward(L);
+    const layout = new Map([
+      [w1, [68, 70]], [x1, [68, 150]], [w2, [68, 250]], [x2, [68, 330]], [b, [210, 395]],
+      [m1, [210, 110]], [m2, [210, 290]], [s1, [335, 200]], [z, [430, 290]],
+      [a, [505, 175]], [one, [505, 365]], [diff, [590, 240]], [L, [640, 115]],
+    ]);
+    return { L, params: [w1, w2, b], all: [w1, x1, w2, x2, b, m1, m2, s1, z, a, one, diff, L], layout };
+  }
+  const x1 = new Val(x1v, "x1"), x2 = new Val(x2v, "x2");
+  const one = new Val(1.0, "1"), four = new Val(4.0, "4");
+  const d1 = sub(one, x1, "1-x1");
+  const t1 = sq(d1, "(1-x1)^2");
+  const x1sq = sq(x1, "x1^2");
+  const d2 = sub(x2, x1sq, "x2-x1^2");
+  const d2sq = sq(d2, "(x2-x1^2)^2");
+  const t2 = mul(four, d2sq, "4*(...)^2");
+  const L = add(t1, t2, "Loss");
+  backward(L);
+  const layout = new Map([
+    [one, [75, 85]], [x1, [75, 225]], [x2, [75, 365]], [four, [370, 395]],
+    [d1, [215, 110]], [t1, [385, 110]], [x1sq, [215, 255]], [d2, [345, 300]],
+    [d2sq, [470, 300]], [t2, [560, 330]], [L, [625, 185]],
+  ]);
+  return { L, params: [x1, x2], all: [one, x1, x2, four, d1, t1, x1sq, d2, d2sq, t2, L], layout };
+}
+
+function render() {
+  const x1v = Number(x1S.value), x2v = Number(x2S.value);
+  const w1v = Number(w1S.value), w2v = Number(w2S.value), bv = Number(bS.value);
+  document.getElementById("x1Val").textContent = x1v.toFixed(2);
+  document.getElementById("x2Val").textContent = x2v.toFixed(2);
+  document.getElementById("w1Val").textContent = w1v.toFixed(2);
+  document.getElementById("w2Val").textContent = w2v.toFixed(2);
+  document.getElementById("bVal").textContent = bv.toFixed(2);
+  document.getElementById("wBox").style.display = exprSel.value === "neuron" ? "block" : "none";
+
+  const g = buildGraph(x1v, x2v, w1v, w2v, bv);
+
+  // Numerical FD cross-check on first learnable parameter
+  const eps = 1e-5;
+  const gPlus = exprSel.value === "neuron"
+    ? buildGraph(x1v, x2v, w1v + eps, w2v, bv).L.data
+    : buildGraph(x1v + eps, x2v, w1v, w2v, bv).L.data;
+  const gMinus = exprSel.value === "neuron"
+    ? buildGraph(x1v, x2v, w1v - eps, w2v, bv).L.data
+    : buildGraph(x1v - eps, x2v, w1v, w2v, bv).L.data;
+  const fd0 = (gPlus - gMinus) / (2 * eps);
+  const ad0 = g.params[0].grad;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Draw directed edges
+  for (const node of g.all) {
+    const [nx, ny] = g.layout.get(node);
+    for (const p of node.prev) {
+      const [px, py] = g.layout.get(p);
+      const gradMag = Math.min(1, Math.abs(p.grad) / 3.5);
+      ctx.strokeStyle = `rgba(255, 107, 139, ${0.25 + 0.7 * gradMag})`;
+      ctx.lineWidth = 1.6 + 2.4 * gradMag;
+      ctx.beginPath();
+      ctx.moveTo(px, py);
+      ctx.lineTo(nx, ny);
+      ctx.stroke();
+    }
+  }
+
+  // Draw nodes with primal data (cyan) & reverse adjoint grad (rose)
+  for (const node of g.all) {
+    const [nx, ny] = g.layout.get(node);
+    ctx.fillStyle = node === g.L ? "#2c2212" : "#152034";
+    ctx.strokeStyle = node === g.L ? "#f5bf4f" : "#3a4f78";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(nx - 48, ny - 26, 96, 52, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#eef4ff";
+    ctx.font = "bold 11px Inter, sans-serif";
+    ctx.fillText(node.label, nx, ny - 10);
+    ctx.fillStyle = "#48d6ce";
+    ctx.font = "11px Consolas, monospace";
+    ctx.fillText(`v=${node.data.toFixed(2)}`, nx, ny + 4);
+    ctx.fillStyle = "#ff6b8b";
+    ctx.fillText(`g=${node.grad.toFixed(2)}`, nx, ny + 18);
+  }
+
+  let rows = `<div><strong>Loss L = <span class="cyan">${g.L.data.toFixed(5)}</span></strong></div>`;
+  for (const p of g.params) {
+    rows += `<div>&part;L/&part;${p.label} = <span class="rose">${p.grad.toFixed(5)}</span></div>`;
+  }
+  rows += `<div style="margin-top:6px;color:#93a4c3;">FD Check (&part;L/&part;${g.params[0].label}): AD=${ad0.toFixed(6)} vs FD=${fd0.toFixed(6)} (err=${Math.abs(ad0 - fd0).toExponential(1)})</div>`;
+  document.getElementById("gradTable").innerHTML = rows;
+}
+
+document.getElementById("stepBtn").addEventListener("click", () => {
+  const x1v = Number(x1S.value), x2v = Number(x2S.value);
+  const w1v = Number(w1S.value), w2v = Number(w2S.value), bv = Number(bS.value);
+  const g = buildGraph(x1v, x2v, w1v, w2v, bv);
+  const clamp = (v) => Math.max(-2, Math.min(2, v));
+  if (exprSel.value === "neuron") {
+    const lr = 0.25;
+    w1S.value = clamp(w1v - lr * g.params[0].grad).toFixed(2);
+    w2S.value = clamp(w2v - lr * g.params[1].grad).toFixed(2);
+    bS.value = clamp(bv - lr * g.params[2].grad).toFixed(2);
+  } else {
+    const lr = 0.03;
+    x1S.value = clamp(x1v - lr * g.params[0].grad).toFixed(2);
+    x2S.value = clamp(x2v - lr * g.params[1].grad).toFixed(2);
+  }
+  render();
+});
+
+document.getElementById("resetBtn").addEventListener("click", () => {
+  x1S.value = "0.80"; x2S.value = "-0.60";
+  w1S.value = "0.70"; w2S.value = "-0.90"; bS.value = "0.10";
+  render();
+});
+
+[exprSel, x1S, x2S, w1S, w2S, bS].forEach((el) => el.addEventListener("input", render));
+render();
+</script>
+</body>
+</html>

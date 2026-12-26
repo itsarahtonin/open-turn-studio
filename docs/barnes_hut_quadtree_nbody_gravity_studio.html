@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 1,510 - 2D Barnes-Hut Quadtree N-Body Galaxy Studio</title>
+<style>
+  :root { --bg:#040710; --panel:#0d1426; --border:#233554; --cyan:#22d3ee; --gold:#fbbf24; --rose:#fb7185; --mint:#34d399; --text:#e2e8f0; --muted:#94a3b8; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:radial-gradient(circle at 25% 10%, #121f3d, var(--bg) 68%); color:var(--text); font-family:'Segoe UI',system-ui,sans-serif; padding:18px; min-height:100vh; }
+  .wrap { max-width:1160px; margin:0 auto; display:flex; flex-direction:column; gap:14px; }
+  header { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:16px 20px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; }
+  h1 { font-size:21px; color:var(--gold); }
+  .sub { font-size:13px; color:var(--muted); margin-top:3px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px; display:flex; flex-direction:column; gap:10px; }
+  canvas { width:100%; border-radius:10px; background:#03050c; border:1px solid #1e2d48; display:block; cursor:crosshair; }
+  .controls { display:flex; flex-wrap:wrap; gap:12px; align-items:center; font-size:12px; color:var(--muted); }
+  button { background:#182742; color:var(--text); border:1px solid #354c73; border-radius:8px; padding:6px 12px; font-size:12px; font-weight:600; cursor:pointer; }
+  button.primary { background:linear-gradient(135deg,#ca8a04,#fbbf24); color:#040710; border-color:#fde047; }
+  .mono { font-family:ui-monospace,Consolas,monospace; font-size:12px; color:var(--mint); background:#060c18; border:1px solid #1e2d48; border-radius:8px; padding:9px 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>2D Barnes-Hut Quadtree O(N log N) Colliding Galaxies Studio</h1>
+      <div class="sub">Act 1,510 | Click Anywhere to Spawn a New Spinning Star Cluster, Toggle Live Adaptive Quadtree Mesh &amp; Tune Opening Angle theta</div>
+    </div>
+    <div style="font-size:12px;color:var(--cyan);font-weight:700;">Adaptive Monopole Quadtree | Symplectic Leapfrog</div>
+  </header>
+
+  <div class="card">
+    <canvas id="bhCanvas" width="1100" height="460"></canvas>
+    <div class="controls">
+      <button class="primary" id="btnCollide">Twin Spiral Collision</button>
+      <button id="btnTree">Quadtree Overlay: ON</button>
+      <button id="btnPause">Pause / Play</button>
+      <label>Opening Angle theta: <strong id="thLbl" style="color:var(--gold);">0.60</strong></label>
+      <input id="thSlider" type="range" min="10" max="120" value="60" style="accent-color:var(--gold);">
+    </div>
+    <div class="mono" id="readout">Building quadtree...</div>
+  </div>
+</div>
+
+<script>
+(function() {
+  const canvas = document.getElementById('bhCanvas');
+  const ctx = canvas.getContext('2d');
+  const thSlider = document.getElementById('thSlider');
+  const thLbl = document.getElementById('thLbl');
+  const btnTree = document.getElementById('btnTree');
+  const readout = document.getElementById('readout');
+
+  let bodies = [], showTree = true, paused = false;
+
+  function addSpiral(cx, cy, vx0, vy0, count, spin, hue) {
+    bodies.push({ x: cx, y: cy, vx: vx0, vy: vy0, m: 45, col: '#fde047', r: 4.5 });
+    for (let i = 0; i < count; i++) {
+      const rad = 18 + Math.pow(Math.random(), 0.8) * 115;
+      const ang = Math.random() * Math.PI * 2;
+      const vOrb = Math.sqrt(45 * 22 / rad) * 0.92;
+      bodies.push({
+        x: cx + rad * Math.cos(ang),
+        y: cy + rad * Math.sin(ang),
+        vx: vx0 - spin * vOrb * Math.sin(ang),
+        vy: vy0 + spin * vOrb * Math.cos(ang),
+        m: 0.7 + Math.random() * 0.8,
+        col: hue,
+        r: 1.9
+      });
+    }
+  }
+
+  function resetCollision() {
+    bodies = [];
+    addSpiral(360, 200, 0.9, 0.35, 110, 1, '#38bdf8');
+    addSpiral(740, 260, -0.9, -0.35, 110, -1, '#fb7185');
+  }
+
+  function makeNode(cx, cy, half) {
+    return { cx, cy, half, m: 0, comX: 0, comY: 0, b: null, ch: null };
+  }
+
+  function insert(nd, body, depth) {
+    if (nd.m === 0 && nd.b === null) {
+      nd.m = body.m; nd.comX = body.x; nd.comY = body.y; nd.b = body; return;
+    }
+    if (nd.b !== null) {
+      if (depth > 14) {
+        const tm = nd.m + body.m;
+        nd.comX = (nd.comX * nd.m + body.x * body.m) / tm;
+        nd.comY = (nd.comY * nd.m + body.y * body.m) / tm;
+        nd.m = tm; return;
+      }
+      const old = nd.b; nd.b = null; nd.ch = [null, null, null, null];
+      insertChild(nd, old, depth + 1);
+    }
+    insertChild(nd, body, depth + 1);
+    const tm = nd.m + body.m;
+    nd.comX = (nd.comX * nd.m + body.x * body.m) / tm;
+    nd.comY = (nd.comY * nd.m + body.y * body.m) / tm;
+    nd.m = tm;
+  }
+
+  function insertChild(nd, body, depth) {
+    const q = (body.x >= nd.cx ? 1 : 0) + (body.y >= nd.cy ? 2 : 0);
+    if (!nd.ch[q]) {
+      const h2 = nd.half * 0.5;
+      nd.ch[q] = makeNode(nd.cx + ((q & 1) ? h2 : -h2), nd.cy + ((q & 2) ? h2 : -h2), h2);
+    }
+    insert(nd.ch[q], body, depth);
+  }
+
+  let evalCount = 0;
+  function accelFromTree(nd, body, theta2, out) {
+    if (!nd || nd.m === 0 || nd.b === body) return;
+    const dx = nd.comX - body.x, dy = nd.comY - body.y;
+    const r2 = dx * dx + dy * dy;
+    const w = 2 * nd.half;
+    if (nd.b !== null || w * w < theta2 * r2) {
+      const d2 = r2 + 64;
+      const inv = (22 * nd.m) / (d2 * Math.sqrt(d2));
+      out.ax += dx * inv; out.ay += dy * inv;
+      evalCount++;
+      return;
+    }
+    if (nd.ch) {
+      for (let i = 0; i < 4; i++) if (nd.ch[i]) accelFromTree(nd.ch[i], body, theta2, out);
+    }
+  }
+
+  function drawTree(nd) {
+    if (!nd) return;
+    ctx.strokeStyle = 'rgba(34,211,238,0.16)';
+    ctx.lineWidth = 0.8;
+    ctx.strokeRect(nd.cx - nd.half, nd.cy - nd.half, nd.half * 2, nd.half * 2);
+    if (nd.ch) for (let i = 0; i < 4; i++) if (nd.ch[i]) drawTree(nd.ch[i]);
+  }
+
+  function render() {
+    const theta = Number(thSlider.value) / 100;
+    thLbl.textContent = theta.toFixed(2);
+    const W = canvas.width, H = canvas.height;
+
+    // Build root spanning all bodies
+    let minX = 0, maxX = W, minY = 0, maxY = H;
+    for (const b of bodies) {
+      if (b.x < minX) minX = b.x; if (b.x > maxX) maxX = b.x;
+      if (b.y < minY) minY = b.y; if (b.y > maxY) maxY = b.y;
+    }
+    const half = 0.52 * Math.max(maxX - minX, maxY - minY);
+    const root = makeNode(0.5 * (minX + maxX), 0.5 * (minY + maxY), half);
+    for (const b of bodies) insert(root, b, 0);
+
+    evalCount = 0;
+    if (!paused) {
+      const dt = 0.42;
+      const th2 = theta * theta;
+      for (const b of bodies) {
+        const acc = { ax: 0, ay: 0 };
+        accelFromTree(root, b, th2, acc);
+        b.vx += acc.ax * dt; b.vy += acc.ay * dt;
+      }
+      for (const b of bodies) { b.x += b.vx * dt; b.y += b.vy * dt; }
+    }
+
+    ctx.fillStyle = 'rgba(3,5,12,0.42)';
+    ctx.fillRect(0, 0, W, H);
+    if (showTree) drawTree(root);
+
+    for (const b of bodies) {
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+      ctx.fillStyle = b.col;
+      ctx.fill();
+    }
+
+    const n = bodies.length;
+    const direct = n * (n - 1);
+    const prune = evalCount > 0 ? (direct / evalCount) : 1;
+    readout.textContent =
+      'Stars N = ' + n + ' | Direct O(N^2) pairs = ' + direct.toLocaleString() +
+      ' | Barnes-Hut Evals = ' + evalCount.toLocaleString() + ' (' + prune.toFixed(1) + 'x pruning at theta=' + theta.toFixed(2) + ')';
+
+    requestAnimationFrame(render);
+  }
+
+  canvas.addEventListener('click', function(ev) {
+    const r = canvas.getBoundingClientRect();
+    const x = (ev.clientX - r.left) * (canvas.width / r.width);
+    const y = (ev.clientY - r.top) * (canvas.height / r.height);
+    if (bodies.length < 480) addSpiral(x, y, 0, 0, 45, Math.random() < 0.5 ? 1 : -1, '#34d399');
+  });
+  document.getElementById('btnCollide').addEventListener('click', resetCollision);
+  btnTree.addEventListener('click', function() {
+    showTree = !showTree;
+    btnTree.textContent = showTree ? 'Quadtree Overlay: ON' : 'Quadtree Overlay: OFF';
+  });
+  document.getElementById('btnPause').addEventListener('click', function() { paused = !paused; });
+
+  resetCollision();
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Ring-Road Phantom Traffic Jam &amp; AV Damping — Open Turn Studio Act LXXXI</title>
+<style>
+  :root {
+    --fg: var(--foreground, #e8edf8);
+    --muted: var(--muted-foreground, #94a3b8);
+    --panel: var(--card, rgba(17, 24, 39, 0.74));
+    --border: var(--card-border, rgba(148, 163, 184, 0.22));
+    --accent: var(--primary, #38bdf8);
+    --amber: #f59e0b;
+    --coral: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--fg);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.35;
+    overflow: hidden;
+  }
+  .shell {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    display: grid;
+    grid-template-columns: 280px 1fr;
+    gap: 12px;
+    align-items: center;
+    content-visibility: auto;
+    contain-intrinsic-size: 320px;
+  }
+  @media (max-width: 580px) {
+    .shell { grid-template-columns: 1fr; }
+  }
+  .ring-box {
+    width: 280px;
+    height: 280px;
+    margin: 0 auto;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #060a14;
+  }
+  #ring { width: 100%; height: 100%; display: block; }
+  .panel {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; }
+  .sub { margin: 0; font-size: 12px; color: var(--muted); }
+  .btn-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  button {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: rgba(148, 163, 184, 0.10);
+    color: var(--fg);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  button:hover {
+    background: rgba(148, 163, 184, 0.22);
+    border-color: var(--accent);
+  }
+  button.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--accent);
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .stat {
+    padding: 6px 8px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: rgba(15, 23, 42, 0.34);
+    font-variant-numeric: tabular-nums;
+  }
+  .sk { font-size: 12px; color: var(--muted); }
+  .sv { font-size: 13px; font-weight: 600; }
+  .plot-box {
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #060a14;
+  }
+  #trace { width: 100%; height: 74px; display: block; }
+</style>
+</head>
+<body>
+<div class="shell" id="widgetRoot">
+  <div class="ring-box">
+    <canvas id="ring" width="560" height="560" aria-label="22-car circular highway showing backward-propagating phantom traffic jam"></canvas>
+  </div>
+
+  <div class="panel">
+    <h1>Ring-Road Phantom Traffic Jam</h1>
+    <p class="sub">22 cars on a 230m loop with zero obstacles. Cars drive counter-clockwise while the red jam wave marches <em>backward</em>! Flip on calm cyan AVs to absorb the wave.</p>
+
+    <div class="btn-row">
+      <button id="bAv0" type="button" class="active">0 AVs (All Human)</button>
+      <button id="bAv1" type="button">1 AV (4.5%)</button>
+      <button id="bAv2" type="button">2 AVs (9.1%)</button>
+      <button id="bTap" type="button">Brake Tap!</button>
+      <button id="bPause" type="button">Pause</button>
+    </div>
+
+    <div class="stats">
+      <div class="stat">
+        <div class="sk">Speed Spread (σ)</div>
+        <div class="sv" id="stdVal">0.00 m/s</div>
+      </div>
+      <div class="stat">
+        <div class="sk">Highway Flow</div>
+        <div class="sv" id="flowVal">0.0 cars/min</div>
+      </div>
+    </div>
+
+    <div class="plot-box">
+      <canvas id="trace" width="380" height="74" aria-label="Live speed spread sigma over time"></canvas>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const ring = document.getElementById("ring");
+  const rctx = ring.getContext("2d");
+  const trc = document.getElementById("trace");
+  const tctx = trc.getContext("2d");
+  const root = document.getElementById("widgetRoot");
+  const stdVal = document.getElementById("stdVal");
+  const flowVal = document.getElementById("flowVal");
+
+  const bAv0 = document.getElementById("bAv0");
+  const bAv1 = document.getElementById("bAv1");
+  const bAv2 = document.getElementById("bAv2");
+  const bTap = document.getElementById("bTap");
+  const bPause = document.getElementById("bPause");
+
+  const N = 22;
+  const L = 230.0;
+  const V_MAX = 15.0;
+  const H_C = 10.0;
+  const W_OV = 4.0;
+  const A_HUMAN = 2.15; // crisp Hopf instability: 0 AVs jam strongly, 1-2 AVs completely dissolve the jam!
+
+  function vOpt(h) {
+    return 0.5 * V_MAX * (Math.tanh((h - H_C) / W_OV) + Math.tanh(H_C / W_OV));
+  }
+  const H_EQ = L / N;
+  const V_EQ = vOpt(H_EQ);
+
+  const x = new Float64Array(N);
+  const v = new Float64Array(N);
+  const isAv = new Uint8Array(N);
+  let numAv = 0;
+  const hist = [];
+  const MAX_HIST = 180;
+
+  const prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let running = !prefersReduced;
+  let isVisible = true;
+
+  function setAvCount(k) {
+    numAv = k;
+    isAv.fill(0);
+    for (let i = 0; i < k; i++) isAv[Math.floor((i * N) / k)] = 1;
+    bAv0.classList.toggle("active", k === 0);
+    bAv1.classList.toggle("active", k === 1);
+    bAv2.classList.toggle("active", k === 2);
+  }
+
+  function resetWithJam() {
+    for (let i = 0; i < N; i++) {
+      x[i] = (i * L) / N;
+      v[i] = V_EQ;
+    }
+    x[0] += 0.8;
+    v[0] = 2.0; // tiny initial brake tap to seed phantom wave immediately!
+    hist.length = 0;
+    // Pre-warm 60s so the classic red phantom wave is already rolling on first view
+    for (let s = 0; s < 1200; s++) step(0.05);
+  }
+
+  function step(dt) {
+    const acc = new Float64Array(N);
+    for (let i = 0; i < N; i++) {
+      const nxt = (i + 1) % N;
+      let gap = x[nxt] - x[i];
+      if (gap < 0) gap += L;
+      if (isAv[i]) {
+        const dvLead = v[nxt] - v[i];
+        const safeV = Math.min(V_EQ, Math.max(0, (gap - 3.2) * 1.15));
+        acc[i] = 1.25 * (safeV - v[i]) + 0.72 * dvLead;
+      } else {
+        acc[i] = A_HUMAN * (vOpt(gap) - v[i]);
+      }
+    }
+    for (let i = 0; i < N; i++) {
+      v[i] = Math.max(0, v[i] + acc[i] * dt);
+      x[i] = (x[i] + v[i] * dt) % L;
+    }
+  }
+
+  function isLightTheme() {
+    const bg = getComputedStyle(document.documentElement).getPropertyValue("--background").trim();
+    const m = bg && bg.match(/#([0-9a-f]{6})/i);
+    if (!m) return false;
+    const n = parseInt(m[1], 16);
+    return (((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114) > 150;
+  }
+
+  function render() {
+    const W = ring.width, H = ring.height;
+    const cx = W * 0.5, cy = H * 0.5, rad = W * 0.39;
+    const light = isLightTheme();
+
+    rctx.clearRect(0, 0, W, H);
+    rctx.fillStyle = light ? "#f8fafc" : "#060a14";
+    rctx.fillRect(0, 0, W, H);
+
+    // Asphalt ring road
+    rctx.beginPath();
+    rctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    rctx.strokeStyle = light ? "#cbd5e1" : "#1e293b";
+    rctx.lineWidth = 38;
+    rctx.stroke();
+
+    // Dashed centerline
+    rctx.beginPath();
+    rctx.setLineDash([12, 12]);
+    rctx.arc(cx, cy, rad, 0, Math.PI * 2);
+    rctx.strokeStyle = "rgba(148, 163, 184, 0.35)";
+    rctx.lineWidth = 2;
+    rctx.stroke();
+    rctx.setLineDash([]);
+
+    // Draw 22 cars colored by speed (coral=stopped jam -> amber -> emerald fast; AV=glowing cyan!)
+    let sumV = 0, sumV2 = 0;
+    for (let i = 0; i < N; i++) {
+      sumV += v[i];
+      sumV2 += v[i] * v[i];
+      const ang = -(x[i] / L) * Math.PI * 2; // counter-clockwise
+      const px = cx + Math.cos(ang) * rad;
+      const py = cy + Math.sin(ang) * rad;
+
+      rctx.save();
+      rctx.translate(px, py);
+      rctx.rotate(ang - Math.PI / 2);
+      const frac = Math.min(1, v[i] / 12.5);
+      if (isAv[i]) {
+        rctx.fillStyle = "#38bdf8";
+        rctx.strokeStyle = "#ffffff";
+        rctx.lineWidth = 2.6;
+      } else {
+        // Red (0) -> Amber (0.5) -> Emerald (1.0)
+        const hue = Math.round(frac * 145);
+        rctx.fillStyle = `hsl(${hue}, 86%, 56%)`;
+        rctx.strokeStyle = "rgba(15, 23, 42, 0.7)";
+        rctx.lineWidth = 1.5;
+      }
+      rctx.beginPath();
+      rctx.roundRect(-13, -7, 26, 14, 4);
+      rctx.fill();
+      rctx.stroke();
+      rctx.restore();
+    }
+
+    const meanV = sumV / N;
+    const stdV = Math.sqrt(Math.max(0, sumV2 / N - meanV * meanV));
+    const flow = (meanV * N / L) * 60;
+
+    // Center telemetry badge
+    rctx.fillStyle = light ? "#0f172a" : "#e2e8f0";
+    rctx.font = "700 26px ui-sans-serif, system-ui, sans-serif";
+    rctx.textAlign = "center";
+    rctx.fillText(stdV < 0.35 ? "SMOOTH" : "JAM WAVE", cx, cy - 6);
+    rctx.fillStyle = light ? "#475569" : "#94a3b8";
+    rctx.font = "500 18px ui-sans-serif, system-ui, sans-serif";
+    rctx.fillText(`⟨v⟩ = ${meanV.toFixed(1)} m/s`, cx, cy + 22);
+
+    stdVal.textContent = `${stdV.toFixed(2)} m/s`;
+    flowVal.textContent = `${flow.toFixed(1)} cars/min`;
+
+    // Trace sparkline of speed spread sigma
+    const tw = trc.width, th = trc.height;
+    tctx.fillStyle = light ? "#f8fafc" : "#060a14";
+    tctx.fillRect(0, 0, tw, th);
+    if (hist.length > 1) {
+      tctx.beginPath();
+      for (let i = 0; i < hist.length; i++) {
+        const px = (i / (MAX_HIST - 1)) * tw;
+        const py = th - 6 - Math.min(1, hist[i] / 6.5) * (th - 16);
+        if (i === 0) tctx.moveTo(px, py);
+        else tctx.lineTo(px, py);
+      }
+      tctx.strokeStyle = stdV < 0.4 ? "#34d399" : "#fb7185";
+      tctx.lineWidth = 2;
+      tctx.stroke();
+    }
+    tctx.fillStyle = light ? "#475569" : "#94a3b8";
+    tctx.font = "11px ui-sans-serif, system-ui, sans-serif";
+    tctx.fillText("Jam Intensity σ(t)", 6, 13);
+  }
+
+  bAv0.addEventListener("click", () => setAvCount(0));
+  bAv1.addEventListener("click", () => setAvCount(1));
+  bAv2.addEventListener("click", () => setAvCount(2));
+  bTap.addEventListener("click", () => { v[0] = Math.max(0, v[0] - 6.0); });
+  bPause.addEventListener("click", () => { running = !running; bPause.textContent = running ? "Pause" : "Play"; });
+
+  let frame = 0;
+  function loop() {
+    if (isVisible && running) {
+      for (let k = 0; k < 4; k++) step(0.05);
+      frame++;
+      if (frame % 3 === 0) {
+        let s = 0, s2 = 0;
+        for (let i = 0; i < N; i++) { s += v[i]; s2 += v[i] * v[i]; }
+        const m = s / N;
+        hist.push(Math.sqrt(Math.max(0, s2 / N - m * m)));
+        if (hist.length > MAX_HIST) hist.shift();
+      }
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+
+  root.addEventListener("contentvisibilityautostatechange", (e) => { isVisible = !e.skipped; });
+  if (typeof IntersectionObserver !== "undefined") {
+    new IntersectionObserver((entries) => { if (entries[0]) isVisible = entries[0].isIntersecting; }).observe(root);
+  }
+  window.addEventListener("themechange", () => render());
+  setAvCount(0);
+  resetWithJam();
+  render();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

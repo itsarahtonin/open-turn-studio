@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 1,490 - Levinson-Durbin AR Super-Resolution vs. FFT Studio</title>
+<style>
+  :root { --bg:#070b14; --panel:#0f172a; --border:#243554; --cyan:#22d3ee; --gold:#fbbf24; --rose:#fb7185; --mint:#34d399; --text:#e2e8f0; --muted:#94a3b8; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:radial-gradient(circle at 25% 10%, #14243e, var(--bg) 65%); color:var(--text); font-family:'Segoe UI',system-ui,sans-serif; padding:18px; min-height:100vh; }
+  .wrap { max-width:1160px; margin:0 auto; display:flex; flex-direction:column; gap:14px; }
+  header { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:16px 20px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; }
+  h1 { font-size:21px; color:var(--cyan); }
+  .sub { font-size:13px; color:var(--muted); margin-top:3px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px; display:flex; flex-direction:column; gap:10px; }
+  canvas { width:100%; border-radius:10px; background:#050911; border:1px solid #1e2d48; display:block; }
+  .controls { display:flex; flex-wrap:wrap; gap:14px; align-items:center; font-size:12px; color:var(--muted); }
+  input[type="range"] { accent-color:var(--cyan); width:145px; }
+  .mono { font-family:ui-monospace,Consolas,monospace; font-size:12px; color:var(--mint); background:#070d19; border:1px solid #1e2d48; border-radius:8px; padding:9px 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Levinson-Durbin AR(p) Super-Resolution vs. Standard Periodogram FFT</h1>
+      <div class="sub">Act 1,490 | Slide Two Sinusoids Closer Than the Rayleigh Limit (1/N = 0.0208) and Watch AR(p) Split What FFT Merges Into One Blob</div>
+    </div>
+    <div style="font-size:12px;color:var(--gold);font-weight:700;">Short Record N = 48 | O(p^2) Toeplitz Recursion</div>
+  </header>
+
+  <div class="card">
+    <canvas id="spCanvas" width="1100" height="390"></canvas>
+    <div class="controls">
+      <label>Tone Separation df: <strong id="dfLbl" style="color:var(--gold);">0.018</strong> (Rayleigh = 0.021)</label>
+      <input id="dfSlider" type="range" min="10" max="60" value="18">
+      <label>AR Order p: <strong id="pLbl" style="color:var(--cyan);">14</strong></label>
+      <input id="pSlider" type="range" min="4" max="22" value="14">
+      <label>Noise sigma: <strong id="nLbl" style="color:var(--rose);">0.03</strong></label>
+      <input id="nSlider" type="range" min="0" max="20" value="3">
+    </div>
+    <div class="mono" id="readout">Computing Yule-Walker spectrum...</div>
+  </div>
+</div>
+
+<script>
+(function() {
+  const N = 48;
+  const f1 = 0.200;
+  const canvas = document.getElementById('spCanvas');
+  const ctx = canvas.getContext('2d');
+  const dfSlider = document.getElementById('dfSlider');
+  const pSlider = document.getElementById('pSlider');
+  const nSlider = document.getElementById('nSlider');
+  const dfLbl = document.getElementById('dfLbl');
+  const pLbl = document.getElementById('pLbl');
+  const nLbl = document.getElementById('nLbl');
+  const readout = document.getElementById('readout');
+
+  // Fixed deterministic noise sequence so sliders glide smoothly
+  const noise = [];
+  let seed = 1490;
+  for (let i = 0; i < N; i++) {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    const u1 = Math.max(1e-6, seed / 4294967296);
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    const u2 = seed / 4294967296;
+    noise.push(Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2));
+  }
+
+  function levinsonDurbin(r, p) {
+    let a = new Float64Array(p);
+    let E = r[0];
+    let maxK = 0;
+    for (let m = 1; m <= p; m++) {
+      let acc = r[m];
+      for (let j = 1; j < m; j++) acc += a[j - 1] * r[m - j];
+      const km = -acc / Math.max(1e-12, E);
+      maxK = Math.max(maxK, Math.abs(km));
+      const aNew = Float64Array.from(a);
+      aNew[m - 1] = km;
+      for (let j = 1; j < m; j++) aNew[j - 1] = a[j - 1] + km * a[m - 1 - j];
+      a = aNew;
+      E = Math.max(1e-12, E * (1 - km * km));
+    }
+    return { a, E, maxK };
+  }
+
+  function render() {
+    const df = Number(dfSlider.value) / 1000;
+    const p = Number(pSlider.value);
+    const sigN = Number(nSlider.value) / 100;
+    const f2 = f1 + df;
+    dfLbl.textContent = df.toFixed(3);
+    pLbl.textContent = String(p);
+    nLbl.textContent = sigN.toFixed(2);
+
+    const x = new Float64Array(N);
+    for (let n = 0; n < N; n++) {
+      x[n] = Math.cos(2 * Math.PI * f1 * n) + Math.cos(2 * Math.PI * f2 * n + 0.7) + sigN * noise[n];
+    }
+
+    const r = new Float64Array(p + 1);
+    for (let lag = 0; lag <= p; lag++) {
+      let s = 0;
+      for (let n = 0; n < N - lag; n++) s += x[n] * x[n + lag];
+      r[lag] = s / N;
+    }
+    r[0] *= 1.0001;
+    const ld = levinsonDurbin(r, p);
+
+    // Evaluate AR PSD & zero-padded Periodogram across [0.10, 0.34]
+    const M = 480;
+    const fLo = 0.10, fHi = 0.34;
+    const arDb = new Float64Array(M), fftDb = new Float64Array(M);
+    for (let i = 0; i < M; i++) {
+      const f = fLo + (i / (M - 1)) * (fHi - fLo);
+      // AR denominator 1 + sum a_k e^{-i 2 pi f k}
+      let dr = 1, di = 0;
+      for (let k = 1; k <= p; k++) {
+        const ang = -2 * Math.PI * f * k;
+        dr += ld.a[k - 1] * Math.cos(ang);
+        di += ld.a[k - 1] * Math.sin(ang);
+      }
+      const arP = ld.E / Math.max(1e-12, dr * dr + di * di);
+      arDb[i] = 10 * Math.log10(arP + 1e-12);
+
+      // Hann-windowed DTFT periodogram
+      let fr = 0, fi = 0;
+      for (let n = 0; n < N; n++) {
+        const w = 0.5 * (1 - Math.cos(2 * Math.PI * n / (N - 1)));
+        const ang = -2 * Math.PI * f * n;
+        fr += x[n] * w * Math.cos(ang);
+        fi += x[n] * w * Math.sin(ang);
+      }
+      fftDb[i] = 10 * Math.log10((fr * fr + fi * fi) / N + 1e-12);
+    }
+
+    const arMax = Math.max.apply(null, arDb);
+    const fftMax = Math.max.apply(null, fftDb);
+    for (let i = 0; i < M; i++) { arDb[i] -= arMax; fftDb[i] -= fftMax; }
+
+    const W = canvas.width, H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+    const padL = 44, padR = 24, padT = 26, padB = 34;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+
+    // True tone lines
+    [f1, f2].forEach(function(ft, idx) {
+      const px = padL + ((ft - fLo) / (fHi - fLo)) * plotW;
+      ctx.strokeStyle = 'rgba(251,191,36,0.55)';
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.moveTo(px, padT); ctx.lineTo(px, padT + plotH); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = 'bold 11px monospace';
+      ctx.fillText('f' + (idx + 1) + '=' + ft.toFixed(3), px + 4, padT + 14 + idx * 14);
+    });
+
+    function plotCurve(arr, col, lw) {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = lw;
+      ctx.beginPath();
+      for (let i = 0; i < M; i++) {
+        const px = padL + (i / (M - 1)) * plotW;
+        const clamped = Math.max(-45, Math.min(0, arr[i]));
+        const py = padT + ((-clamped) / 45) * plotH;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+    plotCurve(fftDb, '#fb7185', 2.2);
+    plotCurve(arDb, '#22d3ee', 2.8);
+
+    ctx.fillStyle = '#22d3ee'; ctx.font = 'bold 12px Segoe UI'; ctx.fillText('Cyan: AR(' + p + ') Levinson-Durbin PSD', W - 260, 26);
+    ctx.fillStyle = '#fb7185'; ctx.fillText('Rose: Standard Hann FFT', W - 260, 44);
+
+    readout.textContent =
+      'N = 48 (Rayleigh 1/N = 0.0208) | Separation df = ' + df.toFixed(3) + (df < 1 / N ? ' (SUB-RAYLEIGH!)' : ' (Above Rayleigh)') +
+      ' | Max Reflection |k_m| = ' + ld.maxK.toFixed(4) + ' < 1 (Guaranteed Stable All-Pole Filter!)';
+  }
+
+  [dfSlider, pSlider, nSlider].forEach(function(s) { s.addEventListener('input', render); });
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DLVIII · Daubechies D4 & Haar Wavelet Scalogram Denoiser</title>
+<style>
+  :root {
+    --bg: #060912;
+    --panel: #0f1628;
+    --border: #1e2d4d;
+    --text: #e2e8f0;
+    --muted: #8b9bb8;
+    --cyan: #38bdf8;
+    --emerald: #34d399;
+    --gold: #fbbf24;
+    --rose: #fb7185;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 25% 0%, #141e38, var(--bg) 65%);
+    color: var(--text);
+    font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px;
+    gap: 12px;
+  }
+  header {
+    width: 100%;
+    max-width: 1100px;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  h1 {
+    font-size: 1.24rem;
+    font-weight: 700;
+    background: linear-gradient(90deg, #38bdf8, #34d399, #fbbf24);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .sub { color: var(--muted); font-size: 0.84rem; }
+  .layout {
+    width: 100%;
+    max-width: 1100px;
+    display: grid;
+    grid-template-columns: 1fr 280px;
+    gap: 14px;
+  }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+  .stage-col { display: flex; flex-direction: column; gap: 10px; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    padding: 10px 12px;
+    box-shadow: 0 12px 30px rgba(0,0,0,0.45);
+  }
+  .sec-title {
+    font-size: 0.71rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    margin-bottom: 6px;
+    display: flex;
+    justify-content: space-between;
+  }
+  canvas { width: 100%; display: block; border-radius: 8px; background: #050810; border: 1px solid #1a2642; }
+  canvas#sigCanvas { height: 230px; }
+  canvas#scaloCanvas { height: 195px; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+  .st { background: var(--panel); border: 1px solid var(--border); border-radius: 9px; padding: 8px; text-align: center; }
+  .st-l { font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .st-v { font-family: 'JetBrains Mono', monospace; font-size: 0.94rem; font-weight: 700; color: var(--cyan); }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button {
+    background: #172138;
+    color: var(--text);
+    border: 1px solid #283a60;
+    border-radius: 8px;
+    padding: 7px 9px;
+    font-size: 0.78rem;
+    cursor: pointer;
+    transition: all 0.14s ease;
+  }
+  button:hover { border-color: var(--cyan); background: #1e2d4a; }
+  button.active { background: #1b3a5c; border-color: var(--cyan); color: #fff; font-weight: 600; }
+  button.primary { background: linear-gradient(135deg, #059669, #0284c7); border: none; font-weight: 600; color: #fff; }
+  .ctrl { display: flex; flex-direction: column; gap: 4px; }
+  .ctrl-head { display: flex; justify-content: space-between; font-size: 0.78rem; }
+  .ctrl-head span:last-child { font-family: 'JetBrains Mono', monospace; color: var(--gold); }
+  input[type="range"] { width: 100%; accent-color: var(--cyan); }
+  .hint {
+    font-size: 0.74rem;
+    line-height: 1.45;
+    color: var(--muted);
+    background: rgba(56,189,248,0.06);
+    border: 1px solid rgba(56,189,248,0.18);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act DLVIII · Daubechies D4 & Haar Wavelet Scalogram Denoiser</h1>
+    <div class="sub">6-Level Orthonormal Multiresolution Analysis · Live Time–Scale Scalogram & Donoho–Johnstone VisuShrink Soft-Thresholding</div>
+  </div>
+  <div class="sub">N = 512 Exact Periodic DWT / IDWT · Zero Gibbs Ringing</div>
+</header>
+
+<div class="layout">
+  <div class="stage-col">
+    <div class="card">
+      <div class="sec-title">
+        <span>Signal Reconstruction (Emerald = Denoised · Dashed Gold = Ground Truth · Faint Dots = Noisy)</span>
+        <span id="snrBadge" style="color:#34d399;">+0.0 dB gain</span>
+      </div>
+      <canvas id="sigCanvas" width="760" height="230"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="sec-title">
+        <span>Multiresolution Wavelet Scalogram (Top: Finest Detail d₁ → Bottom: Coarse Approx a₆)</span>
+        <span id="sparseBadge" style="color:#fbbf24;">Active Coeffs: —</span>
+      </div>
+      <canvas id="scaloCanvas" width="760" height="195"></canvas>
+    </div>
+
+    <div class="stats">
+      <div class="st"><div class="st-l">Input SNR</div><div class="st-v" style="color:#fb7185;" id="mSnrIn">—</div></div>
+      <div class="st"><div class="st-l">Denoised SNR</div><div class="st-v" style="color:#34d399;" id="mSnrOut">—</div></div>
+      <div class="st"><div class="st-l">MAD σ̂ Est</div><div class="st-v" style="color:#fbbf24;" id="mSigma">—</div></div>
+      <div class="st"><div class="st-l">Retained %</div><div class="st-v" id="mRet">—</div></div>
+    </div>
+  </div>
+
+  <aside class="panel">
+    <div>
+      <div class="sec-title">Signal Waveform</div>
+      <div class="btn-grid" id="sigBtns">
+        <button data-s="jump" class="active">Jump + Spike</button>
+        <button data-s="ecg">ECG Pulse</button>
+        <button data-s="chirp">Doppler Chirp</button>
+        <button data-s="tent">C¹ Slope Kink</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec-title">Wavelet Basis</div>
+      <div class="btn-grid" id="wavBtns">
+        <button data-w="d4" class="active">Daubechies D4</button>
+        <button data-w="haar">Haar (D2)</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec-title">Threshold Rule</div>
+      <div class="btn-grid" id="thrBtns">
+        <button data-t="soft" class="active">Soft Shrink</button>
+        <button data-t="hard">Hard Prune</button>
+      </div>
+    </div>
+
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Additive Noise σ</span><span id="lblNoise">0.38</span></div>
+      <input id="slNoise" type="range" min="0.00" max="0.90" step="0.02" value="0.38">
+    </div>
+
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Shrink Threshold τ</span><span id="lblTau">0.95</span></div>
+      <input id="slTau" type="range" min="0.00" max="2.50" step="0.02" value="0.95">
+    </div>
+
+    <div class="btn-grid">
+      <button id="btnVisu" class="primary">VisuShrink Auto-τ</button>
+      <button id="btnRenoise">Resample Noise</button>
+    </div>
+
+    <div class="hint">
+      <b>Why Wavelets Beat FFT on Jumps:</b> Switch to <b>C¹ Slope Kink</b> with Noise = 0! Under <b>Daubechies D4</b> (2 vanishing moments), the linear slopes vanish identically in the scalogram, leaving only a single blazing vertical column pinpointing the exact kink!
+    </div>
+  </aside>
+</div>
+
+<script>
+(() => {
+  const N = 512, LEVELS = 6;
+  const SQRT2 = Math.SQRT2, SQRT3 = Math.sqrt(3);
+  const FILTERS = {
+    d4: {
+      h: [(1 + SQRT3) / (4 * SQRT2), (3 + SQRT3) / (4 * SQRT2), (3 - SQRT3) / (4 * SQRT2), (1 - SQRT3) / (4 * SQRT2)],
+      g: [(1 - SQRT3) / (4 * SQRT2), -(3 - SQRT3) / (4 * SQRT2), (3 + SQRT3) / (4 * SQRT2), -(1 + SQRT3) / (4 * SQRT2)],
+    },
+    haar: {
+      h: [1 / SQRT2, 1 / SQRT2],
+      g: [1 / SQRT2, -1 / SQRT2],
+    },
+  };
+
+  let sigKey = 'jump';
+  let wavKey = 'd4';
+  let thrMode = 'soft';
+  let noiseSigma = 0.38;
+  let tau = 0.95;
+
+  let clean = new Float64Array(N);
+  let rawNoise = new Float64Array(N);
+  let noisy = new Float64Array(N);
+
+  function sampleUnitNoise() {
+    for (let i = 0; i < N; i++) {
+      const u1 = Math.max(1e-12, Math.random()), u2 = Math.random();
+      rawNoise[i] = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+    }
+  }
+
+  function buildSignal() {
+    for (let i = 0; i < N; i++) {
+      const t = i / N;
+      if (sigKey === 'jump') {
+        clean[i] = 1.1 * Math.sin(4 * Math.PI * t) + (t >= 0.25 && t < 0.62 ? 2.1 : 0) + 1.7 * Math.exp(-Math.pow((t - 0.78) / 0.014, 2));
+      } else if (sigKey === 'ecg') {
+        let v = 0;
+        for (const c of [0.22, 0.54, 0.86]) {
+          v += 0.35 * Math.exp(-Math.pow((t - (c - 0.07)) / 0.018, 2));
+          v -= 0.45 * Math.exp(-Math.pow((t - (c - 0.016)) / 0.005, 2));
+          v += 2.80 * Math.exp(-Math.pow((t - c) / 0.006, 2));
+          v -= 0.70 * Math.exp(-Math.pow((t - (c + 0.016)) / 0.006, 2));
+          v += 0.65 * Math.exp(-Math.pow((t - (c + 0.08)) / 0.025, 2));
+        }
+        clean[i] = v;
+      } else if (sigKey === 'chirp') {
+        clean[i] = 2.1 * Math.sqrt(t * (1 - t) + 0.02) * Math.sin(2 * Math.PI * 1.05 / (t + 0.065));
+      } else {
+        clean[i] = t < 0.5 ? 4.4 * t - 1.1 : 4.4 * (1 - t) - 1.1;
+      }
+      noisy[i] = clean[i] + rawNoise[i] * noiseSigma;
+    }
+  }
+
+  function dwtStep(arr, h, g) {
+    const n = arr.length, half = n >> 1, L = h.length;
+    const a = new Float64Array(half), d = new Float64Array(half);
+    for (let i = 0; i < half; i++) {
+      const base = i << 1;
+      let sa = 0, sd = 0;
+      for (let k = 0; k < L; k++) {
+        const v = arr[(base + k) % n];
+        sa += h[k] * v; sd += g[k] * v;
+      }
+      a[i] = sa; d[i] = sd;
+    }
+    return [a, d];
+  }
+
+  function idwtStep(a, d, h, g) {
+    const half = a.length, n = half << 1, L = h.length;
+    const out = new Float64Array(n);
+    for (let i = 0; i < half; i++) {
+      const base = i << 1;
+      const av = a[i], dv = d[i];
+      for (let k = 0; k < L; k++) out[(base + k) % n] += h[k] * av + g[k] * dv;
+    }
+    return out;
+  }
+
+  function dwtMulti(arr, h, g) {
+    let cur = arr;
+    const dets = [];
+    for (let l = 0; l < LEVELS; l++) {
+      const [a, d] = dwtStep(cur, h, g);
+      dets.push(d);
+      cur = a;
+    }
+    return { approx: cur, dets };
+  }
+
+  function idwtMulti(approx, dets, h, g) {
+    let cur = approx;
+    for (let l = dets.length - 1; l >= 0; l--) cur = idwtStep(cur, dets[l], h, g);
+    return cur;
+  }
+
+  function snr(ref, est) {
+    let se = 0, ee = 0;
+    for (let i = 0; i < ref.length; i++) {
+      se += ref[i] * ref[i];
+      const d = ref[i] - est[i];
+      ee += d * d;
+    }
+    return 10 * Math.log10(se / Math.max(ee, 1e-18));
+  }
+
+  const sCanvas = document.getElementById('sigCanvas');
+  const sCtx = sCanvas.getContext('2d');
+  const scCanvas = document.getElementById('scaloCanvas');
+  const scCtx = scCanvas.getContext('2d');
+
+  let lastSigmaHat = 0;
+
+  function recomputeAndDraw() {
+    buildSignal();
+    const { h, g } = FILTERS[wavKey];
+    const { approx, dets } = dwtMulti(noisy, h, g);
+
+    // MAD sigma estimate from finest detail d1
+    const absD1 = Array.from(dets[0], Math.abs).sort((a, b) => a - b);
+    lastSigmaHat = absD1[absD1.length >> 1] / 0.67448975;
+
+    let kept = approx.length;
+    const shrDets = dets.map(d => {
+      const out = new Float64Array(d.length);
+      for (let i = 0; i < d.length; i++) {
+        const v = d[i], av = Math.abs(v);
+        if (av > tau) {
+          kept++;
+          out[i] = thrMode === 'soft' ? Math.sign(v) * (av - tau) : v;
+        }
+      }
+      return out;
+    });
+    const rec = idwtMulti(approx, shrDets, h, g);
+
+    // Draw signal canvas
+    const sw = sCanvas.width, sh = sCanvas.height;
+    const pad = { l: 22, r: 22, t: 18, b: 18 };
+    sCtx.clearRect(0, 0, sw, sh);
+
+    let ymin = 1e9, ymax = -1e9;
+    for (let i = 0; i < N; i++) {
+      ymin = Math.min(ymin, clean[i], noisy[i], rec[i]);
+      ymax = Math.max(ymax, clean[i], noisy[i], rec[i]);
+    }
+    const span = Math.max(1e-3, ymax - ymin);
+    ymin -= span * 0.08; ymax += span * 0.08;
+    const xPx = i => pad.l + (i / (N - 1)) * (sw - pad.l - pad.r);
+    const yPx = v => (sh - pad.b) - ((v - ymin) / (ymax - ymin)) * (sh - pad.t - pad.b);
+
+    // Noisy dots
+    if (noiseSigma > 0) {
+      sCtx.fillStyle = 'rgba(148, 163, 184, 0.35)';
+      for (let i = 0; i < N; i++) sCtx.fillRect(xPx(i) - 1, yPx(noisy[i]) - 1, 2.2, 2.2);
+    }
+
+    // Ground truth (dashed gold)
+    sCtx.strokeStyle = 'rgba(251, 191, 36, 0.78)'; sCtx.lineWidth = 1.6; sCtx.setLineDash([5, 4]);
+    sCtx.beginPath();
+    for (let i = 0; i < N; i++) { if (i === 0) sCtx.moveTo(xPx(i), yPx(clean[i])); else sCtx.lineTo(xPx(i), yPx(clean[i])); }
+    sCtx.stroke(); sCtx.setLineDash([]);
+
+    // Reconstructed curve (glowing emerald)
+    sCtx.strokeStyle = '#34d399'; sCtx.lineWidth = 2.3;
+    sCtx.beginPath();
+    for (let i = 0; i < N; i++) { if (i === 0) sCtx.moveTo(xPx(i), yPx(rec[i])); else sCtx.lineTo(xPx(i), yPx(rec[i])); }
+    sCtx.stroke();
+
+    // Draw Scalogram (6 detail rows + 1 approx row)
+    const cw = scCanvas.width, ch = scCanvas.height;
+    scCtx.clearRect(0, 0, cw, ch);
+    const rows = [...shrDets, approx];
+    const rowH = ch / rows.length;
+    let maxMag = 1e-6;
+    for (let r = 0; r < shrDets.length; r++) {
+      for (let i = 0; i < shrDets[r].length; i++) maxMag = Math.max(maxMag, Math.abs(shrDets[r][i]));
+    }
+    rows.forEach((arr, rIdx) => {
+      const m = arr.length;
+      const cellW = cw / m;
+      const isApprox = rIdx === rows.length - 1;
+      const rowMax = isApprox ? Math.max(1e-6, ...Array.from(arr, Math.abs)) : maxMag;
+      for (let i = 0; i < m; i++) {
+        const v = Math.min(1, Math.pow(Math.abs(arr[i]) / rowMax, 0.5));
+        if (v < 0.01) {
+          scCtx.fillStyle = '#070b15';
+        } else if (isApprox) {
+          scCtx.fillStyle = `rgb(${Math.round(25 + 60 * v)}, ${Math.round(80 + 145 * v)}, ${Math.round(130 + 125 * v)})`;
+        } else {
+          const R = Math.round(18 + 237 * Math.pow(v, 0.75));
+          const G = Math.round(22 + 190 * Math.pow(v, 1.1));
+          const B = Math.round(45 + 205 * (1 - Math.abs(v - 0.45) * 1.4));
+          scCtx.fillStyle = `rgb(${R},${G},${B})`;
+        }
+        scCtx.fillRect(i * cellW, rIdx * rowH, cellW + 0.5, rowH - 1.5);
+      }
+      scCtx.fillStyle = 'rgba(226,232,240,0.75)';
+      scCtx.font = '10px JetBrains Mono, monospace';
+      scCtx.fillText(isApprox ? 'a₆' : `d${rIdx + 1}`, 6, rIdx * rowH + 14);
+    });
+
+    const snrIn = noiseSigma > 0 ? snr(clean, noisy) : Infinity;
+    const snrOut = snr(clean, rec);
+    document.getElementById('mSnrIn').textContent = Number.isFinite(snrIn) ? `${snrIn.toFixed(1)} dB` : '∞ dB';
+    document.getElementById('mSnrOut').textContent = snrOut > 90 ? '>90 dB' : `${snrOut.toFixed(1)} dB`;
+    document.getElementById('mSigma').textContent = lastSigmaHat.toFixed(3);
+    document.getElementById('mRet').textContent = `${((kept / N) * 100).toFixed(1)}%`;
+    document.getElementById('sparseBadge').textContent = `Active Coeffs: ${kept} / ${N}`;
+    document.getElementById('snrBadge').textContent = Number.isFinite(snrIn) ? `${(snrOut - snrIn >= 0 ? '+' : '')}${(snrOut - snrIn).toFixed(2)} dB SNR gain` : 'Noiseless Exact Mode';
+  }
+
+  document.querySelectorAll('#sigBtns button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('#sigBtns button').forEach(x => x.classList.remove('active'));
+    b.classList.add('active'); sigKey = b.dataset.s; recomputeAndDraw();
+  }));
+  document.querySelectorAll('#wavBtns button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('#wavBtns button').forEach(x => x.classList.remove('active'));
+    b.classList.add('active'); wavKey = b.dataset.w; recomputeAndDraw();
+  }));
+  document.querySelectorAll('#thrBtns button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('#thrBtns button').forEach(x => x.classList.remove('active'));
+    b.classList.add('active'); thrMode = b.dataset.t; recomputeAndDraw();
+  }));
+
+  document.getElementById('slNoise').addEventListener('input', e => {
+    noiseSigma = parseFloat(e.target.value); document.getElementById('lblNoise').textContent = noiseSigma.toFixed(2); recomputeAndDraw();
+  });
+  document.getElementById('slTau').addEventListener('input', e => {
+    tau = parseFloat(e.target.value); document.getElementById('lblTau').textContent = tau.toFixed(2); recomputeAndDraw();
+  });
+  document.getElementById('btnVisu').addEventListener('click', () => {
+    tau = Math.min(2.5, Math.round(lastSigmaHat * Math.sqrt(2 * Math.log(N)) * 0.78 * 50) / 50);
+    document.getElementById('slTau').value = String(tau);
+    document.getElementById('lblTau').textContent = tau.toFixed(2);
+    recomputeAndDraw();
+  });
+  document.getElementById('btnRenoise').addEventListener('click', () => { sampleUnitNoise(); recomputeAndDraw(); });
+
+  sampleUnitNoise();
+  recomputeAndDraw();
+})();
+</script>
+</body>
+</html>

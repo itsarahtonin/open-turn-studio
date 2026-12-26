@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 816 — Zero-Knowledge Graph 3-Coloring Interactive Verifier</title>
+<style>
+  :root { --bg:#080c15; --panel:#101827; --ink:#e2e8f0; --muted:#94a3b8; --cyan:#38bdf8; --gold:#fbbf24; --green:#34d399; --rose:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; padding:18px; }
+  h1 { margin:0 0 4px; font-size:1.3rem; color:var(--cyan); }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .grid { display:grid; grid-template-columns:1fr 320px; gap:14px; max-width:1120px; }
+  .card { background:var(--panel); border:1px solid #1e293b; border-radius:12px; padding:14px; }
+  canvas { display:block; width:100%; border-radius:8px; background:#050810; border:1px solid #1e293b; cursor:pointer; }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:8px 0; }
+  button { background:#1e293b; color:var(--ink); border:1px solid #334155; border-radius:8px; padding:8px; font-size:0.8rem; font-weight:700; cursor:pointer; }
+  button.active { background:#0284c7; border-color:#38bdf8; color:#fff; }
+  button.warn { background:#991b1b; border-color:#fb7185; color:#fff; }
+  button.go { background:#065f46; border-color:#34d399; color:#fff; }
+  .stats { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }
+  .stat { background:#09101d; border:1px solid #1e293b; border-radius:8px; padding:8px; }
+  .stat .k { color:var(--muted); font-size:0.68rem; text-transform:uppercase; }
+  .stat .v { font-size:0.98rem; font-weight:800; margin-top:2px; font-variant-numeric:tabular-nums; }
+  .banner { margin-top:10px; padding:9px 11px; border-radius:8px; font-size:0.8rem; line-height:1.45; background:#0c1424; border:1px solid #26354d; }
+</style>
+</head>
+<body>
+<h1>Act DCCCXVI (816) — Zero-Knowledge Graph 3-Coloring Interactive Verifier</h1>
+<div class="sub">Each round, the Prover applies a fresh secret <code>S₃</code> color permutation and locks all vertices behind hash vaults. <b>Click ANY edge</b> to challenge &amp; open ONLY its two endpoints — learning zero about the global coloring while catching cheaters exponentially fast!</div>
+
+<div class="grid">
+  <div class="card">
+    <canvas id="cv" width="740" height="500"></canvas>
+  </div>
+  <div class="card">
+    <div style="font-size:0.74rem;color:var(--muted);text-transform:uppercase">Select Prover Mode</div>
+    <div class="btns">
+      <button id="mHonest" class="active">Honest (18-Node Prism)</button>
+      <button id="mCheat">Cheater (10-Node K₄)</button>
+    </div>
+
+    <div class="btns">
+      <button id="btnChallenge" class="go">Challenge Random Edge</button>
+      <button id="btnBurst" class="go">Run +15 Rounds</button>
+      <button id="btnPeek">Toggle God-Eye View</button>
+      <button id="btnReset">Reset Transcript</button>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="k">Rounds Verified</div><div class="v" id="stR">0</div></div>
+      <div class="stat"><div class="k">Verifier Verdict</div><div class="v" id="stVer" style="color:var(--green)">TRUSTING</div></div>
+      <div class="stat"><div class="k">Cheat Survival Bound</div><div class="v" id="stProb" style="color:var(--gold)">100.0%</div></div>
+      <div class="stat"><div class="k">Active S₃ Shuffle</div><div class="v" id="stPerm" style="color:var(--cyan)">(0,1,2)</div></div>
+    </div>
+
+    <div class="banner" id="msg">
+      Click any edge on the graph (or press <b>Challenge Random Edge</b>) to open its two committed color vaults!
+    </div>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const PALETTE = ['#fb7185', '#38bdf8', '#fbbf24'];
+const PERMS = [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+
+function buildHonest() {
+  const nodes = [], edges = [], col = [];
+  const cx = 370, cy = 250;
+  for (let i = 0; i < 9; i++) {
+    const a = -Math.PI/2 + 2*Math.PI*i/9;
+    nodes.push([cx + 195*Math.cos(a), cy + 195*Math.sin(a)]);
+    col.push(i % 3);
+  }
+  for (let i = 0; i < 9; i++) {
+    const a = -Math.PI/2 + 2*Math.PI*i/9;
+    nodes.push([cx + 98*Math.cos(a), cy + 98*Math.sin(a)]);
+    col.push((i + 1) % 3);
+  }
+  for (let i = 0; i < 9; i++) {
+    edges.push([i, (i+1)%9]);
+    edges.push([9+i, 9+(i+1)%9]);
+    edges.push([i, 9+i]);
+  }
+  return {nodes, edges, col};
+}
+
+function buildCheater() {
+  const cx = 370, cy = 250;
+  const nodes = [
+    [cx-70,cy-70],[cx+70,cy-70],[cx+70,cy+70],[cx-70,cy+70], // K_4 inner square
+    [cx-185,cy-145],[cx+185,cy-145],[cx+210,cy],[cx+185,cy+145],[cx-185,cy+145],[cx-210,cy]
+  ];
+  const edges = [
+    [0,1],[0,2],[0,3],[1,2],[1,3],[2,3],
+    [0,4],[1,5],[2,7],[3,8],[4,5],[5,6],[6,7],[7,8],[8,9],[9,4],[4,9],[5,7],[6,2],[9,0]
+  ];
+  // Only edge (2,3) is monochromatic!
+  const col = [0,1,2,2, 1,2,0,1,0,2];
+  return {nodes, edges, col};
+}
+
+let mode = 'honest', G = buildHonest(), perm = PERMS[0], pcol = [], rounds = 0, caught = false, lastEdge = null, godEye = false;
+
+function newCommitment() {
+  perm = PERMS[Math.floor(Math.random()*6)];
+  pcol = G.col.map(c => perm[c]);
+}
+
+function loadMode(m) {
+  mode = m; G = (m === 'honest') ? buildHonest() : buildCheater();
+  rounds = 0; caught = false; lastEdge = null;
+  document.getElementById('mHonest').className = m === 'honest' ? 'active' : '';
+  document.getElementById('mCheat').className = m === 'cheat' ? 'warn' : '';
+  newCommitment();
+  document.getElementById('msg').innerHTML = m === 'honest'
+    ? '<b>Honest Prover</b> locked an 18-node 3-colorable prism behind fresh SHA-style vaults. Click any edge to audit!'
+    : '<b>Cheating Prover</b> has a hidden K₄ clique with ONE monochromatic flaw! Challenge edges to catch the lie!';
+  render();
+}
+
+function challengeEdge(e) {
+  if (caught) return;
+  newCommitment();
+  lastEdge = e;
+  rounds++;
+  const [u, v] = e;
+  const ok = pcol[u] !== pcol[v];
+  if (!ok) {
+    caught = true;
+    document.getElementById('msg').innerHTML = `<b style="color:#fb7185">CHEATER CAUGHT ON ROUND ${rounds}!</b> Edge (${u}, ${v}) opened to IDENTICAL colors! Zero-knowledge soundness succeeded!`;
+  } else {
+    document.getElementById('msg').innerHTML = `Round <b>${rounds}</b> PASS: Edge (${u}, ${v}) opened to distinct colors under fresh S₃ permutation <code>(${perm.join(',')})</code>. Vaults re-locked!`;
+  }
+  render();
+}
+
+function render() {
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  // Edges
+  for (const e of G.edges) {
+    const [u, v] = e, a = G.nodes[u], b = G.nodes[v];
+    const isLast = lastEdge && lastEdge[0] === u && lastEdge[1] === v;
+    ctx.strokeStyle = isLast ? (caught ? '#fb7185' : '#34d399') : '#293852';
+    ctx.lineWidth = isLast ? 4.5 : 2.0;
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  }
+  // Nodes
+  for (let i = 0; i < G.nodes.length; i++) {
+    const [x, y] = G.nodes[i];
+    const open = lastEdge && (lastEdge[0] === i || lastEdge[1] === i);
+    ctx.beginPath(); ctx.arc(x, y, open ? 18 : 14, 0, Math.PI*2);
+    if (open || godEye) {
+      ctx.fillStyle = PALETTE[pcol[i]];
+      ctx.globalAlpha = open ? 1.0 : 0.45;
+      ctx.fill(); ctx.globalAlpha = 1.0;
+    } else {
+      ctx.fillStyle = '#141e33'; ctx.fill();
+    }
+    ctx.strokeStyle = open ? '#ffffff' : '#475569'; ctx.lineWidth = open ? 2.5 : 1.5; ctx.stroke();
+    ctx.fillStyle = (open || godEye) ? '#080c15' : '#94a3b8';
+    ctx.font = 'bold 12px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(open ? String(i) : '🔒', x, y + 0.5);
+  }
+
+  document.getElementById('stR').textContent = String(rounds);
+  const ver = document.getElementById('stVer');
+  ver.textContent = caught ? 'CAUGHT!' : (rounds ? 'VERIFIED' : 'READY');
+  ver.style.color = caught ? '#fb7185' : '#34d399';
+  const surv = Math.pow(1 - 1/G.edges.length, rounds);
+  document.getElementById('stProb').textContent = (surv * 100).toFixed(surv < 0.01 ? 3 : 1) + '%';
+  document.getElementById('stPerm').textContent = `(${perm.join(',')})`;
+}
+
+cv.addEventListener('click', ev => {
+  const r = cv.getBoundingClientRect();
+  const x = (ev.clientX - r.left)*(cv.width/r.width), y = (ev.clientY - r.top)*(cv.height/r.height);
+  let bestE = null, bestD = 18;
+  for (const e of G.edges) {
+    const [ax, ay] = G.nodes[e[0]], [bx, by] = G.nodes[e[1]];
+    const dx = bx-ax, dy = by-ay, l2 = dx*dx+dy*dy;
+    const t = Math.max(0, Math.min(1, ((x-ax)*dx + (y-ay)*dy)/l2));
+    const d = Math.hypot(x - (ax+t*dx), y - (ay+t*dy));
+    if (d < bestD) { bestD = d; bestE = e; }
+  }
+  if (bestE) challengeEdge(bestE);
+});
+
+document.getElementById('mHonest').onclick = () => loadMode('honest');
+document.getElementById('mCheat').onclick = () => loadMode('cheat');
+document.getElementById('btnChallenge').onclick = () => challengeEdge(G.edges[Math.floor(Math.random()*G.edges.length)]);
+document.getElementById('btnBurst').onclick = () => {
+  for (let k = 0; k < 15 && !caught; k++) challengeEdge(G.edges[Math.floor(Math.random()*G.edges.length)]);
+};
+document.getElementById('btnPeek').onclick = () => { godEye = !godEye; render(); };
+document.getElementById('btnReset').onclick = () => loadMode(mode);
+loadMode('honest');
+</script>
+</body>
+</html>

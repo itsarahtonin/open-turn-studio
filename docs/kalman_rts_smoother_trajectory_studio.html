@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,624 | Kalman Filter vs. RTS Fixed-Interval Smoother Studio</title>
+<style>
+  :root { --bg:#080c15; --panel:#11192b; --border:#243554; --ink:#e8f1ff; --muted:#8fa4c8; --cyan:#38bdf8; --amber:#f59e0b; --mint:#34d399; --rose:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--ink); display:flex; flex-direction:column; min-height:100vh; }
+  header { padding:14px 22px; background:var(--panel); border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+  h1 { margin:0; font-size:18px; color:#7dd3fc; }
+  .sub { font-size:12px; color:var(--muted); }
+  main { display:grid; grid-template-columns:1fr 310px; gap:16px; padding:16px; flex:1; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px; }
+  canvas { width:100%; height:500px; display:block; border-radius:8px; background:#050811; }
+  label { display:block; font-size:12px; color:var(--muted); margin-top:10px; }
+  input[type=range] { width:100%; accent-color:var(--cyan); }
+  .kpi { background:#0b1222; border:1px solid var(--border); border-radius:8px; padding:10px; margin-top:10px; }
+  .kpi .k { font-size:11px; color:var(--muted); }
+  .kpi .v { font-size:18px; font-weight:700; margin-top:2px; }
+  .btn-row { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
+  button { background:#1e2c4a; color:var(--ink); border:1px solid #355084; border-radius:8px; padding:7px 11px; font-size:12px; cursor:pointer; }
+  button:hover { background:#2a3e68; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act 1,624 | Forward Kalman Filter vs. Backward Rauch-Tung-Striebel (RTS) Smoother Studio</h1>
+    <div class="sub">White dashed = True Path | Rose dots = Noisy GPS | Amber = Forward Causal KF | Cyan = Non-Causal RTS Smoother</div>
+  </div>
+  <div class="sub">Century XVII Interactive Studio</div>
+</header>
+<main>
+  <div class="card">
+    <canvas id="cv" width="840" height="500"></canvas>
+  </div>
+  <div class="card">
+    <div class="kpi"><div class="k">Raw GPS Measurement RMSE</div><div class="v" id="rObs" style="color:#fb7185;">0.000</div></div>
+    <div class="kpi"><div class="k">Forward Causal Kalman Filter RMSE</div><div class="v" id="rKf" style="color:#f59e0b;">0.000</div></div>
+    <div class="kpi"><div class="k">Backward RTS Smoother RMSE (Batch-MAP)</div><div class="v" id="rRts" style="color:#38bdf8;">0.000</div></div>
+
+    <label>Measurement Noise sigma_r: <b id="srVal">1.20</b></label>
+    <input id="sr" type="range" min="0.20" max="2.50" step="0.05" value="1.20">
+
+    <label>Process Acceleration Noise q: <b id="qVal">0.35</b></label>
+    <input id="qn" type="range" min="0.05" max="1.50" step="0.05" value="0.35">
+
+    <div class="btn-row">
+      <button id="btnNew">New Random Track</button>
+    </div>
+    <p class="sub" style="margin-top:14px;line-height:1.5;">
+      Notice how the causal Forward Kalman Filter lags behind sharp turns until new GPS fixes arrive, while the Backward RTS pass propagates future observations backwards to eliminate lag and match the exact global Batch-MAP estimate!
+    </p>
+  </div>
+</main>
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const srEl = document.getElementById('sr');
+const qEl = document.getElementById('qn');
+const srVal = document.getElementById('srVal');
+const qVal = document.getElementById('qVal');
+const rObsEl = document.getElementById('rObs');
+const rKfEl = document.getElementById('rKf');
+const rRtsEl = document.getElementById('rRts');
+
+let seed = 1624;
+function rnd() { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
+function randn() { return Math.sqrt(-2 * Math.log(Math.max(1e-12, rnd()))) * Math.cos(2 * Math.PI * rnd()); }
+
+// 1D position + velocity filter applied identically to X and Y axes (exact decoupled 2D CV model!)
+function filter1D(obs, dt, q, rVar) {
+  const T = obs.length;
+  const xf = [], Pf = [], xp = [], Pp = [];
+  const q11 = q * dt**4 / 4 + 1e-4, q12 = q * dt**3 / 2, q22 = q * dt**2 + 1e-4;
+  let m = [obs[0], 0], P = [[10, 0], [0, 10]];
+
+  for (let k = 0; k < T; k++) {
+    let mp, Ppr;
+    if (k === 0) { mp = m.slice(); Ppr = [[P[0][0], P[0][1]], [P[1][0], P[1][1]]]; }
+    else {
+      mp = [m[0] + dt * m[1], m[1]];
+      Ppr = [
+        [P[0][0] + 2 * dt * P[0][1] + dt * dt * P[1][1] + q11, P[0][1] + dt * P[1][1] + q12],
+        [P[0][1] + dt * P[1][1] + q12, P[1][1] + q22]
+      ];
+    }
+    xp.push(mp); Pp.push(Ppr);
+    const S = Ppr[0][0] + rVar;
+    const K0 = Ppr[0][0] / S, K1 = Ppr[1][0] / S;
+    const inn = obs[k] - mp[0];
+    m = [mp[0] + K0 * inn, mp[1] + K1 * inn];
+    P = [
+      [(1 - K0) * Ppr[0][0], (1 - K0) * Ppr[0][1]],
+      [Ppr[1][0] - K1 * Ppr[0][0], Ppr[1][1] - K1 * Ppr[0][1]]
+    ];
+    xf.push(m); Pf.push(P);
+  }
+
+  // Backward RTS pass
+  const xs = new Array(T);
+  xs[T - 1] = xf[T - 1].slice();
+  for (let k = T - 2; k >= 0; k--) {
+    const Pfk = Pf[k], Ppn = Pp[k + 1];
+    // C = P_f[k] * F^T * P_p[k+1]^{-1}
+    const a00 = Pfk[0][0] + dt * Pfk[0][1], a01 = Pfk[0][1];
+    const a10 = Pfk[1][0] + dt * Pfk[1][1], a11 = Pfk[1][1];
+    const det = Ppn[0][0] * Ppn[1][1] - Ppn[0][1] * Ppn[1][0];
+    const inv00 = Ppn[1][1] / det, inv01 = -Ppn[0][1] / det, inv10 = -Ppn[1][0] / det, inv11 = Ppn[0][0] / det;
+    const c00 = a00 * inv00 + a01 * inv10, c01 = a00 * inv01 + a01 * inv11;
+    const c10 = a10 * inv00 + a11 * inv10, c11 = a10 * inv01 + a11 * inv11;
+    const d0 = xs[k + 1][0] - xp[k + 1][0], d1 = xs[k + 1][1] - xp[k + 1][1];
+    xs[k] = [xf[k][0] + c00 * d0 + c01 * d1, xf[k][1] + c10 * d0 + c11 * d1];
+  }
+  return {xf, xs};
+}
+
+let trackNoiseX = [], trackNoiseY = [], trueX = [], trueY = [];
+function genTrack() {
+  const T = 90;
+  trueX = []; trueY = []; trackNoiseX = []; trackNoiseY = [];
+  for (let k = 0; k < T; k++) {
+    const t = k / (T - 1);
+    trueX.push(t * 22 - 11);
+    trueY.push(4.5 * Math.sin(2.4 * Math.PI * t) + 1.8 * Math.cos(5.0 * Math.PI * t));
+    trackNoiseX.push(randn());
+    trackNoiseY.push(randn());
+  }
+  render();
+}
+
+function render() {
+  const sr = parseFloat(srEl.value), q = parseFloat(qEl.value);
+  srVal.textContent = sr.toFixed(2);
+  qVal.textContent = q.toFixed(2);
+  const T = trueX.length;
+  const obsX = trueX.map((v, i) => v + sr * trackNoiseX[i]);
+  const obsY = trueY.map((v, i) => v + sr * trackNoiseY[i]);
+
+  const fx = filter1D(obsX, 0.25, q, sr * sr);
+  const fy = filter1D(obsY, 0.25, q, sr * sr);
+
+  let sObs = 0, sKf = 0, sRts = 0;
+  for (let i = 0; i < T; i++) {
+    sObs += (obsX[i] - trueX[i])**2 + (obsY[i] - trueY[i])**2;
+    sKf += (fx.xf[i][0] - trueX[i])**2 + (fy.xf[i][0] - trueY[i])**2;
+    sRts += (fx.xs[i][0] - trueX[i])**2 + (fy.xs[i][0] - trueY[i])**2;
+  }
+  rObsEl.textContent = Math.sqrt(sObs / T).toFixed(3);
+  rKfEl.textContent = Math.sqrt(sKf / T).toFixed(3);
+  rRtsEl.textContent = Math.sqrt(sRts / T).toFixed(3);
+
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const toPx = (x, y) => [44 + ((x + 12.5) / 25) * (cv.width - 88), cv.height / 2 - y * 27];
+
+  // Noisy GPS dots
+  ctx.fillStyle = 'rgba(251, 113, 133, 0.55)';
+  for (let i = 0; i < T; i++) {
+    const [px, py] = toPx(obsX[i], obsY[i]);
+    ctx.beginPath(); ctx.arc(px, py, 3.2, 0, Math.PI * 2); ctx.fill();
+  }
+
+  function strokePath(xs, ys, color, width, dash) {
+    ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash);
+    ctx.beginPath();
+    for (let i = 0; i < T; i++) {
+      const [px, py] = toPx(xs[i], ys[i]);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+  strokePath(trueX, trueY, 'rgba(248, 250, 252, 0.65)', 2.0, [6, 5]);
+  strokePath(fx.xf.map(v => v[0]), fy.xf.map(v => v[0]), '#f59e0b', 2.4, []);
+  strokePath(fx.xs.map(v => v[0]), fy.xs.map(v => v[0]), '#38bdf8', 3.0, []);
+}
+
+document.getElementById('btnNew').onclick = () => { seed = (seed + 9973) >>> 0; genTrack(); };
+[srEl, qEl].forEach(el => el.addEventListener('input', render));
+genTrack();
+</script>
+</body>
+</html>

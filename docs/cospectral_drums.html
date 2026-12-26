@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Can You Hear the Shape of a Graph Drum?</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .mode-btn, .drum-btn {
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+    .graph-node {
+      cursor: pointer;
+      transition: r 120ms ease;
+    }
+    @media (prefers-reduced-motion: no-preference) {
+      .ring-pulse {
+        animation: pulseRing 680ms ease-out forwards;
+      }
+    }
+    @keyframes pulseRing {
+      0% { opacity: 0.9; transform: scale(1); }
+      100% { opacity: 0; transform: scale(2.1); }
+    }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0 select-none">
+  <div class="py-1.5 space-y-2.5">
+    <!-- Top bar: Laplacian toggle & compare -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
+      <div class="flex items-center gap-1" role="tablist" aria-label="Laplacian operator">
+        <button id="op-L" role="tab" aria-selected="true" class="mode-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">
+          Standard Laplacian (L)
+        </button>
+        <button id="op-Ln" role="tab" aria-selected="false" class="mode-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">
+          Normalized (L_norm)
+        </button>
+      </div>
+      <button id="btn-ab" type="button" class="drum-btn px-2.5 py-1 text-xs rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)]">
+        Strike A then B
+      </button>
+    </div>
+
+    <!-- Side-by-side graph drums -->
+    <div class="grid grid-cols-2 gap-2.5">
+      <!-- Shape A -->
+      <div class="rounded-md border border-[var(--card-border)] bg-[var(--card)]/50 p-2 flex flex-col gap-1.5">
+        <div class="flex items-center justify-between gap-1 text-xs">
+          <span class="font-medium text-[var(--foreground)] truncate">A · Bowtie (1 tri)</span>
+          <button id="strike-A" type="button" class="drum-btn px-2 py-0.5 text-xs rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)]">Strike</button>
+        </div>
+        <svg id="svg-A" viewBox="0 0 240 132" class="w-full h-[132px] overflow-visible" aria-label="Graph A: Triangle and square joined at a hub vertex. Click any node to pluck locally."></svg>
+        <div id="bars-A" class="flex items-end gap-1 h-9 pt-1 border-t border-[var(--card-border)]" aria-label="Modal frequencies for Graph A"></div>
+      </div>
+
+      <!-- Shape B -->
+      <div class="rounded-md border border-[var(--card-border)] bg-[var(--card)]/50 p-2 flex flex-col gap-1.5">
+        <div class="flex items-center justify-between gap-1 text-xs">
+          <span class="font-medium text-[var(--foreground)] truncate">B · Lantern (0 tri)</span>
+          <button id="strike-B" type="button" class="drum-btn px-2 py-0.5 text-xs rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)]">Strike</button>
+        </div>
+        <svg id="svg-B" viewBox="0 0 240 132" class="w-full h-[132px] overflow-visible" aria-label="Graph B: Bipartite K2,3 lantern with a dangling leaf antenna. Click any node to pluck locally."></svg>
+        <div id="bars-B" class="flex items-end gap-1 h-9 pt-1 border-t border-[var(--card-border)]" aria-label="Modal frequencies for Graph B"></div>
+      </div>
+    </div>
+
+    <!-- Status caption -->
+    <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
+      <span id="status-line" class="min-w-0 flex-1 truncate">Under L, whole-drum strikes ring 100% identically—tap individual vertices to hear local modes!</span>
+      <span id="spec-badge" class="font-mono tabular-nums shrink-0">ω_max / ω_min = φ²</span>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      // Exact verified spectra and squared eigenvector weights from cospectral_drums.py
+      // Note: modes 1..5 are the 5 nonzero vibrational modes (mode 0 is DC lambda=0).
+      const GRAPHS = {
+        A: {
+          name: 'Bowtie',
+          edges: [[0,2],[0,3],[0,4],[0,5],[1,4],[1,5],[2,3]],
+          // Clean geometric layout: triangle on left (2,3->0), diamond on right (0->4,5->1)
+          pos: [
+            { x: 108, y: 66, tag: 'hub (d=4)' },
+            { x: 214, y: 66, tag: 'tip' },
+            { x: 34,  y: 26, tag: 'tri' },
+            { x: 34,  y: 106, tag: 'tri' },
+            { x: 162, y: 24, tag: 'sq' },
+            { x: 162, y: 108, tag: 'sq' }
+          ],
+          L: {
+            vals: [0.763932, 2.0, 3.0, 3.0, 5.236068],
+            sq: [
+              [0.0146, 0.0000, 0.0132, 0.1201, 0.6854],
+              [0.2618, 0.0000, 0.0528, 0.4805, 0.0382],
+              [0.2618, 0.0000, 0.5309, 0.0024, 0.0382],
+              [0.2618, 0.0000, 0.3766, 0.1567, 0.0382],
+              [0.1000, 0.5000, 0.0132, 0.1201, 0.1000],
+              [0.1000, 0.5000, 0.0132, 0.1201, 0.1000]
+            ]
+          },
+          Ln: {
+            vals: [0.376510, 1.0, 1.222521, 1.5, 1.900969],
+            sq: [
+              [0.0283, 0.0000, 0.4639, 0.0000, 0.2221],
+              [0.2857, 0.0000, 0.2857, 0.0000, 0.2857],
+              [0.2319, 0.0000, 0.1111, 0.5000, 0.0141],
+              [0.2319, 0.0000, 0.1111, 0.5000, 0.0141],
+              [0.1111, 0.5000, 0.0141, 0.0000, 0.2319],
+              [0.1111, 0.5000, 0.0141, 0.0000, 0.2319]
+            ]
+          }
+        },
+        B: {
+          name: 'Lantern',
+          edges: [[0,2],[0,4],[0,5],[1,2],[1,4],[1,5],[2,3]],
+          // Clean bipartite K2,3 lantern: left pair (0,1) connected to middle-right triple (2,4,5) + leaf (3)
+          pos: [
+            { x: 52,  y: 34, tag: 'L' },
+            { x: 52,  y: 98, tag: 'L' },
+            { x: 146, y: 66, tag: 'neck' },
+            { x: 214, y: 66, tag: 'leaf (d=1)' },
+            { x: 132, y: 20, tag: 'R' },
+            { x: 132, y: 112, tag: 'R' }
+          ],
+          L: {
+            vals: [0.763932, 2.0, 3.0, 3.0, 5.236068],
+            sq: [
+              [0.0382, 0.0000, 0.0000, 0.5333, 0.2618],
+              [0.0382, 0.0000, 0.1250, 0.4083, 0.2618],
+              [0.0382, 0.0000, 0.5000, 0.0333, 0.2618],
+              [0.6854, 0.0000, 0.1250, 0.0083, 0.0146],
+              [0.1000, 0.5000, 0.1250, 0.0083, 0.1000],
+              [0.1000, 0.5000, 0.1250, 0.0083, 0.1000]
+            ]
+          },
+          Ln: {
+            vals: [0.528595, 1.0, 1.0, 1.471405, 2.0],
+            sq: [
+              [0.0357, 0.0173, 0.4827, 0.0357, 0.2143],
+              [0.0357, 0.0173, 0.4827, 0.0357, 0.2143],
+              [0.2857, 0.0000, 0.0000, 0.2857, 0.2143],
+              [0.4286, 0.0000, 0.0000, 0.4286, 0.0714],
+              [0.1071, 0.4827, 0.0173, 0.1071, 0.1429],
+              [0.1071, 0.4827, 0.0173, 0.1071, 0.1429]
+            ]
+          }
+        }
+      };
+
+      const opL = document.getElementById('op-L');
+      const opLn = document.getElementById('op-Ln');
+      const btnAB = document.getElementById('btn-ab');
+      const btnA = document.getElementById('strike-A');
+      const btnB = document.getElementById('strike-B');
+      const statusLine = document.getElementById('status-line');
+      const specBadge = document.getElementById('spec-badge');
+
+      let mode = 'L';
+      let audioCtx = null;
+      let timers = [];
+
+      function ensureAudio() {
+        if (!audioCtx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          audioCtx = new AC();
+        }
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+      }
+
+      function clearTimers() {
+        timers.forEach(t => clearTimeout(t));
+        timers = [];
+      }
+
+      function isLight() {
+        if (document.documentElement.classList.contains('light')) return true;
+        if (document.documentElement.classList.contains('dark')) return false;
+        return window.matchMedia('(prefers-color-scheme: light)').matches;
+      }
+
+      function modeColor(idx) {
+        const dark = ['#F5B951', '#52D1DC', '#B892FF', '#B892FF', '#F26B5B'];
+        const light = ['#C98212', '#0D8F9C', '#7C52D9', '#7C52D9', '#D64538'];
+        return isLight() ? light[idx] : dark[idx];
+      }
+
+      function renderGraph(key) {
+        const g = GRAPHS[key];
+        const svg = document.getElementById(`svg-${key}`);
+        const light = isLight();
+        const edgeCol = light ? 'rgba(60, 56, 48, 0.38)' : 'rgba(215, 224, 240, 0.36)';
+        const nodeFill = key === 'A' ? (light ? '#0D8F9C' : '#52D1DC') : (light ? '#C98212' : '#F5B951');
+        const labelCol = light ? 'rgba(40, 38, 34, 0.72)' : 'rgba(220, 226, 238, 0.72)';
+
+        let html = '';
+        g.edges.forEach(([u, v]) => {
+          const p1 = g.pos[u], p2 = g.pos[v];
+          html += `<line x1="${p1.x}" y1="${p1.y}" x2="${p2.x}" y2="${p2.y}" stroke="${edgeCol}" stroke-width="2" />`;
+        });
+        g.pos.forEach((p, idx) => {
+          html += `<g data-node="${idx}" class="graph-node">`;
+          html += `<circle cx="${p.x}" cy="${p.y}" r="14" fill="transparent" />`;
+          html += `<circle class="pulse-slot" cx="${p.x}" cy="${p.y}" r="8" fill="none" stroke="${nodeFill}" stroke-width="1.5" opacity="0" style="transform-origin:${p.x}px ${p.y}px" />`;
+          html += `<circle cx="${p.x}" cy="${p.y}" r="7.5" fill="${nodeFill}" stroke="${light ? '#fff' : '#0b101c'}" stroke-width="1.5" />`;
+          if (idx === 0 && key === 'A') {
+            html += `<text x="${p.x}" y="${p.y - 13}" text-anchor="middle" font-size="10" fill="${labelCol}" font-family="ui-monospace,monospace">hub</text>`;
+          } else if (idx === 3 && key === 'B') {
+            html += `<text x="${p.x}" y="${p.y - 13}" text-anchor="middle" font-size="10" fill="${labelCol}" font-family="ui-monospace,monospace">leaf</text>`;
+          }
+          html += `</g>`;
+        });
+        svg.innerHTML = html;
+
+        svg.querySelectorAll('g[data-node]').forEach(el => {
+          el.addEventListener('click', () => {
+            clearTimers();
+            const nIdx = Number(el.getAttribute('data-node'));
+            strike(key, nIdx);
+          });
+        });
+      }
+
+      function renderBars(key, weights = null) {
+        const g = GRAPHS[key][mode];
+        const container = document.getElementById(`bars-${key}`);
+        container.innerHTML = '';
+        const vals = g.vals;
+        const maxVal = Math.max(...vals);
+
+        vals.forEach((lam, i) => {
+          const w = weights ? weights[i] : 0.2;
+          const pct = Math.max(12, Math.min(100, Math.round((w / 0.72) * 100)));
+          const col = modeColor(i);
+          const wrap = document.createElement('div');
+          wrap.className = 'flex-1 flex flex-col items-center justify-end h-full gap-0.5';
+          wrap.title = `λ = ${lam.toFixed(3)} · ω = ${Math.sqrt(lam).toFixed(3)} · weight ${(w * 100).toFixed(1)}%`;
+          wrap.innerHTML = `
+            <div class="w-full rounded-t" style="height:${pct}%;background:${col};opacity:${weights ? 0.92 : 0.45}"></div>
+            <span class="text-[12px] leading-none font-mono tabular-nums text-[var(--muted-foreground)]">${lam.toFixed(1)}</span>
+          `;
+          container.appendChild(wrap);
+        });
+      }
+
+      function animatePulse(key, nodeIdx = null) {
+        const svg = document.getElementById(`svg-${key}`);
+        const slots = svg.querySelectorAll('.pulse-slot');
+        slots.forEach((el, i) => {
+          if (nodeIdx !== null && i !== nodeIdx) return;
+          el.classList.remove('ring-pulse');
+          void el.getBoundingClientRect();
+          el.classList.add('ring-pulse');
+        });
+      }
+
+      function strike(key, nodeIdx = null) {
+        ensureAudio();
+        const spec = GRAPHS[key][mode];
+        const vals = spec.vals;
+        // Whole-drum uniform strike excites every mode equally (0.20 each);
+        // Vertex pluck excites each mode by its exact squared eigenvector weight |u_k(v)|^2!
+        const weights = nodeIdx === null ? [0.2, 0.2, 0.2, 0.2, 0.2] : spec.sq[nodeIdx];
+
+        const now = audioCtx.currentTime;
+        const baseHz = mode === 'L' ? 280 : 350;
+        const dur = 1.65;
+
+        const master = audioCtx.createGain();
+        master.gain.setValueAtTime(0.0001, now);
+        master.gain.linearRampToValueAtTime(0.19, now + 0.01);
+        master.gain.exponentialRampToValueAtTime(0.0004, now + dur);
+        master.connect(audioCtx.destination);
+
+        const wSum = weights.reduce((a, b) => a + b, 0) || 1;
+        vals.forEach((lam, i) => {
+          const w = weights[i] / wSum;
+          if (w < 0.004) return;
+          const freq = baseHz * Math.sqrt(lam);
+          const osc = audioCtx.createOscillator();
+          const g = audioCtx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now);
+          const modeDur = Math.max(0.35, dur / (1 + i * 0.22));
+          g.gain.setValueAtTime(w * 0.85, now);
+          g.gain.exponentialRampToValueAtTime(0.0003, now + modeDur);
+          osc.connect(g);
+          g.connect(master);
+          osc.start(now);
+          osc.stop(now + dur + 0.05);
+        });
+
+        animatePulse(key, nodeIdx);
+        renderBars(key, weights);
+
+        if (nodeIdx === null) {
+          statusLine.textContent = mode === 'L'
+            ? `Struck ${GRAPHS[key].name} whole under L — exact same 5 pitches {0.76, 2, 3, 3, 5.24}!`
+            : `Struck ${GRAPHS[key].name} whole under L_norm — top mode λ = ${vals[4].toFixed(3)} ${key === 'B' ? '(exact 2.0 bipartite!)' : '(non-bipartite)'}.`;
+        } else {
+          const tag = GRAPHS[key].pos[nodeIdx].tag;
+          const topMode = weights.indexOf(Math.max(...weights));
+          statusLine.textContent = `Plucked ${GRAPHS[key].name} node ${nodeIdx} (${tag}) — dominated by λ = ${vals[topMode].toFixed(2)} (${Math.round(weights[topMode]*100)}% energy).`;
+        }
+      }
+
+      function setMode(next) {
+        clearTimers();
+        mode = next;
+        const isStd = mode === 'L';
+        opL.setAttribute('aria-selected', String(isStd));
+        opLn.setAttribute('aria-selected', String(!isStd));
+        opL.className = isStd
+          ? 'mode-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium'
+          : 'mode-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]';
+        opLn.className = !isStd
+          ? 'mode-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium'
+          : 'mode-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]';
+
+        specBadge.textContent = isStd ? 'ω_max / ω_min = φ²' : 'B hits λ = 2.000';
+        statusLine.textContent = isStd
+          ? 'Under L, whole-drum strikes ring 100% identically—tap hub vs. leaf to hear the mirror flip!'
+          : 'Under L_norm (degree-weighted mass), bipartite Lantern hits λ = 2.0 and blows its cover!';
+        renderBars('A');
+        renderBars('B');
+      }
+
+      opL.addEventListener('click', () => setMode('L'));
+      opLn.addEventListener('click', () => setMode('Ln'));
+      btnA.addEventListener('click', () => { clearTimers(); strike('A', null); });
+      btnB.addEventListener('click', () => { clearTimers(); strike('B', null); });
+      btnAB.addEventListener('click', () => {
+        clearTimers();
+        strike('A', null);
+        timers.push(setTimeout(() => strike('B', null), 1250));
+      });
+
+      function renderAll() {
+        renderGraph('A');
+        renderGraph('B');
+        renderBars('A');
+        renderBars('B');
+      }
+
+      window.addEventListener('themechange', renderAll);
+      renderAll();
+    })();
+  </script>
+</body>
+</html>

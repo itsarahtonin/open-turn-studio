@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,437 - Interactive Natural Cubic Spline &amp; C^2 Curvature-Comb Studio</title>
+<style>
+  :root { --bg:#080c17; --panel:#10192c; --ink:#ecf3ff; --muted:#91a7cc; --sky:#38bdf8; --gold:#f59e0b; --mint:#34d399; --rose:#fb7185; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:radial-gradient(circle at top,#14233f,#060a13 74%); color:var(--ink); min-height:100vh; padding:18px; }
+  .wrap { max-width:1120px; margin:0 auto; }
+  header { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:1px solid #223456; padding-bottom:12px; margin-bottom:14px; flex-wrap:wrap; gap:10px; }
+  h1 { font-size:1.32rem; color:var(--sky); }
+  .sub { font-size:.85rem; color:var(--muted); margin-top:4px; }
+  .grid { display:grid; grid-template-columns:1fr 315px; gap:14px; }
+  @media (max-width:880px){ .grid{ grid-template-columns:1fr; } }
+  .card { background:rgba(16,25,44,.93); border:1px solid #233659; border-radius:12px; padding:14px; box-shadow:0 12px 30px rgba(0,0,0,.45); }
+  canvas { width:100%; height:auto; display:block; border-radius:8px; background:#050914; border:1px solid #1d2f52; cursor:grab; }
+  .ctrl { display:flex; flex-direction:column; gap:11px; }
+  label { display:flex; justify-content:space-between; font-size:.82rem; color:var(--muted); margin-bottom:4px; }
+  label strong { color:var(--ink); }
+  input[type=range] { width:100%; accent-color:var(--sky); }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  button { background:#182642; color:var(--ink); border:1px solid #2c446e; border-radius:8px; padding:8px 10px; font-size:.8rem; font-weight:600; cursor:pointer; }
+  button:hover { border-color:var(--sky); }
+  button.primary { background:linear-gradient(135deg,#0284c7,#2563eb); border-color:#7dd3fc; }
+  .metrics { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .m { background:#0b1324; border:1px solid #1d2f52; border-radius:8px; padding:8px 10px; }
+  .m .k { font-size:.69rem; color:var(--muted); text-transform:uppercase; }
+  .m .v { font-size:.96rem; font-weight:700; color:var(--mint); margin-top:2px; font-variant-numeric:tabular-nums; }
+  .note { font-size:.77rem; color:var(--muted); line-height:1.46; background:#0b1324; border-left:3px solid var(--sky); padding:9px 10px; border-radius:6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,437: Natural Cubic Spline &amp; Holladay C&sup2; Curvature-Comb Studio</h1>
+      <div class="sub">Drag any gold control knot vertically or twist endpoint curvatures (M_0, M_n): watch the live curvature comb and verify Holladay's theorem that M_0 = M_n = 0 minimizes total bending energy!</div>
+    </div>
+    <div style="font-size:.8rem;color:var(--gold);font-weight:700;">Exact O(N) Tridiagonal Thomas Solver</div>
+  </header>
+  <div class="grid">
+    <div class="card">
+      <canvas id="cv" width="720" height="460"></canvas>
+    </div>
+    <div class="card ctrl">
+      <div>
+        <label><span>Left Curvature M_0 (0 = Natural)</span><strong id="mlVal">0.00</strong></label>
+        <input id="mlSl" type="range" min="-0.025" max="0.025" step="0.001" value="0.000">
+      </div>
+      <div>
+        <label><span>Right Curvature M_n (0 = Natural)</span><strong id="mrVal">0.00</strong></label>
+        <input id="mrSl" type="range" min="-0.025" max="0.025" step="0.001" value="0.000">
+      </div>
+      <div class="btns">
+        <button id="natBtn" class="primary">Snap to Natural (0,0)</button>
+        <button id="combBtn">Curvature Comb: ON</button>
+        <button id="waveBtn">Preset: Wave</button>
+        <button id="stepBtn">Preset: Step Edge</button>
+      </div>
+      <div class="metrics">
+        <div class="m"><div class="k">Current Energy E</div><div id="mE" class="v" style="color:var(--gold)">0.00</div></div>
+        <div class="m"><div class="k">Natural Min E*</div><div id="mE0" class="v">0.00</div></div>
+        <div class="m"><div class="k">Excess E - E*</div><div id="mEx" class="v" style="color:var(--rose)">+0.000</div></div>
+        <div class="m"><div class="k">Continuity</div><div id="mC2" class="v">C^2 Exact</div></div>
+      </div>
+      <div class="note">
+        <strong>Holladay's Theorem (1957):</strong> Among all <code>C&sup2;</code> curves passing through the knots, the Natural Cubic Spline (<code>M_0 = M_n = 0</code>) uniquely minimizes elastic bending energy <code>&int; (S''(x))&sup2; dx</code>. Slide <code>M_0</code> or <code>M_n</code> away from zero and watch Excess Energy climb strictly above <code>0</code>!
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+const mlSl = document.getElementById('mlSl'), mrSl = document.getElementById('mrSl');
+let knots = [], showComb = true, dragIdx = -1;
+
+function solveSpline(xs, ys, ml, mr) {
+  const n = xs.length - 1;
+  const h = [];
+  for (let i = 0; i < n; i++) h.push(xs[i + 1] - xs[i]);
+  const k = n - 1;
+  const a = new Float64Array(k), b = new Float64Array(k), c = new Float64Array(k), d = new Float64Array(k);
+  for (let i = 1; i < n; i++) {
+    const r = i - 1;
+    b[r] = 2 * (h[i - 1] + h[i]);
+    d[r] = 6 * ((ys[i + 1] - ys[i]) / h[i] - (ys[i] - ys[i - 1]) / h[i - 1]);
+    if (i > 1) a[r] = h[i - 1]; else d[r] -= h[0] * ml;
+    if (i < n - 1) c[r] = h[i]; else d[r] -= h[n - 1] * mr;
+  }
+  // Thomas tridiagonal O(N) sweep
+  for (let i = 1; i < k; i++) {
+    const w = a[i] / b[i - 1];
+    b[i] -= w * c[i - 1];
+    d[i] -= w * d[i - 1];
+  }
+  const M = new Float64Array(n + 1);
+  M[0] = ml; M[n] = mr;
+  if (k > 0) {
+    M[n - 1] = d[k - 1] / b[k - 1];
+    for (let i = k - 2; i >= 0; i--) M[i + 1] = (d[i] - c[i] * M[i + 2]) / b[i];
+  }
+  const segs = [];
+  let energy = 0;
+  for (let i = 0; i < n; i++) {
+    const hi = h[i];
+    const ca = ys[i];
+    const cb = (ys[i + 1] - ys[i]) / hi - hi * (2 * M[i] + M[i + 1]) / 6;
+    const cc = 0.5 * M[i];
+    const cd = (M[i + 1] - M[i]) / (6 * hi);
+    segs.push({ x0: xs[i], h: hi, a: ca, b: cb, c: cc, d: cd });
+    energy += 4 * cc * cc * hi + 12 * cc * cd * hi * hi + 12 * cd * cd * hi * hi * hi;
+  }
+  return { segs, energy };
+}
+
+function setPreset(kind) {
+  const xs = [60, 145, 235, 330, 425, 520, 600, 665];
+  if (kind === 'wave') {
+    knots = xs.map((x, i) => ({ x, y: H * 0.5 + Math.sin(i * 1.15) * 115 }));
+  } else {
+    knots = xs.map((x, i) => ({ x, y: i < 4 ? H * 0.68 : H * 0.30 }));
+  }
+  render();
+}
+
+function render() {
+  const ml = parseFloat(mlSl.value), mr = parseFloat(mrSl.value);
+  document.getElementById('mlVal').textContent = (ml * 1000).toFixed(1);
+  document.getElementById('mrVal').textContent = (mr * 1000).toFixed(1);
+
+  const xs = knots.map((p) => p.x), ys = knots.map((p) => p.y);
+  const nat = solveSpline(xs, ys, 0, 0);
+  const cur = solveSpline(xs, ys, ml, mr);
+
+  ctx.fillStyle = '#050914'; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = 'rgba(148,184,230,0.10)'; ctx.lineWidth = 1;
+  for (let y = 60; y < H; y += 60) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+  // Dashed natural baseline if ml or mr != 0
+  if (Math.abs(ml) + Math.abs(mr) > 1e-6) {
+    ctx.strokeStyle = 'rgba(52,211,153,0.45)'; ctx.setLineDash([6, 4]); ctx.lineWidth = 2;
+    ctx.beginPath();
+    let first = true;
+    for (const s of nat.segs) {
+      for (let i = 0; i <= 20; i++) {
+        const t = (i / 20) * s.h, y = s.a + t * (s.b + t * (s.c + t * s.d));
+        if (first) { ctx.moveTo(s.x0 + t, y); first = false; } else ctx.lineTo(s.x0 + t, y);
+      }
+    }
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+
+  // Curvature comb
+  if (showComb) {
+    ctx.strokeStyle = 'rgba(245,158,11,0.55)'; ctx.lineWidth = 1.25;
+    for (const s of cur.segs) {
+      for (let i = 0; i <= 10; i++) {
+        const t = (i / 10) * s.h;
+        const x = s.x0 + t;
+        const y = s.a + t * (s.b + t * (s.c + t * s.d));
+        const yp = s.b + t * (2 * s.c + 3 * s.d * t);
+        const ypp = 2 * s.c + 6 * s.d * t;
+        const len = Math.hypot(1, yp);
+        const nx = -yp / len, ny = 1 / len;
+        const kScale = ypp * 2800;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + nx * kScale, y + ny * kScale); ctx.stroke();
+      }
+    }
+  }
+
+  // Active spline curve
+  ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  let first = true;
+  for (const s of cur.segs) {
+    for (let i = 0; i <= 28; i++) {
+      const t = (i / 28) * s.h, y = s.a + t * (s.b + t * (s.c + t * s.d));
+      if (first) { ctx.moveTo(s.x0 + t, y); first = false; } else ctx.lineTo(s.x0 + t, y);
+    }
+  }
+  ctx.stroke();
+
+  // Control knots
+  for (const p of knots) {
+    ctx.beginPath(); ctx.arc(p.x, p.y, 7.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#fbbf24'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+  }
+
+  const sc = 1e4;
+  document.getElementById('mE').textContent = (cur.energy * sc).toFixed(2);
+  document.getElementById('mE0').textContent = (nat.energy * sc).toFixed(2);
+  document.getElementById('mEx').textContent = '+' + (Math.max(0, cur.energy - nat.energy) * sc).toFixed(3);
+}
+
+function getPos(ev) {
+  const r = cv.getBoundingClientRect();
+  return { x: (ev.clientX - r.left) * (W / r.width), y: (ev.clientY - r.top) * (H / r.height) };
+}
+cv.addEventListener('pointerdown', (ev) => {
+  const p = getPos(ev);
+  for (let i = 0; i < knots.length; i++) if (Math.hypot(knots[i].x - p.x, knots[i].y - p.y) < 18) { dragIdx = i; return; }
+});
+cv.addEventListener('pointermove', (ev) => {
+  if (dragIdx < 0) return;
+  const p = getPos(ev);
+  knots[dragIdx].y = Math.max(36, Math.min(H - 36, p.y));
+  render();
+});
+window.addEventListener('pointerup', () => { dragIdx = -1; });
+mlSl.addEventListener('input', render);
+mrSl.addEventListener('input', render);
+document.getElementById('natBtn').addEventListener('click', () => { mlSl.value = '0'; mrSl.value = '0'; render(); });
+document.getElementById('combBtn').addEventListener('click', (e) => {
+  showComb = !showComb; e.target.textContent = 'Curvature Comb: ' + (showComb ? 'ON' : 'OFF'); render();
+});
+document.getElementById('waveBtn').addEventListener('click', () => setPreset('wave'));
+document.getElementById('stepBtn').addEventListener('click', () => setPreset('step'));
+
+setPreset('wave');
+</script>
+</body>
+</html>

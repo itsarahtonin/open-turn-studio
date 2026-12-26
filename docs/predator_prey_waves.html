@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Spatial Lotka–Volterra Predator–Prey Waves</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --prey: #34d399;
+    --pred: #f87171;
+    --accent: #63b3ed;
+    --canvas-bg: #090c12;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --prey: #059669;
+      --pred: #dc2626;
+      --accent: #2563eb;
+      --canvas-bg: #111620;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .stage {
+    display: grid;
+    grid-template-columns: 1.95fr 1fr;
+    gap: 8px;
+  }
+  @media (max-width: 580px) { .stage { grid-template-columns: 1fr; } }
+  canvas {
+    width: 100%;
+    height: 236px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+  }
+  #cvGrid { cursor: crosshair; touch-action: none; }
+  .controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .ctrl { font-size: 11px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; }
+  .ctrl-top { display: flex; justify-content: space-between; color: var(--text); font-weight: 600; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .footer {
+    margin-top: 7px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 7px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">Spatial Lotka–Volterra Predator–Prey Waves</div>
+      <div class="sub">Emerald prey vs. coral predators · spatial spiral waves stabilize ecosystems that crash in well-mixed ODEs</div>
+    </div>
+    <div class="btns">
+      <button id="btnBrush" class="active">Brush: Predators</button>
+      <button id="btnPause">Pause</button>
+      <button id="btnReset">Reseed</button>
+    </div>
+  </div>
+
+  <div class="stage">
+    <canvas id="cvGrid" width="480" height="236" aria-label="2D spatial predator prey lattice"></canvas>
+    <canvas id="cvPhase" width="246" height="236" aria-label="Prey vs predator phase-space orbit"></canvas>
+  </div>
+
+  <div class="controls">
+    <div class="ctrl">
+      <div class="ctrl-top"><span>Prey Birth Rate</span><span id="vBirth">0.34</span></div>
+      <input id="slBirth" type="range" min="0.12" max="0.65" step="0.01" value="0.34">
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-top"><span>Hunt / Eat Rate</span><span id="vEat">0.46</span></div>
+      <input id="slEat" type="range" min="0.15" max="0.80" step="0.01" value="0.46">
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-top"><span>Predator Starvation</span><span id="vDie">0.17</span></div>
+      <input id="slDie" type="range" min="0.05" max="0.38" step="0.01" value="0.17">
+    </div>
+  </div>
+
+  <div class="footer">
+    <span>Click/drag the field to inject predators, prey, or impassable reef walls</span>
+    <span class="badge" id="stats">Prey: 0% · Predators: 0% · Step: 0</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cvG = document.getElementById('cvGrid');
+  const ctxG = cvG.getContext('2d');
+  const cvP = document.getElementById('cvPhase');
+  const ctxP = cvP.getContext('2d');
+  const btnBrush = document.getElementById('btnBrush');
+  const btnPause = document.getElementById('btnPause');
+  const btnReset = document.getElementById('btnReset');
+  const slBirth = document.getElementById('slBirth');
+  const slEat = document.getElementById('slEat');
+  const slDie = document.getElementById('slDie');
+  const vBirth = document.getElementById('vBirth');
+  const vEat = document.getElementById('vEat');
+  const vDie = document.getElementById('vDie');
+  const stats = document.getElementById('stats');
+
+  // Lattice: 0=empty, 1=prey, 2=predator, 3=reef wall
+  const GW = 120, GH = 59;
+  const N = GW * GH;
+  let grid = new Uint8Array(N);
+  let next = new Uint8Array(N);
+  const off = document.createElement('canvas');
+  off.width = GW; off.height = GH;
+  const offCtx = off.getContext('2d');
+  const img = offCtx.createImageData(GW, GH);
+
+  let pBirth = 0.34, pEat = 0.46, pDie = 0.17;
+  let paused = false;
+  let visible = true;
+  let stepCount = 0;
+  let trail = [];
+  const BRUSHES = [
+    { name: 'Predators', val: 2 },
+    { name: 'Prey', val: 1 },
+    { name: 'Reef Wall', val: 3 },
+    { name: 'Clear', val: 0 }
+  ];
+  let brushIdx = 0;
+  let drawing = false;
+
+  const NB = [-1, 1, -GW, GW];
+
+  function seed() {
+    stepCount = 0;
+    trail = [];
+    for (let i = 0; i < N; i++) {
+      const r = Math.random();
+      if (r < 0.36) grid[i] = 1;
+      else if (r < 0.48) grid[i] = 2;
+      else grid[i] = 0;
+    }
+    // Add two small spiral-inducing asymmetry clusters
+    for (let y = 18; y < 38; y++) {
+      for (let x = 44; x < 62; x++) {
+        grid[y * GW + x] = (x < 53) ? 1 : 2;
+      }
+    }
+  }
+
+  function step() {
+    // Asynchronous stochastic sweeps (2 * N site updates per frame for crisp wave fronts)
+    const updates = N;
+    for (let k = 0; k < updates; k++) {
+      const idx = (Math.random() * N) | 0;
+      const s = grid[idx];
+      if (s === 0 || s === 3) continue;
+
+      const x = idx % GW;
+      const y = (idx / GW) | 0;
+      const dir = (Math.random() * 4) | 0;
+      let nx = x, ny = y;
+      if (dir === 0) nx = (x + 1) % GW;
+      else if (dir === 1) nx = (x + GW - 1) % GW;
+      else if (dir === 2) ny = (y + 1) % GH;
+      else ny = (y + GH - 1) % GH;
+      const nIdx = ny * GW + nx;
+      const ns = grid[nIdx];
+
+      if (s === 1) {
+        // Prey reproduces into empty neighbor
+        if (ns === 0 && Math.random() < pBirth) {
+          grid[nIdx] = 1;
+        }
+      } else if (s === 2) {
+        // Predator eats adjacent prey -> reproduces; otherwise may starve or roam
+        if (ns === 1) {
+          if (Math.random() < pEat) grid[nIdx] = 2;
+        } else if (Math.random() < pDie) {
+          grid[idx] = 0;
+        } else if (ns === 0 && Math.random() < 0.25) {
+          grid[nIdx] = 2;
+          grid[idx] = 0;
+        }
+      }
+    }
+    stepCount++;
+  }
+
+  function render() {
+    let cPrey = 0, cPred = 0;
+    const d = img.data;
+    for (let i = 0; i < N; i++) {
+      const s = grid[i];
+      const o = i * 4;
+      if (s === 0) {
+        d[o] = 11; d[o + 1] = 15; d[o + 2] = 23; d[o + 3] = 255;
+      } else if (s === 1) {
+        cPrey++;
+        d[o] = 52; d[o + 1] = 211; d[o + 2] = 153; d[o + 3] = 255;
+      } else if (s === 2) {
+        cPred++;
+        d[o] = 248; d[o + 1] = 113; d[o + 2] = 113; d[o + 3] = 255;
+      } else {
+        d[o] = 74; d[o + 1] = 88; d[o + 2] = 115; d[o + 3] = 255;
+      }
+    }
+    offCtx.putImageData(img, 0, 0);
+    ctxG.imageSmoothingEnabled = false;
+    ctxG.drawImage(off, 0, 0, cvG.width, cvG.height);
+
+    const fPrey = cPrey / N;
+    const fPred = cPred / N;
+    trail.push({ x: fPrey, y: fPred });
+    if (trail.length > 260) trail.shift();
+
+    // Render Phase Space portrait
+    const PW = cvP.width, PH = cvP.height;
+    ctxP.fillStyle = '#090c12';
+    ctxP.fillRect(0, 0, PW, PH);
+
+    const pad = 28, pw = PW - pad - 12, ph = PH - pad - 24;
+    ctxP.strokeStyle = '#283042';
+    ctxP.lineWidth = 1;
+    ctxP.strokeRect(pad, 16, pw, ph);
+
+    // Axis ticks
+    ctxP.fillStyle = '#93a0b8';
+    ctxP.font = '10px system-ui, sans-serif';
+    ctxP.textAlign = 'center';
+    ctxP.fillText('Phase Orbit: Prey (x) vs Pred (y)', PW * 0.5, 11);
+    ctxP.fillText('Prey Density →', pad + pw * 0.5, PH - 6);
+
+    ctxP.save();
+    ctxP.translate(10, 16 + ph * 0.5);
+    ctxP.rotate(-Math.PI / 2);
+    ctxP.fillText('Predator Density →', 0, 0);
+    ctxP.restore();
+
+    if (trail.length > 1) {
+      for (let i = 1; i < trail.length; i++) {
+        const a = trail[i - 1], b = trail[i];
+        const alpha = (i / trail.length) * 0.92;
+        ctxP.strokeStyle = `rgba(99, 179, 237, ${alpha.toFixed(2)})`;
+        ctxP.lineWidth = 1.6;
+        ctxP.beginPath();
+        ctxP.moveTo(pad + Math.min(1, a.x / 0.85) * pw, 16 + ph - Math.min(1, a.y / 0.65) * ph);
+        ctxP.lineTo(pad + Math.min(1, b.x / 0.85) * pw, 16 + ph - Math.min(1, b.y / 0.65) * ph);
+        ctxP.stroke();
+      }
+      const cur = trail[trail.length - 1];
+      const cx = pad + Math.min(1, cur.x / 0.85) * pw;
+      const cy = 16 + ph - Math.min(1, cur.y / 0.65) * ph;
+      ctxP.fillStyle = '#f6ad55';
+      ctxP.beginPath();
+      ctxP.arc(cx, cy, 4.2, 0, Math.PI * 2);
+      ctxP.fill();
+    }
+
+    stats.textContent = `Prey: ${(fPrey * 100).toFixed(1)}% · Predators: ${(fPred * 100).toFixed(1)}% · Step: ${stepCount}`;
+  }
+
+  function paint(e) {
+    const r = cvG.getBoundingClientRect();
+    const gx = Math.floor(((e.clientX - r.left) / r.width) * GW);
+    const gy = Math.floor(((e.clientY - r.top) / r.height) * GH);
+    const val = BRUSHES[brushIdx].val;
+    const rad = val === 3 ? 2 : 4;
+    for (let dy = -rad; dy <= rad; dy++) {
+      for (let dx = -rad; dx <= rad; dx++) {
+        if (dx * dx + dy * dy <= rad * rad) {
+          const x = (gx + dx + GW) % GW;
+          const y = (gy + dy + GH) % GH;
+          grid[y * GW + x] = val;
+        }
+      }
+    }
+  }
+
+  cvG.addEventListener('pointerdown', (e) => { drawing = true; paint(e); });
+  cvG.addEventListener('pointermove', (e) => { if (drawing) paint(e); });
+  window.addEventListener('pointerup', () => { drawing = false; });
+
+  btnBrush.addEventListener('click', () => {
+    brushIdx = (brushIdx + 1) % BRUSHES.length;
+    btnBrush.textContent = `Brush: ${BRUSHES[brushIdx].name}`;
+  });
+  btnPause.addEventListener('click', () => {
+    paused = !paused;
+    btnPause.textContent = paused ? 'Resume' : 'Pause';
+    btnPause.classList.toggle('active', paused);
+  });
+  btnReset.addEventListener('click', () => { seed(); render(); });
+
+  slBirth.addEventListener('input', () => { pBirth = parseFloat(slBirth.value); vBirth.textContent = pBirth.toFixed(2); });
+  slEat.addEventListener('input', () => { pEat = parseFloat(slEat.value); vEat.textContent = pEat.toFixed(2); });
+  slDie.addEventListener('input', () => { pDie = parseFloat(slDie.value); vDie.textContent = pDie.toFixed(2); });
+
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function loop() {
+    if (visible && !paused && !reducedMotion) {
+      step();
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; }).observe(cvG);
+  }
+
+  seed();
+  for (let i = 0; i < 18; i++) step();
+  render();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

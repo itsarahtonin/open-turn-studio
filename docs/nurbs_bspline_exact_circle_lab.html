@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 811 — NURBS Exact Circle &amp; Boehm Knot-Insertion CAD Studio</title>
+<style>
+  :root { --bg:#070b14; --panel:#101726; --ink:#e2e8f0; --muted:#94a3b8; --cyan:#22d3ee; --gold:#fbbf24; --pink:#f472b6; --green:#34d399; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; padding:18px; }
+  h1 { margin:0 0 4px; font-size:1.32rem; color:var(--cyan); }
+  .sub { color:var(--muted); font-size:0.85rem; margin-bottom:14px; }
+  .grid { display:grid; grid-template-columns:1fr 330px; gap:14px; max-width:1180px; }
+  .card { background:var(--panel); border:1px solid #1e293b; border-radius:12px; padding:14px; }
+  canvas { display:block; width:100%; border-radius:8px; background:#05080f; border:1px solid #1e293b; cursor:crosshair; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:8px 0; font-size:0.83rem; }
+  input[type=range] { width:148px; accent-color:var(--cyan); }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }
+  button { background:#1e293b; color:var(--ink); border:1px solid #334155; border-radius:8px; padding:8px; font-size:0.8rem; font-weight:600; cursor:pointer; }
+  button.primary { background:#0891b2; border-color:#22d3ee; color:#fff; }
+  button.active { background:#b45309; border-color:#fbbf24; color:#fff; }
+  button:hover { filter:brightness(1.12); }
+  .stats { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }
+  .stat { background:#09101d; border:1px solid #1e293b; border-radius:8px; padding:8px; }
+  .stat .k { color:var(--muted); font-size:0.7rem; text-transform:uppercase; }
+  .stat .v { font-size:0.98rem; font-weight:700; margin-top:2px; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<h1>Act DCCCXI (811) — Exact NURBS Circle &amp; Boehm Knot Insertion CAD Studio</h1>
+<div class="sub">Drag any control point! In <b>Exact Circle Mode</b>, tune corner weights <code>w</code> through <code>√2/2 = 0.7071</code> for a machine-exact Euclidean circle; in <b>Boehm Cubic Mode</b>, insert knots and watch the control polygon tighten with zero curve drift.</div>
+
+<div class="grid">
+  <div class="card">
+    <canvas id="cv" width="760" height="500"></canvas>
+  </div>
+  <div class="card">
+    <div class="btns" style="margin-top:0">
+      <button id="mCircle" class="active">Exact NURBS Circle</button>
+      <button id="mBoehm">Cubic + Boehm Knots</button>
+    </div>
+
+    <div id="ctrlCircle" style="margin-top:10px">
+      <div class="row"><span>Corner Weight w</span><input id="wCorner" type="range" min="0.05" max="3.0" step="0.005" value="0.7071"><span id="wVal">0.7071</span></div>
+      <div class="btns">
+        <button id="btnExactW" class="primary">Snap w = √2/2 (Exact Circle)</button>
+        <button id="btnPolyW">Snap w = 1.0 (Polynomial)</button>
+      </div>
+    </div>
+
+    <div id="ctrlBoehm" style="display:none;margin-top:10px">
+      <div class="row"><span>Insert Knot ū</span><input id="uBar" type="range" min="0.05" max="0.95" step="0.01" value="0.38"><span id="uVal">0.38</span></div>
+      <div class="btns">
+        <button id="btnInsert" class="primary">Boehm Insert Knot</button>
+        <button id="btnResetB">Reset 7-Pt Cubic</button>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="k">Control Points</div><div class="v" id="stN">9</div></div>
+      <div class="stat"><div class="k">Degree p</div><div class="v" id="stP">2 (Quadratic)</div></div>
+      <div class="stat"><div class="k" id="stM1K">Max |r² − 1|</div><div class="v" id="stM1" style="color:var(--green)">0.00e+0</div></div>
+      <div class="stat"><div class="k" id="stM2K">Polygon Length</div><div class="v" id="stM2" style="color:var(--gold)">—</div></div>
+    </div>
+
+    <div style="margin-top:12px;font-size:0.78rem;color:var(--muted);margin-bottom:4px;">Cox–de Boor Basis Functions N<sub>i,p</sub>(u) &amp; Partition of Unity</div>
+    <canvas id="basis" width="300" height="150"></canvas>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const bcv = document.getElementById('basis'), bctx = bcv.getContext('2d');
+
+function coxDeBoor(i, p, u, U) {
+  if (p === 0) {
+    if (U[i] <= u && u < U[i+1]) return 1;
+    if (u === U[U.length-1] && U[i] < U[i+1] && U[i+1] === U[U.length-1]) return 1;
+    return 0;
+  }
+  const d1 = U[i+p] - U[i], d2 = U[i+p+1] - U[i+1];
+  const t1 = d1 > 0 ? ((u - U[i]) / d1) * coxDeBoor(i, p-1, u, U) : 0;
+  const t2 = d2 > 0 ? ((U[i+p+1] - u) / d2) * coxDeBoor(i+1, p-1, u, U) : 0;
+  return t1 + t2;
+}
+
+function evalNURBS(u, p, U, P, W) {
+  let nx = 0, ny = 0, den = 0;
+  for (let i = 0; i < P.length; i++) {
+    const bw = coxDeBoor(i, p, u, U) * W[i];
+    nx += bw * P[i][0]; ny += bw * P[i][1]; den += bw;
+  }
+  return [nx / den, ny / den];
+}
+
+function boehmInsert(uBar, p, U, P) {
+  const n = P.length - 1;
+  let k = p;
+  for (let j = p; j <= n; j++) if (U[j] <= uBar && uBar < U[j+1]) { k = j; break; }
+  const Un = U.slice(0, k+1).concat([uBar], U.slice(k+1));
+  const Q = [];
+  for (let i = 0; i <= n+1; i++) {
+    if (i <= k - p) Q.push(P[i].slice());
+    else if (i >= k + 1) Q.push(P[i-1].slice());
+    else {
+      const a = (uBar - U[i]) / (U[i+p] - U[i]);
+      Q.push([(1-a)*P[i-1][0] + a*P[i][0], (1-a)*P[i-1][1] + a*P[i][1]]);
+    }
+  }
+  return {U: Un, P: Q};
+}
+
+let mode = 'circle', deg = 2, P = [], W = [], U = [], origCubic = null, dragIdx = -1;
+
+function loadCircle(w) {
+  mode = 'circle'; deg = 2;
+  const cx = 380, cy = 250, R = 175;
+  P = [[cx+R,cy],[cx+R,cy-R],[cx,cy-R],[cx-R,cy-R],[cx-R,cy],[cx-R,cy+R],[cx,cy+R],[cx+R,cy+R],[cx+R,cy]];
+  W = [1, w, 1, w, 1, w, 1, w, 1];
+  U = [0,0,0, 0.25,0.25, 0.5,0.5, 0.75,0.75, 1,1,1];
+  document.getElementById('mCircle').className = 'active';
+  document.getElementById('mBoehm').className = '';
+  document.getElementById('ctrlCircle').style.display = 'block';
+  document.getElementById('ctrlBoehm').style.display = 'none';
+  render();
+}
+
+function loadBoehm() {
+  mode = 'boehm'; deg = 3;
+  P = [[75,410],[145,110],[285,80],[395,385],[515,155],[625,105],[695,395]];
+  W = P.map(() => 1);
+  U = [0,0,0,0, 0.25, 0.5, 0.75, 1,1,1,1];
+  origCubic = {P: P.map(q => q.slice()), U: U.slice()};
+  document.getElementById('mCircle').className = '';
+  document.getElementById('mBoehm').className = 'active';
+  document.getElementById('ctrlCircle').style.display = 'none';
+  document.getElementById('ctrlBoehm').style.display = 'block';
+  render();
+}
+
+function polyLen(pts) {
+  let s = 0;
+  for (let i = 0; i < pts.length - 1; i++) s += Math.hypot(pts[i+1][0]-pts[i][0], pts[i+1][1]-pts[i][1]);
+  return s;
+}
+
+function render() {
+  const cw = cv.width, ch = cv.height;
+  ctx.clearRect(0, 0, cw, ch);
+
+  // Reference exact Euclidean circle in circle mode
+  if (mode === 'circle') {
+    ctx.strokeStyle = 'rgba(148,163,184,0.28)'; ctx.lineWidth = 1.5; ctx.setLineDash([5, 5]);
+    ctx.beginPath(); ctx.arc(380, 250, 175, 0, Math.PI*2); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Control polygon
+  ctx.strokeStyle = 'rgba(251,191,36,0.45)'; ctx.lineWidth = 1.6; ctx.setLineDash([4, 4]);
+  ctx.beginPath(); P.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Evaluate curve
+  const N = 260, pts = [];
+  let maxRadErr = 0, maxDrift = 0;
+  for (let s = 0; s <= N; s++) {
+    const u = s / N;
+    const pt = evalNURBS(u, deg, U, P, W);
+    pts.push(pt);
+    if (mode === 'circle') {
+      const rx = (pt[0] - 380) / 175, ry = (pt[1] - 250) / 175;
+      maxRadErr = Math.max(maxRadErr, Math.abs(rx*rx + ry*ry - 1));
+    } else if (origCubic) {
+      const op = evalNURBS(u, 3, origCubic.U, origCubic.P, origCubic.P.map(() => 1));
+      maxDrift = Math.max(maxDrift, Math.hypot(pt[0]-op[0], pt[1]-op[1]));
+    }
+  }
+
+  // Draw NURBS curve
+  ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = 3.2;
+  ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke();
+
+  // Highlight active uBar on curve in Boehm mode
+  if (mode === 'boehm') {
+    const ub = +document.getElementById('uBar').value;
+    const [bx, by] = evalNURBS(ub, deg, U, P, W);
+    ctx.fillStyle = '#f472b6'; ctx.beginPath(); ctx.arc(bx, by, 6, 0, Math.PI*2); ctx.fill();
+  }
+
+  // Control points
+  P.forEach((p, i) => {
+    if (mode === 'circle' && i === P.length - 1) return;
+    ctx.fillStyle = (mode === 'circle' && i % 2 === 1) ? '#f472b6' : '#fbbf24';
+    ctx.beginPath(); ctx.arc(p[0], p[1], 6, 0, Math.PI*2); ctx.fill();
+    ctx.strokeStyle = '#070b14'; ctx.lineWidth = 1.5; ctx.stroke();
+  });
+
+  // Update telemetry
+  document.getElementById('stN').textContent = String(P.length);
+  document.getElementById('stP').textContent = deg === 2 ? '2 (Rational Quad)' : '3 (Cubic B-Spline)';
+  if (mode === 'circle') {
+    document.getElementById('stM1K').textContent = 'Max |r² − 1|';
+    document.getElementById('stM1').textContent = maxRadErr.toExponential(2);
+    document.getElementById('stM2K').textContent = 'Arc Length / 2πR';
+    document.getElementById('stM2').textContent = (polyLen(pts) / (2*Math.PI*175)).toFixed(5);
+  } else {
+    document.getElementById('stM1K').textContent = 'Boehm Drift (px)';
+    document.getElementById('stM1').textContent = maxDrift.toExponential(2);
+    document.getElementById('stM2K').textContent = 'Ctrl Poly / Curve';
+    document.getElementById('stM2').textContent = `${polyLen(P).toFixed(0)} / ${polyLen(pts).toFixed(0)}`;
+  }
+
+  // Render Cox-de Boor basis functions
+  const bw = bcv.width, bh = bcv.height;
+  bctx.clearRect(0, 0, bw, bh);
+  const cols = ['#22d3ee','#fbbf24','#f472b6','#34d399','#a78bfa','#fb7185','#60a5fa','#facc15','#2dd4bf'];
+  for (let i = 0; i < P.length; i++) {
+    bctx.strokeStyle = cols[i % cols.length]; bctx.lineWidth = 1.6;
+    bctx.beginPath();
+    for (let s = 0; s <= 120; s++) {
+      const u = s / 120, val = coxDeBoor(i, deg, u, U);
+      const px = 10 + (bw - 20) * u, py = bh - 14 - (bh - 28) * val;
+      s ? bctx.lineTo(px, py) : bctx.moveTo(px, py);
+    }
+    bctx.stroke();
+  }
+}
+
+cv.addEventListener('pointerdown', e => {
+  const r = cv.getBoundingClientRect(), x = (e.clientX - r.left)*(cv.width/r.width), y = (e.clientY - r.top)*(cv.height/r.height);
+  for (let i = 0; i < P.length; i++) {
+    if (Math.hypot(P[i][0]-x, P[i][1]-y) < 13) { dragIdx = i; break; }
+  }
+});
+cv.addEventListener('pointermove', e => {
+  if (dragIdx < 0) return;
+  const r = cv.getBoundingClientRect(), x = (e.clientX - r.left)*(cv.width/r.width), y = (e.clientY - r.top)*(cv.height/r.height);
+  P[dragIdx] = [x, y];
+  if (mode === 'circle' && dragIdx === 0) P[P.length-1] = [x, y];
+  if (mode === 'boehm') origCubic = {P: P.map(q => q.slice()), U: U.slice()};
+  render();
+});
+window.addEventListener('pointerup', () => { dragIdx = -1; });
+
+document.getElementById('mCircle').onclick = () => loadCircle(+document.getElementById('wCorner').value);
+document.getElementById('mBoehm').onclick = loadBoehm;
+document.getElementById('wCorner').oninput = e => {
+  const w = +e.target.value;
+  document.getElementById('wVal').textContent = w.toFixed(4);
+  W = [1, w, 1, w, 1, w, 1, w, 1];
+  render();
+};
+document.getElementById('btnExactW').onclick = () => {
+  const w = Math.SQRT1_2;
+  document.getElementById('wCorner').value = w.toFixed(4);
+  document.getElementById('wVal').textContent = w.toFixed(4);
+  loadCircle(w);
+};
+document.getElementById('btnPolyW').onclick = () => {
+  document.getElementById('wCorner').value = '1.0000';
+  document.getElementById('wVal').textContent = '1.0000';
+  loadCircle(1.0);
+};
+document.getElementById('uBar').oninput = e => { document.getElementById('uVal').textContent = (+e.target.value).toFixed(2); render(); };
+document.getElementById('btnInsert').onclick = () => {
+  const ub = +document.getElementById('uBar').value;
+  const res = boehmInsert(ub, deg, U, P);
+  U = res.U; P = res.P; W = P.map(() => 1);
+  render();
+};
+document.getElementById('btnResetB').onclick = loadBoehm;
+loadCircle(Math.SQRT1_2);
+</script>
+</body>
+</html>

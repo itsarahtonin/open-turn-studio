@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,122 — Interactive PageRank &amp; Perron-Frobenius Web-Graph Studio</title>
+<style>
+  :root { --bg:#070b14; --panel:#101729; --line:#213152; --ink:#eef2ff; --muted:#93a5c9; --cyan:#38bdf8; --emerald:#34d399; --amber:#fbbf24; --rose:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); padding:18px; display:flex; justify-content:center; }
+  .wrap { width:min(1080px,100%); display:flex; flex-direction:column; gap:14px; }
+  header { background:linear-gradient(135deg,#131e38,#0b1121); border:1px solid var(--line); border-radius:14px; padding:16px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+  h1 { margin:0; font-size:1.22rem; }
+  .sub { color:var(--muted); font-size:0.86rem; margin-top:4px; }
+  .grid { display:grid; grid-template-columns:1fr 290px; gap:14px; }
+  @media (max-width:860px) { .grid { grid-template-columns:1fr; } }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px; display:flex; flex-direction:column; gap:11px; }
+  canvas { width:100%; height:440px; background:#050811; border:1px solid #1e2c4d; border-radius:10px; display:block; cursor:pointer; }
+  .row { display:flex; gap:7px; flex-wrap:wrap; }
+  button { background:#182646; color:var(--ink); border:1px solid #324a78; border-radius:8px; padding:7px 11px; font-size:0.79rem; font-weight:600; cursor:pointer; }
+  button:hover { background:#233864; }
+  button.active { background:#0284c7; border-color:#38bdf8; }
+  label { display:flex; justify-content:space-between; font-size:0.82rem; color:var(--muted); }
+  input[type=range] { width:100%; accent-color:var(--cyan); }
+  .bar-row { display:flex; align-items:center; gap:7px; font-size:0.8rem; margin:3px 0; }
+  .bar-t { flex:1; height:12px; background:#0a1020; border-radius:999px; overflow:hidden; }
+  .bar-f { height:100%; background:#38bdf8; border-radius:999px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,122 — Interactive PageRank &amp; Perron-Frobenius Web-Graph Studio</h1>
+      <div class="sub">Click node <i>A</i> then node <i>B</i> to toggle directed link <i>A &rarr; B</i> &mdash; watch exact stationary PageRank &amp; Spider-Trap damping live!</div>
+    </div>
+    <div class="row" id="preBar"></div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <canvas id="cv" width="740" height="440"></canvas>
+    </div>
+
+    <div class="card">
+      <div>
+        <label><span>Damping Factor &alpha;</span><b id="lblA" style="color:var(--amber)">0.85</b></label>
+        <input id="slA" type="range" min="0.10" max="0.99" step="0.01" value="0.85" />
+      </div>
+      <div style="font-size:0.78rem;color:var(--muted);">
+        Lower &alpha; boosts uniform random teleportation; &alpha; &rarr; 0.99 lets Spider Traps swallow nearly 100% of rank mass!
+      </div>
+      <div id="rankBars"></div>
+      <div id="infoBox" style="font-family:ui-monospace,Consolas,monospace;font-size:0.76rem;color:var(--emerald);background:#070c18;border:1px solid #1e2d4d;border-radius:8px;padding:8px;"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const NAMES = ['A','B','C','D','E','F','G','H'];
+const PTS = [
+  [140,115],[330,90],[555,110],[625,255],[490,365],[285,360],[120,275],[360,225]
+];
+const PRESETS = [
+  { name: 'Spider Trap', edges: [[0,1],[1,7],[7,2],[2,3],[3,2],[4,7],[5,4],[6,0],[6,5],[7,5],[0,7]] },
+  { name: 'Authority Hub', edges: [[0,7],[1,7],[2,7],[3,7],[4,7],[5,7],[6,7],[7,2],[2,1]] },
+  { name: 'Dangling Sinks', edges: [[0,1],[1,2],[2,3],[6,7],[7,5],[4,7],[0,7]] },
+  { name: 'Ring + Shortcut', edges: [[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,0],[0,7],[7,3],[4,7]] },
+];
+
+let edges = [], sel = -1;
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d'), slA = document.getElementById('slA');
+
+function computePR(alpha) {
+  const N = NAMES.length;
+  const out = Array.from({ length: N }, () => []);
+  edges.forEach(([u, v]) => out[u].push(v));
+  let pi = new Array(N).fill(1 / N);
+  let iters = 0;
+  for (let it = 1; it <= 300; it++) {
+    iters = it;
+    const nxt = new Array(N).fill((1 - alpha) / N);
+    let dang = 0;
+    for (let u = 0; u < N; u++) {
+      if (out[u].length === 0) dang += pi[u];
+      else {
+        const share = (alpha * pi[u]) / out[u].length;
+        for (const v of out[u]) nxt[v] += share;
+      }
+    }
+    const dShare = (alpha * dang) / N;
+    let diff = 0;
+    for (let i = 0; i < N; i++) { nxt[i] += dShare; diff += Math.abs(nxt[i] - pi[i]); }
+    pi = nxt;
+    if (diff < 1e-12) break;
+  }
+  return { pi, iters, out };
+}
+
+function drawArrow(x1, y1, x2, y2, r2) {
+  const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1;
+  const ux = dx / len, uy = dy / len;
+  // Slight quadratic curve so bidirectional links stay cleanly separated!
+  const mx = 0.5 * (x1 + x2) - uy * 18, my = 0.5 * (y1 + y2) + ux * 18;
+  const ex = x2 - (x2 - mx) / Math.hypot(x2 - mx, y2 - my) * (r2 + 4);
+  const ey = y2 - (y2 - my) / Math.hypot(x2 - mx, y2 - my) * (r2 + 4);
+  ctx.strokeStyle = 'rgba(148,163,184,0.62)'; ctx.lineWidth = 1.8;
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.quadraticCurveTo(mx, my, ex, ey); ctx.stroke();
+
+  const ang = Math.atan2(ey - my, ex - mx);
+  ctx.fillStyle = '#94a3b8';
+  ctx.beginPath();
+  ctx.moveTo(ex, ey);
+  ctx.lineTo(ex - 9 * Math.cos(ang - 0.35), ey - 9 * Math.sin(ang - 0.35));
+  ctx.lineTo(ex - 9 * Math.cos(ang + 0.35), ey - 9 * Math.sin(ang + 0.35));
+  ctx.closePath(); ctx.fill();
+}
+
+function render() {
+  const alpha = parseFloat(slA.value);
+  document.getElementById('lblA').textContent = alpha.toFixed(2);
+  const { pi, iters, out } = computePR(alpha);
+  const radii = pi.map(p => 16 + Math.sqrt(p) * 58);
+
+  ctx.fillStyle = '#050811'; ctx.fillRect(0, 0, cv.width, cv.height);
+  edges.forEach(([u, v]) => drawArrow(PTS[u][0], PTS[u][1], PTS[v][0], PTS[v][1], radii[v]));
+
+  PTS.forEach(([x, y], i) => {
+    const r = radii[i], dang = out[i].length === 0;
+    ctx.fillStyle = i === sel ? '#b45309' : (dang ? '#3f1224' : '#0f294a');
+    ctx.strokeStyle = i === sel ? '#fef08a' : (dang ? '#fb7185' : '#38bdf8');
+    ctx.lineWidth = i === sel ? 3 : 2.2;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#f8fafc'; ctx.font = 'bold 13px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText(NAMES[i], x, y - 2);
+    ctx.fillStyle = '#bae6fd'; ctx.font = '10px ui-monospace, monospace';
+    ctx.fillText((100 * pi[i]).toFixed(1) + '%', x, y + 12);
+  });
+
+  const sorted = pi.map((v, i) => ({ i, v })).sort((a, b) => b.v - a.v);
+  document.getElementById('rankBars').innerHTML = sorted.map(o =>
+    `<div class="bar-row"><span style="width:18px;font-weight:700">${NAMES[o.i]}</span>` +
+    `<div class="bar-t"><div class="bar-f" style="width:${Math.min(100, o.v * 200).toFixed(1)}%"></div></div>` +
+    `<span style="width:44px;text-align:right;font-variant-numeric:tabular-nums">${(100*o.v).toFixed(1)}%</span></div>`
+  ).join('');
+  document.getElementById('infoBox').textContent =
+    `Converged in ${iters} power iters | Sum = ${pi.reduce((a,b)=>a+b,0).toFixed(6)} | Top = Node ${NAMES[sorted[0].i]} (${(100*sorted[0].v).toFixed(2)}%)`;
+}
+
+cv.onclick = e => {
+  const rect = cv.getBoundingClientRect();
+  const mx = (e.clientX - rect.left) * (cv.width / rect.width);
+  const my = (e.clientY - rect.top) * (cv.height / rect.height);
+  let hit = -1;
+  PTS.forEach(([x, y], i) => { if (Math.hypot(mx - x, my - y) <= 34) hit = i; });
+  if (hit === -1) { sel = -1; render(); return; }
+  if (sel === -1) { sel = hit; render(); return; }
+  if (sel !== hit) {
+    const idx = edges.findIndex(([u, v]) => u === sel && v === hit);
+    if (idx >= 0) edges.splice(idx, 1); else edges.push([sel, hit]);
+  }
+  sel = -1; render();
+};
+
+const bar = document.getElementById('preBar');
+PRESETS.forEach((p, idx) => {
+  const b = document.createElement('button');
+  b.textContent = p.name;
+  b.onclick = () => {
+    edges = p.edges.map(e => e.slice()); sel = -1;
+    bar.querySelectorAll('button').forEach((x, i) => x.classList.toggle('active', i === idx));
+    render();
+  };
+  bar.appendChild(b);
+});
+slA.oninput = render;
+edges = PRESETS[0].edges.map(e => e.slice());
+bar.children[0].classList.add('active');
+render();
+</script>
+</body>
+</html>

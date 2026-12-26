@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CCXCVIII · 3D Euler Gimbal Lock vs. Quaternion SLERP</title>
+<style>
+  :root {
+    --bg: #080c16;
+    --panel: #111829;
+    --ink: #eaf0fc;
+    --muted: #93a3c0;
+    --border: #23314d;
+    --yaw: #38bdf8;
+    --pitch: #34d399;
+    --roll: #fb7185;
+    --warn: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 16px 18px 28px; }
+  h1 { margin: 0; font-size: 1.32rem; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin: 3px 0 12px; }
+  .bar {
+    display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; font-size: 0.84rem;
+  }
+  button {
+    font: inherit; padding: 6px 11px; border-radius: 8px;
+    border: 1px solid var(--border); background: #19243a; color: var(--ink);
+    cursor: pointer;
+  }
+  button.primary { background: var(--warn); border-color: var(--warn); color: #160e00; font-weight: 700; }
+  button.active { background: #0284c7; border-color: #0284c7; color: #fff; font-weight: 600; }
+  button:hover { border-color: var(--yaw); }
+  label.sl { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+  input[type="range"] { width: 95px; }
+  .grid { display: grid; grid-template-columns: 1.35fr 1fr; gap: 14px; }
+  @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px; content-visibility: auto;
+  }
+  .card h2 { margin: 0 0 6px; font-size: 0.96rem; }
+  .hint { color: var(--muted); font-size: 0.79rem; margin-bottom: 8px; }
+  canvas {
+    display: block; width: 100%; border-radius: 8px;
+    background: radial-gradient(circle at 50% 45%, #121c33 0%, #050810 100%);
+    border: 1px solid var(--border);
+  }
+  .alert {
+    margin-top: 8px; padding: 8px 10px; border-radius: 8px;
+    font-size: 0.84rem; font-weight: 600; background: #162033; border: 1px solid var(--border);
+  }
+  .alert.locked { background: rgba(244, 63, 94, 0.16); border-color: var(--roll); color: #fda4af; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>3D Euler ZYX Gimbal Lock vs. Unit Quaternion S<sup>3</sup> SLERP</h1>
+  <p class="sub">Act CCXCVIII (298) · Pitch to 90&deg; to watch the Blue Yaw and Pink Roll rings snap coplanar (det J = cos &theta; = 0!), while Quaternion SLERP glides cleanly!</p>
+
+  <div class="bar">
+    <button id="btnLock" class="primary">Trigger 90&deg; Gimbal Lock!</button>
+    <button id="btnSlerp" class="active">Animate SLERP vs Euler</button>
+    <button id="btnReset">Reset (0&deg;, 0&deg;, 0&deg;)</button>
+    <label class="sl" style="color:var(--yaw)">Yaw &psi; <input id="yawR" type="range" min="-180" max="180" value="25" /><span id="yawV">25&deg;</span></label>
+    <label class="sl" style="color:var(--pitch)">Pitch &theta; <input id="pitR" type="range" min="-90" max="90" value="30" /><span id="pitV">30&deg;</span></label>
+    <label class="sl" style="color:var(--roll)">Roll &phi; <input id="rolR" type="range" min="-180" max="180" value="15" /><span id="rolV">15&deg;</span></label>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Nested 3D Euler ZYX Gimbal Rings</h2>
+      <div class="hint">Outer Blue = Yaw &middot; Middle Green = Pitch &middot; Inner Pink = Roll &middot; At &theta; = &plusmn;90&deg;, Yaw &amp; Roll merge into ONE axis!</div>
+      <canvas id="gimbalCanvas" height="420"></canvas>
+      <div class="alert" id="lockAlert">Jacobian det(J) = cos(30&deg;) = 0.866 &mdash; Full 3 rotational degrees of freedom.</div>
+    </div>
+
+    <div class="card">
+      <h2>Quaternion S<sup>3</sup> Geodesic SLERP vs. Euler Path</h2>
+      <div class="hint">Green trail = exact S&sup3; SLERP great-circle arc (constant speed!) &middot; Red trail = erratic Euler linear angle interpolation!</div>
+      <canvas id="slerpCanvas" height="420"></canvas>
+      <div class="alert" id="quatInfo">q = (0.94, 0.12, 0.25, 0.19) &middot; ||q|| = 1.000000</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const gimbalCanvas = document.getElementById('gimbalCanvas');
+  const slerpCanvas = document.getElementById('slerpCanvas');
+  const yawR = document.getElementById('yawR');
+  const pitR = document.getElementById('pitR');
+  const rolR = document.getElementById('rolR');
+  const yawV = document.getElementById('yawV');
+  const pitV = document.getElementById('pitV');
+  const rolV = document.getElementById('rolV');
+  const lockAlert = document.getElementById('lockAlert');
+  const quatInfo = document.getElementById('quatInfo');
+  const btnSlerp = document.getElementById('btnSlerp');
+
+  const RAD = Math.PI / 180;
+  let animSlerp = true;
+  let slerpT = 0;
+  let isVisible = true;
+
+  function mulMat(A, B) {
+    const C = [[0,0,0],[0,0,0],[0,0,0]];
+    for (let i = 0; i < 3; i++)
+      for (let j = 0; j < 3; j++)
+        C[i][j] = A[i][0]*B[0][j] + A[i][1]*B[1][j] + A[i][2]*B[2][j];
+    return C;
+  }
+  function mv(M, v) {
+    return [M[0][0]*v[0]+M[0][1]*v[1]+M[0][2]*v[2], M[1][0]*v[0]+M[1][1]*v[1]+M[1][2]*v[2], M[2][0]*v[0]+M[2][1]*v[1]+M[2][2]*v[2]];
+  }
+  const Rz = (a) => [[Math.cos(a),-Math.sin(a),0],[Math.sin(a),Math.cos(a),0],[0,0,1]];
+  const Ry = (a) => [[Math.cos(a),0,Math.sin(a)],[0,1,0],[-Math.sin(a),0,Math.cos(a)]];
+  const Rx = (a) => [[1,0,0],[0,Math.cos(a),-Math.sin(a)],[0,Math.sin(a),Math.cos(a)]];
+
+  function eulerToQuat(y, p, r) {
+    const cy = Math.cos(y*0.5), sy = Math.sin(y*0.5);
+    const cp = Math.cos(p*0.5), sp = Math.sin(p*0.5);
+    const cr = Math.cos(r*0.5), sr = Math.sin(r*0.5);
+    return [
+      cr*cp*cy + sr*sp*sy,
+      sr*cp*cy - cr*sp*sy,
+      cr*sp*cy + sr*cp*sy,
+      cr*cp*sy - sr*sp*cy
+    ];
+  }
+  function quatToMat(q) {
+    const [w,x,y,z] = q;
+    return [
+      [1-2*(y*y+z*z), 2*(x*y-w*z), 2*(x*z+w*y)],
+      [2*(x*y+w*z), 1-2*(x*x+z*z), 2*(y*z-w*x)],
+      [2*(x*z-w*y), 2*(y*z+w*x), 1-2*(x*x+y*y)]
+    ];
+  }
+  function slerp(q1, q2, t) {
+    let dot = q1[0]*q2[0]+q1[1]*q2[1]+q1[2]*q2[2]+q1[3]*q2[3];
+    let b = q2;
+    if (dot < 0) { dot = -dot; b = [-q2[0],-q2[1],-q2[2],-q2[3]]; }
+    dot = Math.min(1, dot);
+    if (dot > 0.9999) {
+      const r = q1.map((v, i) => v*(1-t) + b[i]*t);
+      const l = Math.hypot(...r);
+      return r.map(v => v/l);
+    }
+    const om = Math.acos(dot), so = Math.sin(om);
+    const s1 = Math.sin((1-t)*om)/so, s2 = Math.sin(t*om)/so;
+    return q1.map((v, i) => v*s1 + b[i]*s2);
+  }
+
+  // Fixed isometric camera transform
+  const CAM = mulMat(Rx(-0.48), Rz(0.58));
+  function proj3(p, cx, cy, scale) {
+    const v = mv(CAM, p);
+    const persp = 4.2 / (4.2 - v[1] * 0.55);
+    return [cx + v[0] * scale * persp, cy - v[2] * scale * persp];
+  }
+
+  function sizeCanvas(canvas, cssH) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(280, canvas.clientWidth || 460);
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(cssH * dpr);
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx, w, h: cssH };
+  }
+
+  function drawRing(ctx, M, radius, axis, color, lw, cx, cy, scale) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    const steps = 72;
+    for (let i = 0; i <= steps; i++) {
+      const a = (i / steps) * Math.PI * 2;
+      let p;
+      if (axis === 'z') p = [Math.cos(a)*radius, Math.sin(a)*radius, 0];
+      else if (axis === 'y') p = [Math.cos(a)*radius, 0, Math.sin(a)*radius];
+      else p = [0, Math.cos(a)*radius, Math.sin(a)*radius];
+      const [x, y] = proj3(mv(M, p), cx, cy, scale);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  function drawArrow(ctx, M, cx, cy, scale) {
+    const nose = proj3(mv(M, [0.72, 0, 0]), cx, cy, scale);
+    const leftW = proj3(mv(M, [-0.42, 0.48, 0]), cx, cy, scale);
+    const rightW = proj3(mv(M, [-0.42, -0.48, 0]), cx, cy, scale);
+    const tail = proj3(mv(M, [-0.22, 0, 0.24]), cx, cy, scale);
+    const ctr = proj3(mv(M, [-0.22, 0, 0]), cx, cy, scale);
+
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.85)';
+    ctx.strokeStyle = '#fef08a';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(nose[0], nose[1]); ctx.lineTo(leftW[0], leftW[1]);
+    ctx.lineTo(ctr[0], ctr[1]); ctx.lineTo(rightW[0], rightW[1]);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(nose[0], nose[1]); ctx.lineTo(tail[0], tail[1]); ctx.lineTo(ctr[0], ctr[1]);
+    ctx.closePath(); ctx.fillStyle = 'rgba(245, 158, 11, 0.9)'; ctx.fill(); ctx.stroke();
+  }
+
+  function drawGimbals() {
+    const { ctx, w, h } = sizeCanvas(gimbalCanvas, 420);
+    ctx.clearRect(0, 0, w, h);
+    const cx = w * 0.5, cy = h * 0.5, S = Math.min(w, h) * 0.34;
+
+    const psi = parseFloat(yawR.value) * RAD;
+    const th = parseFloat(pitR.value) * RAD;
+    const phi = parseFloat(rolR.value) * RAD;
+
+    const Mz = Rz(psi);
+    const Mzy = mulMat(Mz, Ry(th));
+    const Mzyx = mulMat(Mzy, Rx(phi));
+
+    // Outer blue Yaw ring (spins around Z), middle green Pitch ring (around Y), inner pink Roll ring (around X)
+    drawRing(ctx, Mz, 1.18, 'z', '#38bdf8', 3.4, cx, cy, S);
+    drawRing(ctx, Mzy, 0.98, 'y', '#34d399', 3.4, cx, cy, S);
+    drawRing(ctx, Mzyx, 0.78, 'x', '#fb7185', 3.4, cx, cy, S);
+    drawArrow(ctx, Mzyx, cx, cy, S);
+
+    const detJ = Math.abs(Math.cos(th));
+    const locked = detJ < 0.08;
+    lockAlert.classList.toggle('locked', locked);
+    lockAlert.textContent = locked
+      ? `GIMBAL LOCK! det(J) = cos(${pitR.value}\u00B0) = ${detJ.toFixed(3)} — Blue Yaw & Pink Roll rings are COPLANAR!`
+      : `Jacobian det(J) = cos(${pitR.value}\u00B0) = ${detJ.toFixed(3)} — Full 3 rotational degrees of freedom.`;
+
+    const q = eulerToQuat(psi, th, phi);
+    const qn = Math.hypot(...q);
+    quatInfo.textContent = `q = (${q.map(v => v.toFixed(2)).join(', ')}) \u00B7 ||q|| = ${qn.toFixed(6)}`;
+  }
+
+  function drawSlerpPanel() {
+    const { ctx, w, h } = sizeCanvas(slerpCanvas, 420);
+    ctx.clearRect(0, 0, w, h);
+    const cx = w * 0.5, cy = h * 0.5, S = Math.min(w, h) * 0.36;
+
+    // Reference unit sphere wireframe
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+    ctx.lineWidth = 1;
+    const I = [[1,0,0],[0,1,0],[0,0,1]];
+    drawRing(ctx, I, 1.0, 'z', 'rgba(148,163,184,0.18)', 1, cx, cy, S);
+    drawRing(ctx, I, 1.0, 'y', 'rgba(148,163,184,0.18)', 1, cx, cy, S);
+    drawRing(ctx, I, 1.0, 'x', 'rgba(148,163,184,0.18)', 1, cx, cy, S);
+
+    // Compare interpolation from Pose A (-70, 82, 0) -> Pose B (+70, 82, 120) right across the pole!
+    const eA = [-75 * RAD, 84 * RAD, -20 * RAD];
+    const eB = [75 * RAD, 84 * RAD, 140 * RAD];
+    const qA = eulerToQuat(...eA);
+    const qB = eulerToQuat(...eB);
+
+    // Draw nose-tip trajectory [1, 0, 0] for Euler linear vs Quaternion SLERP
+    const trace = (fn, col) => {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      for (let i = 0; i <= 60; i++) {
+        const t = i / 60;
+        const M = fn(t);
+        const [x, y] = proj3(mv(M, [1.0, 0, 0]), cx, cy, S);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    };
+
+    const eulerM = (t) => {
+      const y = eA[0] + (eB[0] - eA[0]) * t;
+      const p = eA[1] + (eB[1] - eA[1]) * t;
+      const r = eA[2] + (eB[2] - eA[2]) * t;
+      return mulMat(mulMat(Rz(y), Ry(p)), Rx(r));
+    };
+    const slerpM = (t) => quatToMat(slerp(qA, qB, t));
+
+    trace(eulerM, 'rgba(251, 113, 133, 0.82)');
+    trace(slerpM, 'rgba(52, 211, 153, 0.95)');
+
+    // Current animated markers
+    const pE = proj3(mv(eulerM(slerpT), [1.0, 0, 0]), cx, cy, S);
+    const pQ = proj3(mv(slerpM(slerpT), [1.0, 0, 0]), cx, cy, S);
+    ctx.fillStyle = '#fb7185'; ctx.beginPath(); ctx.arc(pE[0], pE[1], 6, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#34d399'; ctx.beginPath(); ctx.arc(pQ[0], pQ[1], 6.5, 0, Math.PI * 2); ctx.fill();
+    drawArrow(ctx, slerpM(slerpT), cx, cy, S * 0.72);
+  }
+
+  function syncLabels() {
+    yawV.textContent = `${yawR.value}\u00B0`;
+    pitV.textContent = `${pitR.value}\u00B0`;
+    rolV.textContent = `${rolR.value}\u00B0`;
+  }
+
+  [yawR, pitR, rolR].forEach(el => el.addEventListener('input', () => { syncLabels(); drawGimbals(); }));
+  document.getElementById('btnLock').addEventListener('click', () => {
+    pitR.value = '90';
+    syncLabels();
+    drawGimbals();
+  });
+  document.getElementById('btnReset').addEventListener('click', () => {
+    yawR.value = '0'; pitR.value = '0'; rolR.value = '0';
+    syncLabels();
+    drawGimbals();
+  });
+  btnSlerp.addEventListener('click', () => {
+    animSlerp = !animSlerp;
+    btnSlerp.classList.toggle('active', animSlerp);
+  });
+
+  const io = new IntersectionObserver((entries) => {
+    isVisible = entries.some(e => e.isIntersecting);
+  }, { threshold: 0.05 });
+  io.observe(gimbalCanvas);
+
+  window.addEventListener('resize', () => { drawGimbals(); drawSlerpPanel(); });
+  syncLabels();
+
+  function frame() {
+    if (isVisible) {
+      if (animSlerp) slerpT = (slerpT + 0.0065) % 1.0;
+      drawGimbals();
+      drawSlerpPanel();
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

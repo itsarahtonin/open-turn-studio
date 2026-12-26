@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CCLXXVI · Optical Caustics &amp; Dispersive Glass Prism Bench</title>
+<style>
+  :root {
+    --bg: #070a12;
+    --panel: #101626;
+    --ink: #ecf1fc;
+    --muted: #93a3c0;
+    --border: #22304c;
+    --accent: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 16px 18px 28px; }
+  h1 { margin: 0; font-size: 1.32rem; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin: 3px 0 12px; }
+  .bar {
+    display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; font-size: 0.84rem;
+  }
+  button {
+    font: inherit; padding: 6px 11px; border-radius: 8px;
+    border: 1px solid var(--border); background: #192338; color: var(--ink);
+    cursor: pointer;
+  }
+  button.active { background: var(--accent); border-color: var(--accent); color: #111; font-weight: 700; }
+  button:hover { border-color: var(--accent); }
+  label.sl { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+  input[type="range"] { width: 92px; accent-color: var(--accent); }
+  .hud {
+    display: flex; flex-wrap: wrap; gap: 16px;
+    font-size: 0.82rem; color: var(--muted); margin-bottom: 8px;
+    font-variant-numeric: tabular-nums;
+  }
+  .hud strong { color: var(--ink); }
+  canvas {
+    display: block; width: 100%; height: 530px;
+    border-radius: 12px; background: #03050a;
+    border: 1px solid var(--border); cursor: grab; touch-action: none;
+  }
+  canvas:active { cursor: grabbing; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Optical Caustics, Mirror Cavities &amp; Cauchy Rainbow Prism</h1>
+  <p class="sub">Act CCLXXVI (276) · Additive ray-tracing bench — watch coffee-cup Nephroid &amp; Cardioid caustics, Parabolic vs. Spherical aberration, Elliptical F<sub>1</sub>&rarr;F<sub>2</sub> focusing, and Snell spectral dispersion!</p>
+
+  <div class="bar">
+    <button id="mNephroid" class="active">Coffee-Cup Nephroid</button>
+    <button id="mCardioid">Rim-Lamp Cardioid</button>
+    <button id="mEllipse">Elliptical Cavity</button>
+    <button id="mParabola">Parabolic Telescope</button>
+    <button id="mPrism">Cauchy Rainbow Prism</button>
+    <label class="sl">Rays <input id="rayRange" type="range" min="40" max="320" step="10" value="180" /><span id="rayVal">180</span></label>
+    <label class="sl">Angle / Tilt <input id="angRange" type="range" min="-60" max="60" step="1" value="0" /><span id="angVal">0&deg;</span></label>
+    <label class="sl">Bounces <input id="bncRange" type="range" min="1" max="5" step="1" value="2" /><span id="bncVal">2</span></label>
+  </div>
+
+  <div class="hud">
+    <span>Mode: <strong id="stMode">Coffee-Cup Nephroid Caustic</strong></span>
+    <span>Physics: <strong id="stNote">Parallel rays inside a circular mirror envelope an exact 2-cusp nephroid!</strong></span>
+  </div>
+
+  <canvas id="c"></canvas>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const rayRange = document.getElementById('rayRange');
+  const angRange = document.getElementById('angRange');
+  const bncRange = document.getElementById('bncRange');
+  const rayVal = document.getElementById('rayVal');
+  const angVal = document.getElementById('angVal');
+  const bncVal = document.getElementById('bncVal');
+  const stMode = document.getElementById('stMode');
+  const stNote = document.getElementById('stNote');
+
+  const btns = {
+    nephroid: document.getElementById('mNephroid'),
+    cardioid: document.getElementById('mCardioid'),
+    ellipse: document.getElementById('mEllipse'),
+    parabola: document.getElementById('mParabola'),
+    prism: document.getElementById('mPrism')
+  };
+
+  let W = 960, H = 530;
+  let mode = 'nephroid';
+  let lamp = { x: 0.32, y: 0.50 }; // normalized coords for draggable point lamp
+  let dragging = false;
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = Math.max(360, canvas.clientWidth || 960);
+    H = 530;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    draw();
+  }
+
+  function reflect(dx, dy, nx, ny) {
+    const d = dx * nx + dy * ny;
+    return [dx - 2 * d * nx, dy - 2 * d * ny];
+  }
+
+  function refract(dx, dy, nx, ny, eta) {
+    // eta = n1 / n2, normal points against incoming ray
+    let c1 = -(dx * nx + dy * ny);
+    let rnx = nx, rny = ny;
+    if (c1 < 0) { c1 = -c1; rnx = -nx; rny = -ny; }
+    const k = 1 - eta * eta * (1 - c1 * c1);
+    if (k < 0) return null; // Total Internal Reflection!
+    const sq = Math.sqrt(k);
+    return [eta * dx + (eta * c1 - sq) * rnx, eta * dy + (eta * c1 - sq) * rny];
+  }
+
+  function rayCircleHit(ox, oy, dx, dy, cx, cy, R) {
+    const lx = ox - cx, ly = oy - cy;
+    const b = lx * dx + ly * dy;
+    const c = lx * lx + ly * ly - R * R;
+    const disc = b * b - c;
+    if (disc < 0) return null;
+    const sq = Math.sqrt(disc);
+    const t1 = -b - sq, t2 = -b + sq;
+    const t = t1 > 1e-4 ? t1 : (t2 > 1e-4 ? t2 : -1);
+    if (t < 0) return null;
+    const hx = ox + dx * t, hy = oy + dy * t;
+    // Inward normal
+    return { t, x: hx, y: hy, nx: (cx - hx) / R, ny: (cy - hy) / R };
+  }
+
+  function rayEllipseHit(ox, oy, dx, dy, cx, cy, rx, ry) {
+    const lx = (ox - cx) / rx, ly = (oy - cy) / ry;
+    const ux = dx / rx, uy = dy / ry;
+    const A = ux * ux + uy * uy;
+    const B = 2 * (lx * ux + ly * uy);
+    const C = lx * lx + ly * ly - 1;
+    const disc = B * B - 4 * A * C;
+    if (disc < 0) return null;
+    const sq = Math.sqrt(disc);
+    const t1 = (-B - sq) / (2 * A), t2 = (-B + sq) / (2 * A);
+    const t = t1 > 1e-4 ? t1 : (t2 > 1e-4 ? t2 : -1);
+    if (t < 0) return null;
+    const hx = ox + dx * t, hy = oy + dy * t;
+    let nx = -(hx - cx) / (rx * rx), ny = -(hy - cy) / (ry * ry);
+    const nl = Math.hypot(nx, ny);
+    return { t, x: hx, y: hy, nx: nx / nl, ny: ny / nl };
+  }
+
+  function raySegHit(ox, oy, dx, dy, ax, ay, bx, by) {
+    const sx = bx - ax, sy = by - ay;
+    const denom = dx * sy - dy * sx;
+    if (Math.abs(denom) < 1e-9) return null;
+    const t = ((ax - ox) * sy - (ay - oy) * sx) / denom;
+    const u = ((ax - ox) * dy - (ay - oy) * dx) / denom;
+    if (t > 1e-4 && u >= -1e-6 && u <= 1 + 1e-6) {
+      let nx = -sy, ny = sx;
+      const nl = Math.hypot(nx, ny);
+      nx /= nl; ny /= nl;
+      return { t, x: ox + dx * t, y: oy + dy * t, nx, ny };
+    }
+    return null;
+  }
+
+  function draw() {
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.fillStyle = '#03050a';
+    ctx.fillRect(0, 0, W, H);
+
+    const nRays = parseInt(rayRange.value, 10);
+    const tiltDeg = parseFloat(angRange.value);
+    const tilt = tiltDeg * Math.PI / 180;
+    const bounces = parseInt(bncRange.value, 10);
+    const cx = W * 0.5, cy = H * 0.5;
+
+    if (mode === 'nephroid' || mode === 'cardioid') {
+      const R = Math.min(W, H) * 0.42;
+      // Cup rim
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.55)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
+
+      ctx.globalCompositeOperation = 'lighter';
+      const alpha = Math.min(0.45, 22 / nRays);
+      ctx.strokeStyle = mode === 'nephroid' ? `rgba(251, 191, 36, ${alpha})` : `rgba(56, 189, 248, ${alpha})`;
+      ctx.lineWidth = 1.1;
+
+      if (mode === 'nephroid') {
+        const dx0 = Math.cos(tilt), dy0 = Math.sin(tilt);
+        const px = -dy0, py = dx0;
+        for (let i = 0; i < nRays; i++) {
+          const s = ((i + 0.5) / nRays - 0.5) * 1.96 * R;
+          // Start slightly outside left side of cup along ray direction
+          let ox = cx + px * s - dx0 * (R + 20);
+          let oy = cy + py * s - dy0 * (R + 20);
+          let dx = dx0, dy = dy0;
+          // Entry point into circle
+          const enter = rayCircleHit(ox, oy, dx, dy, cx, cy, R);
+          if (!enter) continue;
+          ctx.beginPath();
+          ctx.moveTo(enter.x - dx * 55, enter.y - dy * 55);
+          ctx.lineTo(enter.x, enter.y);
+          ox = enter.x; oy = enter.y;
+          for (let b = 0; b < bounces; b++) {
+            const hit = rayCircleHit(ox, oy, dx, dy, cx, cy, R);
+            if (!hit) break;
+            ctx.lineTo(hit.x, hit.y);
+            [dx, dy] = reflect(dx, dy, hit.nx, hit.ny);
+            ox = hit.x; oy = hit.y;
+          }
+          ctx.stroke();
+        }
+      } else {
+        // Point lamp on rim (or draggable inside cup!)
+        const lx = cx + Math.cos(Math.PI + tilt) * (R * 0.992);
+        const ly = cy + Math.sin(Math.PI + tilt) * (R * 0.992);
+        for (let i = 0; i < nRays; i++) {
+          const a = tilt + ((i + 0.5) / nRays - 0.5) * Math.PI * 0.96;
+          let ox = lx, oy = ly;
+          let dx = Math.cos(a), dy = Math.sin(a);
+          ctx.beginPath();
+          ctx.moveTo(ox, oy);
+          for (let b = 0; b < bounces; b++) {
+            const hit = rayCircleHit(ox, oy, dx, dy, cx, cy, R);
+            if (!hit) break;
+            ctx.lineTo(hit.x, hit.y);
+            [dx, dy] = reflect(dx, dy, hit.nx, hit.ny);
+            ox = hit.x; oy = hit.y;
+          }
+          ctx.stroke();
+        }
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.fillStyle = '#fef08a';
+        ctx.beginPath(); ctx.arc(lx, ly, 5, 0, Math.PI * 2); ctx.fill();
+      }
+    } else if (mode === 'ellipse') {
+      const rx = Math.min(W * 0.43, 380);
+      const ry = Math.min(H * 0.41, 215);
+      const f = Math.sqrt(Math.max(0, rx * rx - ry * ry));
+      const f1 = [cx - f, cy], f2 = [cx + f, cy];
+
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.55)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); ctx.stroke();
+
+      // Lamp position (defaults to exact Focus F1, draggable!)
+      let lx = lamp.x * W, ly = lamp.y * H;
+      // Clamp inside ellipse
+      const ex = (lx - cx) / (rx * 0.95), ey = (ly - cy) / (ry * 0.95);
+      const er = Math.hypot(ex, ey);
+      if (er > 1) { lx = cx + (ex / er) * rx * 0.95; ly = cy + (ey / er) * ry * 0.95; }
+
+      ctx.globalCompositeOperation = 'lighter';
+      const alpha = Math.min(0.45, 22 / nRays);
+      ctx.strokeStyle = `rgba(52, 211, 153, ${alpha})`;
+      ctx.lineWidth = 1.1;
+      for (let i = 0; i < nRays; i++) {
+        const a = (i / nRays) * Math.PI * 2;
+        let ox = lx, oy = ly, dx = Math.cos(a), dy = Math.sin(a);
+        ctx.beginPath(); ctx.moveTo(ox, oy);
+        for (let b = 0; b < bounces; b++) {
+          const hit = rayEllipseHit(ox, oy, dx, dy, cx, cy, rx, ry);
+          if (!hit) break;
+          ctx.lineTo(hit.x, hit.y);
+          [dx, dy] = reflect(dx, dy, hit.nx, hit.ny);
+          ox = hit.x; oy = hit.y;
+        }
+        ctx.stroke();
+      }
+
+      ctx.globalCompositeOperation = 'source-over';
+      for (const [fx, fy, lbl, col] of [[f1[0], f1[1], 'F1', '#fbbf24'], [f2[0], f2[1], 'F2', '#fb7185']]) {
+        ctx.fillStyle = col;
+        ctx.beginPath(); ctx.arc(fx, fy, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.font = 'bold 11px ui-monospace, monospace';
+        ctx.fillText(lbl, fx + 8, fy + 4);
+      }
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(lx, ly, 7, 0, Math.PI * 2); ctx.stroke();
+    } else if (mode === 'parabola') {
+      // Mirror x = xVertex - y^2 / (4f), focus at (xVertex - f, cy)
+      const f = 145;
+      const xV = W * 0.84;
+      const yMax = H * 0.43;
+
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.72)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      for (let i = -80; i <= 80; i++) {
+        const y = (i / 80) * yMax;
+        const x = xV - (y * y) / (4 * f);
+        if (i === -80) ctx.moveTo(x, cy + y); else ctx.lineTo(x, cy + y);
+      }
+      ctx.stroke();
+
+      ctx.globalCompositeOperation = 'lighter';
+      const alpha = Math.min(0.55, 28 / nRays);
+      ctx.strokeStyle = `rgba(167, 139, 250, ${alpha})`;
+      ctx.lineWidth = 1.15;
+
+      const dx0 = Math.cos(tilt * 0.35), dy0 = Math.sin(tilt * 0.35);
+      for (let i = 0; i < nRays; i++) {
+        const yStart = cy + ((i + 0.5) / nRays - 0.5) * 1.92 * yMax;
+        const ox = 25, oy = yStart;
+        // Intersect ray (ox + t*dx0, oy + t*dy0) with x = xV - (y - cy)^2 / (4f)
+        // (oy - cy + t*dy0)^2 + 4f*(ox + t*dx0 - xV) = 0
+        const y0 = oy - cy;
+        const A = dy0 * dy0;
+        const B = 2 * y0 * dy0 + 4 * f * dx0;
+        const C = y0 * y0 + 4 * f * (ox - xV);
+        let t;
+        if (Math.abs(A) < 1e-9) t = -C / B;
+        else {
+          const disc = B * B - 4 * A * C;
+          if (disc < 0) continue;
+          const sq = Math.sqrt(disc);
+          const t1 = (-B - sq) / (2 * A), t2 = (-B + sq) / (2 * A);
+          t = t1 > 0 && t2 > 0 ? Math.min(t1, t2) : Math.max(t1, t2);
+        }
+        const hx = ox + t * dx0, hy = oy + t * dy0;
+        if (Math.abs(hy - cy) > yMax) continue;
+        // Normal to x + (y-cy)^2/(4f) - xV = 0 is (-1, -(y-cy)/(2f)) pointing left/inward
+        let nx = -1, ny = -(hy - cy) / (2 * f);
+        const nl = Math.hypot(nx, ny);
+        nx /= nl; ny /= nl;
+        const [rx, ry] = reflect(dx0, dy0, nx, ny);
+        ctx.beginPath();
+        ctx.moveTo(ox, oy);
+        ctx.lineTo(hx, hy);
+        ctx.lineTo(hx + rx * W, hy + ry * W);
+        ctx.stroke();
+      }
+
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath(); ctx.arc(xV - f, cy, 5.5, 0, Math.PI * 2); ctx.fill();
+      ctx.font = 'bold 11px ui-monospace, monospace';
+      ctx.fillText('Exact Focus F', xV - f - 40, cy - 12);
+    } else if (mode === 'prism') {
+      // Equilateral flint glass prism centered at (cx, cy), rotatable by tilt!
+      const R = Math.min(W, H) * 0.34;
+      const verts = [0, 1, 2].map(k => {
+        const a = -Math.PI / 2 + k * (2 * Math.PI / 3) + tilt * 0.65;
+        return [cx + R * Math.cos(a), cy + R * Math.sin(a)];
+      });
+      const edges = [[verts[0], verts[1]], [verts[1], verts[2]], [verts[2], verts[0]]];
+
+      // Glass body
+      ctx.fillStyle = 'rgba(148, 197, 255, 0.12)';
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.72)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(verts[0][0], verts[0][1]);
+      ctx.lineTo(verts[1][0], verts[1][1]);
+      ctx.lineTo(verts[2][0], verts[2][1]);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // White incoming beam from left
+      const beamY = cy + 16;
+      const ox0 = 36, oy0 = beamY + 42;
+      const aimX = cx - 40, aimY = cy - 12;
+      const dLen = Math.hypot(aimX - ox0, aimY - oy0);
+      const dx0 = (aimX - ox0) / dLen, dy0 = (aimY - oy0) / dLen;
+
+      // Spectral wavelengths (700 nm red -> 400 nm violet) via Cauchy dispersion
+      const spectralSteps = 44;
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.lineWidth = 2.2;
+      for (let s = 0; s < spectralSteps; s++) {
+        const frac = s / (spectralSteps - 1); // 0 = red, 1 = violet
+        const hue = Math.round(frac * 272);
+        // Exaggerated flint glass Cauchy dispersion n(lambda) from 1.48 (red) to 1.66 (violet)
+        const nGlass = 1.48 + 0.18 * (frac * frac * 0.55 + frac * 0.45);
+        ctx.strokeStyle = `hsla(${hue}, 96%, 58%, 0.42)`;
+
+        let ox = ox0, oy = oy0, dx = dx0, dy = dy0;
+        let inside = false;
+        ctx.beginPath();
+        ctx.moveTo(ox, oy);
+
+        for (let step = 0; step < 6; step++) {
+          let best = null;
+          for (const [p1, p2] of edges) {
+            const h = raySegHit(ox, oy, dx, dy, p1[0], p1[1], p2[0], p2[1]);
+            if (h && (!best || h.t < best.t)) best = h;
+          }
+          if (!best) {
+            ctx.lineTo(ox + dx * W, oy + dy * W);
+            break;
+          }
+          ctx.lineTo(best.x, best.y);
+          const eta = inside ? nGlass : (1.0 / nGlass);
+          const refr = refract(dx, dy, best.nx, best.ny, eta);
+          if (refr) {
+            [dx, dy] = refr;
+            inside = !inside;
+          } else {
+            // Total Internal Reflection!
+            [dx, dy] = reflect(dx, dy, best.nx, best.ny);
+          }
+          ox = best.x + dx * 0.05;
+          oy = best.y + dy * 0.05;
+        }
+        ctx.stroke();
+      }
+    }
+  }
+
+  function setMode(m) {
+    mode = m;
+    for (const [k, btn] of Object.entries(btns)) btn.classList.toggle('active', k === m);
+    if (m === 'nephroid') {
+      stMode.textContent = 'Coffee-Cup Nephroid Caustic';
+      stNote.textContent = 'Parallel beams reflecting inside a circular mug focus into a glowing 2-cusp nephroid!';
+    } else if (m === 'cardioid') {
+      stMode.textContent = 'Rim-Lamp Cardioid Caustic';
+      stNote.textContent = 'A point source on a circular mirror rim paints an exact heart-shaped Cardioid caustic!';
+    } else if (m === 'ellipse') {
+      const rx = Math.min(W * 0.43, 380), ry = Math.min(H * 0.41, 215);
+      const f = Math.sqrt(Math.max(0, rx * rx - ry * ry));
+      lamp = { x: (W * 0.5 - f) / W, y: 0.5 };
+      stMode.textContent = 'Elliptical Cavity (Drag the Lamp!)';
+      stNote.textContent = 'Rays emitted from Focus F1 bounce directly into F2 — drag the white lamp off-focus to watch a caustic bloom!';
+    } else if (m === 'parabola') {
+      stMode.textContent = 'Parabolic Telescope Mirror';
+      stNote.textContent = 'At 0\u00B0 tilt every parallel ray hits exact Focus F; tilt off-axis to watch coma aberration appear!';
+    } else {
+      stMode.textContent = 'Cauchy Dispersive Glass Prism';
+      stNote.textContent = 'Snell\'s law splits white light across 44 wavelengths — drag Tilt to trigger Total Internal Reflection!';
+    }
+    draw();
+  }
+
+  Object.entries(btns).forEach(([k, btn]) => btn.addEventListener('click', () => setMode(k)));
+  rayRange.addEventListener('input', () => { rayVal.textContent = rayRange.value; draw(); });
+  angRange.addEventListener('input', () => { angVal.textContent = `${angRange.value}\u00B0`; draw(); });
+  bncRange.addEventListener('input', () => { bncVal.textContent = bncRange.value; draw(); });
+
+  canvas.addEventListener('pointerdown', (ev) => {
+    if (mode !== 'ellipse') return;
+    dragging = true;
+    const r = canvas.getBoundingClientRect();
+    lamp = { x: (ev.clientX - r.left) / r.width, y: (ev.clientY - r.top) / r.height };
+    draw();
+  });
+  canvas.addEventListener('pointermove', (ev) => {
+    if (!dragging || mode !== 'ellipse') return;
+    const r = canvas.getBoundingClientRect();
+    lamp = { x: (ev.clientX - r.left) / r.width, y: (ev.clientY - r.top) / r.height };
+    draw();
+  });
+  window.addEventListener('pointerup', () => { dragging = false; });
+  window.addEventListener('resize', resize);
+  resize();
+})();
+</script>
+</body>
+</html>

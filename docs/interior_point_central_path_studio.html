@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 934 — Interior-Point Central Path vs. Simplex LP Studio</title>
+<style>
+  :root {
+    --bg: #080c15;
+    --panel: #111827;
+    --border: #23304a;
+    --text: #e6edf7;
+    --muted: #93a4c3;
+    --ipm: #10b981;
+    --simp: #f59e0b;
+    --obj: #f43f5e;
+    --cent: #38bdf8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: radial-gradient(circle at 20% 0%, #152139 0%, var(--bg) 68%);
+    color: var(--text);
+    padding: 16px 20px 26px;
+  }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+    gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px;
+  }
+  h1 { margin: 0; font-size: 1.3rem; }
+  .sub { color: var(--muted); font-size: 0.85rem; }
+  .grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 14px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 13px;
+    box-shadow: 0 10px 26px rgba(0,0,0,0.36);
+  }
+  .card h2 {
+    margin: 0 0 9px; font-size: 0.93rem; color: #c7d6f0;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  canvas { width: 100%; display: block; border-radius: 8px; background: #070b13; border: 1px solid #1d2940; }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 0.79rem; margin-top: 8px; color: var(--muted); }
+  .leg { display: flex; align-items: center; gap: 5px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 9px; }
+  button {
+    background: #1a243a; color: var(--text); border: 1px solid #304266; border-radius: 7px;
+    padding: 6px 10px; font-size: 0.8rem; cursor: pointer;
+  }
+  button.active { background: #103c36; border-color: var(--ipm); color: #a7f3d0; }
+  .controls { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; font-size: 0.82rem; color: var(--muted); }
+  .ctrl { display: flex; flex-direction: column; gap: 3px; min-width: 140px; flex: 1; }
+  .ctrl label { display: flex; justify-content: space-between; }
+  .val { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  input[type=range] { accent-color: var(--ipm); cursor: pointer; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .sbox {
+    background: #0c1220; border: 1px solid #1e2a42; border-radius: 8px; padding: 8px 10px;
+    font-variant-numeric: tabular-nums; font-size: 0.82rem; line-height: 1.5;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act 934 — Interior-Point Log-Barrier Central Path vs. Simplex Walk</h1>
+    <div class="sub">Rotate objective vector &minus;c around the polytope &mdash; watch the emerald central path slice smoothly from the analytic center straight to x* while Simplex hops boundary vertices!</div>
+  </div>
+  <div class="sub" id="optBadge">min c<sup>T</sup>x</div>
+</header>
+
+<div class="grid">
+  <div class="card">
+    <h2>
+      <span>2D Feasible Polytope, Barrier Contours &amp; Central Path</span>
+      <span class="sub" id="polyLabel">10-Gon Asymmetric Polytope</span>
+    </h2>
+    <canvas id="polyCanvas" width="540" height="430"></canvas>
+    <div class="legend">
+      <div class="leg"><span class="dot" style="background:var(--cent)"></span>Analytic Center (&mu; &rarr; &infin;)</div>
+      <div class="leg"><span class="dot" style="background:var(--ipm)"></span>Log-Barrier Central Path</div>
+      <div class="leg"><span class="dot" style="background:var(--simp)"></span>Simplex Vertex Walk</div>
+      <div class="leg"><span class="dot" style="background:var(--obj)"></span>Descent Direction &minus;c &amp; x*</div>
+    </div>
+    <div class="btn-row">
+      <button id="pDeca" class="active">Asymmetric 10-Gon</button>
+      <button id="pKM">Klee–Minty Skew Quad</button>
+      <button id="pHex">Irregular Hexagon</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>
+      <span>Log<sub>10</sub> Duality Gap m&middot;&mu; Along Barrier Path</span>
+      <span class="sub">Superlinear Newton Drops</span>
+    </h2>
+    <canvas id="gapCanvas" width="440" height="240"></canvas>
+    <div class="controls">
+      <div class="ctrl">
+        <label>Objective Angle &theta; <span class="val" id="angVal">35&deg;</span></label>
+        <input id="angSlider" type="range" min="0" max="360" step="2" value="35">
+      </div>
+      <div class="ctrl">
+        <label>Barrier Factor &gamma; <span class="val" id="gamVal">0.25</span></label>
+        <input id="gamSlider" type="range" min="0.10" max="0.70" step="0.05" value="0.25">
+      </div>
+    </div>
+    <div class="stats">
+      <div class="sbox">
+        <div style="color:var(--ipm);font-weight:700;font-size:0.74rem">INTERIOR-POINT (BARRIER)</div>
+        <div id="stIpm">—</div>
+      </div>
+      <div class="sbox">
+        <div style="color:var(--simp);font-weight:700;font-size:0.74rem">SIMPLEX (BOUNDARY)</div>
+        <div id="stSimp">—</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const pCan = document.getElementById("polyCanvas");
+  const pCtx = pCan.getContext("2d");
+  const gCan = document.getElementById("gapCanvas");
+  const gCtx = gCan.getContext("2d");
+
+  const st = { poly: "deca", angle: 35, gamma: 0.25 };
+
+  // Build convex polygon vertices (CCW) and exact half-spaces a_i^T x <= b_i
+  function getPolytope(name) {
+    let verts;
+    if (name === "km") {
+      // Classic 2D Klee-Minty skewed trapezoid: 0<=x<=1, 0.25x<=y<=1-0.25x (shifted & scaled)
+      verts = [[-1.1, -0.95], [1.05, -0.70], [1.05, 0.72], [-1.1, 0.98]];
+    } else if (name === "hex") {
+      verts = [[-1.1, -0.65], [0.1, -1.05], [1.15, -0.35], [0.95, 0.85], [-0.35, 1.08], [-1.2, 0.40]];
+    } else {
+      // 10-sided asymmetric polytope
+      verts = [];
+      const radii = [1.15, 0.96, 1.18, 1.02, 0.92, 1.12, 1.06, 0.94, 1.16, 1.00];
+      for (let i = 0; i < 10; i++) {
+        const th = (i / 10) * Math.PI * 2 + 0.12;
+        verts.push([radii[i] * Math.cos(th), radii[i] * Math.sin(th)]);
+      }
+    }
+    // Derive outward normals a_i^T x <= b_i for each CCW edge v_i -> v_{i+1}
+    const A = [], b = [];
+    const m = verts.length;
+    for (let i = 0; i < m; i++) {
+      const [x1, y1] = verts[i], [x2, y2] = verts[(i + 1) % m];
+      const dx = x2 - x1, dy = y2 - y1;
+      const len = Math.hypot(dx, dy);
+      const nx = dy / len, ny = -dx / len; // outward normal for CCW
+      A.push([nx, ny]);
+      b.push(nx * x1 + ny * y1);
+    }
+    return { verts, A, b };
+  }
+
+  // Exact damped Newton step for min_x  (1/mu) c^T x - sum_i ln(b_i - a_i^T x)
+  function solveBarrierNewton(A, b, c, mu, xInit) {
+    let x = xInit.slice();
+    const m = A.length;
+    for (let it = 0; it < 25; it++) {
+      let gx = c[0] / mu, gy = c[1] / mu;
+      let h00 = 0, h01 = 0, h11 = 0;
+      for (let i = 0; i < m; i++) {
+        const s = b[i] - (A[i][0] * x[0] + A[i][1] * x[1]);
+        const inv = 1 / s, inv2 = inv * inv;
+        gx += A[i][0] * inv;
+        gy += A[i][1] * inv;
+        h00 += A[i][0] * A[i][0] * inv2;
+        h01 += A[i][0] * A[i][1] * inv2;
+        h11 += A[i][1] * A[i][1] * inv2;
+      }
+      const det = h00 * h11 - h01 * h01;
+      const dx = -(h11 * gx - h01 * gy) / det;
+      const dy = -(-h01 * gx + h00 * gy) / det;
+      const lam2 = -(gx * dx + gy * dy);
+      if (lam2 < 1e-18) break;
+      // Backtracking line search maintaining strict interiority s_i > 0
+      let step = 1.0;
+      while (step > 1e-8) {
+        const nx = x[0] + step * dx, ny = x[1] + step * dy;
+        let ok = true;
+        for (let i = 0; i < m; i++) if (b[i] - (A[i][0] * nx + A[i][1] * ny) <= 1e-12) { ok = false; break; }
+        if (ok) break;
+        step *= 0.5;
+      }
+      x = [x[0] + step * dx, x[1] + step * dy];
+    }
+    return x;
+  }
+
+  function render() {
+    const { verts, A, b } = getPolytope(st.poly);
+    const m = verts.length;
+    const th = st.angle * Math.PI / 180;
+    // Minimize c^T x (so descent direction -c points at angle th!)
+    const c = [-Math.cos(th), -Math.sin(th)];
+
+    // 1. Exact Analytic Center (c = 0, mu = 1)
+    const center = solveBarrierNewton(A, b, [0, 0], 1.0, [0, 0]);
+
+    // 2. Trace Central Path as mu -> 0!
+    const path = [center];
+    const gaps = [];
+    let mu = 6.0;
+    let cur = center;
+    // Compute exact optimal vertex
+    let optIdx = 0, optVal = 1e9;
+    for (let i = 0; i < m; i++) {
+      const val = c[0] * verts[i][0] + c[1] * verts[i][1];
+      if (val < optVal) { optVal = val; optIdx = i; }
+    }
+    for (let step = 0; step < 26; step++) {
+      cur = solveBarrierNewton(A, b, c, mu, cur);
+      path.push(cur);
+      const sub = Math.max(1e-13, (c[0] * cur[0] + c[1] * cur[1]) - optVal);
+      gaps.push({ mu: m * mu, sub });
+      if (m * mu < 1e-11) break;
+      mu *= st.gamma;
+    }
+
+    // 3. Simplex Vertex Walk starting from the worst vertex opposite x*!
+    let startIdx = 0, worstVal = -1e9;
+    for (let i = 0; i < m; i++) {
+      const val = c[0] * verts[i][0] + c[1] * verts[i][1];
+      if (val > worstVal) { worstVal = val; startIdx = i; }
+    }
+    const simpWalk = [startIdx];
+    let vIdx = startIdx;
+    for (let s = 0; s < m; s++) {
+      const nxt = (vIdx + 1) % m, prv = (vIdx - 1 + m) % m;
+      const vn = c[0] * verts[nxt][0] + c[1] * verts[nxt][1];
+      const vp = c[0] * verts[prv][0] + c[1] * verts[prv][1];
+      const vc = c[0] * verts[vIdx][0] + c[1] * verts[vIdx][1];
+      // Walk along improving edge (pick smaller improvement like worst-case Bland/KM rule if both improve!)
+      const cands = [];
+      if (vn < vc - 1e-9) cands.push([vn, nxt]);
+      if (vp < vc - 1e-9) cands.push([vp, prv]);
+      if (!cands.length) break;
+      cands.sort((a, b) => a[0] - b[0]);
+      vIdx = cands[0][1];
+      simpWalk.push(vIdx);
+    }
+
+    // Draw Polytope Canvas
+    const W = pCan.width, H = pCan.height;
+    pCtx.clearRect(0, 0, W, H);
+    const sc = Math.min(W, H) * 0.34;
+    const cx = W * 0.5, cy = H * 0.5;
+    const toP = p => [cx + p[0] * sc, cy - p[1] * sc];
+
+    // Objective linear level lines
+    pCtx.save();
+    pCtx.strokeStyle = "rgba(244, 63, 94, 0.14)";
+    pCtx.lineWidth = 1;
+    const px = -c[1], py = c[0];
+    for (let lv = -1.6; lv <= 1.6; lv += 0.25) {
+      const bx = -c[0] * lv, by = -c[1] * lv;
+      const p1 = toP([bx - 2.4 * px, by - 2.4 * py]);
+      const p2 = toP([bx + 2.4 * px, by + 2.4 * py]);
+      pCtx.beginPath(); pCtx.moveTo(p1[0], p1[1]); pCtx.lineTo(p2[0], p2[1]); pCtx.stroke();
+    }
+    pCtx.restore();
+
+    // Polygon fill & border
+    pCtx.beginPath();
+    for (let i = 0; i < m; i++) {
+      const pt = toP(verts[i]);
+      if (i === 0) pCtx.moveTo(pt[0], pt[1]); else pCtx.lineTo(pt[0], pt[1]);
+    }
+    pCtx.closePath();
+    pCtx.fillStyle = "rgba(30, 41, 68, 0.52)";
+    pCtx.fill();
+    pCtx.strokeStyle = "#4b6496";
+    pCtx.lineWidth = 2.2;
+    pCtx.stroke();
+
+    // Simplex walk along edges
+    pCtx.strokeStyle = "#f59e0b";
+    pCtx.lineWidth = 3.2;
+    pCtx.beginPath();
+    for (let i = 0; i < simpWalk.length; i++) {
+      const pt = toP(verts[simpWalk[i]]);
+      if (i === 0) pCtx.moveTo(pt[0], pt[1]); else pCtx.lineTo(pt[0], pt[1]);
+    }
+    pCtx.stroke();
+    for (let i = 0; i < simpWalk.length; i++) {
+      const pt = toP(verts[simpWalk[i]]);
+      pCtx.fillStyle = "#f59e0b";
+      pCtx.beginPath(); pCtx.arc(pt[0], pt[1], 4.5, 0, Math.PI * 2); pCtx.fill();
+    }
+
+    // Central path curve
+    pCtx.strokeStyle = "#10b981";
+    pCtx.lineWidth = 3;
+    pCtx.beginPath();
+    for (let i = 0; i < path.length; i++) {
+      const pt = toP(path[i]);
+      if (i === 0) pCtx.moveTo(pt[0], pt[1]); else pCtx.lineTo(pt[0], pt[1]);
+    }
+    pCtx.stroke();
+    for (let i = 1; i < path.length; i++) {
+      const pt = toP(path[i]);
+      pCtx.fillStyle = "#34d399";
+      pCtx.beginPath(); pCtx.arc(pt[0], pt[1], 3.1, 0, Math.PI * 2); pCtx.fill();
+    }
+
+    // Analytic center & descent arrow -c
+    const cp = toP(center);
+    const arrowEnd = toP([center[0] - c[0] * 0.52, center[1] - c[1] * 0.52]);
+    pCtx.strokeStyle = "#f43f5e"; pCtx.lineWidth = 2.2;
+    pCtx.beginPath(); pCtx.moveTo(cp[0], cp[1]); pCtx.lineTo(arrowEnd[0], arrowEnd[1]); pCtx.stroke();
+    pCtx.fillStyle = "#38bdf8";
+    pCtx.beginPath(); pCtx.arc(cp[0], cp[1], 5.5, 0, Math.PI * 2); pCtx.fill();
+
+    // Optimal vertex x*
+    const op = toP(verts[optIdx]);
+    pCtx.fillStyle = "#f43f5e";
+    pCtx.beginPath(); pCtx.arc(op[0], op[1], 6.5, 0, Math.PI * 2); pCtx.fill();
+    pCtx.strokeStyle = "#fff"; pCtx.lineWidth = 1.6; pCtx.stroke();
+
+    // Plot log10 duality gap & suboptimality
+    const gw = gCan.width, gh = gCan.height;
+    gCtx.clearRect(0, 0, gw, gh);
+    const pad = { l: 46, r: 16, t: 16, b: 26 };
+    const pw = gw - pad.l - pad.r, ph = gh - pad.t - pad.b;
+    const minL = -12, maxL = 2;
+    const mapX = i => pad.l + (i / Math.max(1, gaps.length - 1)) * pw;
+    const mapY = v => {
+      const lv = Math.max(minL, Math.min(maxL, Math.log10(Math.max(v, 1e-13))));
+      return pad.t + (1 - (lv - minL) / (maxL - minL)) * ph;
+    };
+    gCtx.strokeStyle = "#1e2940"; gCtx.fillStyle = "#7f93b5"; gCtx.font = "11px ui-monospace"; gCtx.textAlign = "right";
+    for (let e = 2; e >= -12; e -= 2) {
+      const y = mapY(Math.pow(10, e));
+      gCtx.beginPath(); gCtx.moveTo(pad.l, y); gCtx.lineTo(gw - pad.r, y); gCtx.stroke();
+      gCtx.fillText("1e" + e, pad.l - 5, y + 3.5);
+    }
+    // Bound m*mu dashed
+    gCtx.save(); gCtx.strokeStyle = "rgba(56,189,248,0.6)"; gCtx.lineWidth = 1.8; gCtx.setLineDash([4, 3]);
+    gCtx.beginPath();
+    gaps.forEach((g, i) => { const x = mapX(i), y = mapY(g.mu); if (i === 0) gCtx.moveTo(x, y); else gCtx.lineTo(x, y); });
+    gCtx.stroke(); gCtx.restore();
+    // Exact c^T x - c^T x* solid
+    gCtx.strokeStyle = "#10b981"; gCtx.lineWidth = 2.6;
+    gCtx.beginPath();
+    gaps.forEach((g, i) => { const x = mapX(i), y = mapY(g.sub); if (i === 0) gCtx.moveTo(x, y); else gCtx.lineTo(x, y); });
+    gCtx.stroke();
+
+    const lastG = gaps[gaps.length - 1];
+    document.getElementById("optBadge").textContent = `x* = (${verts[optIdx][0].toFixed(2)}, ${verts[optIdx][1].toFixed(2)}) | cᵀx* = ${optVal.toFixed(3)}`;
+    document.getElementById("stIpm").innerHTML = `Barrier Steps: <strong>${gaps.length}</strong><br>Final Gap: ${lastG.sub.toExponential(1)}`;
+    document.getElementById("stSimp").innerHTML = `Vertex Hops: <strong>${simpWalk.length - 1}</strong><br>Exact Opt: ${optVal.toFixed(3)}`;
+  }
+
+  function setPoly(p, lbl, btnId) {
+    st.poly = p;
+    document.getElementById("polyLabel").textContent = lbl;
+    ["pDeca", "pKM", "pHex"].forEach(id => document.getElementById(id).classList.toggle("active", id === btnId));
+    render();
+  }
+  document.getElementById("pDeca").onclick = () => setPoly("deca", "10-Gon Asymmetric Polytope", "pDeca");
+  document.getElementById("pKM").onclick = () => setPoly("km", "2D Klee–Minty Skewed Quad", "pKM");
+  document.getElementById("pHex").onclick = () => setPoly("hex", "Irregular Hexagon", "pHex");
+
+  document.getElementById("angSlider").addEventListener("input", e => {
+    st.angle = parseInt(e.target.value, 10);
+    document.getElementById("angVal").textContent = st.angle + "°";
+    render();
+  });
+  document.getElementById("gamSlider").addEventListener("input", e => {
+    st.gamma = parseFloat(e.target.value);
+    document.getElementById("gamVal").textContent = st.gamma.toFixed(2);
+    render();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

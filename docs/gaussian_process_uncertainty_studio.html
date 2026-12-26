@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 1,285 — Interactive Gaussian Process (GP) Uncertainty &amp; Kernel Studio</title>
+<style>
+  :root {
+    --bg: #070c14; --panel: #0f1726; --border: #1e3050; --text: #e6effa; --muted: #8ea6c9;
+    --cyan: #38bdf8; --emerald: #34d399; --gold: #fbbf24; --violet: #a78bfa; --rose: #fb7185;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: radial-gradient(circle at 20% 0%, #12213d, var(--bg) 62%); color: var(--text); font-family: system-ui, -apple-system, Segoe UI, sans-serif; min-height: 100vh; padding: 16px; }
+  header { max-width: 1220px; margin: 0 auto 14px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+  h1 { font-size: 1.4rem; background: linear-gradient(90deg, var(--emerald), var(--cyan), var(--violet)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { color: var(--muted); font-size: 0.84rem; margin-top: 3px; }
+  main { max-width: 1220px; margin: 0 auto; display: grid; grid-template-columns: 300px 1fr; gap: 16px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card { background: rgba(15, 23, 38, 0.92); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  .card h2 { font-size: 0.86rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--cyan); margin-bottom: 10px; }
+  .ctrl { margin-bottom: 11px; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
+  .ctrl label span { color: var(--gold); font-family: ui-monospace, Consolas, monospace; font-weight: 600; }
+  input[type=range] { width: 100%; accent-color: var(--emerald); }
+  .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  button.btn { background: #15233d; color: var(--text); border: 1px solid #2b4475; padding: 7px 10px; border-radius: 7px; cursor: pointer; font-size: 0.8rem; font-weight: 600; }
+  button.btn:hover { border-color: var(--cyan); }
+  button.btn.active { background: linear-gradient(135deg, #059669, #0284c7); border-color: var(--emerald); }
+  .kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .kpi { background: #0a101e; border: 1px solid #1b2c4c; border-radius: 8px; padding: 8px; }
+  .kpi .k { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; }
+  .kpi .v { font-size: 1rem; font-weight: 700; font-family: ui-monospace, Consolas, monospace; color: var(--emerald); margin-top: 2px; }
+  canvas { width: 100%; display: block; background: #060a13; border: 1px solid #1b2c4c; border-radius: 10px; cursor: crosshair; }
+  .hint { font-size: 0.78rem; color: var(--muted); margin-top: 10px; line-height: 1.45; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act 1,285 — Interactive Gaussian Process (GP) Uncertainty &amp; Kernel Studio</h1>
+  <div class="sub">Click Plot to Add Observations (Right-Click to Remove Nearest) • Live Cholesky 95% Credible Ribbon &amp; Posterior Function Draws</div>
+</header>
+
+<main>
+  <section class="card">
+    <h2>Kernel &amp; Hyperparameters</h2>
+    <div class="btns">
+      <button class="btn active" id="kRBF">RBF (C∞)</button>
+      <button class="btn" id="kMat32">Matérn-3/2</button>
+      <button class="btn" id="kPer">Periodic</button>
+    </div>
+    <div class="ctrl">
+      <label>Lengthscale ℓ <span id="lblEll">0.95</span></label>
+      <input type="range" id="slEll" min="0.18" max="2.60" step="0.02" value="0.95">
+    </div>
+    <div class="ctrl">
+      <label>Signal Scale σf <span id="lblSf">1.05</span></label>
+      <input type="range" id="slSf" min="0.30" max="2.20" step="0.05" value="1.05">
+    </div>
+    <div class="ctrl">
+      <label>Observation Noise σn <span id="lblSn">0.12</span></label>
+      <input type="range" id="slSn" min="0.01" max="0.65" step="0.01" value="0.12">
+    </div>
+    <div class="ctrl">
+      <label>Posterior Function Draws <span id="lblDraws">5</span></label>
+      <input type="range" id="slDraws" min="0" max="10" step="1" value="5">
+    </div>
+    <div class="btns">
+      <button class="btn" id="btnResample">Resample Draws</button>
+      <button class="btn" id="btnWave">Demo Wave</button>
+      <button class="btn" id="btnGap">Sparse Gap</button>
+      <button class="btn" id="btnClear">Clear (Prior)</button>
+    </div>
+    <div class="kpis">
+      <div class="kpi"><div class="k">Log Marg. Lik.</div><div class="v" id="kLML">—</div></div>
+      <div class="kpi"><div class="k">Data Points</div><div class="v" id="kPts">0</div></div>
+      <div class="kpi"><div class="k">Mean Std σ*</div><div class="v" id="kStd">—</div></div>
+      <div class="kpi"><div class="k">Max Std σ*</div><div class="v" id="kMaxStd">—</div></div>
+    </div>
+    <div class="hint">
+      Notice how the 95% credible ribbon pinches tightly at observed points and smoothly blooms back to the prior <code>±1.96 σf</code> inside unobserved gaps—automatically balancing fit against Occam complexity via <strong>LML</strong>!
+    </div>
+  </section>
+
+  <section class="card">
+    <canvas id="cv" width="880" height="540"></canvas>
+  </section>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const cv = $('cv'), ctx = cv.getContext('2d');
+  let kernel = 'rbf', ell = 0.95, sf = 1.05, sn = 0.12, nDraws = 5, seed = 1285;
+  const XMIN = 0, XMAX = 8, YMIN = -3.0, YMAX = 3.0;
+  let obs = [
+    { x: 0.7, y: 0.85 }, { x: 1.5, y: 1.35 }, { x: 2.3, y: 0.45 },
+    { x: 3.1, y: -0.95 }, { x: 5.4, y: -0.55 }, { x: 6.4, y: 0.90 }, { x: 7.3, y: 0.35 }
+  ];
+
+  function kVal(x1, x2) {
+    const d = Math.abs(x1 - x2);
+    const s2 = sf * sf;
+    if (kernel === 'rbf') return s2 * Math.exp(-0.5 * (d * d) / (ell * ell));
+    if (kernel === 'mat32') {
+      const r = Math.sqrt(3) * d / ell;
+      return s2 * (1 + r) * Math.exp(-r);
+    }
+    const s = Math.sin(Math.PI * d / 2.8);
+    return s2 * Math.exp(-2 * s * s / (ell * ell));
+  }
+
+  function cholesky(A, n) {
+    const L = new Float64Array(n * n);
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j <= i; j++) {
+        let sum = A[i * n + j];
+        for (let k = 0; k < j; k++) sum -= L[i * n + k] * L[j * n + k];
+        if (i === j) L[i * n + j] = Math.sqrt(Math.max(1e-12, sum));
+        else L[i * n + j] = sum / L[j * n + j];
+      }
+    }
+    return L;
+  }
+
+  function solveL(L, b, n) {
+    const x = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      let s = b[i];
+      for (let k = 0; k < i; k++) s -= L[i * n + k] * x[k];
+      x[i] = s / L[i * n + i];
+    }
+    return x;
+  }
+
+  function solveLT(L, b, n) {
+    const x = new Float64Array(n);
+    for (let i = n - 1; i >= 0; i--) {
+      let s = b[i];
+      for (let k = i + 1; k < n; k++) s -= L[k * n + i] * x[k];
+      x[i] = s / L[i * n + i];
+    }
+    return x;
+  }
+
+  function rngStream(s0) {
+    let s = s0 >>> 0;
+    const u = () => { s = (1664525 * s + 1013904223) >>> 0; return (s + 0.5) / 4294967296; };
+    return () => Math.sqrt(-2 * Math.log(u())) * Math.cos(2 * Math.PI * u());
+  }
+
+  function toPx(x, y) {
+    const padL = 52, padR = 24, padT = 24, padB = 38;
+    const uw = cv.width - padL - padR, uh = cv.height - padT - padB;
+    return {
+      px: padL + ((x - XMIN) / (XMAX - XMIN)) * uw,
+      py: padT + (1 - (y - YMIN) / (YMAX - YMIN)) * uh
+    };
+  }
+  function fromPx(px, py) {
+    const padL = 52, padR = 24, padT = 24, padB = 38;
+    const uw = cv.width - padL - padR, uh = cv.height - padT - padB;
+    return {
+      x: XMIN + ((px - padL) / uw) * (XMAX - XMIN),
+      y: YMIN + (1 - (py - padT) / uh) * (YMAX - YMIN)
+    };
+  }
+
+  function render() {
+    $('lblEll').textContent = ell.toFixed(2);
+    $('lblSf').textContent = sf.toFixed(2);
+    $('lblSn').textContent = sn.toFixed(2);
+    $('lblDraws').textContent = String(nDraws);
+
+    const M = 96;
+    const xs = new Float64Array(M);
+    for (let i = 0; i < M; i++) xs[i] = XMIN + (i / (M - 1)) * (XMAX - XMIN);
+
+    const n = obs.length;
+    const mu = new Float64Array(M);
+    const cov = new Float64Array(M * M);
+    let lml = null;
+
+    for (let i = 0; i < M; i++) {
+      for (let j = 0; j < M; j++) {
+        cov[i * M + j] = kVal(xs[i], xs[j]) + (i === j ? 1e-6 : 0);
+      }
+    }
+
+    if (n > 0) {
+      const K = new Float64Array(n * n);
+      const y = new Float64Array(n);
+      for (let i = 0; i < n; i++) {
+        y[i] = obs[i].y;
+        for (let j = 0; j < n; j++) K[i * n + j] = kVal(obs[i].x, obs[j].x) + (i === j ? sn * sn + 1e-8 : 0);
+      }
+      const L = cholesky(K, n);
+      const z = solveL(L, y, n);
+      const alpha = solveLT(L, z, n);
+      let logDet = 0, dataFit = 0;
+      for (let i = 0; i < n; i++) { logDet += Math.log(L[i * n + i]); dataFit += y[i] * alpha[i]; }
+      lml = -0.5 * dataFit - logDet - 0.5 * n * Math.log(2 * Math.PI);
+
+      // V[:, j] = L^-1 k(X, xs[j])
+      const V = new Float64Array(n * M);
+      for (let j = 0; j < M; j++) {
+        const ks = new Float64Array(n);
+        let mVal = 0;
+        for (let i = 0; i < n; i++) {
+          ks[i] = kVal(obs[i].x, xs[j]);
+          mVal += ks[i] * alpha[i];
+        }
+        mu[j] = mVal;
+        const vj = solveL(L, ks, n);
+        for (let i = 0; i < n; i++) V[i * M + j] = vj[i];
+      }
+      for (let i = 0; i < M; i++) {
+        for (let j = 0; j < M; j++) {
+          let dot = 0;
+          for (let k = 0; k < n; k++) dot += V[k * M + i] * V[k * M + j];
+          cov[i * M + j] -= dot;
+        }
+      }
+    }
+
+    const std = new Float64Array(M);
+    let sumStd = 0, maxStd = 0;
+    for (let i = 0; i < M; i++) {
+      std[i] = Math.sqrt(Math.max(0, cov[i * M + i]));
+      sumStd += std[i];
+      if (std[i] > maxStd) maxStd = std[i];
+    }
+
+    $('kLML').textContent = lml === null ? 'Prior' : lml.toFixed(2);
+    $('kPts').textContent = String(n);
+    $('kStd').textContent = (sumStd / M).toFixed(3);
+    $('kMaxStd').textContent = maxStd.toFixed(3);
+
+    // Draw canvas
+    const W = cv.width, H = cv.height;
+    ctx.clearRect(0, 0, W, H);
+    ctx.strokeStyle = 'rgba(30, 48, 82, 0.45)'; ctx.lineWidth = 1;
+    for (let gx = 0; gx <= 8; gx++) {
+      const a = toPx(gx, YMIN), b = toPx(gx, YMAX);
+      ctx.beginPath(); ctx.moveTo(a.px, a.py); ctx.lineTo(b.px, b.py); ctx.stroke();
+      ctx.fillStyle = '#8ea6c9'; ctx.font = '11px monospace'; ctx.fillText(String(gx), a.px - 4, H - 14);
+    }
+    for (let gy = -2; gy <= 2; gy++) {
+      const a = toPx(XMIN, gy), b = toPx(XMAX, gy);
+      ctx.strokeStyle = gy === 0 ? 'rgba(148,163,184,0.45)' : 'rgba(30,48,82,0.45)';
+      ctx.beginPath(); ctx.moveTo(a.px, a.py); ctx.lineTo(b.px, b.py); ctx.stroke();
+      ctx.fillStyle = '#8ea6c9'; ctx.font = '11px monospace'; ctx.fillText(gy.toFixed(0), 18, a.py + 4);
+    }
+
+    // 95% Credible Ribbon
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+    ctx.beginPath();
+    for (let i = 0; i < M; i++) {
+      const p = toPx(xs[i], mu[i] + 1.96 * std[i]);
+      if (i === 0) ctx.moveTo(p.px, p.py); else ctx.lineTo(p.px, p.py);
+    }
+    for (let i = M - 1; i >= 0; i--) {
+      const p = toPx(xs[i], mu[i] - 1.96 * std[i]);
+      ctx.lineTo(p.px, p.py);
+    }
+    ctx.closePath(); ctx.fill();
+
+    // Posterior Sample Functions via Cholesky of posterior covariance
+    if (nDraws > 0) {
+      const Lpost = cholesky(cov, M);
+      const randn = rngStream(seed);
+      const cols = ['#a78bfa', '#34d399', '#fbbf24', '#fb7185', '#38bdf8'];
+      for (let d = 0; d < nDraws; d++) {
+        const z = new Float64Array(M);
+        for (let i = 0; i < M; i++) z[i] = randn();
+        ctx.strokeStyle = cols[d % cols.length];
+        ctx.globalAlpha = 0.45;
+        ctx.lineWidth = 1.3;
+        ctx.beginPath();
+        for (let i = 0; i < M; i++) {
+          let f = mu[i];
+          for (let k = 0; k <= i; k++) f += Lpost[i * M + k] * z[k];
+          const p = toPx(xs[i], f);
+          if (i === 0) ctx.moveTo(p.px, p.py); else ctx.lineTo(p.px, p.py);
+        }
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    // Posterior Mean
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    for (let i = 0; i < M; i++) {
+      const p = toPx(xs[i], mu[i]);
+      if (i === 0) ctx.moveTo(p.px, p.py); else ctx.lineTo(p.px, p.py);
+    }
+    ctx.stroke();
+
+    // Observations
+    obs.forEach(o => {
+      const p = toPx(o.x, o.y);
+      ctx.fillStyle = '#fbbf24'; ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(p.px, p.py, 5.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    });
+  }
+
+  cv.onclick = e => {
+    const r = cv.getBoundingClientRect();
+    const pt = fromPx((e.clientX - r.left) * (cv.width / r.width), (e.clientY - r.top) * (cv.height / r.height));
+    if (pt.x >= XMIN && pt.x <= XMAX && pt.y >= YMIN && pt.y <= YMAX && obs.length < 36) {
+      obs.push(pt);
+      render();
+    }
+  };
+  cv.oncontextmenu = e => {
+    e.preventDefault();
+    if (!obs.length) return;
+    const r = cv.getBoundingClientRect();
+    const px = (e.clientX - r.left) * (cv.width / r.width), py = (e.clientY - r.top) * (cv.height / r.height);
+    let best = 0, bestD = 1e9;
+    obs.forEach((o, i) => {
+      const p = toPx(o.x, o.y);
+      const d = Math.hypot(p.px - px, p.py - py);
+      if (d < bestD) { bestD = d; best = i; }
+    });
+    if (bestD < 36) { obs.splice(best, 1); render(); }
+  };
+
+  function setKern(k) {
+    kernel = k;
+    $('kRBF').classList.toggle('active', k === 'rbf');
+    $('kMat32').classList.toggle('active', k === 'mat32');
+    $('kPer').classList.toggle('active', k === 'per');
+    render();
+  }
+  $('kRBF').onclick = () => setKern('rbf');
+  $('kMat32').onclick = () => setKern('mat32');
+  $('kPer').onclick = () => setKern('per');
+  $('slEll').oninput = e => { ell = +e.target.value; render(); };
+  $('slSf').oninput = e => { sf = +e.target.value; render(); };
+  $('slSn').oninput = e => { sn = +e.target.value; render(); };
+  $('slDraws').oninput = e => { nDraws = +e.target.value; render(); };
+  $('btnResample').onclick = () => { seed += 137; render(); };
+  $('btnWave').onclick = () => {
+    obs = [0.6,1.4,2.2,3.1,4.0,5.1,6.1,7.2].map(x => ({ x, y: Math.sin(1.2*x) + 0.45*Math.cos(2.3*x) }));
+    render();
+  };
+  $('btnGap').onclick = () => {
+    obs = [{x:0.6,y:1.1},{x:1.2,y:1.5},{x:1.8,y:0.7},{x:6.1,y:-0.8},{x:6.8,y:-1.2},{x:7.4,y:-0.4}];
+    render();
+  };
+  $('btnClear').onclick = () => { obs = []; render(); };
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Act 2,140 - 1D Burgers Nonlinear Shock &amp; Rarefaction Godunov Riemann Studio</title>
+<style>
+:root { --bg:#080d16; --panel:#10192b; --border:#253759; --gold:#f2c96b; --god:#34d399; --lf:#38bdf8; --ex:#f2c96b; --text:#eef4ff; --muted:#95a8c9; }
+* { box-sizing:border-box; }
+body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:radial-gradient(circle at top,#142341 0%,var(--bg) 68%); color:var(--text); }
+.wrap { max-width:1060px; margin:0 auto; padding:20px 18px 42px; }
+h1 { margin:0 0 4px; font-family:Georgia,serif; font-size:clamp(22px,3vw,30px); color:#fff5dc; }
+.sub { color:var(--muted); font-size:13px; margin-bottom:14px; }
+.bar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:10px 14px; margin-bottom:14px; }
+select, button { background:#182742; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:6px 12px; font-weight:700; font-size:12.5px; cursor:pointer; }
+button:hover, select:hover { border-color:var(--gold); }
+button.primary { background:linear-gradient(135deg,#c98a3b,#f2c96b); color:#090d16; border-color:var(--gold); }
+.card { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:14px; }
+canvas { width:100%; display:block; border-radius:10px; border:1px solid var(--border); background:#070c14; }
+.kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-top:12px; }
+.kpi { background:#0b1220; border:1px solid var(--border); border-radius:10px; padding:9px 12px; }
+.kpi .lbl { font-size:11px; text-transform:uppercase; color:var(--muted); }
+.kpi .val { font-size:17px; font-weight:800; color:var(--gold); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>1D Burgers Equation: Exact Godunov Riemann Solver Studio</h1>
+  <div class="sub">Act 2,140 - Watch nonlinear shocks form and propagate at exact Rankine-Hugoniot speed (u_L+u_R)/2, or watch transonic rarefaction fans expand smoothly with zero Gibbs oscillations!</div>
+
+  <div class="bar">
+    <label>Initial Condition:
+      <select id="icSel" onchange="resetSim()">
+        <option value="shock">Moving Shock (u_L = 1.6, u_R = 0.4, speed = 1.0)</option>
+        <option value="rarefaction">Transonic Rarefaction Fan (u_L = -1.0, u_R = +1.0)</option>
+        <option value="sine">Periodic Breaking Sine Wave (N-Wave Formation)</option>
+      </select>
+    </label>
+    <button class="primary" id="btnPlay" onclick="togglePlay()">Pause</button>
+    <button onclick="resetSim()">Reset</button>
+    <span class="sub" style="margin:0;">Green = Exact Godunov | Blue Dashed = Lax-Friedrichs | Gold = Initial u(x,0)</span>
+  </div>
+
+  <div class="card">
+    <canvas id="cv" width="980" height="390"></canvas>
+    <div class="kpis">
+      <div class="kpi"><div class="lbl">Sim Time t</div><div class="val" id="kT">0.000</div></div>
+      <div class="kpi"><div class="lbl">Discrete Mass int u dx</div><div class="val" id="kMass">0.000</div></div>
+      <div class="kpi"><div class="lbl">Total Variation (TVD)</div><div class="val" id="kTV">0.000</div></div>
+      <div class="kpi"><div class="lbl">Kinetic Energy (Entropy)</div><div class="val" id="kE">0.000</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const N = 180, dx = 2 / N;
+const xs = Array.from({length:N}, (_,i) => -1 + (i + 0.5)*dx);
+let u0 = [], uG = [], uLF = [], t = 0, playing = true, periodic = false;
+
+function godFlux(ul, ur) {
+  if (ul >= ur) return (ul + ur) >= 0 ? 0.5*ul*ul : 0.5*ur*ur;
+  if (ul <= 0 && ur >= 0) return 0;
+  return ul > 0 ? 0.5*ul*ul : 0.5*ur*ur;
+}
+
+function resetSim() {
+  const mode = document.getElementById('icSel').value;
+  t = 0;
+  periodic = (mode === 'sine');
+  if (mode === 'shock') u0 = xs.map(x => x < -0.45 ? 1.6 : 0.4);
+  else if (mode === 'rarefaction') u0 = xs.map(x => x < 0 ? -1.0 : 1.0);
+  else u0 = xs.map(x => Math.sin(Math.PI*x) + 0.35);
+  uG = u0.slice();
+  uLF = u0.slice();
+  draw();
+}
+
+function stepOnce() {
+  const dt = 0.0035, lam = dt / dx;
+  const nG = new Array(N), nLF = new Array(N);
+  for (let i = 0; i < N; i++) {
+    const il = periodic ? (i - 1 + N) % N : Math.max(0, i - 1);
+    const ir = periodic ? (i + 1) % N : Math.min(N - 1, i + 1);
+    const fl = godFlux(uG[il], uG[i]), fr = godFlux(uG[i], uG[ir]);
+    nG[i] = uG[i] - lam * (fr - fl);
+    const fL_l = 0.5*(0.5*uLF[il]**2 + 0.5*uLF[i]**2) - 0.5*(dx/dt)*0.5*(uLF[i]-uLF[il]);
+    const fL_r = 0.5*(0.5*uLF[i]**2 + 0.5*uLF[ir]**2) - 0.5*(dx/dt)*0.5*(uLF[ir]-uLF[i]);
+    nLF[i] = uLF[i] - lam * (fL_r - fL_l);
+  }
+  uG = nG; uLF = nLF; t += dt;
+  if (!periodic && t > 0.85) resetSim();
+  if (periodic && t > 1.6) resetSim();
+}
+
+function draw() {
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  ctx.fillStyle = '#070c14'; ctx.fillRect(0, 0, cv.width, cv.height);
+  const px = x => 44 + (x + 1)/2 * (cv.width - 70);
+  const py = y => 26 + (1.85 - y)/3.2 * (cv.height - 52);
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+  ctx.beginPath(); ctx.moveTo(44, py(0)); ctx.lineTo(cv.width-26, py(0)); ctx.stroke();
+
+  const plot = (arr, col, w, dash=[]) => {
+    ctx.beginPath(); ctx.setLineDash(dash);
+    arr.forEach((v, i) => { if (i===0) ctx.moveTo(px(xs[i]), py(v)); else ctx.lineTo(px(xs[i]), py(v)); });
+    ctx.strokeStyle = col; ctx.lineWidth = w; ctx.stroke(); ctx.setLineDash([]);
+  };
+  plot(u0, 'rgba(242,201,107,0.4)', 1.6, [4,4]);
+  plot(uLF, '#38bdf8', 2.0, [6,4]);
+  plot(uG, '#34d399', 2.8);
+
+  const mass = uG.reduce((s,v)=>s+v,0)*dx;
+  let tv = 0; for (let i=0;i<N-1;i++) tv += Math.abs(uG[i+1]-uG[i]);
+  const en = 0.5 * uG.reduce((s,v)=>s+v*v,0)*dx;
+  document.getElementById('kT').textContent = t.toFixed(3);
+  document.getElementById('kMass').textContent = mass.toFixed(5);
+  document.getElementById('kTV').textContent = tv.toFixed(4);
+  document.getElementById('kE').textContent = en.toFixed(4);
+}
+
+function togglePlay() {
+  playing = !playing;
+  document.getElementById('btnPlay').textContent = playing ? 'Pause' : 'Play';
+}
+
+resetSim();
+function loop() { if (playing) { stepOnce(); stepOnce(); draw(); } requestAnimationFrame(loop); }
+loop();
+</script>
+</body>
+</html>

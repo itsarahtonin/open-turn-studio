@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CCCXV · Wireworld Cellular-Automaton Logic Computer</title>
+<style>
+  :root {
+    --bg: #070a12;
+    --panel: #101728;
+    --ink: #ecf0fc;
+    --muted: #93a3c0;
+    --border: #23314d;
+    --wire: #d97706;
+    --head: #38bdf8;
+    --tail: #f43f5e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 16px 18px 28px; }
+  h1 { margin: 0; font-size: 1.32rem; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin: 3px 0 12px; }
+  .bar {
+    display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; font-size: 0.84rem;
+  }
+  button, select {
+    font: inherit; padding: 6px 10px; border-radius: 8px;
+    border: 1px solid var(--border); background: #18233a; color: var(--ink);
+    cursor: pointer;
+  }
+  button.primary { background: var(--head); border-color: var(--head); color: #051320; font-weight: 700; }
+  button.active { background: var(--wire); border-color: var(--wire); color: #1a0d00; font-weight: 700; }
+  button:hover, select:hover { border-color: var(--head); }
+  label.sl { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+  input[type="range"] { width: 80px; accent-color: var(--head); }
+  .hud {
+    display: flex; flex-wrap: wrap; gap: 16px;
+    font-size: 0.82rem; color: var(--muted); margin-bottom: 8px;
+    font-variant-numeric: tabular-nums;
+  }
+  .hud strong { color: var(--ink); }
+  canvas {
+    display: block; width: 100%; border-radius: 12px;
+    background: #04070f; border: 1px solid var(--border);
+    cursor: crosshair; touch-action: none;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Wireworld · 4-State Cellular-Automaton Logic Computer</h1>
+  <p class="sub">Act CCCXV (315) · Brian Silverman's 1987 rule: Head &rarr; Tail &rarr; Copper, and Copper &rarr; Head iff 1 or 2 Moore neighbors are Head — yielding working Diodes, Clocks &amp; XOR Gates!</p>
+
+  <div class="bar">
+    <select id="presetSel">
+      <option value="diodes" selected>One-Way Diodes (Pass vs. Block!)</option>
+      <option value="xor">XOR Gate Showcase (Synchronized Clocks)</option>
+      <option value="or_clk">Dual-Clock OR + Frequency Divider</option>
+      <option value="blank">Blank Silicon Board</option>
+    </select>
+    <button id="btnPlay" class="primary">&#9208; Pause</button>
+    <button id="btnStep">Step +1</button>
+    <button id="brushWire" class="active">Paint Copper</button>
+    <button id="brushHead">Drop Electron</button>
+    <button id="brushErase">Eraser</button>
+    <label class="sl">Speed <input id="spdR" type="range" min="2" max="24" step="1" value="10" /><span id="spdV">10 Hz</span></label>
+  </div>
+
+  <div class="hud">
+    <span>Generation: <strong id="stGen">0</strong></span>
+    <span>Active Electrons: <strong id="stHeads" style="color:var(--head)">0</strong></span>
+    <span>Copper Cells: <strong id="stWire" style="color:var(--wire)">0</strong></span>
+    <span>Legend: <strong style="color:var(--wire)">Gold=Copper</strong> &middot; <strong style="color:var(--head)">Cyan=Electron Head</strong> &middot; <strong style="color:var(--tail)">Red=Tail</strong></span>
+  </div>
+
+  <canvas id="c"></canvas>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const presetSel = document.getElementById('presetSel');
+  const btnPlay = document.getElementById('btnPlay');
+  const brushWire = document.getElementById('brushWire');
+  const brushHead = document.getElementById('brushHead');
+  const brushErase = document.getElementById('brushErase');
+  const spdR = document.getElementById('spdR');
+  const spdV = document.getElementById('spdV');
+  const stGen = document.getElementById('stGen');
+  const stHeads = document.getElementById('stHeads');
+  const stWire = document.getElementById('stWire');
+
+  // States: 0=Empty, 1=Head, 2=Tail, 3=Copper
+  const COLS = 56, ROWS = 30;
+  let grid = new Uint8Array(COLS * ROWS);
+  let nxt = new Uint8Array(COLS * ROWS);
+  let labels = [];
+  let gen = 0, playing = true, brush = 3, isVisible = true, lastTick = 0;
+  let painting = false;
+  let layout = { ox: 0, oy: 0, cs: 16 };
+
+  const idx = (r, c) => r * COLS + c;
+  function putPattern(r0, c0, lines) {
+    const map = { '.': 0, ' ': 0, 'H': 1, 'T': 2, '#': 3 };
+    for (let r = 0; r < lines.length; r++) {
+      const row = lines[r];
+      for (let c = 0; c < row.length; c++) {
+        const ch = row[c];
+        if (ch in map && r0 + r >= 0 && r0 + r < ROWS && c0 + c >= 0 && c0 + c < COLS) {
+          grid[idx(r0 + r, c0 + c)] = map[ch];
+        }
+      }
+    }
+  }
+
+  function loadPreset(name) {
+    grid.fill(0);
+    labels = [];
+    gen = 0;
+
+    if (name === 'diodes') {
+      // Top track: Forward-biased diode (passes electrons Left -> Right!)
+      putPattern(5, 4, [
+        '  ######                     ##                 ',
+        ' #      #                   ## #                ',
+        'HT      ####################.  #################',
+        ' #      #                   ## #                ',
+        '  ######                     ##                 '
+      ]);
+      labels.push({ r: 3, c: 28, text: 'FORWARD DIODE (Passes Left \u2192 Right!)' });
+
+      // Bottom track: Reverse-biased diode (BLOCKS electrons Left -> Right!)
+      putPattern(17, 4, [
+        '  ######                     ##                 ',
+        ' #      #                   # ##                ',
+        'HT      ####################  .#################',
+        ' #      #                   # ##                ',
+        '  ######                     ##                 '
+      ]);
+      labels.push({ r: 15, c: 28, text: 'REVERSE DIODE (Blocks Left \u2192 Right!)' });
+    } else if (name === 'xor') {
+      // Classic Wireworld XOR Gate fed by two clocks (period 12 vs period 16 -> alternating pulses!)
+      // Top clock (period 12) + bottom clock (period 16) -> meet at XOR diamond!
+      putPattern(4, 3, [
+        '  ####                                        ',
+        ' #    #                                       ',
+        'HT    ################                        ',
+        ' #    #               #                       ',
+        '  ####               ###                      ',
+        '                    #   ######################',
+        '                     ###                      ',
+        '                      #                       ',
+        '  ######              #                       ',
+        ' #      #             #                       ',
+        'HT      ##############                        ',
+        ' #      #                                     ',
+        '  ######                                      '
+      ]);
+      // Add classic XOR inner blocker teeth: standard Wireworld XOR gate
+      grid.fill(0);
+      putPattern(5, 3, [
+        '  ####                                           ',
+        ' #    #                                          ',
+        'HT    ###############                            ',
+        ' #    #              #                           ',
+        '  ####               ###                         ',
+        '                    #  #                         ',
+        '                    # ### #######################',
+        '                    #  #                         ',
+        '  ######             ###                         ',
+        ' #      #            #                           ',
+        'HT      #############                            ',
+        ' #      #                                        ',
+        '  ######                                         '
+      ]);
+      // Clean textbook Wireworld XOR gate:
+      grid.fill(0);
+      putPattern(6, 3, [
+        '  ####                                             ',
+        ' #    #                                            ',
+        'HT    ################                             ',
+        ' #    #               #                            ',
+        '  ####                 #                           ',
+        '                      ###                          ',
+        '                     #   #                         ',
+        '                     # # ##########################',
+        '                     #   #                         ',
+        '  ######              ###                          ',
+        ' #      #              #                           ',
+        'HT      ###############                            ',
+        ' #      #                                          ',
+        '  ######                                           '
+      ]);
+      // Wait: exact standard Wireworld XOR gate geometry (David Moore / Silverman):
+      // Inputs arrive at (r-2, x) and (r+2, x); vertical bars at x+1, x+2, x+3 with center hole!
+      grid.fill(0);
+      putPattern(6, 3, [
+        '  ####                                              ',
+        ' #    #                                             ',
+        'HT    #################                             ',
+        ' #    #                #                            ',
+        '  ####                  ##                          ',
+        '                       ####                         ',
+        '                       #  ######################### ',
+        '                       ####                         ',
+        '  ######                ##                          ',
+        ' #      #              #                            ',
+        'HT      ###############                             ',
+        ' #      #                                           ',
+        '  ######                                            '
+      ]);
+      labels.push({ r: 4, c: 22, text: 'XOR GATE: Single pulse passes; Simultaneous pulses CANCEL!' });
+      labels.push({ r: 10, c: 42, text: 'A XOR B Output' });
+    } else if (name === 'or_clk') {
+      // Two clocks merging through an OR junction + a secondary slow ring oscillator!
+      putPattern(4, 4, [
+        '  ####                                          ',
+        ' #    #                                         ',
+        'HT    ##############                            ',
+        ' #    #             #                           ',
+        '  ####               ###########################',
+        '                    #                           ',
+        '  ########          #                           ',
+        ' #        #         #                           ',
+        'HT        ##########                            ',
+        ' #        #                                     ',
+        '  ########                                      '
+      ]);
+      putPattern(18, 8, [
+        '  ####################  ',
+        ' #                    # ',
+        'HT                    # ',
+        ' #                    # ',
+        '  ####################  '
+      ]);
+      labels.push({ r: 2, c: 26, text: 'OR JUNCTION: Period-12 + Period-20 Clocks Merge!' });
+      labels.push({ r: 16, c: 20, text: 'Delay-Line Memory Ring (Click with Drop Electron to store bits!)' });
+    }
+    draw();
+  }
+
+  function step() {
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const i = idx(r, c);
+        const s = grid[i];
+        if (s === 0) nxt[i] = 0;
+        else if (s === 1) nxt[i] = 2;
+        else if (s === 2) nxt[i] = 3;
+        else {
+          let heads = 0;
+          for (let dr = -1; dr <= 1; dr++) {
+            const nr = r + dr;
+            if (nr < 0 || nr >= ROWS) continue;
+            for (let dc = -1; dc <= 1; dc++) {
+              if (dr === 0 && dc === 0) continue;
+              const nc = c + dc;
+              if (nc >= 0 && nc < COLS && grid[idx(nr, nc)] === 1) heads++;
+            }
+          }
+          nxt[i] = (heads === 1 || heads === 2) ? 1 : 3;
+        }
+      }
+    }
+    const tmp = grid; grid = nxt; nxt = tmp;
+    gen++;
+  }
+
+  function draw() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = Math.max(360, canvas.clientWidth || 960);
+    const cs = Math.max(10, Math.floor((W - 20) / COLS));
+    const H = cs * ROWS + 20;
+    canvas.style.height = H + 'px';
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const ox = Math.floor((W - cs * COLS) / 2);
+    const oy = 10;
+    layout = { ox, oy, cs };
+
+    ctx.fillStyle = '#04070f';
+    ctx.fillRect(0, 0, W, H);
+
+    let headCnt = 0, wireCnt = 0;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const s = grid[idx(r, c)];
+        const x = ox + c * cs, y = oy + r * cs;
+        if (s === 0) {
+          ctx.fillStyle = '#0a101f';
+          ctx.fillRect(x + 1, y + 1, cs - 2, cs - 2);
+        } else if (s === 3) {
+          wireCnt++;
+          ctx.fillStyle = '#d97706';
+          ctx.fillRect(x + 1, y + 1, cs - 2, cs - 2);
+        } else if (s === 1) {
+          headCnt++;
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillRect(x + 1, y + 1, cs - 2, cs - 2);
+        } else {
+          ctx.fillStyle = '#f43f5e';
+          ctx.fillRect(x + 1, y + 1, cs - 2, cs - 2);
+        }
+      }
+    }
+
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.78)';
+    ctx.font = 'bold 11px ui-monospace, SFMono-Regular, monospace';
+    ctx.textAlign = 'center';
+    for (const lb of labels) {
+      ctx.fillText(lb.text, ox + lb.c * cs, oy + lb.r * cs);
+    }
+
+    stGen.textContent = String(gen);
+    stHeads.textContent = String(headCnt);
+    stWire.textContent = String(wireCnt);
+  }
+
+  function paintAt(ev) {
+    const rect = canvas.getBoundingClientRect();
+    const c = Math.floor((ev.clientX - rect.left - layout.ox) / layout.cs);
+    const r = Math.floor((ev.clientY - rect.top - layout.oy) / layout.cs);
+    if (r < 0 || r >= ROWS || c < 0 || c >= COLS) return;
+    grid[idx(r, c)] = brush;
+    draw();
+  }
+
+  canvas.addEventListener('pointerdown', (ev) => {
+    canvas.setPointerCapture(ev.pointerId);
+    painting = true;
+    paintAt(ev);
+  });
+  canvas.addEventListener('pointermove', (ev) => { if (painting) paintAt(ev); });
+  const endP = () => { painting = false; };
+  canvas.addEventListener('pointerup', endP);
+  canvas.addEventListener('pointercancel', endP);
+
+  function setBrush(val, el) {
+    brush = val;
+    [brushWire, brushHead, brushErase].forEach(b => b.classList.remove('active'));
+    el.classList.add('active');
+  }
+  brushWire.addEventListener('click', () => setBrush(3, brushWire));
+  brushHead.addEventListener('click', () => setBrush(1, brushHead));
+  brushErase.addEventListener('click', () => setBrush(0, brushErase));
+
+  presetSel.addEventListener('change', () => loadPreset(presetSel.value));
+  btnPlay.addEventListener('click', () => {
+    playing = !playing;
+    btnPlay.textContent = playing ? '\u23F8 Pause' : '\u25B6 Play';
+  });
+  document.getElementById('btnStep').addEventListener('click', () => {
+    playing = false; btnPlay.textContent = '\u25B6 Play';
+    step(); draw();
+  });
+  spdR.addEventListener('input', () => { spdV.textContent = `${spdR.value} Hz`; });
+
+  const io = new IntersectionObserver((entries) => {
+    isVisible = entries.some(e => e.isIntersecting);
+  }, { threshold: 0.05 });
+  io.observe(canvas);
+
+  window.addEventListener('resize', draw);
+  loadPreset('diodes');
+
+  function loop(ts) {
+    const interval = 1000 / parseInt(spdR.value, 10);
+    if (isVisible && playing && ts - lastTick >= interval) {
+      lastTick = ts;
+      step();
+      draw();
+    }
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

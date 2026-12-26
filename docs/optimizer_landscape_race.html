@@ -1,0 +1,627 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DLXXVIII (578) — 2D Nonconvex Optimizer Landscape Race</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --panel: #131823;
+    --border: #252e40;
+    --text: #e6ecf5;
+    --muted: #8b96aa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at 25% 12%, #171f2e 0%, var(--bg) 72%);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px 14px 28px;
+  }
+  header {
+    width: 100%;
+    max-width: 1160px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  h1 { margin: 0; font-size: 1.22rem; color: #f2c36b; }
+  .sub { color: var(--muted); font-size: 0.86rem; }
+  .grid {
+    width: 100%;
+    max-width: 1160px;
+    display: grid;
+    grid-template-columns: minmax(320px, 650px) 1fr;
+    gap: 16px;
+    align-items: start;
+  }
+  @media (max-width: 940px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 14px;
+    box-shadow: 0 18px 40px rgba(0,0,0,0.45);
+  }
+  canvas#surf {
+    width: 100%;
+    max-width: 620px;
+    aspect-ratio: 1 / 1;
+    border-radius: 10px;
+    cursor: crosshair;
+    display: block;
+    background: #080a0f;
+  }
+  canvas#chart {
+    width: 100%;
+    height: 155px;
+    border-radius: 8px;
+    background: #0b0f17;
+    border: 1px solid #202838;
+    display: block;
+  }
+  .sec { margin-bottom: 12px; }
+  .sec-title {
+    font-size: 0.76rem;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: #6bc7ff;
+    margin-bottom: 6px;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 7px; }
+  button {
+    background: #1d2536;
+    color: var(--text);
+    border: 1px solid #313d56;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 0.81rem;
+    cursor: pointer;
+  }
+  button:hover { background: #283349; border-color: #f2c36b; }
+  button.active {
+    background: rgba(242,195,107,0.18);
+    border-color: #f2c36b;
+    color: #f2c36b;
+    font-weight: 600;
+  }
+  .ctrl { margin-bottom: 8px; }
+  .ctrl label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.81rem;
+    color: var(--muted);
+    margin-bottom: 2px;
+  }
+  .ctrl label span { color: var(--text); font-family: ui-monospace, monospace; }
+  input[type="range"] { width: 100%; accent-color: #f2c36b; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.77rem;
+  }
+  th, td {
+    padding: 5px 6px;
+    border-bottom: 1px solid #202838;
+    text-align: left;
+  }
+  th { color: var(--muted); font-weight: 600; }
+  .dot {
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    margin-right: 6px;
+    vertical-align: middle;
+  }
+  .hint {
+    margin-top: 8px;
+    font-size: 0.8rem;
+    color: var(--muted);
+    line-height: 1.4;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DLXXVIII (578) · 2D Nonconvex Optimizer Landscape Race</h1>
+  <div class="sub">Click anywhere on the contour surface to drop all 6 optimizers · SGD vs Momentum vs Nesterov vs RMSProp vs Adam vs BFGS</div>
+</header>
+
+<div class="grid">
+  <div class="card">
+    <canvas id="surf" width="600" height="600"></canvas>
+    <div class="hint" id="surfInfo">
+      Click any point on the contour plot to relaunch the 6-way race from that starting coordinate. White stars ★ mark exact global minima (f = 0).
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="sec">
+      <div class="sec-title">Loss Surface</div>
+      <div class="row" id="surfBtns">
+        <button data-s="rosenbrock" class="active">Rosenbrock Banana</button>
+        <button data-s="himmelblau">Himmelblau 4-Basin</button>
+        <button data-s="beale">Beale Canyon</button>
+        <button data-s="rastrigin">Rastrigin Egg-Carton</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">Controls</div>
+      <div class="ctrl">
+        <label>Step Scale (multiplier on base LR) <span id="valLr">1.00×</span></label>
+        <input id="slLr" type="range" min="0.25" max="2.5" step="0.05" value="1.0">
+      </div>
+      <div class="ctrl">
+        <label>Momentum β <span id="valBeta">0.90</span></label>
+        <input id="slBeta" type="range" min="0.50" max="0.98" step="0.01" value="0.90">
+      </div>
+      <div class="row">
+        <button id="btnPause">Pause</button>
+        <button id="btnRestart">Restart Here</button>
+        <button id="btnRandom">Random Start</button>
+        <button id="btnStep">Single Step</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">Log10 Loss History (Step <span id="stepNum">0</span>)</div>
+      <canvas id="chart" width="440" height="155"></canvas>
+    </div>
+
+    <div class="sec" style="margin-bottom:0">
+      <div class="sec-title">Live Race Telemetry</div>
+      <table>
+        <thead>
+          <tr><th>Optimizer</th><th>Loss f(x)</th><th>||∇f||</th><th>Pos (x, y)</th></tr>
+        </thead>
+        <tbody id="teleBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+const surfCanvas = document.getElementById('surf');
+const sctx = surfCanvas.getContext('2d');
+const chartCanvas = document.getElementById('chart');
+const cctx = chartCanvas.getContext('2d');
+const W = surfCanvas.width, H = surfCanvas.height;
+
+const SURFACES = {
+  rosenbrock: {
+    name: 'Rosenbrock Banana Valley',
+    bounds: [-2.0, 2.0, -1.0, 3.0],
+    start: [-1.45, 1.85],
+    baseLr: { sgd: 0.0014, mom: 0.0012, nag: 0.0012, rms: 0.025, adam: 0.055 },
+    minima: [[1.0, 1.0]],
+    fn: (x, y) => {
+      const a = 1 - x, b = y - x * x;
+      return a * a + 100 * b * b;
+    },
+    grad: (x, y) => {
+      const b = y - x * x;
+      return [-2 * (1 - x) - 400 * x * b, 200 * b];
+    }
+  },
+  himmelblau: {
+    name: 'Himmelblau 4-Basin',
+    bounds: [-5.0, 5.0, -5.0, 5.0],
+    start: [-0.25, 0.35],
+    baseLr: { sgd: 0.006, mom: 0.004, nag: 0.004, rms: 0.06, adam: 0.12 },
+    minima: [[3, 2], [-2.805118, 3.131313], [-3.779310, -3.283186], [3.584428, -1.848127]],
+    fn: (x, y) => {
+      const t1 = x * x + y - 11, t2 = x + y * y - 7;
+      return t1 * t1 + t2 * t2;
+    },
+    grad: (x, y) => {
+      const t1 = x * x + y - 11, t2 = x + y * y - 7;
+      return [4 * x * t1 + 2 * t2, 2 * t1 + 4 * y * t2];
+    }
+  },
+  beale: {
+    name: 'Beale Canyon',
+    bounds: [-4.0, 4.5, -4.0, 4.5],
+    start: [-2.2, 2.6],
+    baseLr: { sgd: 0.0006, mom: 0.0005, nag: 0.0005, rms: 0.03, adam: 0.07 },
+    minima: [[3.0, 0.5]],
+    fn: (x, y) => {
+      const a = 1.5 - x + x * y;
+      const b = 2.25 - x + x * y * y;
+      const c = 2.625 - x + x * y * y * y;
+      return a * a + b * b + c * c;
+    },
+    grad: (x, y) => {
+      const y2 = y * y, y3 = y2 * y;
+      const a = 1.5 - x + x * y;
+      const b = 2.25 - x + x * y2;
+      const c = 2.625 - x + x * y3;
+      const gx = 2 * a * (-1 + y) + 2 * b * (-1 + y2) + 2 * c * (-1 + y3);
+      const gy = 2 * a * x + 2 * b * 2 * x * y + 2 * c * 3 * x * y2;
+      return [gx, gy];
+    }
+  },
+  rastrigin: {
+    name: 'Rastrigin Egg-Carton',
+    bounds: [-3.6, 3.6, -3.6, 3.6],
+    start: [-2.85, 2.55],
+    baseLr: { sgd: 0.012, mom: 0.008, nag: 0.008, rms: 0.06, adam: 0.11 },
+    minima: [[0.0, 0.0]],
+    fn: (x, y) => 20 + x * x - 10 * Math.cos(2 * Math.PI * x) + y * y - 10 * Math.cos(2 * Math.PI * y),
+    grad: (x, y) => [2 * x + 20 * Math.PI * Math.sin(2 * Math.PI * x), 2 * y + 20 * Math.PI * Math.sin(2 * Math.PI * y)]
+  }
+};
+
+const OPT_META = [
+  { id: 'sgd',  name: 'SGD',      color: '#ff6b6b' },
+  { id: 'mom',  name: 'Momentum', color: '#ffa94d' },
+  { id: 'nag',  name: 'Nesterov', color: '#ffd43b' },
+  { id: 'rms',  name: 'RMSProp',  color: '#69db7c' },
+  { id: 'adam', name: 'Adam',     color: '#4dabf7' },
+  { id: 'bfgs', name: 'BFGS (QN)',color: '#da77f2' }
+];
+
+let curKey = 'rosenbrock';
+let curStart = [...SURFACES.rosenbrock.start];
+let lrScale = 1.0;
+let betaMom = 0.90;
+let paused = false;
+let stepCount = 0;
+let racers = [];
+
+// Pre-rendered contour background
+const bgCanvas = document.createElement('canvas');
+bgCanvas.width = W; bgCanvas.height = H;
+const bgCtx = bgCanvas.getContext('2d');
+
+function worldToPx(x, y) {
+  const [xmin, xmax, ymin, ymax] = SURFACES[curKey].bounds;
+  return [
+    ((x - xmin) / (xmax - xmin)) * W,
+    (1 - (y - ymin) / (ymax - ymin)) * H
+  ];
+}
+function pxToWorld(px, py) {
+  const [xmin, xmax, ymin, ymax] = SURFACES[curKey].bounds;
+  return [
+    xmin + (px / W) * (xmax - xmin),
+    ymin + (1 - py / H) * (ymax - ymin)
+  ];
+}
+
+function colormap(t) {
+  // Deep indigo -> teal -> emerald -> gold -> crimson
+  const c = Math.max(0, Math.min(1, t));
+  const r = Math.floor(255 * Math.min(1, Math.max(0, 1.5 * c - 0.35)));
+  const g = Math.floor(255 * Math.sin(c * Math.PI * 0.88) * 0.78);
+  const b = Math.floor(255 * (0.42 + 0.45 * Math.cos(c * Math.PI * 1.15)) * (1 - 0.65 * c));
+  return [r, g, b];
+}
+
+function renderBackground() {
+  const S = SURFACES[curKey];
+  const img = bgCtx.createImageData(W, H);
+  const d = img.data;
+  const logVals = new Float32Array(W * H);
+  let vmin = Infinity, vmax = -Infinity;
+  for (let py = 0; py < H; py++) {
+    for (let px = 0; px < W; px++) {
+      const [x, y] = pxToWorld(px, py);
+      const lv = Math.log10(S.fn(x, y) + 1e-4);
+      logVals[py * W + px] = lv;
+      if (lv < vmin) vmin = lv;
+      if (lv > vmax) vmax = lv;
+    }
+  }
+  const span = Math.max(1e-6, vmax - vmin);
+  for (let py = 0; py < H; py++) {
+    for (let px = 0; px < W; px++) {
+      const lv = logVals[py * W + px];
+      const norm = (lv - vmin) / span;
+      let [r, g, b] = colormap(norm);
+      // Crisp iso-contour rings every 0.35 log-decades
+      const ring = Math.abs((lv * 2.8) - Math.round(lv * 2.8));
+      if (ring < 0.045) { r = Math.min(255, r + 42); g = Math.min(255, g + 42); b = Math.min(255, b + 46); }
+      const idx = (py * W + px) * 4;
+      d[idx] = r; d[idx + 1] = g; d[idx + 2] = b; d[idx + 3] = 255;
+    }
+  }
+  bgCtx.putImageData(img, 0, 0);
+
+  // Draw global minima stars
+  bgCtx.save();
+  bgCtx.fillStyle = '#ffffff';
+  bgCtx.strokeStyle = '#000000';
+  bgCtx.lineWidth = 2;
+  for (const [mx, my] of S.minima) {
+    const [px, py] = worldToPx(mx, my);
+    bgCtx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const r = i % 2 === 0 ? 7.5 : 3.2;
+      const a = -Math.PI / 2 + i * Math.PI / 5;
+      if (i === 0) bgCtx.moveTo(px + r * Math.cos(a), py + r * Math.sin(a));
+      else bgCtx.lineTo(px + r * Math.cos(a), py + r * Math.sin(a));
+    }
+    bgCtx.closePath();
+    bgCtx.stroke();
+    bgCtx.fill();
+  }
+  bgCtx.restore();
+}
+
+function clampGrad(g) {
+  const mag = Math.hypot(g[0], g[1]);
+  const cap = 400.0;
+  if (mag > cap) return [g[0] * cap / mag, g[1] * cap / mag];
+  return g;
+}
+
+function resetRacers() {
+  const S = SURFACES[curKey];
+  stepCount = 0;
+  racers = OPT_META.map(m => {
+    const x = curStart[0], y = curStart[1];
+    const f0 = S.fn(x, y);
+    return {
+      ...m,
+      x, y,
+      vx: 0, vy: 0,
+      mx: 0, my: 0,
+      sx: 0, sy: 0,
+      // 2x2 inverse Hessian estimate H for BFGS
+      H: [[1, 0], [0, 1]],
+      loss: f0,
+      gnorm: Math.hypot(...S.grad(x, y)),
+      trail: [[x, y]],
+      losses: [f0],
+      done: false
+    };
+  });
+}
+
+function stepRacer(r, S, t) {
+  if (r.done) return;
+  const [xmin, xmax, ymin, ymax] = S.bounds;
+  const rawG = S.grad(r.x, r.y);
+  r.gnorm = Math.hypot(rawG[0], rawG[1]);
+  if (r.gnorm < 1e-7) {
+    r.done = true;
+    r.losses.push(r.loss);
+    return;
+  }
+  const g = clampGrad(rawG);
+  let nx = r.x, ny = r.y;
+
+  if (r.id === 'sgd') {
+    const lr = S.baseLr.sgd * lrScale;
+    nx -= lr * g[0]; ny -= lr * g[1];
+  } else if (r.id === 'mom') {
+    const lr = S.baseLr.mom * lrScale;
+    r.vx = betaMom * r.vx - lr * g[0];
+    r.vy = betaMom * r.vy - lr * g[1];
+    nx += r.vx; ny += r.vy;
+  } else if (r.id === 'nag') {
+    const lr = S.baseLr.nag * lrScale;
+    const lg = clampGrad(S.grad(r.x + betaMom * r.vx, r.y + betaMom * r.vy));
+    r.vx = betaMom * r.vx - lr * lg[0];
+    r.vy = betaMom * r.vy - lr * lg[1];
+    nx += r.vx; ny += r.vy;
+  } else if (r.id === 'rms') {
+    const lr = S.baseLr.rms * lrScale;
+    r.sx = 0.9 * r.sx + 0.1 * g[0] * g[0];
+    r.sy = 0.9 * r.sy + 0.1 * g[1] * g[1];
+    nx -= lr * g[0] / (Math.sqrt(r.sx) + 1e-8);
+    ny -= lr * g[1] / (Math.sqrt(r.sy) + 1e-8);
+  } else if (r.id === 'adam') {
+    const lr = S.baseLr.adam * lrScale;
+    r.mx = 0.9 * r.mx + 0.1 * g[0];
+    r.my = 0.9 * r.my + 0.1 * g[1];
+    r.sx = 0.999 * r.sx + 0.001 * g[0] * g[0];
+    r.sy = 0.999 * r.sy + 0.001 * g[1] * g[1];
+    const b1t = 1 - Math.pow(0.9, t);
+    const b2t = 1 - Math.pow(0.999, t);
+    nx -= lr * (r.mx / b1t) / (Math.sqrt(r.sx / b2t) + 1e-8);
+    ny -= lr * (r.my / b1t) / (Math.sqrt(r.sy / b2t) + 1e-8);
+  } else if (r.id === 'bfgs') {
+    // True 2x2 BFGS quasi-Newton with Armijo backtracking line search
+    const H = r.H;
+    let px = -(H[0][0] * rawG[0] + H[0][1] * rawG[1]);
+    let py = -(H[1][0] * rawG[0] + H[1][1] * rawG[1]);
+    let dg = px * rawG[0] + py * rawG[1];
+    if (dg >= 0 || !isFinite(dg)) {
+      r.H = [[1, 0], [0, 1]];
+      px = -g[0]; py = -g[1];
+      dg = px * rawG[0] + py * rawG[1];
+    }
+    const pMag = Math.hypot(px, py);
+    if (pMag > 2.5) { px *= 2.5 / pMag; py *= 2.5 / pMag; dg = px * rawG[0] + py * rawG[1]; }
+    const f0 = S.fn(r.x, r.y);
+    let alpha = Math.min(1.0, 0.85 * lrScale);
+    for (let k = 0; k < 18; k++) {
+      const fx = S.fn(r.x + alpha * px, r.y + alpha * py);
+      if (fx <= f0 + 1e-4 * alpha * dg) break;
+      alpha *= 0.5;
+    }
+    nx = r.x + alpha * px;
+    ny = r.y + alpha * py;
+    const ng = S.grad(nx, ny);
+    const sx = nx - r.x, sy = ny - r.y;
+    const yx = ng[0] - rawG[0], yy = ng[1] - rawG[1];
+    const syDot = sx * yx + sy * yy;
+    if (syDot > 1e-12) {
+      const rho = 1.0 / syDot;
+      // H_new = (I - rho s y^T) H (I - rho y s^T) + rho s s^T
+      const A00 = 1 - rho * sx * yx, A01 = -rho * sx * yy;
+      const A10 = -rho * sy * yx,    A11 = 1 - rho * sy * yy;
+      const AH00 = A00 * H[0][0] + A01 * H[1][0], AH01 = A00 * H[0][1] + A01 * H[1][1];
+      const AH10 = A10 * H[0][0] + A11 * H[1][0], AH11 = A10 * H[0][1] + A11 * H[1][1];
+      r.H = [
+        [AH00 * A00 + AH01 * A01 + rho * sx * sx, AH00 * A10 + AH01 * A11 + rho * sx * sy],
+        [AH10 * A00 + AH11 * A01 + rho * sy * sx, AH10 * A10 + AH11 * A11 + rho * sy * sy]
+      ];
+    }
+  }
+
+  // Keep inside slightly padded domain
+  const pad = 0.8;
+  r.x = Math.max(xmin - pad, Math.min(xmax + pad, nx));
+  r.y = Math.max(ymin - pad, Math.min(ymax + pad, ny));
+  r.loss = S.fn(r.x, r.y);
+  r.gnorm = Math.hypot(...S.grad(r.x, r.y));
+  r.trail.push([r.x, r.y]);
+  if (r.trail.length > 420) r.trail.shift();
+  r.losses.push(r.loss);
+  if (r.losses.length > 360) r.losses.shift();
+}
+
+function advanceOneStep() {
+  if (stepCount >= 360) return;
+  stepCount++;
+  const S = SURFACES[curKey];
+  for (const r of racers) stepRacer(r, S, stepCount);
+}
+
+function drawSurface() {
+  sctx.drawImage(bgCanvas, 0, 0);
+  // Draw trails & active heads
+  for (const r of racers) {
+    sctx.save();
+    sctx.strokeStyle = r.color;
+    sctx.lineWidth = 2.2;
+    sctx.lineJoin = 'round';
+    sctx.beginPath();
+    for (let i = 0; i < r.trail.length; i++) {
+      const [px, py] = worldToPx(r.trail[i][0], r.trail[i][1]);
+      if (i === 0) sctx.moveTo(px, py); else sctx.lineTo(px, py);
+    }
+    sctx.stroke();
+
+    const [hx, hy] = worldToPx(r.x, r.y);
+    sctx.fillStyle = r.color;
+    sctx.strokeStyle = '#080b10';
+    sctx.lineWidth = 2;
+    sctx.beginPath();
+    sctx.arc(hx, hy, 5.5, 0, Math.PI * 2);
+    sctx.fill();
+    sctx.stroke();
+    sctx.restore();
+  }
+}
+
+function drawChart() {
+  const cw = chartCanvas.width, ch = chartCanvas.height;
+  cctx.fillStyle = '#0b0f17';
+  cctx.fillRect(0, 0, cw, ch);
+
+  const minL = -8, maxL = 4;
+  cctx.strokeStyle = '#1d2536';
+  cctx.lineWidth = 1;
+  cctx.font = '10px monospace';
+  cctx.fillStyle = '#6f7c94';
+  for (let lv = -6; lv <= 3; lv += 3) {
+    const y = ch - ((lv - minL) / (maxL - minL)) * (ch - 14) - 7;
+    cctx.beginPath(); cctx.moveTo(28, y); cctx.lineTo(cw - 6, y); cctx.stroke();
+    cctx.fillText('1e' + lv, 2, y + 3);
+  }
+
+  for (const r of racers) {
+    if (r.losses.length < 2) continue;
+    cctx.strokeStyle = r.color;
+    cctx.lineWidth = 1.8;
+    cctx.beginPath();
+    for (let i = 0; i < r.losses.length; i++) {
+      const x = 30 + (i / Math.max(1, r.losses.length - 1)) * (cw - 36);
+      const lv = Math.max(minL, Math.min(maxL, Math.log10(Math.max(r.losses[i], 1e-10))));
+      const y = ch - ((lv - minL) / (maxL - minL)) * (ch - 14) - 7;
+      if (i === 0) cctx.moveTo(x, y); else cctx.lineTo(x, y);
+    }
+    cctx.stroke();
+  }
+}
+
+function updateTable() {
+  document.getElementById('stepNum').textContent = stepCount;
+  const tbody = document.getElementById('teleBody');
+  tbody.innerHTML = racers.map(r => {
+    const fStr = r.loss < 1e-3 ? r.loss.toExponential(2) : r.loss.toFixed(4);
+    const gStr = r.gnorm < 1e-3 ? r.gnorm.toExponential(1) : r.gnorm.toFixed(3);
+    return `<tr>
+      <td><span class="dot" style="background:${r.color}"></span>${r.name}</td>
+      <td>${fStr}</td>
+      <td>${gStr}</td>
+      <td>(${r.x.toFixed(2)}, ${r.y.toFixed(2)})</td>
+    </tr>`;
+  }).join('');
+}
+
+surfCanvas.addEventListener('pointerdown', (e) => {
+  const rect = surfCanvas.getBoundingClientRect();
+  const px = ((e.clientX - rect.left) / rect.width) * W;
+  const py = ((e.clientY - rect.top) / rect.height) * H;
+  curStart = pxToWorld(px, py);
+  resetRacers();
+});
+
+document.querySelectorAll('#surfBtns button').forEach(btn => {
+  btn.onclick = () => {
+    curKey = btn.dataset.s;
+    curStart = [...SURFACES[curKey].start];
+    document.querySelectorAll('#surfBtns button').forEach(b => b.classList.toggle('active', b === btn));
+    renderBackground();
+    resetRacers();
+  };
+});
+
+document.getElementById('slLr').oninput = (e) => {
+  lrScale = +e.target.value;
+  document.getElementById('valLr').textContent = lrScale.toFixed(2) + '×';
+};
+document.getElementById('slBeta').oninput = (e) => {
+  betaMom = +e.target.value;
+  document.getElementById('valBeta').textContent = betaMom.toFixed(2);
+};
+document.getElementById('btnPause').onclick = (e) => {
+  paused = !paused;
+  e.target.textContent = paused ? 'Resume' : 'Pause';
+  e.target.classList.toggle('active', paused);
+};
+document.getElementById('btnRestart').onclick = () => resetRacers();
+document.getElementById('btnRandom').onclick = () => {
+  const [xmin, xmax, ymin, ymax] = SURFACES[curKey].bounds;
+  curStart = [
+    xmin + (0.12 + 0.76 * Math.random()) * (xmax - xmin),
+    ymin + (0.12 + 0.76 * Math.random()) * (ymax - ymin)
+  ];
+  resetRacers();
+};
+document.getElementById('btnStep').onclick = () => { advanceOneStep(); };
+
+let frame = 0;
+function loop() {
+  frame++;
+  if (!paused && frame % 2 === 0) {
+    advanceOneStep();
+  }
+  drawSurface();
+  drawChart();
+  updateTable();
+  requestAnimationFrame(loop);
+}
+
+renderBackground();
+resetRacers();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

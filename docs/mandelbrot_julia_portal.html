@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Mandelbrot &amp; Julia Set Dual Portal — Open Turn Studio Act LXIV</title>
+<style>
+  :root {
+    --fg: var(--foreground, #e8edf8);
+    --muted: var(--muted-foreground, #94a3b8);
+    --panel: var(--card, rgba(17, 24, 39, 0.74));
+    --border: var(--card-border, rgba(148, 163, 184, 0.22));
+    --accent: var(--primary, #38bdf8);
+    --amber: #f59e0b;
+    --coral: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--fg);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.35;
+    overflow: hidden;
+  }
+  .shell {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    content-visibility: auto;
+    contain-intrinsic-size: 380px;
+  }
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; }
+  .readout {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .readout strong { color: var(--amber); }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+  button {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: rgba(148, 163, 184, 0.10);
+    color: var(--fg);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  button:hover {
+    background: rgba(148, 163, 184, 0.22);
+    border-color: var(--accent);
+  }
+  button.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--accent);
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  @media (max-width: 540px) {
+    .grid { grid-template-columns: 1fr; }
+  }
+  .box {
+    position: relative;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #060914;
+  }
+  canvas {
+    width: 100%;
+    height: 244px;
+    display: block;
+  }
+  #mandel { cursor: crosshair; }
+  .tag {
+    position: absolute;
+    left: 7px;
+    top: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #e2e8f0;
+    background: rgba(7, 11, 22, 0.68);
+    padding: 2px 7px;
+    border-radius: 5px;
+    pointer-events: none;
+  }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<div class="shell" id="widgetRoot">
+  <div class="top">
+    <h1>Mandelbrot ↔ Julia Set Dual Portal</h1>
+    <div class="readout" id="cReadout">c = <strong>-0.7450 + 0.1130i</strong> · <strong>Connected</strong></div>
+  </div>
+
+  <div class="controls">
+    <button id="bSeahorse" type="button" class="active">Seahorse Spiral</button>
+    <button id="bRabbit" type="button">Douady Rabbit</button>
+    <button id="bBasilica" type="button">Basilica (-1)</button>
+    <button id="bDendrite" type="button">Dendrite (i)</button>
+    <button id="bDust" type="button">Cantor Dust</button>
+    <button id="bLock" type="button">Hover: Live</button>
+  </div>
+
+  <div class="grid">
+    <div class="box">
+      <canvas id="mandel" width="260" height="220" aria-label="Mandelbrot set parameter map"></canvas>
+      <div class="tag">Mandelbrot Atlas (c)</div>
+    </div>
+    <div class="box">
+      <canvas id="julia" width="260" height="220" aria-label="Synchronized Julia set J(c)"></canvas>
+      <div class="tag" id="juliaTag">Julia Set J(c)</div>
+    </div>
+  </div>
+
+  <div class="foot">
+    <span>Glide cursor across Mandelbrot to morph J(c) live. Click to lock/unlock c!</span>
+    <span>Inside black M → connected Julia · Outside M → Cantor dust</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const mCanvas = document.getElementById("mandel");
+  const mCtx = mCanvas.getContext("2d");
+  const jCanvas = document.getElementById("julia");
+  const jCtx = jCanvas.getContext("2d");
+  const cReadout = document.getElementById("cReadout");
+  const juliaTag = document.getElementById("juliaTag");
+
+  const bSeahorse = document.getElementById("bSeahorse");
+  const bRabbit = document.getElementById("bRabbit");
+  const bBasilica = document.getElementById("bBasilica");
+  const bDendrite = document.getElementById("bDendrite");
+  const bDust = document.getElementById("bDust");
+  const bLock = document.getElementById("bLock");
+
+  const MW = mCanvas.width, MH = mCanvas.height;
+  const JW = jCanvas.width, JH = jCanvas.height;
+  const M_XMIN = -2.15, M_XMAX = 0.85, M_YMIN = -1.27, M_YMAX = 1.27;
+  const J_LIM = 1.65;
+
+  // Smooth palette LUT (256 entries) — twilight indigo -> cyan -> gold -> coral
+  const PAL = new Uint8Array(256 * 3);
+  for (let i = 0; i < 256; i++) {
+    const t = i / 255;
+    const r = Math.round(12 + 240 * Math.pow(0.5 + 0.5 * Math.cos(6.28318 * (t * 1.15 + 0.58)), 1.4));
+    const g = Math.round(16 + 220 * Math.pow(0.5 + 0.5 * Math.cos(6.28318 * (t * 1.15 + 0.78)), 1.3));
+    const b = Math.round(34 + 215 * Math.pow(0.5 + 0.5 * Math.cos(6.28318 * (t * 1.15 + 0.96)), 1.2));
+    PAL[i * 3] = r;
+    PAL[i * 3 + 1] = g;
+    PAL[i * 3 + 2] = b;
+  }
+
+  let cRe = -0.745, cIm = 0.113;
+  let locked = false;
+
+  // Pre-render Mandelbrot atlas into an offscreen buffer once!
+  const mCache = document.createElement("canvas");
+  mCache.width = MW;
+  mCache.height = MH;
+  const mCacheCtx = mCache.getContext("2d");
+
+  function buildMandelbrot() {
+    const img = mCacheCtx.createImageData(MW, MH);
+    const d = img.data;
+    const MAX_IT = 96;
+    for (let py = 0; py < MH; py++) {
+      const ci = M_YMAX - (py / (MH - 1)) * (M_YMAX - M_YMIN);
+      for (let px = 0; px < MW; px++) {
+        const cr = M_XMIN + (px / (MW - 1)) * (M_XMAX - M_XMIN);
+        let zr = 0, zi = 0, it = 0;
+        let r2 = 0, i2 = 0;
+        while (r2 + i2 <= 16 && it < MAX_IT) {
+          zi = 2 * zr * zi + ci;
+          zr = r2 - i2 + cr;
+          r2 = zr * zr;
+          i2 = zi * zi;
+          it++;
+        }
+        const p = (py * MW + px) * 4;
+        if (it === MAX_IT) {
+          d[p] = 7; d[p + 1] = 10; d[p + 2] = 22; d[p + 3] = 255;
+        } else {
+          const nu = it + 1 - Math.log(Math.log(Math.sqrt(r2 + i2))) / Math.LN2;
+          const idx = Math.floor((nu * 9.5) % 256) & 255;
+          d[p] = PAL[idx * 3]; d[p + 1] = PAL[idx * 3 + 1]; d[p + 2] = PAL[idx * 3 + 2]; d[p + 3] = 255;
+        }
+      }
+    }
+    mCacheCtx.putImageData(img, 0, 0);
+  }
+
+  function isInMandelbrot(cr, ci) {
+    let zr = 0, zi = 0;
+    for (let i = 0; i < 160; i++) {
+      const nr = zr * zr - zi * zi + cr;
+      zi = 2 * zr * zi + ci;
+      zr = nr;
+      if (zr * zr + zi * zi > 4) return false;
+    }
+    return true;
+  }
+
+  const jImg = jCtx.createImageData(JW, JH);
+  function renderAll() {
+    // Draw Mandelbrot + pin crosshair
+    mCtx.drawImage(mCache, 0, 0);
+    const mx = ((cRe - M_XMIN) / (M_XMAX - M_XMIN)) * MW;
+    const my = ((M_YMAX - cIm) / (M_YMAX - M_YMIN)) * MH;
+    mCtx.beginPath();
+    mCtx.arc(mx, my, 5.5, 0, Math.PI * 2);
+    mCtx.strokeStyle = "#ffffff";
+    mCtx.lineWidth = 1.8;
+    mCtx.stroke();
+    mCtx.beginPath();
+    mCtx.moveTo(mx - 9, my); mCtx.lineTo(mx + 9, my);
+    mCtx.moveTo(mx, my - 9); mCtx.lineTo(mx, my + 9);
+    mCtx.strokeStyle = "#f59e0b";
+    mCtx.lineWidth = 1.2;
+    mCtx.stroke();
+
+    // Render live Julia set J(c)
+    const d = jImg.data;
+    const MAX_IT = 64;
+    const xScale = (2 * J_LIM * (JW / JH)) / (JW - 1);
+    const xStart = -J_LIM * (JW / JH);
+    const yScale = (2 * J_LIM) / (JH - 1);
+
+    for (let py = 0; py < JH; py++) {
+      const zi0 = J_LIM - py * yScale;
+      for (let px = 0; px < JW; px++) {
+        let zr = xStart + px * xScale;
+        let zi = zi0;
+        let r2 = zr * zr, i2 = zi * zi;
+        let it = 0;
+        while (r2 + i2 <= 16 && it < MAX_IT) {
+          zi = 2 * zr * zi + cIm;
+          zr = r2 - i2 + cRe;
+          r2 = zr * zr;
+          i2 = zi * zi;
+          it++;
+        }
+        const p = (py * JW + px) * 4;
+        if (it === MAX_IT) {
+          d[p] = 7; d[p + 1] = 10; d[p + 2] = 22; d[p + 3] = 255;
+        } else {
+          const nu = it + 1 - Math.log(Math.log(Math.sqrt(r2 + i2))) / Math.LN2;
+          const idx = Math.floor((nu * 10.5) % 256) & 255;
+          d[p] = PAL[idx * 3]; d[p + 1] = PAL[idx * 3 + 1]; d[p + 2] = PAL[idx * 3 + 2]; d[p + 3] = 255;
+        }
+      }
+    }
+    jCtx.putImageData(jImg, 0, 0);
+
+    const conn = isInMandelbrot(cRe, cIm);
+    const sign = cIm >= 0 ? "+" : "−";
+    cReadout.innerHTML = `c = <strong>${cRe.toFixed(4)} ${sign} ${Math.abs(cIm).toFixed(4)}i</strong> · <strong>${conn ? "Connected" : "Cantor Dust"}</strong>`;
+    juliaTag.textContent = conn ? "Julia J(c) — Connected" : "Julia J(c) — Cantor Dust";
+  }
+
+  function setLandmark(btn, re, im) {
+    cRe = re; cIm = im;
+    [bSeahorse, bRabbit, bBasilica, bDendrite, bDust].forEach((b) => b.classList.toggle("active", b === btn));
+    renderAll();
+  }
+
+  mCanvas.addEventListener("pointermove", (ev) => {
+    if (locked) return;
+    const rect = mCanvas.getBoundingClientRect();
+    const u = (ev.clientX - rect.left) / rect.width;
+    const v = (ev.clientY - rect.top) / rect.height;
+    cRe = M_XMIN + u * (M_XMAX - M_XMIN);
+    cIm = M_YMAX - v * (M_YMAX - M_YMIN);
+    [bSeahorse, bRabbit, bBasilica, bDendrite, bDust].forEach((b) => b.classList.remove("active"));
+    renderAll();
+  });
+
+  mCanvas.addEventListener("click", (ev) => {
+    const rect = mCanvas.getBoundingClientRect();
+    const u = (ev.clientX - rect.left) / rect.width;
+    const v = (ev.clientY - rect.top) / rect.height;
+    cRe = M_XMIN + u * (M_XMAX - M_XMIN);
+    cIm = M_YMAX - v * (M_YMAX - M_YMIN);
+    locked = !locked;
+    bLock.textContent = locked ? "Hover: Locked" : "Hover: Live";
+    bLock.classList.toggle("active", locked);
+    renderAll();
+  });
+
+  bSeahorse.addEventListener("click", () => setLandmark(bSeahorse, -0.745, 0.113));
+  bRabbit.addEventListener("click", () => setLandmark(bRabbit, -0.123, 0.745));
+  bBasilica.addEventListener("click", () => setLandmark(bBasilica, -1.0, 0.0));
+  bDendrite.addEventListener("click", () => setLandmark(bDendrite, 0.0, 1.0));
+  bDust.addEventListener("click", () => setLandmark(bDust, -0.76, 0.24));
+  bLock.addEventListener("click", () => {
+    locked = !locked;
+    bLock.textContent = locked ? "Hover: Locked" : "Hover: Live";
+    bLock.classList.toggle("active", locked);
+  });
+
+  buildMandelbrot();
+  renderAll();
+})();
+</script>
+</body>
+</html>

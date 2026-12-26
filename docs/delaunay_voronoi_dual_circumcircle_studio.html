@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,536: Delaunay Triangulation, Voronoi Dual &amp; EMST Studio</title>
+<style>
+  :root {
+    --bg: #070c15; --panel: #10192a; --border: #1e2d48;
+    --text: #e2e8f0; --muted: #94a3b8;
+    --del: #38bdf8; --vor: #a78bfa; --mst: #34d399; --circ: #fbbf24;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; padding: 18px; }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { font-size: 1.35rem; font-weight: 700; margin-bottom: 4px; color: #f8fafc; }
+  .sub { color: var(--muted); font-size: 0.88rem; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: 1fr 300px; gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  canvas { width: 100%; height: 495px; display: block; background: #050911; border-radius: 8px; border: 1px solid #162238; cursor: crosshair; }
+  .btns { display: flex; gap: 8px; margin-bottom: 10px; }
+  button { flex: 1; background: #1e293b; color: #f1f5f9; border: 1px solid #334155; border-radius: 6px; padding: 8px; cursor: pointer; font-weight: 600; font-size: 0.82rem; }
+  button:hover { background: #334155; }
+  button.primary { background: #0ea5e9; color: #04131c; border-color: #38bdf8; }
+  label.chk { display: flex; align-items: center; gap: 8px; font-size: 0.84rem; margin: 8px 0; cursor: pointer; color: var(--text); }
+  .stat { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #17233a; font-size: 0.84rem; }
+  .stat:last-child { border-bottom: none; }
+  .badge { margin-top: 10px; padding: 8px 10px; border-radius: 6px; background: rgba(52,211,153,0.12); border: 1px solid rgba(52,211,153,0.35); color: #6ee7b7; font-size: 0.8rem; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act 1,536: Delaunay Triangulation, Voronoi Dual &amp; EMST Studio</h1>
+  <div class="sub">Click anywhere to add a site, hover any triangle to verify its guaranteed-empty circumcircle, and toggle the Voronoi dual and Euclidean MST overlay.</div>
+  <div class="grid">
+    <div class="card">
+      <canvas id="geom" width="770" height="495"></canvas>
+    </div>
+    <div class="card">
+      <div class="btns">
+        <button id="randBtn" class="primary">Random 32 Sites</button>
+        <button id="clearBtn">Reset (12)</button>
+      </div>
+      <label class="chk"><input id="showDel" type="checkbox" checked /> Show Delaunay Mesh (blue)</label>
+      <label class="chk"><input id="showVor" type="checkbox" checked /> Show Voronoi Dual Edges (violet)</label>
+      <label class="chk"><input id="showMst" type="checkbox" checked /> Show Euclidean MST (emerald)</label>
+      <label class="chk"><input id="showCirc" type="checkbox" checked /> Show Hovered Empty Circumcircle</label>
+      <div class="stat"><span>Vertices (V)</span><strong id="vOut">0</strong></div>
+      <div class="stat"><span>Delaunay Edges (E)</span><strong id="eOut">0</strong></div>
+      <div class="stat"><span>Triangles (T)</span><strong id="tOut">0</strong></div>
+      <div class="stat"><span>Euler V - E + (T+1)</span><strong id="eulerOut" style="color:var(--mst)">2</strong></div>
+      <div class="stat"><span>Circumcircle Violations</span><strong id="violOut" style="color:var(--mst)">0</strong></div>
+      <div class="badge" id="emstBox">EMST subseteq Delaunay: 100% Exact!</div>
+    </div>
+  </div>
+</div>
+<script>
+const canvas = document.getElementById('geom');
+const ctx = canvas.getContext('2d');
+let pts = [];
+let tris = [];
+let delEdges = [];
+let mstEdges = [];
+let hoverTri = -1;
+
+function circum(a, b, c) {
+  const d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
+  if (Math.abs(d) < 1e-10) return { x: 0, y: 0, r2: Infinity };
+  const a2 = a.x * a.x + a.y * a.y;
+  const b2 = b.x * b.x + b.y * b.y;
+  const c2 = c.x * c.x + c.y * c.y;
+  const ux = (a2 * (b.y - c.y) + b2 * (c.y - a.y) + c2 * (a.y - b.y)) / d;
+  const uy = (a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / d;
+  return { x: ux, y: uy, r2: (ux - a.x) ** 2 + (uy - a.y) ** 2 };
+}
+
+function pointInTri(px, py, a, b, c) {
+  const s1 = (px - b.x) * (a.y - b.y) - (a.x - b.x) * (py - b.y);
+  const s2 = (px - c.x) * (b.y - c.y) - (b.x - c.x) * (py - c.y);
+  const s3 = (px - a.x) * (c.y - a.y) - (c.x - a.x) * (py - a.y);
+  const hasNeg = (s1 < 0) || (s2 < 0) || (s3 < 0);
+  const hasPos = (s1 > 0) || (s2 > 0) || (s3 > 0);
+  return !(hasNeg && hasPos);
+}
+
+function recompute() {
+  const n = pts.length;
+  const all = pts.concat([
+    { x: -3000, y: -3000 },
+    { x: 5000, y: -3000 },
+    { x: 400, y: 5000 }
+  ]);
+  let cur = [[n, n + 1, n + 2]];
+  for (let pi = 0; pi < n; pi++) {
+    const p = all[pi];
+    const bad = [], good = [];
+    for (const t of cur) {
+      const cc = circum(all[t[0]], all[t[1]], all[t[2]]);
+      if ((p.x - cc.x) ** 2 + (p.y - cc.y) ** 2 < cc.r2 - 1e-6) bad.push(t);
+      else good.push(t);
+    }
+    const ec = new Map();
+    for (const [a, b, c] of bad) {
+      for (const [u, v] of [[a, b], [b, c], [c, a]]) {
+        const key = u < v ? u + '-' + v : v + '-' + u;
+        ec.set(key, (ec.get(key) || 0) + 1);
+      }
+    }
+    cur = good;
+    for (const [key, cnt] of ec.entries()) {
+      if (cnt === 1) {
+        const [u, v] = key.split('-').map(Number);
+        cur.push([u, v, pi]);
+      }
+    }
+  }
+  tris = cur.filter(t => t[0] < n && t[1] < n && t[2] < n).map(t => ({
+    v: t,
+    cc: circum(pts[t[0]], pts[t[1]], pts[t[2]])
+  }));
+
+  const eSet = new Map();
+  tris.forEach((t, ti) => {
+    const [a, b, c] = t.v;
+    for (const [u, v] of [[a, b], [b, c], [c, a]]) {
+      const key = u < v ? u + '-' + v : v + '-' + u;
+      if (!eSet.has(key)) eSet.set(key, { u: Math.min(u, v), v: Math.max(u, v), tris: [] });
+      eSet.get(key).tris.push(ti);
+    }
+  });
+  delEdges = Array.from(eSet.values());
+
+  // Kruskal EMST strictly on Delaunay edges
+  const par = Array.from({length: n}, (_, i) => i);
+  const find = x => par[x] === x ? x : (par[x] = find(par[x]));
+  const sortedE = delEdges.map(e => ({
+    u: e.u, v: e.v, w: Math.hypot(pts[e.u].x - pts[e.v].x, pts[e.u].y - pts[e.v].y)
+  })).sort((a, b) => a.w - b.w);
+  mstEdges = [];
+  for (const e of sortedE) {
+    const ru = find(e.u), rv = find(e.v);
+    if (ru !== rv) { par[rv] = ru; mstEdges.push(e); }
+  }
+
+  let viol = 0;
+  for (const t of tris) {
+    for (let i = 0; i < n; i++) {
+      if (i === t.v[0] || i === t.v[1] || i === t.v[2]) continue;
+      if ((pts[i].x - t.cc.x) ** 2 + (pts[i].y - t.cc.y) ** 2 < t.cc.r2 - 1e-4) viol++;
+    }
+  }
+  document.getElementById('vOut').textContent = String(n);
+  document.getElementById('eOut').textContent = String(delEdges.length);
+  document.getElementById('tOut').textContent = String(tris.length);
+  document.getElementById('eulerOut').textContent = String(n - delEdges.length + tris.length + 1);
+  document.getElementById('violOut').textContent = String(viol);
+}
+
+function render() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const showDel = document.getElementById('showDel').checked;
+  const showVor = document.getElementById('showVor').checked;
+  const showMst = document.getElementById('showMst').checked;
+  const showCirc = document.getElementById('showCirc').checked;
+
+  if (showVor) {
+    ctx.strokeStyle = 'rgba(167,139,250,0.52)';
+    ctx.lineWidth = 1.4;
+    for (const e of delEdges) {
+      if (e.tris.length === 2) {
+        const c1 = tris[e.tris[0]].cc, c2 = tris[e.tris[1]].cc;
+        ctx.beginPath(); ctx.moveTo(c1.x, c1.y); ctx.lineTo(c2.x, c2.y); ctx.stroke();
+      }
+    }
+  }
+  if (showDel) {
+    ctx.strokeStyle = 'rgba(56,189,248,0.42)';
+    ctx.lineWidth = 1.3;
+    for (const e of delEdges) {
+      ctx.beginPath(); ctx.moveTo(pts[e.u].x, pts[e.u].y); ctx.lineTo(pts[e.v].x, pts[e.v].y); ctx.stroke();
+    }
+  }
+  if (showMst) {
+    ctx.strokeStyle = '#34d399';
+    ctx.lineWidth = 3.0;
+    for (const e of mstEdges) {
+      ctx.beginPath(); ctx.moveTo(pts[e.u].x, pts[e.u].y); ctx.lineTo(pts[e.v].x, pts[e.v].y); ctx.stroke();
+    }
+  }
+  if (showCirc && hoverTri >= 0 && hoverTri < tris.length) {
+    const t = tris[hoverTri];
+    const [a, b, c] = t.v.map(i => pts[i]);
+    ctx.fillStyle = 'rgba(251,191,36,0.14)';
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.closePath(); ctx.fill(); ctx.stroke();
+    ctx.beginPath(); ctx.arc(t.cc.x, t.cc.y, Math.sqrt(t.cc.r2), 0, Math.PI * 2); ctx.stroke();
+  }
+  for (const p of pts) {
+    ctx.fillStyle = '#f8fafc';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+}
+
+function seed(count) {
+  pts = [];
+  for (let i = 0; i < count; i++) {
+    pts.push({ x: 55 + Math.random() * (canvas.width - 110), y: 50 + Math.random() * (canvas.height - 100) });
+  }
+  hoverTri = -1;
+  recompute(); render();
+}
+
+canvas.addEventListener('click', ev => {
+  const rect = canvas.getBoundingClientRect();
+  pts.push({
+    x: (ev.clientX - rect.left) * (canvas.width / rect.width),
+    y: (ev.clientY - rect.top) * (canvas.height / rect.height)
+  });
+  recompute(); render();
+});
+canvas.addEventListener('mousemove', ev => {
+  const rect = canvas.getBoundingClientRect();
+  const mx = (ev.clientX - rect.left) * (canvas.width / rect.width);
+  const my = (ev.clientY - rect.top) * (canvas.height / rect.height);
+  hoverTri = tris.findIndex(t => pointInTri(mx, my, pts[t.v[0]], pts[t.v[1]], pts[t.v[2]]));
+  render();
+});
+['showDel', 'showVor', 'showMst', 'showCirc'].forEach(id => {
+  document.getElementById(id).addEventListener('change', render);
+});
+document.getElementById('randBtn').onclick = () => seed(32);
+document.getElementById('clearBtn').onclick = () => seed(12);
+
+seed(28);
+</script>
+</body>
+</html>

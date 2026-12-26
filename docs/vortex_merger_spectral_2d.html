@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DLXXXII (582) — 2D Spectral FFT Navier-Stokes Vortex &amp; Turbulence Lab</title>
+<style>
+  :root {
+    --bg: #0a0d13;
+    --panel: #131823;
+    --border: #242e42;
+    --accent: #ff9d4d;
+    --cyan: #57c7ff;
+    --text: #e7eef8;
+    --muted: #8a95aa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at 25% 12%, #172032 0%, var(--bg) 72%);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px 14px 28px;
+  }
+  header {
+    width: 100%;
+    max-width: 1120px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  h1 { margin: 0; font-size: 1.22rem; color: var(--accent); }
+  .sub { color: var(--muted); font-size: 0.85rem; }
+  .grid {
+    width: 100%;
+    max-width: 1120px;
+    display: grid;
+    grid-template-columns: minmax(320px, 600px) 1fr;
+    gap: 16px;
+    align-items: start;
+  }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 14px;
+    box-shadow: 0 18px 40px rgba(0,0,0,0.45);
+  }
+  canvas#fluid {
+    width: 100%;
+    max-width: 576px;
+    aspect-ratio: 1 / 1;
+    border-radius: 10px;
+    background: #07090e;
+    display: block;
+    cursor: crosshair;
+  }
+  canvas#meter {
+    width: 100%;
+    height: 135px;
+    border-radius: 8px;
+    background: #0a0e16;
+    border: 1px solid #202838;
+    display: block;
+  }
+  .sec { margin-bottom: 13px; }
+  .sec-title {
+    font-size: 0.76rem;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--cyan);
+    margin-bottom: 6px;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 7px; }
+  button {
+    background: #1d2536;
+    color: var(--text);
+    border: 1px solid #313d56;
+    border-radius: 8px;
+    padding: 7px 11px;
+    font-size: 0.81rem;
+    cursor: pointer;
+  }
+  button:hover { background: #273248; border-color: var(--accent); }
+  button.active {
+    background: rgba(255,157,77,0.18);
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .ctrl { margin-bottom: 8px; }
+  .ctrl label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.81rem;
+    color: var(--muted);
+    margin-bottom: 2px;
+  }
+  .ctrl label span { color: var(--text); font-family: ui-monospace, monospace; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .hud {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 9px;
+    font-family: ui-monospace, monospace;
+    font-size: 0.79rem;
+    color: var(--muted);
+  }
+  .hud b { color: var(--text); }
+  .note { font-size: 0.8rem; color: var(--muted); line-height: 1.45; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DLXXXII (582) · 2D Spectral FFT Navier-Stokes Vortex &amp; Turbulence Lab</h1>
+  <div class="sub">Live 64×64 dealiased Radix-2 FFT vorticity solver · Left-click: +CCW vortex · Right/Shift-click: −CW vortex</div>
+</header>
+
+<div class="grid">
+  <div class="card">
+    <canvas id="fluid" width="512" height="512"></canvas>
+    <div class="hud">
+      <div>Time t: <b id="hudT">0.00</b></div>
+      <div>Energy E: <b id="hudE">0.000</b></div>
+      <div>Enstrophy Z: <b id="hudZ">0.000</b></div>
+      <div>Z/E Ratio: <b id="hudRatio">0.00</b></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="sec">
+      <div class="sec-title">Fluid Flow Scenarios</div>
+      <div class="row" id="sceneBtns">
+        <button data-s="merger" class="active">Co-Rotating Merger</button>
+        <button data-s="kh">Kelvin–Helmholtz Jet</button>
+        <button data-s="dipole">Dipole Collision</button>
+        <button data-s="turbulence">2D Inverse Turbulence</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">Solver &amp; Visual Controls</div>
+      <div class="ctrl">
+        <label>Viscosity ν <span id="valNu">0.0020</span></label>
+        <input id="slNu" type="range" min="0.0002" max="0.015" step="0.0002" value="0.0020">
+      </div>
+      <div class="ctrl">
+        <label>Time Step Δt <span id="valDt">0.030</span></label>
+        <input id="slDt" type="range" min="0.008" max="0.050" step="0.002" value="0.030">
+      </div>
+      <div class="row">
+        <button id="btnPause">Pause</button>
+        <button id="btnReset">Reset Flow</button>
+        <button id="btnVel" class="active">Velocity Arrows</button>
+        <button id="btnStream">Streamfunction Contours</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">Inverse Cascade Monitor — Energy E(t) vs. Enstrophy Z(t)</div>
+      <canvas id="meter" width="420" height="135"></canvas>
+    </div>
+
+    <div class="note">
+      <b>2D Turbulence Miracle:</b> Because 2D incompressible flow lacks vortex stretching, enstrophy
+      Z = ½⟨ω²⟩ cascades rapidly to tiny filaments and dissipates via ν, while kinetic energy E = ½⟨|u|²⟩
+      cascades <em>backward</em> into ever-larger coherent vortices — causing <b>Z/E</b> to drop monotonically!
+    </div>
+  </div>
+</div>
+
+<script>
+const N = 64;
+const N2 = N * N;
+const canvas = document.getElementById('fluid');
+const ctx = canvas.getContext('2d');
+const meterC = document.getElementById('meter');
+const mctx = meterC.getContext('2d');
+
+// Precompute bit-reversal & twiddles for 64-point Radix-2 FFT
+const BITREV = new Int32Array(N);
+for (let i = 0; i < N; i++) {
+  let x = i, r = 0;
+  for (let b = 0; b < 6; b++) { r = (r << 1) | (x & 1); x >>= 1; }
+  BITREV[i] = r;
+}
+
+const KS = new Float64Array(N);
+for (let i = 0; i < N; i++) KS[i] = i < N / 2 ? i : i - N;
+const K2 = new Float64Array(N2);
+const INV_K2 = new Float64Array(N2);
+const DEALIAS = new Uint8Array(N2);
+const KCUT = N / 3;
+for (let i = 0; i < N; i++) {
+  for (let j = 0; j < N; j++) {
+    const idx = i * N + j;
+    const kx = KS[j], ky = KS[i];
+    const kk = kx * kx + ky * ky;
+    K2[idx] = kk;
+    INV_K2[idx] = kk > 0 ? 1.0 / kk : 0.0;
+    DEALIAS[idx] = (Math.abs(kx) < KCUT && Math.abs(ky) < KCUT) ? 1 : 0;
+  }
+}
+
+function fft1d(re, im, stride, offset, inverse) {
+  const tr = new Float64Array(N), ti = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    const src = offset + BITREV[i] * stride;
+    tr[i] = re[src]; ti[i] = im[src];
+  }
+  const sgn = inverse ? 2 * Math.PI : -2 * Math.PI;
+  for (let len = 2; len <= N; len <<= 1) {
+    const half = len >> 1;
+    const ang = sgn / len;
+    const wr0 = Math.cos(ang), wi0 = Math.sin(ang);
+    for (let s = 0; s < N; s += len) {
+      let wr = 1, wi = 0;
+      for (let k = 0; k < half; k++) {
+        const a = s + k, b = a + half;
+        const vr = tr[b] * wr - ti[b] * wi;
+        const vi = tr[b] * wi + ti[b] * wr;
+        const ur = tr[a], ui = ti[a];
+        tr[a] = ur + vr; ti[a] = ui + vi;
+        tr[b] = ur - vr; ti[b] = ui - vi;
+        const nwr = wr * wr0 - wi * wi0;
+        wi = wr * wi0 + wi * wr0;
+        wr = nwr;
+      }
+    }
+  }
+  const scale = inverse ? 1.0 / N : 1.0;
+  for (let i = 0; i < N; i++) {
+    const dst = offset + i * stride;
+    re[dst] = tr[i] * scale;
+    im[dst] = ti[i] * scale;
+  }
+}
+
+function fft2(re, im, inverse) {
+  for (let r = 0; r < N; r++) fft1d(re, im, 1, r * N, inverse);
+  for (let c = 0; c < N; c++) fft1d(re, im, N, c, inverse);
+}
+
+// State buffers
+let wRe = new Float64Array(N2), wIm = new Float64Array(N2);
+let wSpace = new Float64Array(N2);
+let uSpace = new Float64Array(N2), vSpace = new Float64Array(N2);
+let psiSpace = new Float64Array(N2);
+
+let nu = 0.0020;
+let dt = 0.030;
+let simTime = 0.0;
+let paused = false;
+let showVel = true;
+let showStream = false;
+let curScene = 'merger';
+const eHist = [], zHist = [];
+let E0_ref = 1, Z0_ref = 1;
+
+function computeNonlinear(inRe, inIm, outRe, outIm, saveFields) {
+  const uRe = new Float64Array(N2), uIm = new Float64Array(N2);
+  const vRe = new Float64Array(N2), vIm = new Float64Array(N2);
+  const wxRe = new Float64Array(N2), wxIm = new Float64Array(N2);
+  const wyRe = new Float64Array(N2), wyIm = new Float64Array(N2);
+  const pRe = saveFields ? new Float64Array(N2) : null;
+  const pIm = saveFields ? new Float64Array(N2) : null;
+
+  for (let i = 0; i < N; i++) {
+    const ky = KS[i];
+    for (let j = 0; j < N; j++) {
+      const idx = i * N + j;
+      if (!DEALIAS[idx]) continue;
+      const wr = inRe[idx], wi = inIm[idx];
+      const kx = KS[j];
+      const ik2 = INV_K2[idx];
+      const pr = wr * ik2, pi = wi * ik2;
+      if (saveFields) { pRe[idx] = pr; pIm[idx] = pi; }
+      // i * k * (a + ib) = (-k*b) + i*(k*a)
+      uRe[idx] = -ky * pi;  uIm[idx] = ky * pr;
+      vRe[idx] = kx * pi;   vIm[idx] = -kx * pr;
+      wxRe[idx] = -kx * wi; wxIm[idx] = kx * wr;
+      wyRe[idx] = -ky * wi; wyIm[idx] = ky * wr;
+    }
+  }
+  fft2(uRe, uIm, true);
+  fft2(vRe, vIm, true);
+  fft2(wxRe, wxIm, true);
+  fft2(wyRe, wyIm, true);
+  if (saveFields) {
+    uSpace.set(uRe);
+    vSpace.set(vRe);
+    fft2(pRe, pIm, true);
+    psiSpace.set(pRe);
+  }
+  for (let idx = 0; idx < N2; idx++) {
+    outRe[idx] = -(uRe[idx] * wxRe[idx] + vRe[idx] * wyRe[idx]);
+    outIm[idx] = 0.0;
+  }
+  fft2(outRe, outIm, false);
+  for (let idx = 0; idx < N2; idx++) {
+    if (!DEALIAS[idx]) { outRe[idx] = 0; outIm[idx] = 0; }
+  }
+}
+
+// Fast 2nd-order Integrating-Factor Midpoint (Heun/RK2) for smooth 60 FPS fluid
+function stepFluid() {
+  const k1R = new Float64Array(N2), k1I = new Float64Array(N2);
+  const midR = new Float64Array(N2), midI = new Float64Array(N2);
+  const k2R = new Float64Array(N2), k2I = new Float64Array(N2);
+
+  computeNonlinear(wRe, wIm, k1R, k1I, true);
+  for (let idx = 0; idx < N2; idx++) {
+    const eh = Math.exp(-nu * K2[idx] * 0.5 * dt);
+    midR[idx] = eh * (wRe[idx] + 0.5 * dt * k1R[idx]);
+    midI[idx] = eh * (wIm[idx] + 0.5 * dt * k1I[idx]);
+  }
+  computeNonlinear(midR, midI, k2R, k2I, false);
+  for (let idx = 0; idx < N2; idx++) {
+    const eh = Math.exp(-nu * K2[idx] * 0.5 * dt);
+    const ef = eh * eh;
+    wRe[idx] = ef * wRe[idx] + dt * eh * k2R[idx];
+    wIm[idx] = ef * wIm[idx] + dt * eh * k2I[idx];
+  }
+  simTime += dt;
+
+  // Recover spatial vorticity + compute spectral Energy E & Enstrophy Z
+  const tmpR = new Float64Array(wRe), tmpI = new Float64Array(wIm);
+  fft2(tmpR, tmpI, true);
+  wSpace.set(tmpR);
+
+  let E = 0, Z = 0;
+  const invN4 = 1.0 / (N2 * N2);
+  for (let idx = 0; idx < N2; idx++) {
+    const mag2 = wRe[idx] * wRe[idx] + wIm[idx] * wIm[idx];
+    Z += 0.5 * mag2 * invN4;
+    if (INV_K2[idx] > 0) E += 0.5 * mag2 * INV_K2[idx] * invN4;
+  }
+  eHist.push(E / Math.max(E0_ref, 1e-8));
+  zHist.push(Z / Math.max(Z0_ref, 1e-8));
+  if (eHist.length > 260) { eHist.shift(); zHist.shift(); }
+
+  document.getElementById('hudT').textContent = simTime.toFixed(2);
+  document.getElementById('hudE').textContent = E.toFixed(3);
+  document.getElementById('hudZ').textContent = Z.toFixed(2);
+  document.getElementById('hudRatio').textContent = (Z / Math.max(E, 1e-6)).toFixed(2);
+}
+
+function pDist2(x, y, cx, cy) {
+  let dx = x - cx, dy = y - cy;
+  if (dx > Math.PI) dx -= 2 * Math.PI;
+  if (dx < -Math.PI) dx += 2 * Math.PI;
+  if (dy > Math.PI) dy -= 2 * Math.PI;
+  if (dy < -Math.PI) dy += 2 * Math.PI;
+  return dx * dx + dy * dy;
+}
+
+function initScene(name) {
+  curScene = name;
+  simTime = 0;
+  eHist.length = 0; zHist.length = 0;
+  wRe.fill(0); wIm.fill(0);
+  const w0 = new Float64Array(N2);
+
+  if (name === 'merger') {
+    for (let i = 0; i < N; i++) {
+      const y = (2 * Math.PI * i) / N;
+      for (let j = 0; j < N; j++) {
+        const x = (2 * Math.PI * j) / N;
+        w0[i * N + j] =
+          6.5 * Math.exp(-pDist2(x, y, Math.PI - 0.72, Math.PI) / 0.16) +
+          6.5 * Math.exp(-pDist2(x, y, Math.PI + 0.72, Math.PI) / 0.16) -
+          2.2 * Math.exp(-pDist2(x, y, Math.PI, Math.PI - 1.95) / 0.25) -
+          2.2 * Math.exp(-pDist2(x, y, Math.PI, Math.PI + 1.95) / 0.25);
+      }
+    }
+  } else if (name === 'kh') {
+    for (let i = 0; i < N; i++) {
+      const y = (2 * Math.PI * i) / N;
+      for (let j = 0; j < N; j++) {
+        const x = (2 * Math.PI * j) / N;
+        const d1 = y - Math.PI * 0.55;
+        const d2 = y - Math.PI * 1.45;
+        const pert = 0.28 * Math.sin(3 * x) + 0.12 * Math.cos(5 * x);
+        w0[i * N + j] =
+          7.0 * Math.exp(-((d1 + pert) ** 2) / 0.045) -
+          7.0 * Math.exp(-((d2 - pert) ** 2) / 0.045);
+      }
+    }
+  } else if (name === 'dipole') {
+    for (let i = 0; i < N; i++) {
+      const y = (2 * Math.PI * i) / N;
+      for (let j = 0; j < N; j++) {
+        const x = (2 * Math.PI * j) / N;
+        w0[i * N + j] =
+          7.5 * Math.exp(-pDist2(x, y, 1.5, Math.PI - 0.42) / 0.10) -
+          7.5 * Math.exp(-pDist2(x, y, 1.5, Math.PI + 0.42) / 0.10) -
+          7.5 * Math.exp(-pDist2(x, y, 2 * Math.PI - 1.5, Math.PI - 0.48) / 0.10) +
+          7.5 * Math.exp(-pDist2(x, y, 2 * Math.PI - 1.5, Math.PI + 0.48) / 0.10);
+      }
+    }
+  } else {
+    // 2D Decaying Turbulence: band-limited random modes |k| in [4, 10]
+    let seed = 5821;
+    const rand = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    for (let i = 0; i < N; i++) {
+      for (let j = 0; j < N; j++) {
+        const idx = i * N + j;
+        const k = Math.sqrt(K2[idx]);
+        if (k >= 4.0 && k <= 9.5) {
+          const ph = rand() * 2 * Math.PI;
+          const amp = 1800.0 / (k + 0.5);
+          wRe[idx] = amp * Math.cos(ph);
+          wIm[idx] = amp * Math.sin(ph);
+        }
+      }
+    }
+    fft2(wRe, wIm, true);
+    for (let idx = 0; idx < N2; idx++) w0[idx] = wRe[idx];
+  }
+
+  let mean = 0;
+  for (let i = 0; i < N2; i++) mean += w0[i];
+  mean /= N2;
+  for (let i = 0; i < N2; i++) { wRe[i] = w0[i] - mean; wIm[i] = 0; }
+  fft2(wRe, wIm, false);
+  wSpace.set(w0);
+
+  let E = 0, Z = 0;
+  const invN4 = 1.0 / (N2 * N2);
+  for (let idx = 0; idx < N2; idx++) {
+    const mag2 = wRe[idx] * wRe[idx] + wIm[idx] * wIm[idx];
+    Z += 0.5 * mag2 * invN4;
+    if (INV_K2[idx] > 0) E += 0.5 * mag2 * INV_K2[idx] * invN4;
+  }
+  E0_ref = Math.max(E, 1e-6);
+  Z0_ref = Math.max(Z, 1e-6);
+}
+
+// Inject a vortex on click
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointerdown', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const cx = ((e.clientX - rect.left) / rect.width) * 2 * Math.PI;
+  const cy = ((e.clientY - rect.top) / rect.height) * 2 * Math.PI;
+  const sign = (e.button === 2 || e.shiftKey) ? -1 : 1;
+  const cur = new Float64Array(wRe), curI = new Float64Array(wIm);
+  fft2(cur, curI, true);
+  let mean = 0;
+  for (let i = 0; i < N; i++) {
+    const y = (2 * Math.PI * i) / N;
+    for (let j = 0; j < N; j++) {
+      const x = (2 * Math.PI * j) / N;
+      cur[i * N + j] += sign * 6.5 * Math.exp(-pDist2(x, y, cx, cy) / 0.11);
+      mean += cur[i * N + j];
+    }
+  }
+  mean /= N2;
+  for (let i = 0; i < N2; i++) { wRe[i] = cur[i] - mean; wIm[i] = 0; }
+  fft2(wRe, wIm, false);
+});
+
+const offC = document.createElement('canvas');
+offC.width = N; offC.height = N;
+const offCtx = offC.getContext('2d');
+const img = offCtx.createImageData(N, N);
+
+function drawFluid() {
+  const d = img.data;
+  for (let idx = 0; idx < N2; idx++) {
+    const v = Math.tanh(wSpace[idx] * 0.24); // [-1, 1]
+    let r, g, b;
+    if (v >= 0) {
+      // Positive CCW vorticity: charcoal -> crimson -> amber -> bright ivory
+      r = Math.floor(14 + 241 * Math.pow(v, 0.72));
+      g = Math.floor(16 + 195 * Math.pow(v, 1.35));
+      b = Math.floor(22 + 125 * Math.pow(v, 2.6));
+    } else {
+      // Negative CW vorticity: charcoal -> deep cobalt -> electric cyan
+      const a = -v;
+      r = Math.floor(14 + 65 * Math.pow(a, 2.2));
+      g = Math.floor(16 + 185 * Math.pow(a, 1.15));
+      b = Math.floor(24 + 231 * Math.pow(a, 0.70));
+    }
+    const p = idx * 4;
+    d[p] = r; d[p + 1] = g; d[p + 2] = b; d[p + 3] = 255;
+  }
+  offCtx.putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(offC, 0, 0, canvas.width, canvas.height);
+
+  // Optional streamfunction iso-lines
+  if (showStream) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 1;
+    const step = canvas.width / N;
+    for (let i = 0; i < N - 1; i++) {
+      for (let j = 0; j < N - 1; j++) {
+        const p0 = psiSpace[i * N + j] * 4.5;
+        const p1 = psiSpace[i * N + j + 1] * 4.5;
+        const p2 = psiSpace[(i + 1) * N + j] * 4.5;
+        if (Math.floor(p0) !== Math.floor(p1) || Math.floor(p0) !== Math.floor(p2)) {
+          ctx.fillStyle = 'rgba(255,255,255,0.22)';
+          ctx.fillRect(j * step, i * step, step * 0.45, step * 0.45);
+        }
+      }
+    }
+  }
+
+  // Optional velocity vectors
+  if (showVel) {
+    ctx.strokeStyle = 'rgba(235, 245, 255, 0.45)';
+    ctx.lineWidth = 1.1;
+    const stride = 4;
+    const cell = canvas.width / N;
+    ctx.beginPath();
+    for (let i = 2; i < N; i += stride) {
+      for (let j = 2; j < N; j += stride) {
+        const idx = i * N + j;
+        const x = (j + 0.5) * cell, y = (i + 0.5) * cell;
+        const ux = uSpace[idx] * 9.0, uy = vSpace[idx] * 9.0;
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + ux, y + uy);
+      }
+    }
+    ctx.stroke();
+  }
+}
+
+function drawMeter() {
+  const mw = meterC.width, mh = meterC.height;
+  mctx.fillStyle = '#0a0e16';
+  mctx.fillRect(0, 0, mw, mh);
+  mctx.strokeStyle = '#1e2738';
+  mctx.beginPath();
+  mctx.moveTo(0, mh * 0.25); mctx.lineTo(mw, mh * 0.25);
+  mctx.moveTo(0, mh * 0.5); mctx.lineTo(mw, mh * 0.5);
+  mctx.moveTo(0, mh * 0.75); mctx.lineTo(mw, mh * 0.75);
+  mctx.stroke();
+
+  mctx.font = '11px ui-monospace, monospace';
+  mctx.fillStyle = '#57c7ff'; mctx.fillText('● Energy E(t)/E(0)', 10, 16);
+  mctx.fillStyle = '#ff9d4d'; mctx.fillText('● Enstrophy Z(t)/Z(0)', 155, 16);
+
+  const plot = (arr, color) => {
+    if (arr.length < 2) return;
+    mctx.strokeStyle = color;
+    mctx.lineWidth = 2;
+    mctx.beginPath();
+    for (let i = 0; i < arr.length; i++) {
+      const x = (i / Math.max(1, arr.length - 1)) * (mw - 16) + 8;
+      const y = mh - 10 - Math.min(1.15, arr[i]) * (mh - 32);
+      if (i === 0) mctx.moveTo(x, y); else mctx.lineTo(x, y);
+    }
+    mctx.stroke();
+  };
+  plot(eHist, '#57c7ff');
+  plot(zHist, '#ff9d4d');
+}
+
+document.querySelectorAll('#sceneBtns button').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('#sceneBtns button').forEach(b => b.classList.toggle('active', b === btn));
+    initScene(btn.dataset.s);
+  };
+});
+document.getElementById('slNu').oninput = (e) => {
+  nu = +e.target.value;
+  document.getElementById('valNu').textContent = nu.toFixed(4);
+};
+document.getElementById('slDt').oninput = (e) => {
+  dt = +e.target.value;
+  document.getElementById('valDt').textContent = dt.toFixed(3);
+};
+document.getElementById('btnPause').onclick = (e) => {
+  paused = !paused;
+  e.target.textContent = paused ? 'Resume' : 'Pause';
+  e.target.classList.toggle('active', paused);
+};
+document.getElementById('btnReset').onclick = () => initScene(curScene);
+document.getElementById('btnVel').onclick = (e) => {
+  showVel = !showVel;
+  e.target.classList.toggle('active', showVel);
+};
+document.getElementById('btnStream').onclick = (e) => {
+  showStream = !showStream;
+  e.target.classList.toggle('active', showStream);
+};
+
+function loop() {
+  if (!paused) stepFluid();
+  drawFluid();
+  drawMeter();
+  requestAnimationFrame(loop);
+}
+
+initScene('merger');
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

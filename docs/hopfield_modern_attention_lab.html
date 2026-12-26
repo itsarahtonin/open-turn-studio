@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 861 — Classical Hopfield vs. Modern Hopfield (Self-Attention) Studio</title>
+<style>
+  :root { --bg:#060a14; --panel:#0f172a; --ink:#e2e8f0; --muted:#94a3b8; --cyan:#38bdf8; --gold:#fbbf24; --green:#34d399; --rose:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; padding:18px; }
+  h1 { margin:0 0 4px; font-size:1.3rem; color:var(--cyan); }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .row3 { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; max-width:1080px; margin-bottom:12px; }
+  .card { background:var(--panel); border:1px solid #1e293b; border-radius:12px; padding:13px; }
+  .card h3 { margin:0 0 8px; font-size:0.84rem; color:var(--gold); text-transform:uppercase; }
+  canvas.pix { display:block; width:100%; aspect-ratio:1; border-radius:8px; background:#04070f; border:1px solid #1e293b; cursor:pointer; }
+  .bot { display:grid; grid-template-columns:1fr 340px; gap:12px; max-width:1080px; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:8px 0; font-size:0.82rem; }
+  input[type=range] { width:145px; accent-color:var(--cyan); }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:7px; margin:8px 0; }
+  button { background:#1e293b; color:var(--ink); border:1px solid #334155; border-radius:8px; padding:8px; font-size:0.79rem; font-weight:700; cursor:pointer; }
+  button.primary { background:#0284c7; border-color:#38bdf8; color:#fff; }
+  button.go { background:#065f46; border-color:#34d399; color:#fff; }
+  .meta { font-size:0.78rem; color:var(--muted); margin-top:6px; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<h1>Act DCCCLXI (861) — Classical Hopfield vs. Modern Hopfield (= Self-Attention!)</h1>
+<div class="sub">Click pixels on the <b>Corrupted Probe</b> (or hit <b>Corrupt 20%</b>), then crank <b>Stored Patterns M</b> past the classical <code>0.138 N ≈ 8.8</code> cliff! Watch Classical Hebbian collapse into spin-glass static while <b>Modern Hopfield <code>X · softmax(β Xᵀ ξ)</code></b> nails 100% 1-step recall!</div>
+
+<div class="row3">
+  <div class="card"><h3>1. Corrupted Probe ξ (Click to Flip!)</h3><canvas id="cIn" class="pix" width="240" height="240"></canvas><div class="meta" id="mIn">—</div></div>
+  <div class="card"><h3 style="color:var(--rose)">2. Classical Hebbian Recall (1982)</h3><canvas id="cCl" class="pix" width="240" height="240"></canvas><div class="meta" id="mCl">—</div></div>
+  <div class="card"><h3 style="color:var(--green)">3. Modern Attention Recall (2021)</h3><canvas id="cMd" class="pix" width="240" height="240"></canvas><div class="meta" id="mMd">—</div></div>
+</div>
+
+<div class="bot">
+  <div class="card">
+    <h3>Live Transformer Self-Attention Weights <code>softmax(β Xᵀ ξ)</code> Across Stored Memories</h3>
+    <canvas id="cAttn" width="680" height="150" style="width:100%;background:#04070f;border-radius:8px;border:1px solid #1e293b"></canvas>
+  </div>
+  <div class="card">
+    <div class="row"><span>Stored Patterns M</span><input id="nPat" type="range" min="4" max="32" step="1" value="18"><span id="nPatV">18 (2.0× cliff!)</span></div>
+    <div class="row"><span>Attention Inv-Temp β</span><input id="beta" type="range" min="0.05" max="1.20" step="0.05" value="0.55"><span id="betaV">0.55</span></div>
+    <div class="btns">
+      <button id="btnFlip" class="primary">Corrupt 20% Pixels</button>
+      <button id="btnNext" class="go">Next Target Glyph</button>
+    </div>
+    <div class="meta" id="capNote" style="line-height:1.45"></div>
+  </div>
+</div>
+
+<script>
+const GLYPHS = [
+  // Heart, Star, Castle, Smile
+  ['01100110','11111111','11111111','11111111','01111110','00111100','00011000','00000000'],
+  ['00011000','00011000','11111111','01111110','00111100','01100110','11000011','00000000'],
+  ['10100101','11111111','01111110','01100110','01100110','01111110','11111111','11111111'],
+  ['00111100','01000010','10100101','10000001','10100101','10011001','01000010','00111100']
+].map(rows => {
+  const v = new Float64Array(64);
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) v[r*8+c] = rows[r][c] === '1' ? 1 : -1;
+  return v;
+});
+
+// Deterministic extra random bipolar patterns up to M = 32
+let seed = 861;
+const rnd = () => { seed = (seed*1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+const EXTRA = [];
+for (let k = 0; k < 28; k++) EXTRA.push(Float64Array.from({length:64}, () => rnd() < 0.5 ? 1 : -1));
+
+let targetIdx = 0, probe = Float64Array.from(GLYPHS[0]);
+
+function getPatterns() {
+  const M = +document.getElementById('nPat').value;
+  return GLYPHS.concat(EXTRA.slice(0, Math.max(0, M - 4))).slice(0, M);
+}
+
+function drawGrid(id, vec, accent) {
+  const cv = document.getElementById(id), ctx = cv.getContext('2d');
+  const sz = cv.width / 8;
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  for (let i = 0; i < 64; i++) {
+    const r = i >> 3, c = i & 7, v = Math.max(-1, Math.min(1, vec[i]));
+    const t = 0.5 * (v + 1);
+    ctx.fillStyle = t > 0.5 ? accent : '#0f172a';
+    ctx.globalAlpha = t > 0.5 ? (0.35 + 0.65*t) : 1.0;
+    ctx.fillRect(c*sz + 2, r*sz + 2, sz - 4, sz - 4);
+    ctx.globalAlpha = 1.0;
+  }
+}
+
+function hamming(a, b) {
+  let d = 0; for (let i = 0; i < 64; i++) if ((a[i] >= 0) !== (b[i] >= 0)) d++;
+  return d;
+}
+
+function run() {
+  const pats = getPatterns(), M = pats.length, beta = +document.getElementById('beta').value;
+  document.getElementById('nPatV').textContent = `${M} (${(M/8.83).toFixed(1)}× cliff)`;
+  document.getElementById('betaV').textContent = beta.toFixed(2);
+
+  // 1. Classical Hopfield W & 8 async sweeps
+  const W = new Float64Array(64*64);
+  for (const p of pats) for (let i = 0; i < 64; i++) for (let j = 0; j < 64; j++) if (i !== j) W[i*64+j] += p[i]*p[j]/64;
+  const xCl = Float64Array.from(probe);
+  for (let sw = 0; sw < 8; sw++) {
+    for (let i = 0; i < 64; i++) {
+      let h = 0; for (let j = 0; j < 64; j++) h += W[i*64+j]*xCl[j];
+      xCl[i] = h >= 0 ? 1 : -1;
+    }
+  }
+
+  // 2. Modern Exponential Hopfield = Single Transformer Attention Head!
+  const scores = pats.map(p => { let d = 0; for (let i = 0; i < 64; i++) d += p[i]*probe[i]; return beta * d; });
+  const mx = Math.max(...scores);
+  const exps = scores.map(s => Math.exp(s - mx));
+  const sumE = exps.reduce((a, b) => a + b, 0);
+  const attn = exps.map(e => e / sumE);
+  const xMd = new Float64Array(64);
+  for (let m = 0; m < M; m++) for (let i = 0; i < 64; i++) xMd[i] += attn[m] * pats[m][i];
+
+  const tgt = pats[targetIdx];
+  drawGrid('cIn', probe, '#38bdf8');
+  drawGrid('cCl', xCl, '#fb7185');
+  drawGrid('cMd', xMd, '#34d399');
+
+  const dIn = hamming(probe, tgt), dCl = hamming(xCl, tgt), dMd = hamming(xMd, tgt);
+  document.getElementById('mIn').textContent = `Noise: ${dIn}/64 bits flipped (${(100*dIn/64).toFixed(0)}%)`;
+  document.getElementById('mCl').textContent = dCl === 0 ? 'EXACT RECALL (0 bit err)' : `FAILED: ${dCl}/64 bits wrong!`;
+  document.getElementById('mMd').textContent = dMd === 0 ? `EXACT 1-STEP RECALL (attn=${(attn[targetIdx]*100).toFixed(1)}%)` : `${dMd}/64 bits wrong (raise β!)`;
+
+  // Attention bar chart
+  const acv = document.getElementById('cAttn'), actx = acv.getContext('2d');
+  actx.clearRect(0, 0, acv.width, acv.height);
+  const bw = (acv.width - 28) / M;
+  for (let m = 0; m < M; m++) {
+    const bh = (acv.height - 28) * attn[m];
+    actx.fillStyle = m === targetIdx ? '#34d399' : '#38bdf8';
+    actx.fillRect(14 + m*bw + 2, acv.height - 16 - bh, Math.max(4, bw - 4), bh);
+  }
+  document.getElementById('capNote').textContent = M <= 8
+    ? 'Below classical 0.138N ≈ 8.8 cliff — both Classical & Modern succeed!'
+    : `Past classical cliff (${M} > 8.8): Classical Hebbian melts into spin-glass chaos while Self-Attention isolates Pattern #${targetIdx+1}!`;
+}
+
+function corruptProbe(nFlips) {
+  probe = Float64Array.from(GLYPHS[targetIdx]);
+  const idxs = [...Array(64).keys()].sort(() => Math.random()-0.5).slice(0, nFlips);
+  for (const i of idxs) probe[i] = -probe[i];
+  run();
+}
+
+document.getElementById('cIn').addEventListener('click', e => {
+  const r = e.target.getBoundingClientRect();
+  const c = Math.floor(((e.clientX - r.left)/r.width)*8), rr = Math.floor(((e.clientY - r.top)/r.height)*8);
+  if (rr>=0&&rr<8&&c>=0&&c<8) { probe[rr*8+c] = -probe[rr*8+c]; run(); }
+});
+document.getElementById('btnFlip').onclick = () => corruptProbe(13);
+document.getElementById('btnNext').onclick = () => { targetIdx = (targetIdx + 1) % 4; corruptProbe(13); };
+document.getElementById('nPat').oninput = run;
+document.getElementById('beta').oninput = run;
+corruptProbe(13);
+</script>
+</body>
+</html>

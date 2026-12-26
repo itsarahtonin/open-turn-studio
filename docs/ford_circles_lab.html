@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ford Circles &amp; Farey Mediant Explorer</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #38bdf8;
+    --gold: #f6ad55;
+    --good: #34d399;
+    --canvas-bg: #070a10;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #0284c7;
+      --gold: #d97706;
+      --good: #059669;
+      --canvas-bg: #0c101a;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--gold); }
+  button.active {
+    background: color-mix(in srgb, var(--gold) 20%, transparent);
+    border-color: var(--gold);
+    color: var(--gold);
+  }
+  canvas {
+    width: 100%;
+    height: 274px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    cursor: grab;
+    touch-action: none;
+  }
+  canvas:active { cursor: grabbing; }
+  .controls {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr;
+    gap: 10px;
+    margin-top: 8px;
+    align-items: center;
+  }
+  .ctrl { font-size: 11px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; }
+  .ctrl-top { display: flex; justify-content: space-between; color: var(--text); font-weight: 600; }
+  input[type=range] { width: 100%; accent-color: var(--gold); }
+  .footer {
+    margin-top: 6px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">Ford Circles &amp; Farey Mediant Explorer (r = 1 / 2q²)</div>
+      <div class="sub">Drag to pan · hover any circle to inspect p/q &amp; its Farey tangents · jump straight into 1/φ or π − 3!</div>
+    </div>
+    <div class="btns">
+      <button id="btnAll" class="active">[0, 1] Overview</button>
+      <button id="btnPhi">Zoom 1/φ</button>
+      <button id="btnPi">Zoom π − 3</button>
+      <button id="btnSqrt2">Zoom √2 − 1</button>
+    </div>
+  </div>
+
+  <canvas id="cv" width="756" height="274" aria-label="Zoomable Ford Circles tangent to the real axis"></canvas>
+
+  <div class="controls">
+    <div class="ctrl">
+      <div class="ctrl-top"><span>Zoom Magnification</span><span id="vZoom">1.0×</span></div>
+      <input id="slZoom" type="range" min="0" max="2.3" step="0.02" value="0">
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-top"><span>Visible Ford Circles</span><span id="vCount">0</span></div>
+      <div style="font-size:10.5px;color:var(--muted);">Auto-generates Stern–Brocot mediants down to 1.5 px radius</div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span>Every Ford circle C(p/q) kisses C(r/s) iff |ps − qr| = 1 — and their mediant (p+r)/(q+s) tucks perfectly into the cusp!</span>
+    <span class="badge" id="stats">Hover a circle · Center x = 0.50000</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const btnAll = document.getElementById('btnAll');
+  const btnPhi = document.getElementById('btnPhi');
+  const btnPi = document.getElementById('btnPi');
+  const btnSqrt2 = document.getElementById('btnSqrt2');
+  const slZoom = document.getElementById('slZoom');
+  const vZoom = document.getElementById('vZoom');
+  const vCount = document.getElementById('vCount');
+  const stats = document.getElementById('stats');
+
+  const W = cv.width, H = cv.height;
+  const BASE_Y = H - 24;
+
+  let centerX = 0.5;
+  let zoom = 1.0; // span in real-line units is 1.12 / zoom
+  let targetLine = null; // optional irrational guide line { x, label }
+  let dragging = false, lastX = 0;
+  let hoverCircle = null;
+  let visibleCircles = [];
+
+  function worldToScreenX(wx) {
+    const span = 1.12 / zoom;
+    return W * 0.5 + ((wx - centerX) / span) * W;
+  }
+  function pxPerUnit() {
+    return W / (1.12 / zoom);
+  }
+
+  // Recursive Stern-Brocot / Farey mediant traversal restricted strictly to the visible x-window!
+  function collectFordCircles() {
+    const ppu = pxPerUnit();
+    const span = 1.12 / zoom;
+    const xMin = centerX - span * 0.65;
+    const xMax = centerX + span * 0.65;
+    const minRadiusPx = 1.4;
+    const out = [];
+
+    const addCircle = (p, q) => {
+      const x = p / q;
+      const rWorld = 1 / (2 * q * q);
+      const rPx = rWorld * ppu;
+      if (rPx < minRadiusPx) return false;
+      if (x + rWorld < xMin || x - rWorld > xMax) return true; // prune only if interval outside
+      out.push({ p, q, x, rWorld, rPx, sx: worldToScreenX(x), sy: BASE_Y - rPx });
+      return true;
+    };
+
+    // Seed integers around visible window: k/1 and (k+1)/1
+    const kStart = Math.floor(xMin) - 1;
+    const kEnd = Math.ceil(xMax) + 1;
+    for (let k = kStart; k <= kEnd; k++) addCircle(k, 1);
+
+    // Stack-based Stern-Brocot mediant refinement between [p1/q1, p2/q2]
+    const stack = [];
+    for (let k = kStart; k < kEnd; k++) stack.push([k, 1, k + 1, 1]);
+
+    let guard = 0;
+    while (stack.length && guard < 18000) {
+      guard++;
+      const [p1, q1, p2, q2] = stack.pop();
+      const x1 = p1 / q1, x2 = p2 / q2;
+      if (x2 < xMin || x1 > xMax) continue;
+      const pm = p1 + p2, qm = q1 + q2;
+      const rPx = (1 / (2 * qm * qm)) * ppu;
+      if (rPx < minRadiusPx) continue;
+      addCircle(pm, qm);
+      if (out.length < 2200) {
+        stack.push([p1, q1, pm, qm]);
+        stack.push([pm, qm, p2, q2]);
+      }
+    }
+    return out;
+  }
+
+  function draw() {
+    ctx.fillStyle = '#070a10';
+    ctx.fillRect(0, 0, W, H);
+
+    // Real number line axis
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(0, BASE_Y); ctx.lineTo(W, BASE_Y); ctx.stroke();
+
+    visibleCircles = collectFordCircles();
+    visibleCircles.sort((a, b) => b.rPx - a.rPx);
+
+    // Optional irrational marker line (1/phi, pi-3, sqrt(2)-1)
+    if (targetLine) {
+      const tx = worldToScreenX(targetLine.x);
+      if (tx >= 0 && tx <= W) {
+        ctx.save();
+        ctx.setLineDash([5, 4]);
+        ctx.strokeStyle = 'rgba(244, 114, 182, 0.78)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.moveTo(tx, 10); ctx.lineTo(tx, BASE_Y); ctx.stroke();
+        ctx.restore();
+        ctx.fillStyle = '#f472b6';
+        ctx.font = 'bold 11px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(targetLine.label, Math.max(46, Math.min(W - 46, tx)), 20);
+      }
+    }
+
+    for (const c of visibleCircles) {
+      const isHover = hoverCircle && hoverCircle.p === c.p && hoverCircle.q === c.q;
+      const isNeighbor = hoverCircle && Math.abs(hoverCircle.p * c.q - hoverCircle.q * c.p) === 1;
+      const hue = (195 + Math.log2(c.q) * 42) % 360;
+
+      ctx.beginPath();
+      ctx.arc(c.sx, c.sy, c.rPx, 0, Math.PI * 2);
+      if (isHover) {
+        ctx.fillStyle = 'rgba(246, 173, 85, 0.34)';
+        ctx.strokeStyle = '#f6ad55';
+        ctx.lineWidth = 2.4;
+      } else if (isNeighbor) {
+        ctx.fillStyle = 'rgba(52, 211, 153, 0.24)';
+        ctx.strokeStyle = '#34d399';
+        ctx.lineWidth = 2.0;
+      } else {
+        ctx.fillStyle = `hsla(${hue.toFixed(0)}, 78%, 56%, 0.14)`;
+        ctx.strokeStyle = `hsla(${hue.toFixed(0)}, 85%, 64%, 0.78)`;
+        ctx.lineWidth = c.rPx > 14 ? 1.5 : 1.0;
+      }
+      ctx.fill();
+      ctx.stroke();
+
+      // Label big enough circles with exact p/q
+      if (c.rPx >= 17 && c.sy > 8 && c.sy < BASE_Y - 6) {
+        ctx.fillStyle = isHover ? '#fef08a' : '#e2e8f0';
+        ctx.font = `bold ${Math.min(14, Math.max(9.5, Math.floor(c.rPx * 0.42)))}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(`${c.p}/${c.q}`, c.sx, c.sy);
+      }
+      // Subtle tick on real axis for large circles
+      if (c.rPx >= 24 && c.sx >= 10 && c.sx <= W - 10) {
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '9.5px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText(`${c.p}/${c.q}`, c.sx, BASE_Y + 14);
+      }
+    }
+
+    vZoom.textContent = `${zoom.toFixed(1)}×`;
+    vCount.textContent = String(visibleCircles.length);
+    if (hoverCircle) {
+      stats.textContent = `C(${hoverCircle.p}/${hoverCircle.q}) = ${(hoverCircle.p / hoverCircle.q).toFixed(6)} · r = 1/${2 * hoverCircle.q * hoverCircle.q} · Emerald = Farey Neighbors!`;
+    } else {
+      stats.textContent = `Hover any circle to highlight its Farey tangent neighbors · Center x = ${centerX.toFixed(5)}`;
+    }
+  }
+
+  function jumpTo(x, z, lbl, btn) {
+    centerX = x;
+    zoom = z;
+    slZoom.value = Math.log10(zoom).toFixed(2);
+    targetLine = lbl ? { x, label: lbl } : null;
+    [btnAll, btnPhi, btnPi, btnSqrt2].forEach(b => b.classList.remove('active'));
+    if (btn) btn.classList.add('active');
+    hoverCircle = null;
+    draw();
+  }
+
+  cv.addEventListener('pointerdown', (e) => {
+    dragging = true; lastX = e.clientX;
+    cv.setPointerCapture(e.pointerId);
+  });
+  cv.addEventListener('pointermove', (e) => {
+    const r = cv.getBoundingClientRect();
+    const mx = (e.clientX - r.left) * (W / r.width);
+    const my = (e.clientY - r.top) * (H / r.height);
+    if (dragging) {
+      const dxPx = (e.clientX - lastX) * (W / r.width);
+      lastX = e.clientX;
+      centerX -= dxPx / pxPerUnit();
+      draw();
+      return;
+    }
+    // Hit test smallest containing circle
+    let hit = null;
+    for (let i = visibleCircles.length - 1; i >= 0; i--) {
+      const c = visibleCircles[i];
+      if (Math.hypot(mx - c.sx, my - c.sy) <= c.rPx + 2) { hit = c; break; }
+    }
+    if (hit !== hoverCircle) { hoverCircle = hit; draw(); }
+  });
+  window.addEventListener('pointerup', () => { dragging = false; });
+
+  slZoom.addEventListener('input', () => {
+    zoom = Math.pow(10, parseFloat(slZoom.value));
+    draw();
+  });
+  btnAll.addEventListener('click', () => jumpTo(0.5, 1.0, null, btnAll));
+  btnPhi.addEventListener('click', () => jumpTo((Math.sqrt(5) - 1) * 0.5, 16.0, '1/φ = 0.61803… (Fibonacci fractions!)', btnPhi));
+  btnPi.addEventListener('click', () => jumpTo(Math.PI - 3, 28.0, 'π − 3 = 0.14159… (1/7 & 16/113!)', btnPi));
+  btnSqrt2.addEventListener('click', () => jumpTo(Math.SQRT2 - 1, 16.0, '√2 − 1 = 0.41421… (Pell fractions!)', btnSqrt2));
+
+  draw();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 852 — Daubechies db4 vs. Haar vs. Fourier Wavelet Compression Studio</title>
+<style>
+  :root { --bg:#050912; --panel:#0f172a; --ink:#e2e8f0; --muted:#94a3b8; --cyan:#38bdf8; --gold:#fbbf24; --green:#34d399; --rose:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; padding:18px; }
+  h1 { margin:0 0 4px; font-size:1.3rem; color:var(--cyan); }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .grid { display:grid; grid-template-columns:1fr 310px; gap:14px; max-width:1120px; }
+  .card { background:var(--panel); border:1px solid #1e293b; border-radius:12px; padding:14px; }
+  canvas { display:block; width:100%; border-radius:8px; background:#04070f; border:1px solid #1e293b; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:9px 0; font-size:0.82rem; }
+  input[type=range] { width:140px; accent-color:var(--cyan); }
+  .btns { display:grid; grid-template-columns:1fr; gap:7px; margin:8px 0; }
+  button { background:#1e293b; color:var(--ink); border:1px solid #334155; border-radius:8px; padding:8px; font-size:0.8rem; font-weight:700; cursor:pointer; }
+  button.active { background:#0284c7; border-color:#38bdf8; color:#fff; }
+  .stats { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }
+  .stat { background:#080e1c; border:1px solid #1e293b; border-radius:8px; padding:8px; }
+  .stat .k { color:var(--muted); font-size:0.68rem; text-transform:uppercase; }
+  .stat .v { font-size:0.95rem; font-weight:800; margin-top:2px; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<h1>Act DCCCLII (852) — Daubechies db4 vs. Haar vs. Fourier Wavelet Compression</h1>
+<div class="sub">Slide <b>Keep Top-K% Coefficients</b> down to <code>8%</code>! Notice how <b>Fourier</b> suffers global Gibbs ringing at sharp jumps and <b>Haar</b> staircases on ramps, while <b>Daubechies db4</b> (2 vanishing moments!) nails both ramps and jumps cleanly!</div>
+
+<div class="grid">
+  <div class="card">
+    <canvas id="cvSig" width="740" height="310"></canvas>
+    <div style="font-size:0.75rem;color:var(--muted);margin:10px 0 4px">Daubechies db4 Multi-Resolution Coefficient Spectrum (Kept = Gold, Pruned = Dim)</div>
+    <canvas id="cvCoe" width="740" height="150"></canvas>
+  </div>
+  <div class="card">
+    <div class="row"><span>Keep Top-K Coeffs</span><input id="keepK" type="range" min="8" max="96" step="2" value="26"><span id="kV">26 / 256 (10.2%)</span></div>
+    <div style="font-size:0.74rem;color:var(--muted);text-transform:uppercase;margin:10px 0 4px">Test Signal Preset</div>
+    <div class="btns">
+      <button id="sPiece" class="active">1. Piecewise Ramps + Jumps + Spike</button>
+      <button id="sChirp">2. Chirp + Sudden Step Impulse</button>
+      <button id="sRamp">3. Pure Linear Ramp (Vanishing Moments!)</button>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="k">Daubechies db4 L₂</div><div class="v" id="stDb4" style="color:var(--green)">—</div></div>
+      <div class="stat"><div class="k">Haar Wavelet L₂</div><div class="v" id="stHaar" style="color:var(--cyan)">—</div></div>
+      <div class="stat"><div class="k">Fourier FFT L₂</div><div class="v" id="stFft" style="color:var(--rose)">—</div></div>
+      <div class="stat"><div class="k">db4 vs. FFT Gain</div><div class="v" id="stGain" style="color:var(--gold)">—</div></div>
+    </div>
+
+    <div style="margin-top:12px;font-size:0.76rem;color:var(--muted);line-height:1.5">
+      <span style="color:#94a3b8">━━ Slate:</span> Original Signal (N = 256)<br>
+      <span style="color:#fb7185">━━ Rose:</span> Top-K Fourier (Gibbs ringing!)<br>
+      <span style="color:#38bdf8">━━ Cyan:</span> Top-K Haar Wavelet<br>
+      <span style="color:#34d399">━━ Emerald:</span> Top-K Daubechies db4
+    </div>
+  </div>
+</div>
+
+<script>
+const N = 256, LVL = 5;
+const s2 = Math.SQRT2, s3 = Math.sqrt(3);
+const HH = [1/s2, 1/s2], HG = [1/s2, -1/s2];
+const DH = [(1+s3)/(4*s2), (3+s3)/(4*s2), (3-s3)/(4*s2), (1-s3)/(4*s2)];
+const DG = [DH[3], -DH[2], DH[1], -DH[0]];
+
+function dwtStep(x, h, g) {
+  const n = x.length, half = n >> 1, L = h.length;
+  const a = new Float64Array(half), d = new Float64Array(half);
+  for (let k = 0; k < half; k++) {
+    let sa = 0, sd = 0;
+    for (let m = 0; m < L; m++) { const v = x[(2*k+m)%n]; sa += h[m]*v; sd += g[m]*v; }
+    a[k] = sa; d[k] = sd;
+  }
+  return [a, d];
+}
+function idwtStep(a, d, h, g) {
+  const half = a.length, n = half << 1, L = h.length, o = new Float64Array(n);
+  for (let k = 0; k < half; k++) for (let m = 0; m < L; m++) o[(2*k+m)%n] += h[m]*a[k] + g[m]*d[k];
+  return o;
+}
+function dwt(x, h, g) {
+  let cur = Float64Array.from(x), dets = [];
+  for (let l = 0; l < LVL; l++) { const [a, d] = dwtStep(cur, h, g); cur = a; dets.push(d); }
+  const out = new Float64Array(N); let off = 0;
+  out.set(cur, off); off += cur.length;
+  for (let l = LVL - 1; l >= 0; l--) { out.set(dets[l], off); off += dets[l].length; }
+  return out;
+}
+function idwt(c, h, g) {
+  let cl = N >> LVL, cur = c.slice(0, cl), off = cl;
+  for (let l = 0; l < LVL; l++) { cur = idwtStep(cur, c.slice(off, off+cl), h, g); off += cl; cl <<= 1; }
+  return cur;
+}
+function fft1d(re, im, inv) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1; for (; j & bit; bit >>= 1) j ^= bit; j ^= bit;
+    if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = (2*Math.PI/len)*(inv ? 1 : -1), wr0 = Math.cos(ang), wi0 = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let wr = 1, wi = 0;
+      for (let k = 0; k < (len>>1); k++) {
+        const uR = re[i+k], uI = im[i+k];
+        const vR = re[i+k+(len>>1)]*wr - im[i+k+(len>>1)]*wi;
+        const vI = re[i+k+(len>>1)]*wi + im[i+k+(len>>1)]*wr;
+        re[i+k] = uR+vR; im[i+k] = uI+vI; re[i+k+(len>>1)] = uR-vR; im[i+k+(len>>1)] = uI-vI;
+        const nr = wr*wr0 - wi*wi0; wi = wr*wi0 + wi*wr0; wr = nr;
+      }
+    }
+  }
+  if (inv) for (let i = 0; i < n; i++) { re[i] /= n; im[i] /= n; }
+}
+
+let preset = 'piece';
+function makeSig() {
+  const s = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    const t = i / N;
+    if (preset === 'piece') {
+      let v = t < 0.30 ? (0.8*t + 0.25*Math.sin(2*Math.PI*t)) : (t < 0.65 ? (1.4 - 1.1*(t-0.30) + 0.15*Math.cos(4*Math.PI*t)) : (-0.3 + 1.6*(t-0.65)));
+      s[i] = v + 1.2*Math.exp(-(((i-195)**2)/14));
+    } else if (preset === 'chirp') {
+      s[i] = (t > 0.38 && t < 0.68 ? 1.0 : 0) + 0.65*Math.sin(2*Math.PI*(3*t + 14*t*t));
+    } else {
+      s[i] = -0.8 + 2.0*t;
+    }
+  }
+  return s;
+}
+
+function topKMask(arr, K) {
+  const idx = [...Array(arr.length).keys()].sort((a, b) => Math.abs(arr[b]) - Math.abs(arr[a])).slice(0, K);
+  const keep = new Uint8Array(arr.length); for (const i of idx) keep[i] = 1;
+  return {keep, out: Float64Array.from(arr, (v, i) => keep[i] ? v : 0)};
+}
+function relL2(a, b) {
+  let num = 0, den = 0;
+  for (let i = 0; i < N; i++) { num += (a[i]-b[i])**2; den += b[i]*b[i]; }
+  return Math.sqrt(num / Math.max(1e-18, den));
+}
+
+function render() {
+  const K = +document.getElementById('keepK').value;
+  document.getElementById('kV').textContent = `${K} / 256 (${(100*K/N).toFixed(1)}%)`;
+  const sig = makeSig();
+
+  const cD = dwt(sig, DH, DG), mD = topKMask(cD, K), rD = idwt(mD.out, DH, DG);
+  const cH = dwt(sig, HH, HG), mH = topKMask(cH, K), rH = idwt(mH.out, HH, HG);
+
+  const fR = Float64Array.from(sig), fI = new Float64Array(N);
+  fft1d(fR, fI, false);
+  const nPairs = Math.max(1, Math.floor((K - 2) / 2));
+  const fIdx = [...Array(N/2 - 1).keys()].map(i => i + 1).sort((a, b) => Math.hypot(fR[b],fI[b]) - Math.hypot(fR[a],fI[a])).slice(0, nPairs);
+  const tR = new Float64Array(N), tI = new Float64Array(N);
+  tR[0] = fR[0]; tR[N/2] = fR[N/2];
+  for (const k of fIdx) { tR[k] = fR[k]; tI[k] = fI[k]; tR[N-k] = fR[N-k]; tI[N-k] = fI[N-k]; }
+  fft1d(tR, tI, true);
+
+  const eD = relL2(rD, sig), eH = relL2(rH, sig), eF = relL2(tR, sig);
+  document.getElementById('stDb4').textContent = eD.toFixed(4);
+  document.getElementById('stHaar').textContent = eH.toFixed(4);
+  document.getElementById('stFft').textContent = eF.toFixed(4);
+  document.getElementById('stGain').textContent = (eF / Math.max(1e-9, eD)).toFixed(2) + '×';
+
+  // Plot signals
+  const cv = document.getElementById('cvSig'), ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  let lo = Infinity, hi = -Infinity;
+  for (const v of sig) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  lo -= 0.25; hi += 0.25;
+  const tx = i => 18 + (W - 36)*(i / (N - 1));
+  const ty = v => H - 18 - (H - 36)*((v - lo) / (hi - lo));
+
+  for (const [arr, col, lw] of [[sig,'#94a3b8',1.6],[tR,'#fb7185',1.8],[rH,'#38bdf8',1.8],[rD,'#34d399',2.5]]) {
+    ctx.strokeStyle = col; ctx.lineWidth = lw;
+    ctx.beginPath();
+    for (let i = 0; i < N; i++) i ? ctx.lineTo(tx(i), ty(arr[i])) : ctx.moveTo(tx(i), ty(arr[i]));
+    ctx.stroke();
+  }
+
+  // Plot db4 coefficient spectrum
+  const cv2 = document.getElementById('cvCoe'), ctx2 = cv2.getContext('2d');
+  const W2 = cv2.width, H2 = cv2.height;
+  ctx2.clearRect(0, 0, W2, H2);
+  let maxC = 1e-6;
+  for (const v of cD) maxC = Math.max(maxC, Math.abs(v));
+  const bw = (W2 - 24) / N;
+  for (let i = 0; i < N; i++) {
+    const h = (H2 - 20) * Math.min(1, Math.sqrt(Math.abs(cD[i]) / maxC));
+    ctx2.fillStyle = mD.keep[i] ? '#fbbf24' : '#26354d';
+    ctx2.fillRect(12 + i*bw, H2 - 10 - h, Math.max(1.5, bw - 0.5), h);
+  }
+}
+
+function setP(p) {
+  preset = p;
+  document.getElementById('sPiece').className = p==='piece' ? 'active' : '';
+  document.getElementById('sChirp').className = p==='chirp' ? 'active' : '';
+  document.getElementById('sRamp').className = p==='ramp' ? 'active' : '';
+  render();
+}
+document.getElementById('sPiece').onclick = () => setP('piece');
+document.getElementById('sChirp').onclick = () => setP('chirp');
+document.getElementById('sRamp').onclick = () => setP('ramp');
+document.getElementById('keepK').oninput = render;
+render();
+</script>
+</body>
+</html>

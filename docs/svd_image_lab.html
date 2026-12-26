@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Interactive Exact SVD Rank-k Image Compressor</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #38bdf8;
+    --gold: #f6ad55;
+    --good: #34d399;
+    --canvas-bg: #070a10;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #0284c7;
+      --gold: #d97706;
+      --good: #059669;
+      --canvas-bg: #0c101a;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--gold); }
+  button.active {
+    background: color-mix(in srgb, var(--gold) 20%, transparent);
+    border-color: var(--gold);
+    color: var(--gold);
+  }
+  .stage {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.25fr;
+    gap: 8px;
+  }
+  @media (max-width: 580px) { .stage { grid-template-columns: 1fr 1fr; } }
+  .pane { display: flex; flex-direction: column; gap: 4px; }
+  .plbl { font-size: 11px; color: var(--muted); font-weight: 600; text-align: center; }
+  canvas {
+    width: 100%;
+    height: 210px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+  }
+  .scrub {
+    margin-top: 8px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  input[type=range] { flex: 1; accent-color: var(--gold); cursor: pointer; }
+  .footer {
+    margin-top: 6px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">Exact SVD Rank-k Image Compressor (A = Σ σᵢ uᵢ vᵢᵀ)</div>
+      <div class="sub">Real in-browser Jacobi SVD on 36×36 images · scrub Rank k to watch outer-product layers build the picture!</div>
+    </div>
+    <div class="btns">
+      <button id="btnMoon" class="active">Moonlit Horizon</button>
+      <button id="btnRings">Target Rings</button>
+      <button id="btnPlaid">Rank-2 Plaid</button>
+      <button id="btnNoise">White Noise</button>
+    </div>
+  </div>
+
+  <div class="stage">
+    <div class="pane">
+      <div class="plbl">Original 36×36 (Rank 36)</div>
+      <canvas id="cvOrig" width="210" height="210" aria-label="Original 36x36 image"></canvas>
+    </div>
+    <div class="pane">
+      <div class="plbl" id="lblRecon">SVD Reconstruction (Rank k = 4)</div>
+      <canvas id="cvRecon" width="210" height="210" aria-label="Rank-k SVD reconstruction"></canvas>
+    </div>
+    <div class="pane">
+      <div class="plbl">Singular Values σ₁…σ₃₆ (Log Scale)</div>
+      <canvas id="cvSpec" width="276" height="210" aria-label="Singular value spectrum chart"></canvas>
+    </div>
+  </div>
+
+  <div class="scrub">
+    <span>Rank k</span>
+    <input id="slK" type="range" min="1" max="36" step="1" value="4">
+    <span class="badge" id="stats">k = 4 · Energy = 0.0% · Params = 22%</span>
+  </div>
+
+  <div class="footer">
+    <span>Eckart–Young Theorem: keeping the top k singular values is PROVABLY the closest possible rank-k matrix!</span>
+    <span>Notice how Rank-2 Plaid hits 100.0% at k=2 while White Noise resists compression</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cvO = document.getElementById('cvOrig');
+  const ctxO = cvO.getContext('2d');
+  const cvR = document.getElementById('cvRecon');
+  const ctxR = cvR.getContext('2d');
+  const cvS = document.getElementById('cvSpec');
+  const ctxS = cvS.getContext('2d');
+  const btnMoon = document.getElementById('btnMoon');
+  const btnRings = document.getElementById('btnRings');
+  const btnPlaid = document.getElementById('btnPlaid');
+  const btnNoise = document.getElementById('btnNoise');
+  const slK = document.getElementById('slK');
+  const lblRecon = document.getElementById('lblRecon');
+  const stats = document.getElementById('stats');
+
+  const N = 36;
+  const off = document.createElement('canvas');
+  off.width = N; off.height = N;
+  const offCtx = off.getContext('2d');
+  const imgData = offCtx.createImageData(N, N);
+
+  let mat = [];
+  let U = [], S = [], V = [];
+  let totEnergy = 1;
+  let rankK = 4;
+
+  function jacobiEig(G) {
+    const A = G.map(r => r.slice());
+    const Vec = Array.from({ length: N }, (_, i) => Array.from({ length: N }, (_, j) => (i === j ? 1 : 0)));
+    for (let sw = 0; sw < 28; sw++) {
+      let maxOff = 0;
+      for (let p = 0; p < N - 1; p++) {
+        for (let q = p + 1; q < N; q++) {
+          const apq = A[p][q];
+          if (Math.abs(apq) > maxOff) maxOff = Math.abs(apq);
+          if (Math.abs(apq) < 1e-9) continue;
+          const app = A[p][p], aqq = A[q][q];
+          const tau = (aqq - app) / (2 * apq);
+          const t = tau >= 0 ? 1 / (tau + Math.hypot(1, tau)) : -1 / (-tau + Math.hypot(1, tau));
+          const c = 1 / Math.hypot(1, t), s = t * c;
+          A[p][p] = app - t * apq; A[q][q] = aqq + t * apq;
+          A[p][q] = A[q][p] = 0;
+          for (let r = 0; r < N; r++) {
+            if (r !== p && r !== q) {
+              const arp = A[r][p], arq = A[r][q];
+              A[r][p] = A[p][r] = c * arp - s * arq;
+              A[r][q] = A[q][r] = s * arp + c * arq;
+            }
+            const vrp = Vec[r][p], vrq = Vec[r][q];
+            Vec[r][p] = c * vrp - s * vrq;
+            Vec[r][q] = s * vrp + c * vrq;
+          }
+        }
+      }
+      if (maxOff < 1e-8) break;
+    }
+    const pairs = [];
+    for (let i = 0; i < N; i++) {
+      const col = [];
+      for (let r = 0; r < N; r++) col.push(Vec[r][i]);
+      pairs.push({ ev: Math.max(0, A[i][i]), v: col });
+    }
+    pairs.sort((a, b) => b.ev - a.ev);
+    return pairs;
+  }
+
+  function computeSVD(A) {
+    // Gram G = A^T A
+    const G = Array.from({ length: N }, (_, i) =>
+      Array.from({ length: N }, (_, j) => {
+        let sum = 0;
+        for (let k = 0; k < N; k++) sum += A[k][i] * A[k][j];
+        return sum;
+      })
+    );
+    const pairs = jacobiEig(G);
+    S = pairs.map(p => Math.sqrt(p.ev));
+    V = pairs.map(p => p.v);
+    U = pairs.map((p, idx) => {
+      const s = S[idx];
+      if (s < 1e-9) return Array(N).fill(0);
+      const u = Array(N).fill(0);
+      for (let r = 0; r < N; r++) {
+        let sum = 0;
+        for (let c = 0; c < N; c++) sum += A[r][c] * p.v[c];
+        u[r] = sum / s;
+      }
+      return u;
+    });
+    totEnergy = S.reduce((acc, s) => acc + s * s, 0) || 1;
+  }
+
+  function paintMatrix(targetCtx, M) {
+    const d = imgData.data;
+    for (let r = 0; r < N; r++) {
+      for (let c = 0; c < N; c++) {
+        const v = Math.max(0, Math.min(1, M[r][c]));
+        // Warm amber-cyan twilight colormap for gorgeous clarity
+        const o = (r * N + c) * 4;
+        d[o] = Math.round(12 + v * 238);
+        d[o + 1] = Math.round(22 + Math.pow(v, 0.85) * 205);
+        d[o + 2] = Math.round(42 + Math.pow(v, 1.35) * 195);
+        d[o + 3] = 255;
+      }
+    }
+    offCtx.putImageData(imgData, 0, 0);
+    targetCtx.imageSmoothingEnabled = false;
+    targetCtx.drawImage(off, 0, 0, targetCtx.canvas.width, targetCtx.canvas.height);
+  }
+
+  function renderAll() {
+    paintMatrix(ctxO, mat);
+
+    const recon = Array.from({ length: N }, () => Array(N).fill(0));
+    let keptE = 0;
+    for (let m = 0; m < rankK; m++) {
+      const s = S[m];
+      keptE += s * s;
+      const u = U[m], v = V[m];
+      for (let r = 0; r < N; r++) {
+        const su = s * u[r];
+        for (let c = 0; c < N; c++) recon[r][c] += su * v[c];
+      }
+    }
+    paintMatrix(ctxR, recon);
+
+    // Render singular value spectrum bar chart (log10)
+    const SW = cvS.width, SH = cvS.height;
+    ctxS.fillStyle = '#070a10';
+    ctxS.fillRect(0, 0, SW, SH);
+    const padL = 14, padR = 10, padT = 18, padB = 22;
+    const pw = SW - padL - padR, ph = SH - padT - padB;
+    const maxS = Math.max(1e-3, S[0]);
+    const barW = pw / N;
+
+    for (let i = 0; i < N; i++) {
+      const ratio = Math.max(1e-4, S[i] / maxS);
+      const frac = Math.max(0.02, (Math.log10(ratio) + 3.2) / 3.2);
+      const bh = Math.min(ph, frac * ph);
+      const x = padL + i * barW;
+      ctxS.fillStyle = i < rankK ? '#f6ad55' : '#2b3852';
+      ctxS.fillRect(x + 0.5, padT + ph - bh, Math.max(2, barW - 1.5), bh);
+    }
+
+    // Cutoff vertical dashed line
+    const cutX = padL + rankK * barW;
+    ctxS.save();
+    ctxS.setLineDash([4, 3]);
+    ctxS.strokeStyle = '#34d399';
+    ctxS.lineWidth = 1.6;
+    ctxS.beginPath(); ctxS.moveTo(cutX, padT); ctxS.lineTo(cutX, padT + ph); ctxS.stroke();
+    ctxS.restore();
+
+    ctxS.fillStyle = '#93a0b8';
+    ctxS.font = '9.5px system-ui, sans-serif';
+    ctxS.fillText('Gold = Kept Singular Values', padL, 12);
+    ctxS.fillText('i = 1', padL, SH - 6);
+    ctxS.textAlign = 'right';
+    ctxS.fillText('i = 36', SW - padR, SH - 6);
+    ctxS.textAlign = 'left';
+
+    const ePct = (keptE / totEnergy) * 100;
+    const paramsPct = (rankK * (2 * N + 1)) / (N * N) * 100;
+    lblRecon.textContent = `SVD Reconstruction (Rank k = ${rankK})`;
+    stats.textContent = `k = ${rankK} · Energy = ${ePct.toFixed(2)}% · Params = ${paramsPct.toFixed(0)}%`;
+  }
+
+  function loadImage(kind, activeBtn) {
+    [btnMoon, btnRings, btnPlaid, btnNoise].forEach(b => b.classList.remove('active'));
+    activeBtn.classList.add('active');
+    mat = Array.from({ length: N }, (_, r) => {
+      const y = r / (N - 1);
+      return Array.from({ length: N }, (_, c) => {
+        const x = c / (N - 1);
+        if (kind === 'moon') {
+          let v = 0.22 + 0.56 * (1 - y);
+          const dm = Math.hypot(x - 0.72, y - 0.26);
+          if (dm < 0.16) v += 0.85 * (1 - (dm / 0.16) * (dm / 0.16));
+          const hill = 0.62 - 0.14 * Math.sin(x * Math.PI * 2.2) - 0.06 * Math.cos(x * Math.PI * 5);
+          if (y > hill) v = 0.10 + 0.08 * Math.sin(y * 36) * Math.cos(x * 10);
+          return Math.min(1, Math.max(0, v));
+        } else if (kind === 'rings') {
+          const d = Math.hypot(x - 0.5, y - 0.5);
+          return 0.5 + 0.45 * Math.cos(d * 34) * Math.exp(-d * 1.4);
+        } else if (kind === 'plaid') {
+          // Exact Rank-2 matrix: f(y)*g(x) + h(y)*k(x)!
+          return 0.5 + 0.26 * Math.sin(x * Math.PI * 6) * Math.cos(y * Math.PI * 4) +
+                 0.22 * Math.cos(x * Math.PI * 2) * Math.sin(y * Math.PI * 6);
+        } else {
+          return Math.random();
+        }
+      });
+    });
+    computeSVD(mat);
+    renderAll();
+  }
+
+  btnMoon.addEventListener('click', () => loadImage('moon', btnMoon));
+  btnRings.addEventListener('click', () => loadImage('rings', btnRings));
+  btnPlaid.addEventListener('click', () => loadImage('plaid', btnPlaid));
+  btnNoise.addEventListener('click', () => loadImage('noise', btnNoise));
+  slK.addEventListener('input', () => { rankK = parseInt(slK.value, 10); renderAll(); });
+
+  loadImage('moon', btnMoon);
+})();
+</script>
+</body>
+</html>

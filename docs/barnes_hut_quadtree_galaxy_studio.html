@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 1,316 — Barnes–Hut Quadtree Spiral Galaxy Collision Studio</title>
+<style>
+  :root {
+    --bg: #04060d; --panel: #0c1221; --border: #1d2c4a; --text: #e6effa; --muted: #8ea5c8;
+    --cyan: #38bdf8; --gold: #fbbf24; --emerald: #34d399; --violet: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: radial-gradient(circle at 30% 0%, #111b36, var(--bg) 65%); color: var(--text); font-family: system-ui, -apple-system, Segoe UI, sans-serif; min-height: 100vh; padding: 16px; }
+  header { max-width: 1200px; margin: 0 auto 12px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+  h1 { font-size: 1.4rem; background: linear-gradient(90deg, var(--gold), var(--cyan), var(--violet)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { color: var(--muted); font-size: 0.84rem; margin-top: 3px; }
+  main { max-width: 1200px; margin: 0 auto; display: grid; grid-template-columns: 300px 1fr; gap: 16px; }
+  @media (max-width: 880px) { main { grid-template-columns: 1fr; } }
+  .card { background: rgba(12, 18, 33, 0.92); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  .card h2 { font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--gold); margin-bottom: 10px; }
+  .ctrl { margin-bottom: 11px; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
+  .ctrl label span { color: var(--cyan); font-family: ui-monospace, Consolas, monospace; font-weight: 600; }
+  input[type=range] { width: 100%; accent-color: var(--gold); }
+  .toggles { display: grid; gap: 6px; margin: 8px 0 12px; font-size: 0.83rem; }
+  .toggles label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+  .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  button.btn { background: #14213b; color: var(--text); border: 1px solid #2b4475; padding: 7px 10px; border-radius: 7px; cursor: pointer; font-size: 0.8rem; font-weight: 600; }
+  button.btn:hover { border-color: var(--gold); }
+  .kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .kpi { background: #080d1a; border: 1px solid #1b2c4c; border-radius: 8px; padding: 8px; }
+  .kpi .k { font-size: 0.68rem; color: var(--muted); text-transform: uppercase; }
+  .kpi .v { font-size: 1rem; font-weight: 700; font-family: ui-monospace, Consolas, monospace; color: var(--emerald); margin-top: 2px; }
+  canvas { width: 100%; display: block; background: #03050a; border: 1px solid #1e2f52; border-radius: 10px; cursor: crosshair; }
+  .hint { font-size: 0.78rem; color: var(--muted); margin-top: 10px; line-height: 1.45; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act 1,316 — Interactive Barnes–Hut Quadtree Spiral Galaxy Collision Studio</h1>
+  <div class="sub">Real-Time O(N log N) Center-of-Mass Multipole Gravity • Toggle Quadtree Mesh • Click Anywhere to Drop a Massive Rogue Black Hole</div>
+</header>
+
+<main>
+  <section class="card">
+    <h2>Barnes–Hut Controls</h2>
+    <div class="ctrl">
+      <label>Opening Angle θ <span id="lblTh">0.65</span></label>
+      <input type="range" id="slTh" min="0.00" max="1.25" step="0.05" value="0.65">
+    </div>
+    <div class="ctrl">
+      <label>Time Step dt <span id="lblDt">0.35</span></label>
+      <input type="range" id="slDt" min="0.10" max="0.70" step="0.05" value="0.35">
+    </div>
+    <div class="toggles">
+      <label><input type="checkbox" id="chkTree" checked> Show Barnes–Hut Quadtree Mesh</label>
+      <label><input type="checkbox" id="chkTrails" checked> Luminous Tidal Star Trails</label>
+    </div>
+    <div class="btns">
+      <button class="btn" id="pCollide">Dual Galaxy Merger</button>
+      <button class="btn" id="pRing">Single Disk</button>
+      <button class="btn" id="pTriple">Triple Cluster</button>
+      <button class="btn" id="btnPause">Pause</button>
+    </div>
+    <div class="kpis">
+      <div class="kpi"><div class="k">Stars N</div><div class="v" id="kN">360</div></div>
+      <div class="kpi"><div class="k">BH Pruning</div><div class="v" id="kSpd">0.0×</div></div>
+      <div class="kpi"><div class="k">Force Evals</div><div class="v" id="kEv">0</div></div>
+      <div class="kpi"><div class="k">Tree Nodes</div><div class="v" id="kNd">0</div></div>
+    </div>
+    <div class="hint">
+      Slide <strong>θ → 0</strong> to force exact <code>O(N²)</code> pairwise evaluation, then raise <strong>θ ≈ 0.65</strong> to watch tidal tails stay indistinguishable while cutting force evaluations by <strong>6×–10×</strong>!
+    </div>
+  </section>
+
+  <section class="card">
+    <canvas id="cv" width="840" height="580"></canvas>
+  </section>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const cv = $('cv'), ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+  let theta = 0.65, dt = 0.35, paused = false;
+  let bodies = [];
+
+  function spawnDisk(cx, cy, vx0, vy0, coreMass, count, radius, hueBase) {
+    bodies.push({ x: cx, y: cy, vx: vx0, vy: vy0, m: coreMass, hue: hueBase, core: true });
+    for (let i = 0; i < count; i++) {
+      const r = 18 + Math.pow(Math.random(), 0.72) * radius;
+      const a = Math.random() * Math.PI * 2;
+      const vCirc = Math.sqrt((coreMass * 0.95) / Math.sqrt(r * r + 140));
+      bodies.push({
+        x: cx + Math.cos(a) * r,
+        y: cy + Math.sin(a) * r,
+        vx: vx0 - Math.sin(a) * vCirc,
+        vy: vy0 + Math.cos(a) * vCirc,
+        m: 0.7 + Math.random() * 0.7,
+        hue: hueBase + (Math.random() - 0.5) * 32,
+        core: false
+      });
+    }
+  }
+
+  function loadCollide() {
+    bodies = [];
+    spawnDisk(W * 0.33, H * 0.44, 0.55, 0.22, 160, 175, 145, 200);
+    spawnDisk(W * 0.67, H * 0.56, -0.55, -0.22, 150, 175, 135, 36);
+    ctx.fillStyle = '#03050a'; ctx.fillRect(0, 0, W, H);
+  }
+  function loadDisk() {
+    bodies = [];
+    spawnDisk(W * 0.5, H * 0.5, 0, 0, 220, 340, 220, 205);
+    ctx.fillStyle = '#03050a'; ctx.fillRect(0, 0, W, H);
+  }
+  function loadTriple() {
+    bodies = [];
+    spawnDisk(W * 0.30, H * 0.35, 0.4, 0.2, 110, 115, 100, 195);
+    spawnDisk(W * 0.70, H * 0.35, -0.35, 0.35, 110, 115, 100, 42);
+    spawnDisk(W * 0.50, H * 0.72, -0.05, -0.55, 110, 115, 100, 285);
+    ctx.fillStyle = '#03050a'; ctx.fillRect(0, 0, W, H);
+  }
+
+  let nodeCount = 0;
+  function makeNode(cx, cy, size) {
+    nodeCount++;
+    return { cx, cy, size, mass: 0, mx: 0, my: 0, body: -1, ch: null };
+  }
+  function insert(nd, idx, depth) {
+    const b = bodies[idx];
+    if (nd.body === -1) { nd.body = idx; nd.mass = b.m; nd.mx = b.x * b.m; nd.my = b.y * b.m; return; }
+    if (nd.body >= 0) {
+      if (depth >= 14) { nd.mass += b.m; nd.mx += b.x * b.m; nd.my += b.y * b.m; return; }
+      const old = nd.body;
+      nd.body = -2;
+      nd.ch = [null, null, null, null];
+      insertChild(nd, old, depth + 1);
+    }
+    nd.mass += b.m; nd.mx += b.x * b.m; nd.my += b.y * b.m;
+    insertChild(nd, idx, depth + 1);
+  }
+  function insertChild(nd, idx, depth) {
+    const b = bodies[idx], half = nd.size * 0.5;
+    const q = (b.x >= nd.cx ? 1 : 0) + (b.y >= nd.cy ? 2 : 0);
+    if (!nd.ch[q]) {
+      const ncx = nd.cx + (q & 1 ? 0.25 * nd.size : -0.25 * nd.size);
+      const ncy = nd.cy + (q & 2 ? 0.25 * nd.size : -0.25 * nd.size);
+      nd.ch[q] = makeNode(ncx, ncy, half);
+    }
+    insert(nd.ch[q], idx, depth);
+  }
+
+  function buildTree() {
+    nodeCount = 0;
+    let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+    for (const b of bodies) {
+      if (b.x < minX) minX = b.x; if (b.x > maxX) maxX = b.x;
+      if (b.y < minY) minY = b.y; if (b.y > maxY) maxY = b.y;
+    }
+    const sz = Math.max(maxX - minX, maxY - minY, 200) * 1.05;
+    const root = makeNode(0.5 * (minX + maxX), 0.5 * (minY + maxY), sz);
+    for (let i = 0; i < bodies.length; i++) insert(root, i, 0);
+    return root;
+  }
+
+  function drawTree(nd) {
+    const hs = nd.size * 0.5;
+    ctx.strokeRect(nd.cx - hs, nd.cy - hs, nd.size, nd.size);
+    if (nd.ch) for (let i = 0; i < 4; i++) if (nd.ch[i]) drawTree(nd.ch[i]);
+  }
+
+  function step() {
+    const root = buildTree();
+    let evals = 0;
+    const th2 = theta * theta, eps2 = 160;
+    if (!paused) {
+      for (let i = 0; i < bodies.length; i++) {
+        const b = bodies[i];
+        let ax = 0, ay = 0;
+        const st = [root];
+        while (st.length) {
+          const nd = st.pop();
+          if (nd.mass === 0 || nd.body === i) continue;
+          const dx = nd.mx / nd.mass - b.x, dy = nd.my / nd.mass - b.y;
+          const r2 = dx * dx + dy * dy;
+          if (nd.body >= 0 || (nd.size * nd.size < th2 * r2)) {
+            const inv = nd.mass / ((r2 + eps2) * Math.sqrt(r2 + eps2));
+            ax += dx * inv; ay += dy * inv; evals++;
+          } else if (nd.ch) {
+            for (let q = 0; q < 4; q++) if (nd.ch[q]) st.push(nd.ch[q]);
+          }
+        }
+        b.vx += ax * dt; b.vy += ay * dt;
+      }
+      for (const b of bodies) { b.x += b.vx * dt; b.y += b.vy * dt; }
+    }
+
+    ctx.fillStyle = $('chkTrails').checked ? 'rgba(3, 5, 10, 0.22)' : '#03050a';
+    ctx.fillRect(0, 0, W, H);
+
+    if ($('chkTree').checked) {
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)'; ctx.lineWidth = 0.8;
+      drawTree(root);
+    }
+
+    for (const b of bodies) {
+      ctx.fillStyle = b.core ? '#fde68a' : `hsl(${b.hue.toFixed(0)}, 90%, 66%)`;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.core ? 4.8 : 1.9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const n = bodies.length;
+    $('kN').textContent = String(n);
+    if (!paused) {
+      $('kEv').textContent = evals.toLocaleString();
+      $('kSpd').textContent = ((n * (n - 1)) / Math.max(1, evals)).toFixed(1) + '×';
+    }
+    $('kNd').textContent = String(nodeCount);
+    requestAnimationFrame(step);
+  }
+
+  cv.onclick = e => {
+    const r = cv.getBoundingClientRect();
+    const x = (e.clientX - r.left) * (W / r.width), y = (e.clientY - r.top) * (H / r.height);
+    bodies.push({ x, y, vx: 0, vy: 0, m: 140, hue: 340, core: true });
+  };
+  $('slTh').oninput = e => { theta = +e.target.value; $('lblTh').textContent = theta.toFixed(2); };
+  $('slDt').oninput = e => { dt = +e.target.value; $('lblDt').textContent = dt.toFixed(2); };
+  $('pCollide').onclick = loadCollide;
+  $('pRing').onclick = loadDisk;
+  $('pTriple').onclick = loadTriple;
+  $('btnPause').onclick = () => { paused = !paused; $('btnPause').textContent = paused ? 'Resume' : 'Pause'; };
+
+  loadCollide();
+  requestAnimationFrame(step);
+})();
+</script>
+</body>
+</html>

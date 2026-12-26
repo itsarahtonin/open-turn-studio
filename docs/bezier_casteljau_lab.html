@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>De Casteljau Bézier &amp; Curvature Comb Sculptor</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #63b3ed;
+    --good: #34d399;
+    --gold: #f6ad55;
+    --pink: #f472b6;
+    --canvas-bg: #090c12;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #2563eb;
+      --good: #059669;
+      --gold: #d97706;
+      --pink: #db2777;
+      --canvas-bg: #0f1420;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  canvas {
+    width: 100%;
+    height: 264px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    cursor: grab;
+    touch-action: none;
+  }
+  canvas:active { cursor: grabbing; }
+  .scrub {
+    margin-top: 8px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  input[type=range] { flex: 1; accent-color: var(--accent); cursor: pointer; }
+  .footer {
+    margin-top: 6px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">De Casteljau Bézier &amp; Curvature Comb Sculptor</div>
+      <div class="sub">Drag any control point · scrub t ∈ [0, 1] · final scaffold chord is ALWAYS exact tangent, comb shows κ(t)</div>
+    </div>
+    <div class="btns">
+      <button id="btnDeg" class="active">Degree: Cubic (4 pts)</button>
+      <button id="btnComb" class="active">Curvature Comb</button>
+      <button id="btnPlay" class="active">Pause t</button>
+      <button id="btnPreset">S-Inflection</button>
+    </div>
+  </div>
+
+  <canvas id="cv" width="756" height="264" aria-label="Interactive De Casteljau Bezier curve and curvature comb"></canvas>
+
+  <div class="scrub">
+    <span>Parameter t</span>
+    <input id="slT" type="range" min="0" max="1" step="0.002" value="0.42">
+    <span class="badge" id="stats">t = 0.420 · Curvature κ = 0.000</span>
+  </div>
+
+  <div class="footer">
+    <span>Every Bézier curve is pure repeated linear interpolation — and stays strictly inside its control polygon's convex hull!</span>
+    <span>Cyan → Emerald → Gold = recursion depth</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const btnDeg = document.getElementById('btnDeg');
+  const btnComb = document.getElementById('btnComb');
+  const btnPlay = document.getElementById('btnPlay');
+  const btnPreset = document.getElementById('btnPreset');
+  const slT = document.getElementById('slT');
+  const stats = document.getElementById('stats');
+
+  const W = cv.width, H = cv.height;
+  let degree = 3; // 3 = cubic (4 pts), 4 = quartic (5 pts)
+  let showComb = true;
+  let playing = true;
+  let tParam = 0.42;
+  let tDir = 1;
+  let dragIdx = -1;
+  let presetToggle = 0;
+  let visible = true;
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  let pts = [];
+
+  function loadShape(deg, variant = 0) {
+    degree = deg;
+    btnDeg.textContent = deg === 3 ? 'Degree: Cubic (4 pts)' : 'Degree: Quartic (5 pts)';
+    if (deg === 3) {
+      if (variant % 2 === 0) {
+        // S-curve with clean central inflection point!
+        pts = [
+          { x: 96, y: 204 },
+          { x: 245, y: 36 },
+          { x: 510, y: 230 },
+          { x: 660, y: 60 }
+        ];
+      } else {
+        // Self-intersecting loop!
+        pts = [
+          { x: 145, y: 215 },
+          { x: 625, y: 40 },
+          { x: 130, y: 40 },
+          { x: 610, y: 215 }
+        ];
+      }
+    } else {
+      pts = [
+        { x: 86, y: 210 },
+        { x: 185, y: 42 },
+        { x: 380, y: 235 },
+        { x: 575, y: 42 },
+        { x: 670, y: 210 }
+      ];
+    }
+    draw();
+  }
+
+  function deCasteljau(ctrl, t) {
+    const levels = [ctrl];
+    let cur = ctrl;
+    while (cur.length > 1) {
+      const nxt = [];
+      for (let i = 0; i < cur.length - 1; i++) {
+        nxt.push({
+          x: (1 - t) * cur[i].x + t * cur[i + 1].x,
+          y: (1 - t) * cur[i].y + t * cur[i + 1].y
+        });
+      }
+      levels.push(nxt);
+      cur = nxt;
+    }
+    return levels;
+  }
+
+  function evalBezierAndDerivs(ctrl, t) {
+    const n = ctrl.length - 1;
+    const lv = deCasteljau(ctrl, t);
+    const pt = lv[n][0];
+    // 1st derivative from penultimate level: n * (Q1 - Q0)
+    const p1a = lv[n - 1][0], p1b = lv[n - 1][1];
+    const d1x = n * (p1b.x - p1a.x), d1y = n * (p1b.y - p1a.y);
+    // 2nd derivative from level n-2: n*(n-1)*(R2 - 2R1 + R0)
+    const r0 = lv[n - 2][0], r1 = lv[n - 2][1], r2 = lv[n - 2][2];
+    const d2x = n * (n - 1) * (r2.x - 2 * r1.x + r0.x);
+    const d2y = n * (n - 1) * (r2.y - 2 * r1.y + r0.y);
+    const speed = Math.hypot(d1x, d1y) || 1e-6;
+    const cross = d1x * d2y - d1y * d2x;
+    const kappa = cross / (speed * speed * speed);
+    const nx = -d1y / speed, ny = d1x / speed;
+    return { pt, kappa, nx, ny, levels: lv };
+  }
+
+  function draw() {
+    ctx.fillStyle = '#090c12';
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle background grid
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.06)';
+    ctx.lineWidth = 1;
+    for (let x = 42; x < W; x += 42) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    for (let y = 42; y < H; y += 42) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+    // Control polygon (dashed)
+    ctx.save();
+    ctx.setLineDash([5, 5]);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.stroke();
+    ctx.restore();
+
+    // Curvature comb along full curve
+    const STEPS = 110;
+    const curvePts = [];
+    const combTips = [];
+    for (let i = 0; i <= STEPS; i++) {
+      const s = i / STEPS;
+      const ev = evalBezierAndDerivs(pts, s);
+      curvePts.push(ev.pt);
+      const combLen = Math.max(-52, Math.min(52, ev.kappa * 3600));
+      combTips.push({ x: ev.pt.x + ev.nx * combLen, y: ev.pt.y + ev.ny * combLen });
+    }
+
+    if (showComb) {
+      ctx.strokeStyle = 'rgba(244, 114, 182, 0.28)';
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= STEPS; i += 2) {
+        ctx.beginPath();
+        ctx.moveTo(curvePts[i].x, curvePts[i].y);
+        ctx.lineTo(combTips[i].x, combTips[i].y);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(244, 114, 182, 0.62)';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(combTips[0].x, combTips[0].y);
+      for (let i = 1; i <= STEPS; i++) ctx.lineTo(combTips[i].x, combTips[i].y);
+      ctx.stroke();
+    }
+
+    // Full Bézier curve (dim future, bright past up to tParam)
+    ctx.strokeStyle = 'rgba(99, 179, 237, 0.28)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(curvePts[0].x, curvePts[0].y);
+    for (let i = 1; i <= STEPS; i++) ctx.lineTo(curvePts[i].x, curvePts[i].y);
+    ctx.stroke();
+
+    const cutIdx = Math.max(1, Math.round(tParam * STEPS));
+    ctx.strokeStyle = '#63b3ed';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(curvePts[0].x, curvePts[0].y);
+    for (let i = 1; i <= cutIdx; i++) ctx.lineTo(curvePts[i].x, curvePts[i].y);
+    ctx.stroke();
+
+    // De Casteljau nested lerp scaffold at tParam
+    const curEv = evalBezierAndDerivs(pts, tParam);
+    const cols = ['#38bdf8', '#34d399', '#f6ad55', '#fde047'];
+    for (let lv = 1; lv < curEv.levels.length - 1; lv++) {
+      const arr = curEv.levels[lv];
+      const col = cols[(lv - 1) % cols.length];
+      ctx.strokeStyle = col;
+      ctx.lineWidth = lv === curEv.levels.length - 2 ? 2.2 : 1.5;
+      ctx.beginPath();
+      ctx.moveTo(arr[0].x, arr[0].y);
+      for (let i = 1; i < arr.length; i++) ctx.lineTo(arr[i].x, arr[i].y);
+      ctx.stroke();
+
+      ctx.fillStyle = col;
+      for (const p of arr) {
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 3.6, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Active point B(t)
+    ctx.fillStyle = '#fff7dc';
+    ctx.beginPath();
+    ctx.arc(curEv.pt.x, curEv.pt.y, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#f6ad55';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    // Control point handles P0..Pn
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      ctx.fillStyle = (i === 0 || i === pts.length - 1) ? '#f6ad55' : '#1e293b';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#f6ad55';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      ctx.fillStyle = (i === 0 || i === pts.length - 1) ? '#090c12' : '#e2e8f0';
+      ctx.font = 'bold 9.5px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`P${i}`, p.x, p.y + 0.5);
+    }
+
+    slT.value = tParam.toFixed(3);
+    stats.textContent = `t = ${tParam.toFixed(3)} · Curvature κ = ${(curEv.kappa * 1000).toFixed(2)} × 10⁻³ px⁻¹`;
+  }
+
+  function pos(e) {
+    const r = cv.getBoundingClientRect();
+    return {
+      x: Math.max(14, Math.min(W - 14, (e.clientX - r.left) * (W / r.width))),
+      y: Math.max(14, Math.min(H - 14, (e.clientY - r.top) * (H / r.height)))
+    };
+  }
+
+  cv.addEventListener('pointerdown', (e) => {
+    const p = pos(e);
+    for (let i = 0; i < pts.length; i++) {
+      if (Math.hypot(p.x - pts[i].x, p.y - pts[i].y) < 16) {
+        dragIdx = i;
+        cv.setPointerCapture(e.pointerId);
+        break;
+      }
+    }
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (dragIdx === -1) return;
+    pts[dragIdx] = pos(e);
+    draw();
+  });
+  window.addEventListener('pointerup', () => { dragIdx = -1; });
+
+  btnDeg.addEventListener('click', () => loadShape(degree === 3 ? 4 : 3, 0));
+  btnComb.addEventListener('click', () => {
+    showComb = !showComb;
+    btnComb.classList.toggle('active', showComb);
+    draw();
+  });
+  btnPlay.addEventListener('click', () => {
+    playing = !playing;
+    btnPlay.textContent = playing ? 'Pause t' : 'Play t';
+    btnPlay.classList.toggle('active', playing);
+  });
+  btnPreset.addEventListener('click', () => {
+    presetToggle++;
+    btnPreset.textContent = presetToggle % 2 === 0 ? 'S-Inflection' : 'Looping Ribbon';
+    loadShape(3, presetToggle);
+  });
+  slT.addEventListener('input', () => {
+    playing = false;
+    btnPlay.textContent = 'Play t';
+    btnPlay.classList.remove('active');
+    tParam = parseFloat(slT.value);
+    draw();
+  });
+
+  let lastT = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.05, (now - lastT) / 1000);
+    lastT = now;
+    if (visible && playing && !reducedMotion) {
+      tParam += tDir * dt * 0.24;
+      if (tParam >= 1) { tParam = 1; tDir = -1; }
+      else if (tParam <= 0) { tParam = 0; tDir = 1; }
+      draw();
+    }
+    requestAnimationFrame(loop);
+  }
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; }).observe(cv);
+  }
+
+  loadShape(3, 0);
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

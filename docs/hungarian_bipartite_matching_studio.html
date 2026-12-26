@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act CMLXIX (969) — Kuhn–Munkres Optimal Assignment &amp; Dual Potential Studio</title>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --gold:#f0b94a; --cyan:#58a6ff; --green:#3fb950; --pink:#f778ba; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; }
+  body { background:var(--bg); color:var(--text); padding:18px; }
+  h1 { font-size:1.22rem; color:var(--gold); margin-bottom:4px; }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .bar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; background:var(--card); border:1px solid var(--border); padding:12px; border-radius:10px; margin-bottom:14px; }
+  button, select { background:#21262d; color:var(--text); border:1px solid var(--border); padding:7px 12px; border-radius:6px; font-size:0.82rem; cursor:pointer; }
+  button:hover { border-color:var(--gold); }
+  button.primary { background:#238636; border-color:#2ea043; font-weight:600; }
+  .grid { display:grid; grid-template-columns: 1.2fr 1fr; gap:14px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; }
+  .card h2 { font-size:0.82rem; text-transform:uppercase; letter-spacing:0.07em; color:var(--muted); margin-bottom:10px; }
+  table { width:100%; border-collapse:collapse; font-family:monospace; }
+  th, td { border:1px solid #262e38; padding:10px 6px; text-align:center; font-size:0.9rem; }
+  th { background:#111720; color:var(--cyan); font-size:0.8rem; }
+  td.cell { cursor:pointer; transition:background 0.15s; }
+  td.cell:hover { background:#233044; }
+  td.tight { background:rgba(88,166,255,0.12); color:#79c0ff; }
+  td.matched { background:rgba(63,185,80,0.30); border:2px solid var(--green); color:#fff; font-weight:700; }
+  canvas { width:100%; height:310px; display:block; background:#090d12; border-radius:8px; border:1px solid #21262d; }
+  .cert { margin-top:12px; padding:10px 12px; border-radius:8px; background:#0d1117; border:1px solid var(--border); font-family:monospace; font-size:0.82rem; line-height:1.6; }
+</style>
+</head>
+<body>
+<h1>Act CMLXIX (969) — Kuhn–Munkres Optimal Assignment &amp; Dual Potential Studio</h1>
+<div class="sub">Click any cost cell (+5, Shift-click −5) to edit the matrix live! Watch dual potentials u_i + v_j ≤ C_ij carve out tight zero-slack edges (blue) and lock the exact optimal matching (green)!</div>
+<div class="bar">
+  <label style="font-size:0.82rem;color:var(--muted)">Size N:
+    <select id="szSel">
+      <option value="5">5 × 5</option>
+      <option value="6" selected>6 × 6</option>
+      <option value="7">7 × 7</option>
+    </select>
+  </label>
+  <button id="btnRand" class="primary">Randomize Costs</button>
+  <button id="btnGeo">2D Euclidean Distance Matrix</button>
+  <button id="btnToggleSlack">Toggle: Raw Costs / Reduced Slack (C_ij − u_i − v_j)</button>
+</div>
+<div class="grid">
+  <div class="card">
+    <h2 id="matTitle">Cost Matrix C_ij with Dual Potentials (u_i, v_j)</h2>
+    <div id="tableWrap"></div>
+    <div id="certBox" class="cert"></div>
+  </div>
+  <div class="card">
+    <h2>Equality Subgraph (Tight Edges) &amp; Optimal Perfect Matching</h2>
+    <canvas id="bipCanvas" width="440" height="310"></canvas>
+    <div style="margin-top:10px;font-size:0.8rem;color:var(--muted);line-height:1.5">
+      <strong>Strong LP Duality Certificate:</strong> Every green matched edge has reduced slack <code>C_ij − u_i − v_j = 0</code>, and every other edge satisfies <code>C_ij − u_i − v_j ≥ 0</code>. Therefore <code>∑ C_{i,π(i)} = ∑ u_i + ∑ v_j</code> is a mathematical proof of global optimality!
+    </div>
+  </div>
+</div>
+<script>
+let N = 6, C = [], showSlack = false;
+
+function randMatrix() {
+  N = Number(document.getElementById("szSel").value);
+  C = Array.from({length: N}, () => Array.from({length: N}, () => 10 + Math.floor(Math.random() * 85)));
+  solveAndRender();
+}
+
+function geoMatrix() {
+  N = Number(document.getElementById("szSel").value);
+  const A = Array.from({length: N}, () => [Math.random()*100, Math.random()*100]);
+  const B = Array.from({length: N}, () => [Math.random()*100, Math.random()*100]);
+  C = A.map(a => B.map(b => Math.round(Math.hypot(a[0]-b[0], a[1]-b[1]))));
+  solveAndRender();
+}
+
+function hungarian(cost) {
+  const n = cost.length, INF = 1e12;
+  const u = new Array(n + 1).fill(0), v = new Array(n + 1).fill(0);
+  const p = new Array(n + 1).fill(0), way = new Array(n + 1).fill(0);
+  for (let i = 1; i <= n; i++) {
+    p[0] = i; let j0 = 0;
+    const minv = new Array(n + 1).fill(INF), used = new Array(n + 1).fill(false);
+    do {
+      used[j0] = true;
+      const i0 = p[j0]; let delta = INF, j1 = 0;
+      for (let j = 1; j <= n; j++) {
+        if (!used[j]) {
+          const cur = cost[i0 - 1][j - 1] - u[i0] - v[j];
+          if (cur < minv[j]) { minv[j] = cur; way[j] = j0; }
+          if (minv[j] < delta) { delta = minv[j]; j1 = j; }
+        }
+      }
+      for (let j = 0; j <= n; j++) {
+        if (used[j]) { u[p[j]] += delta; v[j] -= delta; }
+        else minv[j] -= delta;
+      }
+      j0 = j1;
+    } while (p[j0] !== 0);
+    do { const j1 = way[j0]; p[j0] = p[j1]; j0 = j1; } while (j0 !== 0);
+  }
+  const match = new Array(n).fill(-1);
+  for (let j = 1; j <= n; j++) match[p[j] - 1] = j - 1;
+  return { match, u: u.slice(1), v: v.slice(1) };
+}
+
+function solveAndRender() {
+  const { match, u, v } = hungarian(C);
+  const primal = match.reduce((s, j, i) => s + C[i][j], 0);
+  const dual = u.reduce((a, b) => a + b, 0) + v.reduce((a, b) => a + b, 0);
+  // Compare with naive row-by-row greedy
+  const usedG = new Set(); let greedy = 0;
+  for (let i = 0; i < N; i++) {
+    let bj = -1, bv = 1e9;
+    for (let j = 0; j < N; j++) if (!usedG.has(j) && C[i][j] < bv) { bv = C[i][j]; bj = j; }
+    usedG.add(bj); greedy += bv;
+  }
+
+  document.getElementById("matTitle").textContent = showSlack
+    ? "Reduced Slack Matrix (C_ij − u_i − v_j ≥ 0; 0 = Tight!)"
+    : "Cost Matrix C_ij with Optimal Dual Potentials (u_i, v_j)";
+
+  let html = "<table><thead><tr><th>u_i \\ v_j</th>";
+  for (let j = 0; j < N; j++) html += `<th>J${j+1} <span style="color:#f0b94a">(v=${v[j]})</span></th>`;
+  html += "</tr></thead><tbody>";
+  for (let i = 0; i < N; i++) {
+    html += `<tr><th>W${i+1} <span style="color:#f0b94a">(u=${u[i]})</span></th>`;
+    for (let j = 0; j < N; j++) {
+      const slack = C[i][j] - u[i] - v[j];
+      const cls = match[i] === j ? "cell matched" : (slack === 0 ? "cell tight" : "cell");
+      const val = showSlack ? slack : C[i][j];
+      html += `<td class="${cls}" data-i="${i}" data-j="${j}">${val}</td>`;
+    }
+    html += "</tr>";
+  }
+  html += "</tbody></table>";
+  document.getElementById("tableWrap").innerHTML = html;
+  document.querySelectorAll("td.cell").forEach(td => {
+    td.onclick = e => {
+      const i = Number(td.dataset.i), j = Number(td.dataset.j);
+      C[i][j] = Math.max(1, C[i][j] + (e.shiftKey ? -5 : 5));
+      solveAndRender();
+    };
+  });
+
+  document.getElementById("certBox").innerHTML =
+    `Primal Optimal Cost = <strong style="color:#3fb950">${primal}</strong>  ==  Dual Potential Sum (∑u + ∑v) = <strong style="color:#f0b94a">${dual}</strong>  (Gap = <strong>${primal - dual}</strong>)<br>` +
+    `Greedy Baseline Cost = <strong style="color:#f778ba">${greedy}</strong> (Hungarian saves <strong>${greedy - primal}</strong>!)`;
+
+  // Draw Bipartite Graph
+  const cv = document.getElementById("bipCanvas"), ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const lx = 85, rx = cv.width - 85;
+  const yPos = i => 36 + i * ((cv.height - 72) / Math.max(1, N - 1));
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+      const slack = C[i][j] - u[i] - v[j];
+      if (slack === 0 && match[i] !== j) {
+        ctx.strokeStyle = "rgba(88, 166, 255, 0.35)"; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.moveTo(lx, yPos(i)); ctx.lineTo(rx, yPos(j)); ctx.stroke();
+      }
+    }
+  }
+  for (let i = 0; i < N; i++) {
+    const j = match[i];
+    ctx.strokeStyle = "#3fb950"; ctx.lineWidth = 3.2;
+    ctx.beginPath(); ctx.moveTo(lx, yPos(i)); ctx.lineTo(rx, yPos(j)); ctx.stroke();
+  }
+  for (let i = 0; i < N; i++) {
+    const y = yPos(i);
+    ctx.fillStyle = "#58a6ff"; ctx.beginPath(); ctx.arc(lx, y, 13, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = "#0d1117"; ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText("W" + (i+1), lx, y);
+    ctx.fillStyle = "#f0b94a"; ctx.beginPath(); ctx.arc(rx, y, 13, 0, Math.PI*2); ctx.fill();
+    ctx.fillStyle = "#0d1117"; ctx.fillText("J" + (i+1), rx, y);
+  }
+}
+
+document.getElementById("btnRand").onclick = randMatrix;
+document.getElementById("btnGeo").onclick = geoMatrix;
+document.getElementById("szSel").onchange = randMatrix;
+document.getElementById("btnToggleSlack").onclick = () => { showSlack = !showSlack; solveAndRender(); };
+randMatrix();
+</script>
+</body>
+</html>

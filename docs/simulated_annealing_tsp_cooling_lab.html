@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act DCLVIII (658) — Simulated Annealing TSP Cooling Observatory</title>
+<style>
+  :root {
+    --bg: #080c15;
+    --panel: #111829;
+    --border: #243252;
+    --text: #e6eefc;
+    --muted: #8fa3c4;
+    --cyan: #38bdf8;
+    --gold: #fbbf24;
+    --mint: #34d399;
+    --rose: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+  }
+  header {
+    padding: 13px 20px;
+    background: #0e1423;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  header h1 { margin: 0; font-size: 1.12rem; }
+  header span { color: var(--muted); font-size: 0.84rem; }
+  main {
+    display: grid;
+    grid-template-columns: 1.25fr 1fr;
+    gap: 12px;
+    padding: 12px;
+    flex: 1;
+  }
+  @media (max-width: 920px) { main { grid-template-columns: 1fr; } }
+  .card {
+    background: #060911;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    min-height: 490px;
+  }
+  .head {
+    padding: 8px 12px;
+    background: #101727;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    padding: 9px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    font-size: 0.82rem;
+  }
+  button {
+    background: #1b2842;
+    color: var(--text);
+    border: 1px solid #30456e;
+    border-radius: 7px;
+    padding: 7px 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { background: #26385b; }
+  button.active { background: #1c3d5a; border-color: var(--cyan); color: #bae6fd; }
+  button.gold { background: #42310f; border-color: var(--gold); color: #fde68a; }
+  .ctrl { display: flex; align-items: center; gap: 6px; color: var(--muted); margin-left: 6px; }
+  input[type=range] { width: 100px; accent-color: var(--cyan); }
+  canvas { display: block; width: 100%; flex: 1; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; padding: 0 12px 12px; }
+  .pill {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-family: ui-monospace, Consolas, monospace;
+  }
+  .pill .k { font-family: system-ui, sans-serif; font-size: 0.72rem; color: var(--muted); }
+  .pill .v { font-size: 0.96rem; font-weight: 700; margin-top: 2px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DCLVIII (658) — Simulated Annealing TSP Crystallization Observatory</h1>
+  <span>Metropolis acceptance P = exp(−ΔE / T) • Watch thermal noise escape local traps before freezing into the global tour!</span>
+</header>
+
+<div class="bar">
+  <button id="m-ring" class="active" onclick="loadMap('ring')">Double-Ring Trap (48)</button>
+  <button id="m-arch" onclick="loadMap('arch')">5-Island Archipelago (50)</button>
+  <button id="m-rand" onclick="loadMap('rand')">Uniform Random (52)</button>
+  <button class="gold" onclick="reheat()">Reheat &amp; Anneal!</button>
+  <button onclick="togglePause()" id="btn-p">Pause</button>
+  <div class="ctrl">
+    <span>Cooling Rate</span>
+    <input type="range" id="sl-cool" min="0.9960" max="0.9996" step="0.0002" value="0.9988" />
+  </div>
+</div>
+
+<main>
+  <div class="card">
+    <div class="head">
+      <b>2D Euclidean Tour (Click anywhere to drop a new city &amp; re-anneal!)</b>
+      <span>Color shifts from molten rose (hot) → cool emerald crystal (frozen)</span>
+    </div>
+    <canvas id="c-tour"></canvas>
+  </div>
+  <div class="card">
+    <div class="head">
+      <b>Tour Length Energy E(t) &amp; Temperature T(t) Cooling Curve</b>
+      <span>Gold = Best-Ever Tour • Cyan = Current Metropolis Energy</span>
+    </div>
+    <canvas id="c-eng"></canvas>
+  </div>
+</main>
+
+<div class="stats">
+  <div class="pill"><div class="k">Temperature T</div><div class="v" id="st-t" style="color:var(--rose)">—</div></div>
+  <div class="pill"><div class="k">Current Energy E</div><div class="v" id="st-e" style="color:var(--cyan)">—</div></div>
+  <div class="pill"><div class="k">Best-Ever Length</div><div class="v" id="st-b" style="color:var(--mint)">—</div></div>
+  <div class="pill"><div class="k">Metropolis Accept %</div><div class="v" id="st-a" style="color:var(--gold)">—</div></div>
+</div>
+
+<script>
+const cTour = document.getElementById('c-tour'), ctxT = cTour.getContext('2d');
+const cEng = document.getElementById('c-eng'), ctxE = cEng.getContext('2d');
+
+let pts = [], tour = [], bestTour = [];
+let curE = 0, bestE = 0, temp = 1.2, paused = false;
+let eHist = [], bHist = [], accRate = 1.0;
+
+function resize() {
+  for (const [c, ctx] of [[cTour, ctxT], [cEng, ctxE]]) {
+    const r = c.parentElement.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    c.width = Math.max(260, Math.floor(r.width * dpr));
+    c.height = Math.max(260, Math.floor((r.height - 34) * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+}
+window.addEventListener('resize', resize);
+
+function dist(i, j) { return Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y); }
+function calcLen(arr) {
+  let s = 0;
+  for (let i = 0; i < arr.length; i++) s += dist(arr[i], arr[(i + 1) % arr.length]);
+  return s;
+}
+
+function loadMap(kind) {
+  for (const k of ['ring', 'arch', 'rand']) document.getElementById('m-' + k).classList.toggle('active', k === kind);
+  pts = [];
+  if (kind === 'ring') {
+    for (let i = 0; i < 24; i++) {
+      const a = (i * 2 * Math.PI) / 24;
+      pts.push({ x: 0.5 + 0.40 * Math.cos(a), y: 0.5 + 0.40 * Math.sin(a) });
+      pts.push({ x: 0.5 + 0.21 * Math.cos(a + 0.13), y: 0.5 + 0.21 * Math.sin(a + 0.13) });
+    }
+  } else if (kind === 'arch') {
+    const centers = [[0.22, 0.25], [0.78, 0.24], [0.50, 0.52], [0.24, 0.78], [0.77, 0.77]];
+    for (const [cx, cy] of centers) {
+      for (let k = 0; k < 10; k++) {
+        const a = Math.random() * Math.PI * 2, r = 0.03 + Math.random() * 0.095;
+        pts.push({ x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) });
+      }
+    }
+  } else {
+    for (let i = 0; i < 52; i++) pts.push({ x: 0.08 + Math.random() * 0.84, y: 0.08 + Math.random() * 0.84 });
+  }
+  tour = pts.map((_, i) => i);
+  for (let i = tour.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [tour[i], tour[j]] = [tour[j], tour[i]];
+  }
+  curE = calcLen(tour);
+  bestE = curE;
+  bestTour = [...tour];
+  temp = 0.65;
+  eHist = [curE]; bHist = [bestE];
+}
+
+function reheat() {
+  temp = 0.55;
+}
+function togglePause() {
+  paused = !paused;
+  document.getElementById('btn-p').textContent = paused ? 'Resume' : 'Pause';
+}
+
+function stepSA() {
+  const n = tour.length;
+  const cool = parseFloat(document.getElementById('sl-cool').value);
+  let accepted = 0;
+  const batch = 90;
+  for (let k = 0; k < batch; k++) {
+    let i = Math.floor(Math.random() * n);
+    let j = Math.floor(Math.random() * n);
+    if (i === j) continue;
+    if (i > j) { const t = i; i = j; j = t; }
+    if (i === 0 && j === n - 1) continue;
+    const a = tour[i], b = tour[(i + 1) % n], c = tour[j], d = tour[(j + 1) % n];
+    const delta = (dist(a, c) + dist(b, d)) - (dist(a, b) + dist(c, d));
+    if (delta <= 0 || Math.random() < Math.exp(-delta / Math.max(temp, 1e-6))) {
+      let l = i + 1, r = j;
+      while (l < r) { const tmp = tour[l]; tour[l] = tour[r]; tour[r] = tmp; l++; r--; }
+      curE += delta;
+      accepted++;
+      if (curE < bestE) { bestE = curE; bestTour = [...tour]; }
+    }
+    temp = Math.max(0.00025, temp * cool);
+  }
+  accRate = 0.85 * accRate + 0.15 * (accepted / batch);
+  eHist.push(curE); bHist.push(bestE);
+  if (eHist.length > 340) { eHist.shift(); bHist.shift(); }
+}
+
+function drawTour() {
+  const w = cTour.clientWidth || 600, h = cTour.clientHeight || 450;
+  ctxT.clearRect(0, 0, w, h);
+  const pad = 28, sz = Math.min(w, h) - 2 * pad;
+  const ox = (w - sz) * 0.5, oy = (h - sz) * 0.5;
+  const toS = (p) => ({ x: ox + p.x * sz, y: oy + p.y * sz });
+
+  // Hot (rose) -> Frozen (emerald) tour color
+  const heat = Math.min(1, Math.max(0, (Math.log10(temp) + 3.5) / 3.2));
+  const r = Math.floor(52 + 200 * heat), g = Math.floor(211 - 110 * heat), b = Math.floor(153 - 20 * heat);
+  ctxT.strokeStyle = `rgb(${r},${g},${b})`;
+  ctxT.lineWidth = 2.0;
+  ctxT.beginPath();
+  for (let i = 0; i < tour.length; i++) {
+    const p = toS(pts[tour[i]]);
+    if (i === 0) ctxT.moveTo(p.x, p.y); else ctxT.lineTo(p.x, p.y);
+  }
+  ctxT.closePath();
+  ctxT.stroke();
+
+  for (const pt of pts) {
+    const p = toS(pt);
+    ctxT.fillStyle = '#fbbf24';
+    ctxT.beginPath(); ctxT.arc(p.x, p.y, 4.0, 0, Math.PI * 2); ctxT.fill();
+  }
+}
+
+function drawEnergy() {
+  const w = cEng.clientWidth || 440, h = cEng.clientHeight || 450;
+  ctxE.clearRect(0, 0, w, h);
+  const padL = 42, padR = 14, padT = 20, padB = 26;
+  const pw = w - padL - padR, ph = h - padT - padB;
+  ctxE.fillStyle = '#090f1d';
+  ctxE.fillRect(padL, padT, pw, ph);
+  ctxE.strokeStyle = '#243252';
+  ctxE.strokeRect(padL, padT, pw, ph);
+  if (eHist.length < 2) return;
+
+  const minV = Math.min(...bHist) * 0.92;
+  const maxV = Math.max(...eHist) * 1.04;
+  const rng = Math.max(0.1, maxV - minV);
+  const plot = (arr, col, lw) => {
+    ctxE.strokeStyle = col; ctxE.lineWidth = lw;
+    ctxE.beginPath();
+    arr.forEach((v, i) => {
+      const x = padL + (i / (arr.length - 1)) * pw;
+      const y = padT + (1 - (v - minV) / rng) * ph;
+      if (i === 0) ctxE.moveTo(x, y); else ctxE.lineTo(x, y);
+    });
+    ctxE.stroke();
+  };
+  plot(eHist, '#38bdf8', 1.8);
+  plot(bHist, '#fbbf24', 2.2);
+
+  ctxE.fillStyle = '#8fa3c4'; ctxE.font = '11px ui-monospace, Consolas, monospace';
+  ctxE.fillText(maxV.toFixed(1), 4, padT + 10);
+  ctxE.fillText(minV.toFixed(1), 4, padT + ph);
+}
+
+cTour.addEventListener('pointerdown', (e) => {
+  const r = cTour.getBoundingClientRect();
+  const w = cTour.clientWidth || 600, h = cTour.clientHeight || 450;
+  const pad = 28, sz = Math.min(w, h) - 2 * pad;
+  const ox = (w - sz) * 0.5, oy = (h - sz) * 0.5;
+  const nx = Math.max(0.04, Math.min(0.96, (e.clientX - r.left - ox) / sz));
+  const ny = Math.max(0.04, Math.min(0.96, (e.clientY - r.top - oy) / sz));
+  pts.push({ x: nx, y: ny });
+  tour.push(pts.length - 1);
+  curE = calcLen(tour);
+  bestE = curE;
+  bestTour = [...tour];
+  temp = Math.max(temp, 0.25);
+});
+
+function tick() {
+  if (!paused) stepSA();
+  drawTour();
+  drawEnergy();
+  document.getElementById('st-t').textContent = temp.toExponential(2);
+  document.getElementById('st-e').textContent = curE.toFixed(3);
+  document.getElementById('st-b').textContent = bestE.toFixed(3);
+  document.getElementById('st-a').textContent = `${(100 * accRate).toFixed(1)}%`;
+  requestAnimationFrame(tick);
+}
+
+resize();
+loadMap('ring');
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

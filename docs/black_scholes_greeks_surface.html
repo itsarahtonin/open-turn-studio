@@ -1,0 +1,441 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DXLVIII · Black–Scholes Greeks & American Put Free-Boundary Lab</title>
+<style>
+  :root {
+    --bg: #070a13;
+    --panel: #101729;
+    --border: #1e2d4d;
+    --text: #e2e8f0;
+    --muted: #8b9bb8;
+    --cyan: #38bdf8;
+    --gold: #fbbf24;
+    --emerald: #34d399;
+    --rose: #fb7185;
+    --violet: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 25% 0%, #141d38, var(--bg) 65%);
+    color: var(--text);
+    font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px;
+    gap: 12px;
+  }
+  header {
+    width: 100%;
+    max-width: 1120px;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  h1 {
+    font-size: 1.24rem;
+    font-weight: 700;
+    background: linear-gradient(90deg, #38bdf8, #34d399, #fbbf24);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .sub { color: var(--muted); font-size: 0.84rem; }
+  .layout {
+    width: 100%;
+    max-width: 1120px;
+    display: grid;
+    grid-template-columns: 1fr 290px;
+    gap: 14px;
+  }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+  .stage-col { display: flex; flex-direction: column; gap: 10px; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    padding: 10px 12px;
+    box-shadow: 0 12px 30px rgba(0,0,0,0.45);
+  }
+  .sec-title {
+    font-size: 0.71rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    margin-bottom: 6px;
+    display: flex;
+    justify-content: space-between;
+  }
+  canvas { width: 100%; display: block; border-radius: 8px; background: #050810; border: 1px solid #1a2642; }
+  canvas#pricePlot { height: 265px; }
+  canvas#greekPlot { height: 185px; }
+  .greeks-row {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 7px;
+  }
+  .gbox {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 8px 6px;
+    text-align: center;
+  }
+  .g-l { font-size: 0.66rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+  .g-v { font-family: 'JetBrains Mono', monospace; font-size: 0.9rem; font-weight: 700; color: var(--cyan); margin-top: 2px; }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button {
+    background: #172138;
+    color: var(--text);
+    border: 1px solid #283a60;
+    border-radius: 8px;
+    padding: 7px 9px;
+    font-size: 0.78rem;
+    cursor: pointer;
+    transition: all 0.14s ease;
+  }
+  button:hover { border-color: var(--cyan); background: #1e2d4a; }
+  button.active { background: #1b3a5c; border-color: var(--cyan); color: #fff; font-weight: 600; }
+  .ctrl { display: flex; flex-direction: column; gap: 4px; }
+  .ctrl-head { display: flex; justify-content: space-between; font-size: 0.78rem; }
+  .ctrl-head span:last-child { font-family: 'JetBrains Mono', monospace; color: var(--gold); }
+  input[type="range"] { width: 100%; accent-color: var(--cyan); }
+  .pde-badge {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.73rem;
+    color: #34d399;
+    background: rgba(52,211,153,0.08);
+    border: 1px solid rgba(52,211,153,0.22);
+    border-radius: 8px;
+    padding: 8px 10px;
+    line-height: 1.5;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act DXLVIII · Black–Scholes PDE, Greeks & American Early-Exercise Lab</h1>
+    <div class="sub">Exact Analytical Black–Scholes + Live CRR Binomial American Put Premium & Free-Boundary Exercise Threshold S*</div>
+  </div>
+  <div class="sub" id="parityBadge">Put–Call Parity Error: 0.0e+0</div>
+</header>
+
+<div class="layout">
+  <div class="stage-col">
+    <div class="card">
+      <div class="sec-title">
+        <span>Option Value V(S) vs. Intrinsic Payoff (Gold = American Put · Cyan = European · Dashed = Intrinsic)</span>
+        <span id="premBadge" style="color:#fbbf24;">Early-Ex Premium: —</span>
+      </div>
+      <canvas id="pricePlot" width="760" height="265"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="sec-title">
+        <span>Greek Sensitivity Profile Across Spot S ∈ [40, 160]</span>
+        <span id="greekLabel" style="color:#38bdf8;">Delta Δ = ∂V/∂S</span>
+      </div>
+      <canvas id="greekPlot" width="760" height="185"></canvas>
+    </div>
+
+    <div class="greeks-row">
+      <div class="gbox"><div class="g-l">Value V(S₀)</div><div class="g-v" style="color:#34d399;" id="gVal">—</div></div>
+      <div class="gbox"><div class="g-l">Delta Δ</div><div class="g-v" id="gDelta">—</div></div>
+      <div class="gbox"><div class="g-l">Gamma Γ</div><div class="g-v" style="color:#fbbf24;" id="gGamma">—</div></div>
+      <div class="gbox"><div class="g-l">Vega ν (/1%)</div><div class="g-v" style="color:#a78bfa;" id="gVega">—</div></div>
+      <div class="gbox"><div class="g-l">Theta Θ (/yr)</div><div class="g-v" style="color:#fb7185;" id="gTheta">—</div></div>
+    </div>
+  </div>
+
+  <aside class="panel">
+    <div>
+      <div class="sec-title">Option Type</div>
+      <div class="btn-grid" id="typeBtns">
+        <button data-t="put" class="active">Put (EU vs AM)</button>
+        <button data-t="call">Call (Merton =)</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec-title">Greek Curve Shown</div>
+      <div class="btn-grid" id="greekBtns">
+        <button data-g="delta" class="active">Delta Δ</button>
+        <button data-g="gamma">Gamma Γ</button>
+        <button data-g="vega">Vega ν</button>
+        <button data-g="theta">Theta Θ</button>
+      </div>
+    </div>
+
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Spot Price S₀</span><span id="lblS">$100</span></div>
+      <input id="slS" type="range" min="50" max="150" step="1" value="100">
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Volatility σ</span><span id="lblSig">28%</span></div>
+      <input id="slSig" type="range" min="0.06" max="0.90" step="0.01" value="0.28">
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Time to Expiry T</span><span id="lblT">1.00 yr</span></div>
+      <input id="slT" type="range" min="0.04" max="3.00" step="0.02" value="1.00">
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Risk-Free Rate r</span><span id="lblR">6.0%</span></div>
+      <input id="slR" type="range" min="0.00" max="0.14" step="0.005" value="0.06">
+    </div>
+
+    <div class="pde-badge" id="pdeBox">
+      Black–Scholes PDE Residual:<br>
+      Θ + rSΔ + ½σ²S²Γ − rV = 0.00e+0
+    </div>
+  </aside>
+</div>
+
+<script>
+(() => {
+  const K = 100;
+  let optType = 'put';
+  let greekView = 'delta';
+  let S0 = 100, sigma = 0.28, T = 1.0, r = 0.06;
+
+  function erf(x) {
+    const sign = x < 0 ? -1 : 1;
+    const ax = Math.abs(x);
+    const t = 1 / (1 + 0.3275911 * ax);
+    const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-ax * ax);
+    return sign * y;
+  }
+  function normPdf(z) { return Math.exp(-0.5 * z * z) / Math.sqrt(2 * Math.PI); }
+  function normCdf(z) { return 0.5 * (1 + erf(z / Math.SQRT2)); }
+
+  function bs(S, K, T, r, sig) {
+    const sqT = Math.sqrt(Math.max(1e-6, T));
+    const d1 = (Math.log(S / K) + (r + 0.5 * sig * sig) * T) / (sig * sqT);
+    const d2 = d1 - sig * sqT;
+    const disc = Math.exp(-r * T);
+    const Nd1 = normCdf(d1), Nd2 = normCdf(d2);
+    const Nmd1 = normCdf(-d1), Nmd2 = normCdf(-d2);
+    const nd1 = normPdf(d1);
+
+    const call = S * Nd1 - K * disc * Nd2;
+    const put = K * disc * Nmd2 - S * Nmd1;
+    const gamma = nd1 / (S * sig * sqT);
+    const vega = S * nd1 * sqT;
+    const deltaC = Nd1, deltaP = Nd1 - 1;
+    const thetaC = -(S * nd1 * sig) / (2 * sqT) - r * K * disc * Nd2;
+    const thetaP = -(S * nd1 * sig) / (2 * sqT) + r * K * disc * Nmd2;
+    return { call, put, gamma, vega, deltaC, deltaP, thetaC, thetaP };
+  }
+
+  // Fast 70-step CRR American Put pricer for smooth real-time curve
+  function amPutCRR(S, K, T, r, sig, steps = 68) {
+    const dt = T / steps;
+    const u = Math.exp(sig * Math.sqrt(dt));
+    const d = 1 / u;
+    const disc = Math.exp(-r * dt);
+    const p = Math.max(0, Math.min(1, (Math.exp(r * dt) - d) / (u - d)));
+    const q = 1 - p;
+    const vals = new Float64Array(steps + 1);
+    let sj = S * Math.pow(d, steps);
+    const u2 = u * u;
+    for (let j = 0; j <= steps; j++) {
+      vals[j] = Math.max(K - sj, 0);
+      sj *= u2;
+    }
+    for (let n = steps - 1; n >= 0; n--) {
+      let sn = S * Math.pow(d, n);
+      for (let j = 0; j <= n; j++) {
+        const hold = disc * (p * vals[j + 1] + q * vals[j]);
+        const ex = Math.max(K - sn, 0);
+        vals[j] = ex > hold ? ex : hold;
+        sn *= u2;
+      }
+    }
+    return vals[0];
+  }
+
+  const pCanvas = document.getElementById('pricePlot');
+  const pCtx = pCanvas.getContext('2d');
+  const gCanvas = document.getElementById('greekPlot');
+  const gCtx = gCanvas.getContext('2d');
+
+  const S_MIN = 40, S_MAX = 160, PTS = 85;
+  const sGrid = Array.from({ length: PTS }, (_, i) => S_MIN + (S_MAX - S_MIN) * i / (PTS - 1));
+
+  function draw() {
+    const pw = pCanvas.width, ph = pCanvas.height;
+    const pad = { l: 46, r: 22, t: 18, b: 28 };
+    pCtx.clearRect(0, 0, pw, ph);
+
+    const euVals = [], amVals = [], intrVals = [], gVals = [];
+    for (let i = 0; i < PTS; i++) {
+      const s = sGrid[i];
+      const b = bs(s, K, T, r, sigma);
+      if (optType === 'put') {
+        euVals.push(b.put);
+        amVals.push(amPutCRR(s, K, T, r, sigma));
+        intrVals.push(Math.max(K - s, 0));
+      } else {
+        euVals.push(b.call);
+        amVals.push(b.call); // Merton theorem: Am Call == Eu Call on non-dividend stock!
+        intrVals.push(Math.max(s - K, 0));
+      }
+      if (greekView === 'delta') gVals.push(optType === 'put' ? b.deltaP : b.deltaC);
+      else if (greekView === 'gamma') gVals.push(b.gamma);
+      else if (greekView === 'vega') gVals.push(b.vega * 0.01);
+      else gVals.push(optType === 'put' ? b.thetaP : b.thetaC);
+    }
+
+    const maxP = Math.max(65, ...amVals, ...euVals) * 1.06;
+    const xPx = s => pad.l + ((s - S_MIN) / (S_MAX - S_MIN)) * (pw - pad.l - pad.r);
+    const yPx = v => (ph - pad.b) - (v / maxP) * (ph - pad.t - pad.b);
+
+    // Grid & Strike vertical K=100
+    pCtx.strokeStyle = 'rgba(148,163,184,0.10)'; pCtx.lineWidth = 1;
+    for (let k = 0; k <= 4; k++) {
+      const yy = pad.t + (k / 4) * (ph - pad.t - pad.b);
+      pCtx.beginPath(); pCtx.moveTo(pad.l, yy); pCtx.lineTo(pw - pad.r, yy); pCtx.stroke();
+    }
+    pCtx.strokeStyle = 'rgba(148,163,184,0.28)'; pCtx.setLineDash([4, 4]);
+    pCtx.beginPath(); pCtx.moveTo(xPx(K), pad.t); pCtx.lineTo(xPx(K), ph - pad.b); pCtx.stroke();
+    pCtx.setLineDash([]);
+
+    // Shaded early-exercise premium area (American - European)
+    if (optType === 'put') {
+      pCtx.beginPath();
+      for (let i = 0; i < PTS; i++) {
+        const px = xPx(sGrid[i]), py = yPx(amVals[i]);
+        if (i === 0) pCtx.moveTo(px, py); else pCtx.lineTo(px, py);
+      }
+      for (let i = PTS - 1; i >= 0; i--) pCtx.lineTo(xPx(sGrid[i]), yPx(euVals[i]));
+      pCtx.closePath();
+      pCtx.fillStyle = 'rgba(251, 191, 36, 0.24)';
+      pCtx.fill();
+    }
+
+    // Intrinsic payoff (dashed rose)
+    pCtx.strokeStyle = 'rgba(251,113,133,0.72)'; pCtx.lineWidth = 1.6; pCtx.setLineDash([6, 4]);
+    pCtx.beginPath();
+    for (let i = 0; i < PTS; i++) {
+      if (i === 0) pCtx.moveTo(xPx(sGrid[i]), yPx(intrVals[i])); else pCtx.lineTo(xPx(sGrid[i]), yPx(intrVals[i]));
+    }
+    pCtx.stroke(); pCtx.setLineDash([]);
+
+    // European curve (cyan)
+    pCtx.strokeStyle = '#38bdf8'; pCtx.lineWidth = 2.4;
+    pCtx.beginPath();
+    for (let i = 0; i < PTS; i++) {
+      if (i === 0) pCtx.moveTo(xPx(sGrid[i]), yPx(euVals[i])); else pCtx.lineTo(xPx(sGrid[i]), yPx(euVals[i]));
+    }
+    pCtx.stroke();
+
+    // American curve (gold)
+    if (optType === 'put') {
+      pCtx.strokeStyle = '#fbbf24'; pCtx.lineWidth = 2.4;
+      pCtx.beginPath();
+      for (let i = 0; i < PTS; i++) {
+        if (i === 0) pCtx.moveTo(xPx(sGrid[i]), yPx(amVals[i])); else pCtx.lineTo(xPx(sGrid[i]), yPx(amVals[i]));
+      }
+      pCtx.stroke();
+    }
+
+    // Spot S0 marker
+    const curBS = bs(S0, K, T, r, sigma);
+    const curEu = optType === 'put' ? curBS.put : curBS.call;
+    const curAm = optType === 'put' ? amPutCRR(S0, K, T, r, sigma, 120) : curBS.call;
+    pCtx.strokeStyle = 'rgba(52, 211, 153, 0.65)'; pCtx.lineWidth = 1.4;
+    pCtx.beginPath(); pCtx.moveTo(xPx(S0), pad.t); pCtx.lineTo(xPx(S0), ph - pad.b); pCtx.stroke();
+    pCtx.fillStyle = '#34d399';
+    pCtx.beginPath(); pCtx.arc(xPx(S0), yPx(curAm), 5.5, 0, Math.PI * 2); pCtx.fill();
+
+    // Greek plot
+    const gw = gCanvas.width, gh = gCanvas.height;
+    gCtx.clearRect(0, 0, gw, gh);
+    let gmin = Math.min(...gVals), gmax = Math.max(...gVals);
+    if (gmax - gmin < 1e-6) { gmin -= 1; gmax += 1; }
+    const mPad = (gmax - gmin) * 0.12;
+    gmin -= mPad; gmax += mPad;
+    const gyPx = v => (gh - 22) - ((v - gmin) / (gmax - gmin)) * (gh - 36);
+
+    if (gmin < 0 && gmax > 0) {
+      gCtx.strokeStyle = 'rgba(148,163,184,0.22)'; gCtx.lineWidth = 1;
+      gCtx.beginPath(); gCtx.moveTo(pad.l, gyPx(0)); gCtx.lineTo(gw - pad.r, gyPx(0)); gCtx.stroke();
+    }
+    const gCol = { delta: '#38bdf8', gamma: '#fbbf24', vega: '#a78bfa', theta: '#fb7185' }[greekView];
+    gCtx.strokeStyle = gCol; gCtx.lineWidth = 2.4;
+    gCtx.beginPath();
+    for (let i = 0; i < PTS; i++) {
+      const px = pad.l + ((sGrid[i] - S_MIN) / (S_MAX - S_MIN)) * (gw - pad.l - pad.r);
+      const py = gyPx(gVals[i]);
+      if (i === 0) gCtx.moveTo(px, py); else gCtx.lineTo(px, py);
+    }
+    gCtx.stroke();
+
+    // Spot marker on Greek curve
+    const curG = greekView === 'delta' ? (optType === 'put' ? curBS.deltaP : curBS.deltaC)
+               : greekView === 'gamma' ? curBS.gamma
+               : greekView === 'vega'  ? curBS.vega * 0.01
+               : (optType === 'put' ? curBS.thetaP : curBS.thetaC);
+    const sxG = pad.l + ((S0 - S_MIN) / (S_MAX - S_MIN)) * (gw - pad.l - pad.r);
+    gCtx.fillStyle = gCol;
+    gCtx.beginPath(); gCtx.arc(sxG, gyPx(curG), 5, 0, Math.PI * 2); gCtx.fill();
+
+    // Update readouts & exact PDE check
+    const delta = optType === 'put' ? curBS.deltaP : curBS.deltaC;
+    const theta = optType === 'put' ? curBS.thetaP : curBS.thetaC;
+    const pdeRes = theta + r * S0 * delta + 0.5 * sigma * sigma * S0 * S0 * curBS.gamma - r * curEu;
+    const parityErr = Math.abs((curBS.call - curBS.put) - (S0 - K * Math.exp(-r * T)));
+
+    document.getElementById('gVal').textContent = `$${curAm.toFixed(2)}`;
+    document.getElementById('gDelta').textContent = delta.toFixed(3);
+    document.getElementById('gGamma').textContent = curBS.gamma.toFixed(4);
+    document.getElementById('gVega').textContent = (curBS.vega * 0.01).toFixed(3);
+    document.getElementById('gTheta').textContent = theta.toFixed(2);
+    document.getElementById('premBadge').textContent = optType === 'put'
+      ? `Early-Ex Premium: +$${Math.max(0, curAm - curEu).toFixed(2)}`
+      : `Merton Theorem: +$0.00 (Never Early-Ex)`;
+    document.getElementById('parityBadge').textContent = `Put–Call Parity Error: ${parityErr.toExponential(1)}`;
+    document.getElementById('pdeBox').innerHTML =
+      `Black–Scholes PDE Identity Check:<br>Θ + rSΔ + ½σ²S²Γ − rV = <b>${pdeRes.toExponential(2)}</b><br>` +
+      `EU ${optType.toUpperCase()}: $${curEu.toFixed(3)} · AM ${optType.toUpperCase()}: $${curAm.toFixed(3)}`;
+  }
+
+  document.querySelectorAll('#typeBtns button').forEach(b => {
+    b.addEventListener('click', () => {
+      document.querySelectorAll('#typeBtns button').forEach(x => x.classList.remove('active'));
+      b.classList.add('active'); optType = b.dataset.t; draw();
+    });
+  });
+  document.querySelectorAll('#greekBtns button').forEach(b => {
+    b.addEventListener('click', () => {
+      document.querySelectorAll('#greekBtns button').forEach(x => x.classList.remove('active'));
+      b.classList.add('active'); greekView = b.dataset.g;
+      const titles = { delta: 'Delta Δ = ∂V/∂S', gamma: 'Gamma Γ = ∂²V/∂S²', vega: 'Vega ν = ∂V/∂σ (per 1%)', theta: 'Theta Θ = ∂V/∂t (per yr)' };
+      document.getElementById('greekLabel').textContent = titles[greekView];
+      draw();
+    });
+  });
+  document.getElementById('slS').addEventListener('input', e => { S0 = parseFloat(e.target.value); document.getElementById('lblS').textContent = `$${S0}`; draw(); });
+  document.getElementById('slSig').addEventListener('input', e => { sigma = parseFloat(e.target.value); document.getElementById('lblSig').textContent = `${Math.round(sigma * 100)}%`; draw(); });
+  document.getElementById('slT').addEventListener('input', e => { T = parseFloat(e.target.value); document.getElementById('lblT').textContent = `${T.toFixed(2)} yr`; draw(); });
+  document.getElementById('slR').addEventListener('input', e => { r = parseFloat(e.target.value); document.getElementById('lblR').textContent = `${(r * 100).toFixed(1)}%`; draw(); });
+
+  draw();
+})();
+</script>
+</body>
+</html>

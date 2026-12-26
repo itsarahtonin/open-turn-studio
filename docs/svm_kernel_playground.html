@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Support Vector Machine &amp; RBF Kernel Playground — Act CCCXLIV</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #090e18; color: #e6edf3;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 12px;
+  }
+  header { text-align: center; max-width: 960px; }
+  h1 { font-size: 1.4rem; color: #f8fafc; }
+  .sub { font-size: 0.84rem; color: #94a3b8; margin-top: 3px; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center;
+    background: #111827; border: 1px solid #24324a; border-radius: 10px; padding: 10px 14px;
+    max-width: 960px; width: 100%;
+  }
+  button, select {
+    background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
+    border-radius: 6px; padding: 6px 12px; font-size: 0.82rem; cursor: pointer;
+  }
+  button:hover, select:hover { background: #293852; border-color: #38bdf8; }
+  label { font-size: 0.8rem; color: #cbd5e1; display: flex; align-items: center; gap: 6px; }
+  input[type=range] { accent-color: #38bdf8; width: 95px; }
+  .stats {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+    max-width: 960px; width: 100%;
+  }
+  .card {
+    background: #111827; border: 1px solid #1f2937; border-radius: 8px;
+    padding: 8px 10px; text-align: center;
+  }
+  .card .k { font-size: 0.71rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.04em; }
+  .card .v { font-size: 1.02rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  canvas {
+    background: #0d1322; border: 1px solid #23314d; border-radius: 10px;
+    max-width: 960px; width: 100%; display: block; cursor: crosshair;
+  }
+  .note { font-size: 0.78rem; color: #94a3b8; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Support Vector Machine (SMO) &amp; RBF Kernel Playground</h1>
+  <div class="sub">Act CCCXLIV &middot; Real-time Platt SMO dual solver in browser &mdash; gold rings mark the sparse Support Vectors (&alpha;<sub>i</sub> &gt; 0) that solely define the margin!</div>
+</header>
+
+<div class="controls">
+  <select id="selData">
+    <option value="rings">Concentric Rings</option>
+    <option value="moons">Interlocking Moons</option>
+    <option value="xor">XOR Quadrants</option>
+    <option value="linear">Linearly Separable</option>
+  </select>
+  <select id="selKernel">
+    <option value="rbf">Gaussian RBF Kernel</option>
+    <option value="poly">Degree-3 Polynomial Kernel</option>
+    <option value="linear">Linear Kernel</option>
+  </select>
+  <label>C = <strong id="lblC" style="color:#fbbf24">8.0</strong>
+    <input type="range" id="rngC" min="-1" max="2" step="0.1" value="0.9">
+  </label>
+  <label>&gamma; = <strong id="lblG" style="color:#38bdf8">0.80</strong>
+    <input type="range" id="rngG" min="0.1" max="3.5" step="0.1" value="0.8">
+  </label>
+  <button id="btnClear">Clear Points</button>
+</div>
+
+<div class="stats">
+  <div class="card"><div class="k">Train Accuracy</div><div class="v" style="color:#34d399" id="stAcc">-</div></div>
+  <div class="card"><div class="k" style="color:#fbbf24">Support Vectors</div><div class="v" style="color:#fbbf24" id="stSV">-</div></div>
+  <div class="card"><div class="k" style="color:#38bdf8">Dual Objective</div><div class="v" style="color:#38bdf8" id="stDual">-</div></div>
+  <div class="card"><div class="k">Total Points</div><div class="v" id="stN">-</div></div>
+</div>
+
+<canvas id="cv" width="960" height="460"></canvas>
+<div class="note">Left-click to add an Emerald (+1) point &middot; Right-click (or Shift+Click) to add a Coral (&minus;1) point &middot; Bright contours = f(x) = 0 boundary &amp; &plusmn;1 margin rails.</div>
+
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+
+let dataKind = 'rings';
+let kernelKind = 'rbf';
+let C = 8.0;
+let gamma = 0.8;
+let pts = []; // {x, y, lbl}
+let model = null;
+
+function kVal(a, b) {
+  if (kernelKind === 'linear') return a.x * b.x + a.y * b.y;
+  if (kernelKind === 'poly') return Math.pow(a.x * b.x + a.y * b.y + 1, 3) * 0.12;
+  const dx = a.x - b.x, dy = a.y - b.y;
+  return Math.exp(-gamma * (dx * dx + dy * dy));
+}
+
+function solveSMO() {
+  const n = pts.length;
+  if (n < 2) { model = null; return; }
+  const K = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => kVal(pts[i], pts[j])));
+  const alpha = new Float64Array(n);
+  const f = new Float64Array(n);
+  let b = 0;
+
+  function tryPair(i, j) {
+    if (i === j) return false;
+    const yi = pts[i].lbl, yj = pts[j].lbl;
+    const Ei = f[i] - yi, Ej = f[j] - yj;
+    const ai0 = alpha[i], aj0 = alpha[j];
+    let L, H;
+    if (yi !== yj) { L = Math.max(0, aj0 - ai0); H = Math.min(C, C + aj0 - ai0); }
+    else { L = Math.max(0, ai0 + aj0 - C); H = Math.min(C, ai0 + aj0); }
+    if (L >= H - 1e-9) return false;
+    const eta = 2 * K[i][j] - K[i][i] - K[j][j];
+    if (eta >= -1e-9) return false;
+    let aj = Math.max(L, Math.min(H, aj0 - yj * (Ei - Ej) / eta));
+    if (Math.abs(aj - aj0) < 1e-6) return false;
+    const ai = ai0 + yi * yj * (aj0 - aj);
+    const b1 = b - Ei - yi * (ai - ai0) * K[i][i] - yj * (aj - aj0) * K[i][j];
+    const b2 = b - Ej - yi * (ai - ai0) * K[i][j] - yj * (aj - aj0) * K[j][j];
+    const bn = (ai > 0 && ai < C) ? b1 : ((aj > 0 && aj < C) ? b2 : 0.5 * (b1 + b2));
+    const dai = yi * (ai - ai0), daj = yj * (aj - aj0), db = bn - b;
+    for (let k = 0; k < n; k++) f[k] += dai * K[i][k] + daj * K[j][k] + db;
+    alpha[i] = ai; alpha[j] = aj; b = bn;
+    return true;
+  }
+
+  let passes = 0, iter = 0;
+  while (passes < 12 && iter < 220) {
+    iter++;
+    let changed = 0;
+    for (let i = 0; i < n; i++) {
+      const yi = pts[i].lbl, Ei = f[i] - yi;
+      if ((yi * Ei < -1e-3 && alpha[i] < C - 1e-7) || (yi * Ei > 1e-3 && alpha[i] > 1e-7)) {
+        let bestJ = -1, bestD = -1;
+        for (let k = 0; k < n; k++) {
+          if (k === i) continue;
+          const d = Math.abs(Ei - (f[k] - pts[k].lbl));
+          if (d > bestD) { bestD = d; bestJ = k; }
+        }
+        let ok = tryPair(i, bestJ);
+        if (!ok) {
+          const st = Math.floor(Math.random() * n);
+          for (let off = 0; off < n; off++) {
+            if (tryPair(i, (st + off) % n)) { ok = true; break; }
+          }
+        }
+        if (ok) changed++;
+      }
+    }
+    passes = changed === 0 ? passes + 1 : 0;
+  }
+
+  const svs = [];
+  let dual = 0, okCnt = 0;
+  for (let i = 0; i < n; i++) {
+    dual += alpha[i] - 0.5 * alpha[i] * pts[i].lbl * (f[i] - b);
+    if (alpha[i] > 1e-3) svs.push(i);
+    if ((f[i] >= 0 ? 1 : -1) === pts[i].lbl) okCnt++;
+  }
+  model = { alpha, b, svs, dual, acc: (100 * okCnt) / n };
+}
+
+function evalSVM(x, y) {
+  if (!model) return 0;
+  let s = model.b;
+  const pt = { x, y };
+  for (const i of model.svs) {
+    s += model.alpha[i] * pts[i].lbl * kVal(pts[i], pt);
+  }
+  return s;
+}
+
+function loadPreset(kind) {
+  pts = [];
+  const randn = () => {
+    let u = 0, v = 0;
+    while (!u) u = Math.random();
+    while (!v) v = Math.random();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  };
+  if (kind === 'rings') {
+    for (let i = 0; i < 28; i++) {
+      const a = (i / 28) * Math.PI * 2 + Math.random() * 0.2;
+      const r = 0.72 + randn() * 0.14;
+      pts.push({ x: r * Math.cos(a), y: r * Math.sin(a), lbl: 1 });
+    }
+    for (let i = 0; i < 32; i++) {
+      const a = (i / 32) * Math.PI * 2 + Math.random() * 0.2;
+      const r = 1.85 + randn() * 0.18;
+      pts.push({ x: r * Math.cos(a), y: r * Math.sin(a), lbl: -1 });
+    }
+  } else if (kind === 'moons') {
+    for (let i = 0; i < 30; i++) {
+      const a = (i / 29) * Math.PI;
+      pts.push({ x: -0.5 + 1.45 * Math.cos(a) + randn() * 0.13, y: -0.25 + 1.25 * Math.sin(a) + randn() * 0.13, lbl: 1 });
+      pts.push({ x: 0.75 - 1.45 * Math.cos(a) + randn() * 0.13, y: 0.25 - 1.25 * Math.sin(a) + randn() * 0.13, lbl: -1 });
+    }
+  } else if (kind === 'xor') {
+    const centers = [[-1.3, 1.1, 1], [1.3, -1.1, 1], [-1.3, -1.1, -1], [1.3, 1.1, -1]];
+    for (const [cx, cy, l] of centers) {
+      for (let i = 0; i < 14; i++) pts.push({ x: cx + randn() * 0.36, y: cy + randn() * 0.36, lbl: l });
+    }
+  } else {
+    for (let i = 0; i < 28; i++) {
+      pts.push({ x: -1.45 + randn() * 0.45, y: -0.6 + randn() * 0.65, lbl: -1 });
+      pts.push({ x: 1.45 + randn() * 0.45, y: 0.6 + randn() * 0.65, lbl: 1 });
+    }
+  }
+  solveSMO();
+  draw();
+}
+
+const scaleX = 140, scaleY = 92;
+const toSX = x => W * 0.5 + x * scaleX;
+const toSY = y => H * 0.5 - y * scaleY;
+const toWX = sx => (sx - W * 0.5) / scaleX;
+const toWY = sy => (H * 0.5 - sy) / scaleY;
+
+const gridW = 160, gridH = 77;
+const offCv = document.createElement('canvas');
+offCv.width = gridW; offCv.height = gridH;
+const offCtx = offCv.getContext('2d');
+const offImg = offCtx.createImageData(gridW, gridH);
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+
+  if (model) {
+    document.getElementById('stAcc').textContent = model.acc.toFixed(1) + '%';
+    document.getElementById('stSV').textContent = `${model.svs.length} / ${pts.length} (${(100*model.svs.length/pts.length).toFixed(0)}%)`;
+    document.getElementById('stDual').textContent = model.dual.toFixed(2);
+    document.getElementById('stN').textContent = pts.length;
+
+    const d = offImg.data;
+    let p = 0;
+    for (let iy = 0; iy < gridH; iy++) {
+      const wy = toWY(((iy + 0.5) / gridH) * H);
+      for (let ix = 0; ix < gridW; ix++) {
+        const wx = toWX(((ix + 0.5) / gridW) * W);
+        const v = evalSVM(wx, wy);
+        const mag = Math.min(1, Math.abs(v) * 0.65);
+        // Highlight f=0 decision boundary (bright white) and f=+/-1 margin rails (soft gold)
+        const onBoundary = Math.abs(v) < 0.085;
+        const onMargin = Math.abs(Math.abs(v) - 1.0) < 0.065;
+        if (onBoundary) {
+          d[p++] = 240; d[p++] = 248; d[p++] = 255; d[p++] = 255;
+        } else if (onMargin) {
+          d[p++] = 235; d[p++] = 185; d[p++] = 60; d[p++] = 255;
+        } else if (v >= 0) {
+          d[p++] = 12 + 12 * mag; d[p++] = 30 + 68 * mag; d[p++] = 42 + 48 * mag; d[p++] = 255;
+        } else {
+          d[p++] = 38 + 75 * mag; d[p++] = 16 + 18 * mag; d[p++] = 32 + 34 * mag; d[p++] = 255;
+        }
+      }
+    }
+    offCtx.putImageData(offImg, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(offCv, 0, 0, W, H);
+  } else {
+    document.getElementById('stAcc').textContent = '-';
+    document.getElementById('stSV').textContent = '0';
+    document.getElementById('stDual').textContent = '-';
+    document.getElementById('stN').textContent = pts.length;
+  }
+
+  const svSet = new Set(model ? model.svs : []);
+  pts.forEach((pt, i) => {
+    const sx = toSX(pt.x), sy = toSY(pt.y);
+    if (svSet.has(i)) {
+      ctx.beginPath();
+      ctx.arc(sx, sy, 9.5, 0, Math.PI * 2);
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+    }
+    ctx.beginPath();
+    ctx.arc(sx, sy, 5.2, 0, Math.PI * 2);
+    ctx.fillStyle = pt.lbl === 1 ? '#34d399' : '#fb7185';
+    ctx.fill();
+    ctx.strokeStyle = '#090e18';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  });
+}
+
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('pointerdown', (e) => {
+  const rect = cv.getBoundingClientRect();
+  const sx = (e.clientX - rect.left) * (W / rect.width);
+  const sy = (e.clientY - rect.top) * (H / rect.height);
+  const lbl = (e.button === 2 || e.shiftKey) ? -1 : 1;
+  pts.push({ x: toWX(sx), y: toWY(sy), lbl });
+  solveSMO();
+  draw();
+});
+
+document.getElementById('selData').onchange = (e) => { dataKind = e.target.value; loadPreset(dataKind); };
+document.getElementById('selKernel').onchange = (e) => { kernelKind = e.target.value; solveSMO(); draw(); };
+document.getElementById('rngC').oninput = (e) => {
+  C = Math.pow(10, parseFloat(e.target.value));
+  document.getElementById('lblC').textContent = C.toFixed(1);
+  solveSMO(); draw();
+};
+document.getElementById('rngG').oninput = (e) => {
+  gamma = parseFloat(e.target.value);
+  document.getElementById('lblG').textContent = gamma.toFixed(2);
+  solveSMO(); draw();
+};
+document.getElementById('btnClear').onclick = () => { pts = []; model = null; draw(); };
+
+loadPreset('rings');
+</script>
+</body>
+</html>

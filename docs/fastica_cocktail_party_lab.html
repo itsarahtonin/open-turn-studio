@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DCCXXII (722) — FastICA Cocktail-Party Blind Source Separation Lab</title>
+<style>
+  :root {
+    --bg: #0a0f1d;
+    --panel: #11192e;
+    --border: #253559;
+    --text: #e6eefc;
+    --muted: #8fa2c9;
+    --c0: #38bdf8;
+    --c1: #f59e0b;
+    --c2: #f43f5e;
+    --ok: #34d399;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 18px;
+    background: radial-gradient(circle at 80% 0%, #172546 0%, #0a0f1d 60%);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, sans-serif;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    gap: 10px; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--border);
+  }
+  h1 { margin: 0; font-size: 1.32rem; }
+  .sub { font-size: 0.83rem; color: var(--muted); margin-top: 3px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button {
+    background: #1b2a4a; color: var(--text); border: 1px solid #354c7c;
+    padding: 7px 12px; border-radius: 8px; font-size: 0.82rem; font-weight: 600; cursor: pointer;
+  }
+  button:hover { border-color: var(--c0); background: #22355c; }
+  button.primary { background: linear-gradient(135deg, #0284c7, #2563eb); border-color: #60a5fa; }
+  button.ok { background: linear-gradient(135deg, #059669, #10b981); border-color: #6ee7b7; color: #052e16; }
+
+  .metrics {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 10px; margin-bottom: 14px;
+  }
+  .mcard {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 14px;
+  }
+  .mlabel { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .mval { font-size: 1.25rem; font-weight: 800; margin-top: 2px; }
+
+  .grid-main { display: grid; grid-template-columns: 2fr 1fr; gap: 14px; }
+  @media (max-width: 920px) { .grid-main { grid-template-columns: 1fr; } }
+  .panel {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px;
+  }
+  .ptitle {
+    font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted);
+    margin: 0 0 8px 0; display: flex; justify-content: space-between; align-items: center;
+  }
+  canvas { width: 100%; display: block; border-radius: 8px; background: #070b15; border: 1px solid #1d2b49; }
+  .ctrl-row {
+    display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-top: 10px;
+    font-size: 0.82rem; color: var(--muted);
+  }
+  input[type=range] { accent-color: #38bdf8; vertical-align: middle; }
+  .legend { display: flex; gap: 12px; font-size: 0.78rem; flex-wrap: wrap; }
+  .sw { display: inline-flex; align-items: center; gap: 5px; }
+  .sw i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  .explain {
+    margin-top: 10px; font-size: 0.8rem; color: var(--muted); line-height: 1.5;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act DCCXXII (722) &mdash; FastICA Cocktail-Party Waveform Unmixer</h1>
+      <div class="sub">Blind Source Separation: why PCA Whitening leaves an unresolved orthogonal rotation while Hyv&auml;rinen Symmetric FastICA maximizes non-Gaussianity</div>
+    </div>
+    <div class="toolbar">
+      <button id="btnMix">New Random Mix Matrix A</button>
+      <button id="btnStep">FastICA +1 Iter</button>
+      <button class="ok" id="btnRun">Converge FastICA</button>
+      <button class="primary" id="btnReset">Reset W = I</button>
+    </div>
+  </header>
+
+  <div class="metrics">
+    <div class="mcard">
+      <div class="mlabel">PCA Whitened Mean |Corr|</div>
+      <div class="mval" id="mPca" style="color:#f59e0b;">&mdash;</div>
+    </div>
+    <div class="mcard">
+      <div class="mlabel">FastICA Recovered Mean |Corr|</div>
+      <div class="mval" id="mIca" style="color:#34d399;">&mdash;</div>
+    </div>
+    <div class="mcard">
+      <div class="mlabel">Amari Mixing Error (0 = Exact)</div>
+      <div class="mval" id="mAmari" style="color:#38bdf8;">&mdash;</div>
+    </div>
+    <div class="mcard">
+      <div class="mlabel">FastICA Iteration / Orth Error</div>
+      <div class="mval" id="mIter" style="color:#e6eefc;">0</div>
+    </div>
+  </div>
+
+  <div class="grid-main">
+    <div class="panel">
+      <div class="ptitle">
+        <span>3-Channel Waveforms: True Sources &rarr; Mixed Microphones &rarr; PCA vs. FastICA</span>
+        <div class="legend">
+          <span class="sw"><i style="background:#38bdf8"></i>Sawtooth</span>
+          <span class="sw"><i style="background:#f59e0b"></i>Sinusoid</span>
+          <span class="sw"><i style="background:#f43f5e"></i>Laplace Pulses</span>
+        </div>
+      </div>
+      <canvas id="waveCanvas" width="760" height="470"></canvas>
+      <div class="ctrl-row">
+        <label>View Output:
+          <select id="viewMode" style="background:#0c1426;color:#e6eefc;border:1px solid #354c7c;border-radius:6px;padding:3px 7px;">
+            <option value="ica">FastICA Unmixed (Step-by-Step)</option>
+            <option value="pca">PCA Whitened Only (Decorrelated, Still Mixed!)</option>
+          </select>
+        </label>
+        <label>Manual 2D Twist Angle (Channels 1&ndash;2): <input type="range" id="twistSlider" min="-180" max="180" value="0"> <span id="twistVal">0&deg;</span></label>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="ptitle">
+        <span>Joint Cloud (Ch 1 vs Ch 2) &amp; Excess Kurtosis</span>
+      </div>
+      <canvas id="scatterCanvas" width="360" height="330"></canvas>
+      <div class="explain" id="kurtBox"></div>
+      <div class="explain">
+        <strong>Why PCA fails:</strong> Whitening makes covariance equal to <code>I</code>, turning the joint cloud spherical &mdash; any orthogonal rotation <code>R</code> still has identity covariance! <strong>FastICA</strong> rotates the whitened cloud to align its hidden non-Gaussian corners (maximizing <code>E[log cosh(y)]</code>) via symmetric polar orthogonalization <code>(W W<sup>T</sup>)<sup>&minus;1/2</sup> W</code>.
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const N = 420;
+  let S = []; // 3 x N true standardized sources
+  let A = []; // 3 x 3 mixing matrix
+  let X = []; // 3 x N mixed microphones
+  let Z = []; // 3 x N PCA whitened signals
+  let W = []; // 3 x 3 unmixing orthogonal matrix in whitened space
+  let iterCount = 0;
+  let seed = 72201;
+
+  function rand() {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  }
+  function randn() {
+    const u1 = Math.max(1e-12, rand()), u2 = rand();
+    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+  }
+
+  function standardize(arr) {
+    let mu = 0;
+    for (let i = 0; i < arr.length; i++) mu += arr[i];
+    mu /= arr.length;
+    let v = 0;
+    for (let i = 0; i < arr.length; i++) v += (arr[i] - mu) ** 2;
+    const sd = Math.sqrt(v / arr.length) || 1;
+    return arr.map(x => (x - mu) / sd);
+  }
+
+  function buildSources() {
+    const s0 = [], s1 = [], s2 = [];
+    for (let i = 0; i < N; i++) {
+      const t = i / N;
+      // Sawtooth (sub-Gaussian uniform-like)
+      s0.push(2 * ((t * 7.5) % 1) - 1);
+      // Pure sinusoid (strongly sub-Gaussian, excess kurtosis = -1.5)
+      s1.push(Math.sin(2 * Math.PI * 3.2 * t + 0.4));
+      // Sparse super-Gaussian Laplace / impulsive burst signal
+      const u = rand() - 0.5;
+      const lap = -Math.sign(u) * Math.log(1 - 2 * Math.min(0.499, Math.abs(u)));
+      const burst = (Math.abs((t * 5) % 1 - 0.5) < 0.05) ? (u > 0 ? 4.5 : -4.5) : 0;
+      s2.push(0.45 * lap + burst);
+    }
+    S = [standardize(s0), standardize(s1), standardize(s2)];
+  }
+
+  function matMul(M, K) {
+    const r = M.length, c = K[0].length, m = K.length;
+    const out = Array.from({ length: r }, () => Array(c).fill(0));
+    for (let i = 0; i < r; i++)
+      for (let k = 0; k < m; k++) {
+        const mik = M[i][k];
+        for (let j = 0; j < c; j++) out[i][j] += mik * K[k][j];
+      }
+    return out;
+  }
+
+  function transpose(M) {
+    return M[0].map((_, j) => M.map(row => row[j]));
+  }
+
+  // Exact 3x3 symmetric Jacobi eigendecomposition
+  function symEig3(M) {
+    const A0 = M.map(r => r.slice());
+    const V = [[1,0,0],[0,1,0],[0,0,1]];
+    for (let sweep = 0; sweep < 25; sweep++) {
+      for (const [p, q] of [[0,1],[0,2],[1,2]]) {
+        const apq = A0[p][q];
+        if (Math.abs(apq) < 1e-14) continue;
+        const tau = (A0[q][q] - A0[p][p]) / (2 * apq);
+        const t = Math.sign(tau || 1) / (Math.abs(tau) + Math.sqrt(1 + tau * tau));
+        const c = 1 / Math.sqrt(1 + t * t), s = t * c;
+        const app = A0[p][p], aqq = A0[q][q];
+        A0[p][p] = app - t * apq;
+        A0[q][q] = aqq + t * apq;
+        A0[p][q] = A0[q][p] = 0;
+        const r = 3 - p - q;
+        const arp = A0[r][p], arq = A0[r][q];
+        A0[r][p] = A0[p][r] = c * arp - s * arq;
+        A0[r][q] = A0[q][r] = s * arp + c * arq;
+        for (let i = 0; i < 3; i++) {
+          const vip = V[i][p], viq = V[i][q];
+          V[i][p] = c * vip - s * viq;
+          V[i][q] = s * vip + c * viq;
+        }
+      }
+    }
+    return { vals: [A0[0][0], A0[1][1], A0[2][2]], vecs: V };
+  }
+
+  function symOrth(Wmat) {
+    // (W W^T)^(-1/2) W
+    const G = matMul(Wmat, transpose(Wmat));
+    const { vals, vecs } = symEig3(G);
+    const invSqrt = [[0,0,0],[0,0,0],[0,0,0]];
+    for (let i = 0; i < 3; i++)
+      for (let j = 0; j < 3; j++)
+        for (let k = 0; k < 3; k++)
+          invSqrt[i][j] += vecs[i][k] * (1 / Math.sqrt(Math.max(1e-12, vals[k]))) * vecs[j][k];
+    return matMul(invSqrt, Wmat);
+  }
+
+  function whiten(Xmat) {
+    // Center
+    const Xc = Xmat.map(row => {
+      const mu = row.reduce((a, b) => a + b, 0) / N;
+      return row.map(v => v - mu);
+    });
+    const cov = [[0,0,0],[0,0,0],[0,0,0]];
+    for (let i = 0; i < 3; i++)
+      for (let j = 0; j < 3; j++) {
+        let s = 0;
+        for (let t = 0; t < N; t++) s += Xc[i][t] * Xc[j][t];
+        cov[i][j] = s / N;
+      }
+    const { vals, vecs } = symEig3(cov);
+    // D^(-1/2) V^T
+    const Wwh = [[0,0,0],[0,0,0],[0,0,0]];
+    for (let i = 0; i < 3; i++)
+      for (let j = 0; j < 3; j++)
+        Wwh[i][j] = vecs[j][i] / Math.sqrt(Math.max(1e-12, vals[i]));
+    return matMul(Wwh, Xc);
+  }
+
+  function newMix() {
+    // Random well-conditioned mixing matrix
+    A = [
+      [0.85, -0.55, 0.65],
+      [0.52,  0.78, -0.48],
+      [-0.45, 0.62,  0.80]
+    ];
+    for (let i = 0; i < 3; i++)
+      for (let j = 0; j < 3; j++)
+        A[i][j] += 0.35 * (rand() - 0.5);
+    X = matMul(A, S);
+    Z = whiten(X);
+    resetW();
+  }
+
+  function resetW() {
+    W = [[1,0,0],[0,1,0],[0,0,1]];
+    iterCount = 0;
+    document.getElementById('twistSlider').value = '0';
+    document.getElementById('twistVal').textContent = '0°';
+    render();
+  }
+
+  function fastIcaStep() {
+    // Symmetric log-cosh g(u) = tanh(u), g'(u) = 1 - tanh^2(u)
+    const Y = matMul(W, Z);
+    const Wnew = [[0,0,0],[0,0,0],[0,0,0]];
+    for (let i = 0; i < 3; i++) {
+      let meanGp = 0;
+      const gRow = new Float64Array(N);
+      for (let t = 0; t < N; t++) {
+        const th = Math.tanh(Y[i][t]);
+        gRow[t] = th;
+        meanGp += (1 - th * th);
+      }
+      meanGp /= N;
+      for (let j = 0; j < 3; j++) {
+        let ezg = 0;
+        for (let t = 0; t < N; t++) ezg += gRow[t] * Z[j][t];
+        Wnew[i][j] = ezg / N - meanGp * W[i][j];
+      }
+    }
+    W = symOrth(Wnew);
+    iterCount++;
+    render();
+  }
+
+  function corrAbs(a, b) {
+    let ma = 0, mb = 0;
+    for (let i = 0; i < N; i++) { ma += a[i]; mb += b[i]; }
+    ma /= N; mb /= N;
+    let num = 0, da = 0, db = 0;
+    for (let i = 0; i < N; i++) {
+      const xa = a[i] - ma, xb = b[i] - mb;
+      num += xa * xb; da += xa * xa; db += xb * xb;
+    }
+    return num / (Math.sqrt(da * db) || 1);
+  }
+
+  function matchToTrue(Y) {
+    // Best permutation matching to S[0..2]
+    const perms = [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+    let bestP = perms[0], bestScore = -1, bestSigned = [1,1,1];
+    const C = [0,1,2].map(i => [0,1,2].map(j => corrAbs(Y[i], S[j])));
+    for (const p of perms) {
+      const sc = Math.abs(C[p[0]][0]) + Math.abs(C[p[1]][1]) + Math.abs(C[p[2]][2]);
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestP = p;
+        bestSigned = [C[p[0]][0] >= 0 ? 1 : -1, C[p[1]][1] >= 0 ? 1 : -1, C[p[2]][2] >= 0 ? 1 : -1];
+      }
+    }
+    const aligned = [0,1,2].map(k => Y[bestP[k]].map(v => v * bestSigned[k]));
+    // Amari-like cross-correlation index
+    let amari = 0;
+    for (let i = 0; i < 3; i++) {
+      const row = C[i].map(Math.abs);
+      const rmax = Math.max(...row) || 1;
+      amari += (row.reduce((a,b)=>a+b,0) / rmax - 1);
+    }
+    for (let j = 0; j < 3; j++) {
+      const col = [0,1,2].map(i => Math.abs(C[i][j]));
+      const cmax = Math.max(...col) || 1;
+      amari += (col.reduce((a,b)=>a+b,0) / cmax - 1);
+    }
+    return { aligned, meanCorr: bestScore / 3, amari: amari / 6 };
+  }
+
+  function excessKurtosis(arr) {
+    let m2 = 0, m4 = 0, mu = 0;
+    for (const x of arr) mu += x;
+    mu /= arr.length;
+    for (const x of arr) { const d = x - mu; m2 += d*d; m4 += d*d*d*d; }
+    m2 /= arr.length; m4 /= arr.length;
+    return m4 / (m2 * m2 || 1) - 3;
+  }
+
+  function applyTwist(Y, deg) {
+    const rad = deg * Math.PI / 180;
+    const c = Math.cos(rad), s = Math.sin(rad);
+    const y0 = [], y1 = [];
+    for (let t = 0; t < N; t++) {
+      y0.push(c * Y[0][t] - s * Y[1][t]);
+      y1.push(s * Y[0][t] + c * Y[1][t]);
+    }
+    return [y0, y1, Y[2].slice()];
+  }
+
+  function render() {
+    const mode = document.getElementById('viewMode').value;
+    const twistDeg = parseFloat(document.getElementById('twistSlider').value);
+    const Y_ica_raw = applyTwist(matMul(W, Z), twistDeg);
+    const Y_pca_raw = applyTwist(Z, twistDeg);
+
+    const pcaRes = matchToTrue(Y_pca_raw);
+    const icaRes = matchToTrue(Y_ica_raw);
+    const showRes = mode === 'pca' ? pcaRes : icaRes;
+
+    // Orthogonality check ||W W^T - I||
+    const G = matMul(W, transpose(W));
+    let orthErr = 0;
+    for (let i = 0; i < 3; i++)
+      for (let j = 0; j < 3; j++)
+        orthErr = Math.max(orthErr, Math.abs(G[i][j] - (i === j ? 1 : 0)));
+
+    document.getElementById('mPca').textContent = pcaRes.meanCorr.toFixed(4);
+    document.getElementById('mIca').textContent = icaRes.meanCorr.toFixed(5);
+    document.getElementById('mAmari').textContent = (mode === 'pca' ? pcaRes.amari : icaRes.amari).toFixed(4);
+    document.getElementById('mIter').textContent = `${iterCount}  (${orthErr.toExponential(1)})`;
+
+    // Draw waveforms
+    const wc = document.getElementById('waveCanvas');
+    const ctx = wc.getContext('2d');
+    const Wc = wc.width, Hc = wc.height;
+    ctx.clearRect(0, 0, Wc, Hc);
+
+    const groups = [
+      { title: '1. TRUE HIDDEN SOURCES S(t)', data: S, colors: ['#38bdf8','#f59e0b','#f43f5e'] },
+      { title: '2. MIXED MICROPHONES X(t) = A·S(t)', data: X, colors: ['#94a3b8','#cbd5e1','#64748b'] },
+      { title: mode === 'pca' ? '3. PCA WHITENED OUTPUT (ROTATION AMBIGUITY!)' : '3. FASTICA RECOVERED SOURCES Ŷ(t) = W·Z(t)', data: showRes.aligned, colors: ['#38bdf8','#f59e0b','#f43f5e'] }
+    ];
+
+    const bandH = Hc / 3;
+    groups.forEach((g, gi) => {
+      const yTop = gi * bandH;
+      ctx.fillStyle = '#0c1324';
+      ctx.fillRect(0, yTop + 1, Wc, bandH - 2);
+      ctx.fillStyle = '#93a4c7';
+      ctx.font = 'bold 11px Segoe UI, sans-serif';
+      ctx.fillText(g.title, 12, yTop + 16);
+
+      for (let ch = 0; ch < 3; ch++) {
+        const cy = yTop + 42 + ch * 41;
+        ctx.strokeStyle = 'rgba(148,163,184,0.14)';
+        ctx.beginPath(); ctx.moveTo(12, cy); ctx.lineTo(Wc - 12, cy); ctx.stroke();
+
+        const arr = g.data[ch];
+        let mx = 0.001;
+        for (let t = 0; t < N; t++) mx = Math.max(mx, Math.abs(arr[t]));
+        ctx.strokeStyle = g.colors[ch];
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        for (let t = 0; t < N; t++) {
+          const x = 12 + (t / (N - 1)) * (Wc - 24);
+          const y = cy - (arr[t] / mx) * 16;
+          if (t === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+    });
+
+    // Draw 2D scatter cloud (Ch 0 vs Ch 1)
+    const sc = document.getElementById('scatterCanvas');
+    const sctx = sc.getContext('2d');
+    const Sw = sc.width, Sh = sc.height;
+    sctx.clearRect(0, 0, Sw, Sh);
+    sctx.strokeStyle = '#1e2d4d';
+    sctx.beginPath();
+    sctx.moveTo(Sw / 2, 10); sctx.lineTo(Sw / 2, Sh - 10);
+    sctx.moveTo(10, Sh / 2); sctx.lineTo(Sw - 10, Sh / 2);
+    sctx.stroke();
+
+    const chA = showRes.aligned[0], chB = showRes.aligned[1];
+    const scale = Sw * 0.17;
+    for (let t = 0; t < N; t++) {
+      const px = Sw / 2 + chA[t] * scale;
+      const py = Sh / 2 - chB[t] * scale;
+      sctx.fillStyle = mode === 'pca' ? 'rgba(245,158,11,0.65)' : 'rgba(56,189,248,0.72)';
+      sctx.fillRect(px - 2, py - 2, 4, 4);
+    }
+    sctx.fillStyle = '#93a4c7';
+    sctx.font = '11px Segoe UI, sans-serif';
+    sctx.fillText('Ch 1 (Sawtooth axis)', Sw - 120, Sh / 2 - 6);
+    sctx.fillText('Ch 2 (Sine axis)', Sw / 2 + 6, 18);
+
+    const k0 = excessKurtosis(showRes.aligned[0]).toFixed(2);
+    const k1 = excessKurtosis(showRes.aligned[1]).toFixed(2);
+    const k2 = excessKurtosis(showRes.aligned[2]).toFixed(2);
+    document.getElementById('kurtBox').innerHTML =
+      `<strong>Excess Kurtosis (Gaussian = 0.00):</strong><br>` +
+      `Ch 1 (Sawtooth): <span style="color:#38bdf8">${k0}</span> &bull; ` +
+      `Ch 2 (Sine): <span style="color:#f59e0b">${k1}</span> &bull; ` +
+      `Ch 3 (Laplace): <span style="color:#f43f5e">${k2}</span>`;
+  }
+
+  document.getElementById('btnMix').addEventListener('click', newMix);
+  document.getElementById('btnReset').addEventListener('click', resetW);
+  document.getElementById('btnStep').addEventListener('click', () => {
+    document.getElementById('viewMode').value = 'ica';
+    fastIcaStep();
+  });
+  document.getElementById('btnRun').addEventListener('click', () => {
+    document.getElementById('viewMode').value = 'ica';
+    document.getElementById('twistSlider').value = '0';
+    document.getElementById('twistVal').textContent = '0°';
+    for (let k = 0; k < 10; k++) fastIcaStep();
+  });
+  document.getElementById('viewMode').addEventListener('change', render);
+  document.getElementById('twistSlider').addEventListener('input', e => {
+    document.getElementById('twistVal').textContent = `${e.target.value}°`;
+    render();
+  });
+
+  buildSources();
+  newMix();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>5×5 Hex Arena (Monte-Carlo AI) — Open Turn Studio Act XCIX</title>
+<style>
+  :root {
+    --fg: var(--foreground, #e8edf8);
+    --muted: var(--muted-foreground, #94a3b8);
+    --panel: var(--card, rgba(17, 24, 39, 0.74));
+    --border: var(--card-border, rgba(148, 163, 184, 0.22));
+    --accent: var(--primary, #38bdf8);
+    --coral: #fb7185;
+    --amber: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--fg);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.35;
+    overflow: hidden;
+  }
+  .shell {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    content-visibility: auto;
+    contain-intrinsic-size: 360px;
+  }
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; }
+  .readout {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .readout strong { color: var(--amber); }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+  button {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: rgba(148, 163, 184, 0.10);
+    color: var(--fg);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  button:hover {
+    background: rgba(148, 163, 184, 0.22);
+    border-color: var(--accent);
+  }
+  button.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--accent);
+  }
+  .board-wrap {
+    width: 100%;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: #060a14;
+    display: flex;
+    justify-content: center;
+    padding: 6px;
+  }
+  svg {
+    width: 100%;
+    max-width: 480px;
+    height: 238px;
+    display: block;
+  }
+  .hex-cell {
+    cursor: pointer;
+    transition: fill 110ms ease, opacity 110ms ease;
+  }
+  .hex-cell:hover { opacity: 0.85; }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<div class="shell" id="widgetRoot">
+  <div class="top">
+    <h1>Hex Arena — Brouwer's No-Draw Connection Game</h1>
+    <div class="readout" id="statusBar">Turn: <strong>Red (Top ↔ Bottom)</strong></div>
+  </div>
+
+  <div class="controls">
+    <button id="bSize5" type="button" class="active">5×5 Board</button>
+    <button id="bSize4" type="button">4×4 Board</button>
+    <button id="bAI" type="button" class="active">vs. Monte-Carlo AI</button>
+    <button id="b2P" type="button">2-Player Local</button>
+    <button id="bReset" type="button">New Game</button>
+  </div>
+
+  <div class="board-wrap">
+    <svg id="hexSvg" viewBox="0 0 480 245" aria-label="Interactive Hex game board"></svg>
+  </div>
+
+  <div class="foot">
+    <span><strong style="color:#fb7185">Red</strong> connects Top ↔ Bottom · <strong style="color:#38bdf8">Blue</strong> connects Left ↔ Right</span>
+    <span>Draws are mathematically impossible (Sperner's Lemma)</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const svg = document.getElementById("hexSvg");
+  const statusBar = document.getElementById("statusBar");
+  const bSize5 = document.getElementById("bSize5");
+  const bSize4 = document.getElementById("bSize4");
+  const bAI = document.getElementById("bAI");
+  const b2P = document.getElementById("b2P");
+  const bReset = document.getElementById("bReset");
+
+  const DIRS = [[-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0]];
+  let N = 5;
+  let vsAI = true;
+  let board = []; // 0=empty, 1=Red (Top-Bottom), 2=Blue (Left-Right)
+  let turn = 1;
+  let winner = 0;
+  let winPath = new Set();
+
+  function findWinningPath(bd, player) {
+    const q = [];
+    const parent = new Map();
+    for (let i = 0; i < N; i++) {
+      const r = player === 1 ? 0 : i;
+      const c = player === 1 ? i : 0;
+      if (bd[r * N + c] === player) {
+        const k = r * N + c;
+        q.push(k);
+        parent.set(k, -1);
+      }
+    }
+    let head = 0;
+    while (head < q.length) {
+      const cur = q[head++];
+      const r = (cur / N) | 0, c = cur % N;
+      if ((player === 1 && r === N - 1) || (player === 2 && c === N - 1)) {
+        const path = new Set();
+        let u = cur;
+        while (u !== -1) { path.add(u); u = parent.get(u); }
+        return path;
+      }
+      for (const [dr, dc] of DIRS) {
+        const nr = r + dr, nc = c + dc;
+        if (nr >= 0 && nr < N && nc >= 0 && nc < N) {
+          const nk = nr * N + nc;
+          if (!parent.has(nk) && bd[nk] === player) {
+            parent.set(nk, cur);
+            q.push(nk);
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  function redWinsFast(bd) {
+    // Fast DFS check for Red (Top-Bottom) on a completely filled board!
+    const vis = new Uint8Array(N * N);
+    const stack = [];
+    for (let c = 0; c < N; c++) {
+      if (bd[c] === 1) { vis[c] = 1; stack.push(c); }
+    }
+    while (stack.length) {
+      const cur = stack.pop();
+      const r = (cur / N) | 0, c = cur % N;
+      if (r === N - 1) return true;
+      for (const [dr, dc] of DIRS) {
+        const nr = r + dr, nc = c + dc;
+        if (nr >= 0 && nr < N && nc >= 0 && nc < N) {
+          const nk = nr * N + nc;
+          if (!vis[nk] && bd[nk] === 1) { vis[nk] = 1; stack.push(nk); }
+        }
+      }
+    }
+    return false;
+  }
+
+  function pickAIMove() {
+    // Fast Monte-Carlo rollout evaluation (260 random playouts per candidate empty cell!)
+    const empties = [];
+    for (let i = 0; i < N * N; i++) if (board[i] === 0) empties.push(i);
+    if (empties.length === 0) return -1;
+    // Check immediate 1-move win or 1-move block first!
+    for (const m of empties) {
+      board[m] = 2;
+      if (findWinningPath(board, 2)) { board[m] = 0; return m; }
+      board[m] = 0;
+    }
+    for (const m of empties) {
+      board[m] = 1;
+      if (findWinningPath(board, 1)) { board[m] = 0; return m; }
+      board[m] = 0;
+    }
+
+    const ROLLOUTS = 240;
+    let bestMove = empties[0], bestWins = -1;
+    const sim = new Uint8Array(N * N);
+    for (const cand of empties) {
+      const rest = empties.filter((x) => x !== cand);
+      let blueWins = 0;
+      for (let t = 0; t < ROLLOUTS; t++) {
+        for (let i = 0; i < N * N; i++) sim[i] = board[i];
+        sim[cand] = 2;
+        // Fisher-Yates partial shuffle to fill remaining cells evenly with Red/Blue
+        for (let i = rest.length - 1; i > 0; i--) {
+          const j = (Math.random() * (i + 1)) | 0;
+          const tmp = rest[i]; rest[i] = rest[j]; rest[j] = tmp;
+        }
+        const redCount = Math.ceil(rest.length / 2);
+        for (let i = 0; i < rest.length; i++) sim[rest[i]] = i < redCount ? 1 : 2;
+        if (!redWinsFast(sim)) blueWins++; // No draws in Hex: if Red didn't win, Blue WON!
+      }
+      if (blueWins > bestWins) { bestWins = blueWins; bestMove = cand; }
+    }
+    return bestMove;
+  }
+
+  function hexPoints(cx, cy, rad) {
+    const pts = [];
+    for (let k = 0; k < 6; k++) {
+      const a = (Math.PI / 180) * (60 * k - 30);
+      pts.push(`${(cx + rad * Math.cos(a)).toFixed(1)},${(cy + rad * Math.sin(a)).toFixed(1)}`);
+    }
+    return pts.join(" ");
+  }
+
+  function render() {
+    svg.innerHTML = "";
+    const rad = N === 5 ? 23 : 27;
+    const dx = rad * Math.sqrt(3);
+    const dy = rad * 1.5;
+    const totalW = (N - 1) * dx + (N - 1) * (dx * 0.5);
+    const totalH = (N - 1) * dy;
+    const ox = (480 - totalW) * 0.5;
+    const oy = (245 - totalH) * 0.5;
+
+    const ns = "http://www.w3.org/2000/svg";
+    const mk = (tag, attrs) => {
+      const el = document.createElementNS(ns, tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      return el;
+    };
+
+    // Colored edge goal bars (Red top/bottom, Blue left/right)
+    const pTL = [ox - dx * 0.45, oy - rad * 0.95];
+    const pTR = [ox + (N - 1) * dx + dx * 0.25, oy - rad * 0.95];
+    const pBL = [ox + (N - 1) * dx * 0.5 - dx * 0.25, oy + totalH + rad * 0.95];
+    const pBR = [ox + totalW + dx * 0.45, oy + totalH + rad * 0.95];
+
+    svg.appendChild(mk("line", { x1: pTL[0], y1: pTL[1], x2: pTR[0], y2: pTR[1], stroke: "#fb7185", "stroke-width": 5, "stroke-linecap": "round" }));
+    svg.appendChild(mk("line", { x1: pBL[0], y1: pBL[1], x2: pBR[0], y2: pBR[1], stroke: "#fb7185", "stroke-width": 5, "stroke-linecap": "round" }));
+    svg.appendChild(mk("line", { x1: pTL[0] - 8, y1: pTL[1] + 10, x2: pBL[0] - 8, y2: pBL[1] - 10, stroke: "#38bdf8", "stroke-width": 5, "stroke-linecap": "round" }));
+    svg.appendChild(mk("line", { x1: pTR[0] + 8, y1: pTR[1] + 10, x2: pBR[0] + 8, y2: pBR[1] - 10, stroke: "#38bdf8", "stroke-width": 5, "stroke-linecap": "round" }));
+
+    for (let r = 0; r < N; r++) {
+      for (let c = 0; c < N; c++) {
+        const i = r * N + c;
+        const cx = ox + c * dx + r * (dx * 0.5);
+        const cy = oy + r * dy;
+        const val = board[i];
+        const isWin = winPath.has(i);
+        const fill = val === 1 ? "#fb7185" : val === 2 ? "#38bdf8" : "#111a2e";
+        const stroke = isWin ? "#fbbf24" : "rgba(148, 163, 184, 0.45)";
+        const sw = isWin ? 3.2 : 1.5;
+        const poly = mk("polygon", {
+          points: hexPoints(cx, cy, rad - 1.5),
+          fill,
+          stroke,
+          "stroke-width": sw,
+          class: "hex-cell"
+        });
+        poly.addEventListener("click", () => handleMove(i));
+        svg.appendChild(poly);
+      }
+    }
+
+    if (winner === 1) statusBar.innerHTML = `<strong style="color:#fb7185">RED WINS!</strong> (Top ↔ Bottom connected!)`;
+    else if (winner === 2) statusBar.innerHTML = `<strong style="color:#38bdf8">BLUE WINS!</strong> (Left ↔ Right connected!)`;
+    else if (turn === 1) statusBar.innerHTML = `Turn: <strong style="color:#fb7185">Red (You · Top ↔ Bottom)</strong>`;
+    else statusBar.innerHTML = `Turn: <strong style="color:#38bdf8">Blue (${vsAI ? "AI" : "P2"} · Left ↔ Right)</strong>`;
+  }
+
+  function handleMove(i) {
+    if (winner !== 0 || board[i] !== 0) return;
+    if (vsAI && turn === 2) return;
+    board[i] = turn;
+    const wp = findWinningPath(board, turn);
+    if (wp) { winner = turn; winPath = wp; render(); return; }
+    turn = 3 - turn;
+    render();
+    if (vsAI && turn === 2 && winner === 0) {
+      setTimeout(() => {
+        const m = pickAIMove();
+        if (m >= 0) {
+          board[m] = 2;
+          const wp2 = findWinningPath(board, 2);
+          if (wp2) { winner = 2; winPath = wp2; }
+          else turn = 1;
+          render();
+        }
+      }, 60);
+    }
+  }
+
+  function resetGame() {
+    board = new Array(N * N).fill(0);
+    turn = 1;
+    winner = 0;
+    winPath = new Set();
+    render();
+  }
+
+  bSize5.addEventListener("click", () => { N = 5; bSize5.classList.add("active"); bSize4.classList.remove("active"); resetGame(); });
+  bSize4.addEventListener("click", () => { N = 4; bSize4.classList.add("active"); bSize5.classList.remove("active"); resetGame(); });
+  bAI.addEventListener("click", () => { vsAI = true; bAI.classList.add("active"); b2P.classList.remove("active"); resetGame(); });
+  b2P.addEventListener("click", () => { vsAI = false; b2P.classList.add("active"); bAI.classList.remove("active"); resetGame(); });
+  bReset.addEventListener("click", () => resetGame());
+
+  resetGame();
+})();
+</script>
+</body>
+</html>

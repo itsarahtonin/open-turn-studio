@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 1,314 — ALT (A* + Landmarks) vs. Euclidean A* vs. Dijkstra Canyon Race Studio</title>
+<style>
+  :root {
+    --bg: #070b14; --panel: #0f1726; --border: #1f3154; --text: #e6effa; --muted: #8ea5c8;
+    --cyan: #38bdf8; --gold: #fbbf24; --emerald: #34d399; --rose: #fb7185; --violet: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: radial-gradient(circle at 25% 0%, #12213d, var(--bg) 62%); color: var(--text); font-family: system-ui, -apple-system, Segoe UI, sans-serif; min-height: 100vh; padding: 16px; }
+  header { max-width: 1240px; margin: 0 auto 12px; border-bottom: 1px solid var(--border); padding-bottom: 10px; display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 10px; }
+  h1 { font-size: 1.38rem; background: linear-gradient(90deg, var(--emerald), var(--cyan), var(--gold)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { color: var(--muted); font-size: 0.83rem; margin-top: 3px; }
+  .bar { max-width: 1240px; margin: 0 auto 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button.btn { background: #15233e; color: var(--text); border: 1px solid #2b4475; padding: 7px 12px; border-radius: 7px; cursor: pointer; font-size: 0.82rem; font-weight: 600; }
+  button.btn:hover { border-color: var(--cyan); }
+  button.btn.primary { background: linear-gradient(135deg, #059669, #0284c7); border-color: var(--emerald); }
+  .grid3 { max-width: 1240px; margin: 0 auto; display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  @media (max-width: 960px) { .grid3 { grid-template-columns: 1fr; } }
+  .card { background: rgba(15, 23, 38, 0.92); border: 1px solid var(--border); border-radius: 12px; padding: 12px; }
+  .card h2 { font-size: 0.86rem; text-transform: uppercase; letter-spacing: 0.08em; display: flex; justify-content: space-between; margin-bottom: 8px; }
+  .stat { font-family: ui-monospace, Consolas, monospace; font-size: 0.82rem; color: var(--gold); }
+  canvas { width: 100%; aspect-ratio: 1; display: block; background: #050912; border: 1px solid #1d2e4e; border-radius: 8px; cursor: crosshair; }
+  .foot { max-width: 1240px; margin: 12px auto 0; font-size: 0.82rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act 1,314 — ALT (A* + Landmarks + Triangle Inequality) Canyon Race Studio</h1>
+    <div class="sub">Click Any Grid to Paint/Erase Canyon Walls • All 3 Find the Exact Same Shortest Path — Compare Explored States Live!</div>
+  </div>
+</header>
+
+<div class="bar">
+  <button class="btn primary" id="btnRace">▶ Run Synchronized Race</button>
+  <button class="btn" id="btnCanyon">Double Canyon</button>
+  <button class="btn" id="btnSpiral">Spiral Trap</button>
+  <button class="btn" id="btnClear">Clear Walls</button>
+  <label style="font-size:0.82rem;color:var(--muted);display:flex;align-items:center;gap:6px;margin-left:auto">
+    Landmarks k = <strong id="lblK" style="color:var(--gold)">6</strong>
+    <input type="range" id="slK" min="2" max="10" step="1" value="6" style="accent-color:var(--gold)">
+  </label>
+</div>
+
+<main class="grid3">
+  <section class="card">
+    <h2 style="color:var(--rose)">1. Dijkstra (h = 0) <span class="stat" id="stDij">0 pops</span></h2>
+    <canvas id="cvDij" width="380" height="380"></canvas>
+  </section>
+  <section class="card">
+    <h2 style="color:var(--cyan)">2. Euclidean A* <span class="stat" id="stEuc">0 pops</span></h2>
+    <canvas id="cvEuc" width="380" height="380"></canvas>
+  </section>
+  <section class="card">
+    <h2 style="color:var(--emerald)">3. ALT (Triangle Ineq.) <span class="stat" id="stAlt">0 pops</span></h2>
+    <canvas id="cvAlt" width="380" height="380"></canvas>
+  </section>
+</main>
+
+<div class="foot">
+  <div id="summary">Ready! Gold stars on panel 3 show farthest-point landmarks L₁…Lₖ providing admissible lower bound max|d(L,t) − d(L,u)|.</div>
+  <div>Green = Start (2, 13) • Amber = Goal (23, 13) • Cyan/Rose/Emerald = Explored • White = Exact Shortest Path</div>
+</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const N = 26, SRC = 13 * N + 2, TGT = 13 * N + 23;
+  const walls = new Uint8Array(N * N);
+  let kLM = 6, landmarks = [], lmDists = [], anim = null;
+
+  function presetCanyon() {
+    walls.fill(0);
+    for (let y = 0; y < 22; y++) walls[y * N + 8] = 1;
+    for (let y = 4; y < N; y++) walls[y * N + 17] = 1;
+  }
+  function presetSpiral() {
+    walls.fill(0);
+    for (let x = 5; x <= 20; x++) { walls[4 * N + x] = 1; walls[21 * N + x] = 1; }
+    for (let y = 4; y <= 21; y++) walls[y * N + 20] = 1;
+    for (let y = 8; y <= 17; y++) walls[y * N + 5] = 1;
+    for (let x = 5; x <= 16; x++) { walls[8 * N + x] = 1; walls[17 * N + x] = 1; }
+    walls[13 * N + 2] = 0; walls[13 * N + 23] = 0;
+  }
+  presetCanyon();
+
+  function neighbors(u) {
+    const x = u % N, y = (u / N) | 0, out = [];
+    const dirs = [[1,0,1],[-1,0,1],[0,1,1],[0,-1,1],[1,1,1.4142],[1,-1,1.4142],[-1,1,1.4142],[-1,-1,1.4142]];
+    for (const [dx, dy, w] of dirs) {
+      const nx = x + dx, ny = y + dy;
+      if (nx >= 0 && nx < N && ny >= 0 && ny < N) {
+        const v = ny * N + nx;
+        if (!walls[v]) out.push([v, w]);
+      }
+    }
+    return out;
+  }
+
+  function dijkstraAll(src) {
+    const dist = new Float64Array(N * N).fill(1e9);
+    dist[src] = 0;
+    const pq = [[0, src]];
+    while (pq.length) {
+      let bi = 0;
+      for (let i = 1; i < pq.length; i++) if (pq[i][0] < pq[bi][0]) bi = i;
+      const [d, u] = pq.splice(bi, 1)[0];
+      if (d > dist[u] + 1e-9) continue;
+      for (const [v, w] of neighbors(u)) {
+        if (d + w < dist[v]) { dist[v] = d + w; pq.push([d + w, v]); }
+      }
+    }
+    return dist;
+  }
+
+  function buildLandmarks() {
+    landmarks = [0];
+    if (walls[0]) for (let i = 0; i < N * N; i++) if (!walls[i]) { landmarks = [i]; break; }
+    lmDists = [dijkstraAll(landmarks[0])];
+    for (let k = 1; k < kLM; k++) {
+      let bestU = -1, bestD = -1;
+      for (let u = 0; u < N * N; u++) {
+        if (walls[u]) continue;
+        let md = 1e9;
+        for (const ld of lmDists) if (ld[u] < md) md = ld[u];
+        if (md < 1e8 && md > bestD) { bestD = md; bestU = u; }
+      }
+      if (bestU < 0) break;
+      landmarks.push(bestU);
+      lmDists.push(dijkstraAll(bestU));
+    }
+  }
+
+  function runAStarTrace(hFn) {
+    const g = new Float64Array(N * N).fill(1e9);
+    const parent = new Int32Array(N * N).fill(-1);
+    g[SRC] = 0;
+    const pq = [[hFn(SRC), 0, SRC]];
+    const order = [];
+    let found = false;
+    while (pq.length) {
+      let bi = 0;
+      for (let i = 1; i < pq.length; i++) if (pq[i][0] < pq[bi][0]) bi = i;
+      const [f, gu, u] = pq.splice(bi, 1)[0];
+      if (gu > g[u] + 1e-9) continue;
+      order.push(u);
+      if (u === TGT) { found = true; break; }
+      for (const [v, w] of neighbors(u)) {
+        const ng = gu + w;
+        if (ng + 1e-9 < g[v]) { g[v] = ng; parent[v] = u; pq.push([ng + hFn(v), ng, v]); }
+      }
+    }
+    const path = [];
+    if (found) { let c = TGT; while (c !== -1) { path.push(c); c = parent[c]; } path.reverse(); }
+    return { order, path, dist: found ? g[TGT] : Infinity };
+  }
+
+  function drawPanel(cv, trace, stepIdx, fillCol, showLM) {
+    const ctx = cv.getContext('2d'), cs = cv.width / N;
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    for (let y = 0; y < N; y++) {
+      for (let x = 0; x < N; x++) {
+        const u = y * N + x;
+        ctx.fillStyle = walls[u] ? '#263552' : '#080e1c';
+        ctx.fillRect(x * cs + 0.5, y * cs + 0.5, cs - 1, cs - 1);
+      }
+    }
+    const lim = Math.min(stepIdx, trace.order.length);
+    ctx.fillStyle = fillCol;
+    for (let i = 0; i < lim; i++) {
+      const u = trace.order[i], x = u % N, y = (u / N) | 0;
+      ctx.fillRect(x * cs + 1, y * cs + 1, cs - 2, cs - 2);
+    }
+    if (lim >= trace.order.length && trace.path.length) {
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3;
+      ctx.beginPath();
+      trace.path.forEach((u, i) => {
+        const px = (u % N + 0.5) * cs, py = (((u / N) | 0) + 0.5) * cs;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+    }
+    if (showLM) {
+      ctx.fillStyle = '#fbbf24';
+      landmarks.forEach(u => {
+        const px = (u % N + 0.5) * cs, py = (((u / N) | 0) + 0.5) * cs;
+        ctx.beginPath(); ctx.arc(px, py, 4.5, 0, Math.PI * 2); ctx.fill();
+      });
+    }
+    const sx = (SRC % N + 0.5) * cs, sy = (((SRC / N) | 0) + 0.5) * cs;
+    const tx = (TGT % N + 0.5) * cs, ty = (((TGT / N) | 0) + 0.5) * cs;
+    ctx.fillStyle = '#34d399'; ctx.beginPath(); ctx.arc(sx, sy, 6, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fbbf24'; ctx.beginPath(); ctx.arc(tx, ty, 6, 0, Math.PI * 2); ctx.fill();
+  }
+
+  let tDij, tEuc, tAlt, frame = 0;
+  function startRace() {
+    if (anim) cancelAnimationFrame(anim);
+    buildLandmarks();
+    const tx = TGT % N, ty = (TGT / N) | 0;
+    tDij = runAStarTrace(() => 0);
+    tEuc = runAStarTrace(u => Math.hypot((u % N) - tx, ((u / N) | 0) - ty));
+    tAlt = runAStarTrace(u => {
+      let mx = 0;
+      for (const ld of lmDists) { const d = Math.abs(ld[TGT] - ld[u]); if (d > mx) mx = d; }
+      return mx;
+    });
+    frame = 0;
+    const maxF = Math.max(tDij.order.length, tEuc.order.length, tAlt.order.length);
+    const tick = () => {
+      frame = Math.min(maxF, frame + 4);
+      drawPanel($('cvDij'), tDij, frame, 'rgba(251, 113, 133, 0.42)', false);
+      drawPanel($('cvEuc'), tEuc, frame, 'rgba(56, 189, 248, 0.42)', false);
+      drawPanel($('cvAlt'), tAlt, frame, 'rgba(52, 211, 153, 0.48)', true);
+      $('stDij').textContent = `${Math.min(frame, tDij.order.length)} pops`;
+      $('stEuc').textContent = `${Math.min(frame, tEuc.order.length)} pops`;
+      $('stAlt').textContent = `${Math.min(frame, tAlt.order.length)} pops`;
+      if (frame < maxF) anim = requestAnimationFrame(tick);
+      else {
+        const spD = (tDij.order.length / Math.max(1, tAlt.order.length)).toFixed(2);
+        const spE = (tEuc.order.length / Math.max(1, tAlt.order.length)).toFixed(2);
+        $('summary').textContent = isFinite(tAlt.dist)
+          ? `Exact shortest path = ${tAlt.dist.toFixed(2)} | ALT(${kLM}-LM) explored ${tAlt.order.length} cells: ${spD}× fewer than Dijkstra (${tDij.order.length}) & ${spE}× fewer than Euclidean A* (${tEuc.order.length})!`
+          : 'No path exists between Start and Goal — erase a gap in the wall!';
+      }
+    };
+    anim = requestAnimationFrame(tick);
+  }
+
+  ['cvDij', 'cvEuc', 'cvAlt'].forEach(id => {
+    $(id).onclick = e => {
+      const cv = $(id), r = cv.getBoundingClientRect();
+      const x = Math.floor(((e.clientX - r.left) / r.width) * N);
+      const y = Math.floor(((e.clientY - r.top) / r.height) * N);
+      const u = y * N + x;
+      if (u !== SRC && u !== TGT) { walls[u] ^= 1; startRace(); }
+    };
+  });
+
+  $('btnRace').onclick = startRace;
+  $('btnCanyon').onclick = () => { presetCanyon(); startRace(); };
+  $('btnSpiral').onclick = () => { presetSpiral(); startRace(); };
+  $('btnClear').onclick = () => { walls.fill(0); startRace(); };
+  $('slK').oninput = e => { kLM = +e.target.value; $('lblK').textContent = String(kLM); startRace(); };
+
+  startRace();
+})();
+</script>
+</body>
+</html>

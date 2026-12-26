@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 841 — Bloom Filter &amp; HyperLogLog Streaming Sketches Studio</title>
+<style>
+  :root { --bg:#060a14; --panel:#0f172a; --ink:#e2e8f0; --muted:#94a3b8; --cyan:#38bdf8; --gold:#fbbf24; --green:#34d399; --rose:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; padding:18px; }
+  h1 { margin:0 0 4px; font-size:1.3rem; color:var(--cyan); }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; max-width:1120px; }
+  .card { background:var(--panel); border:1px solid #1e293b; border-radius:12px; padding:14px; }
+  .card h2 { margin:0 0 8px; font-size:1.0rem; color:var(--gold); }
+  canvas { display:block; width:100%; border-radius:8px; background:#04070f; border:1px solid #1e293b; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:8px 0; font-size:0.82rem; }
+  .btns { display:flex; flex-wrap:wrap; gap:7px; margin:8px 0; }
+  button { background:#1e293b; color:var(--ink); border:1px solid #334155; border-radius:8px; padding:7px 11px; font-size:0.8rem; font-weight:700; cursor:pointer; }
+  button.primary { background:#0284c7; border-color:#38bdf8; color:#fff; }
+  button.go { background:#065f46; border-color:#34d399; color:#fff; }
+  input[type=text] { background:#080e1c; color:#fff; border:1px solid #334155; border-radius:8px; padding:6px 9px; font-family:monospace; font-size:0.84rem; width:165px; }
+  .stats { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }
+  .stat { background:#080e1c; border:1px solid #1e293b; border-radius:8px; padding:8px; }
+  .stat .k { color:var(--muted); font-size:0.68rem; text-transform:uppercase; }
+  .stat .v { font-size:0.96rem; font-weight:800; margin-top:2px; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<h1>Act DCCCXLI (841) — Bloom Filter &amp; HyperLogLog Streaming Sketches Studio</h1>
+<div class="sub">Left: live <b>512-bit Bloom Filter</b> (`k = 4` hashes) with zero false negatives &amp; exact Kirsch–Mitzenmacher FPR. Right: <b>256-register HyperLogLog</b> (192 bytes!) tracking max leading-zeros <code>ρ</code> to count tens of thousands of unique items!</div>
+
+<div class="grid">
+  <div class="card">
+    <h2>1. Live 512-Bit Bloom Filter (k = 4 Hashes)</h2>
+    <canvas id="cBloom" width="500" height="250"></canvas>
+    <div class="btns">
+      <button id="bfAdd20" class="primary">+20 Keys</button>
+      <button id="bfAdd80" class="primary">+80 Keys</button>
+      <button id="bfProbe" class="go">Probe 500 Unseen</button>
+      <button id="bfReset">Reset</button>
+    </div>
+    <div class="row">
+      <input id="bfKey" type="text" value="saturn-841">
+      <button id="bfInsertKey">Insert Key</button>
+      <button id="bfCheckKey">Query Key</button>
+      <span id="bfVerdict" style="font-weight:700;font-size:0.8rem"></span>
+    </div>
+    <div class="stats">
+      <div class="stat"><div class="k">Inserted Keys (n)</div><div class="v" id="stBfN">0</div></div>
+      <div class="stat"><div class="k">Bits Set / 512</div><div class="v" id="stBfFill" style="color:var(--cyan)">0%</div></div>
+      <div class="stat"><div class="k">Empirical FPR</div><div class="v" id="stBfEmp" style="color:var(--rose)">—</div></div>
+      <div class="stat"><div class="k">Theory (1−e⁻ᵏⁿ/ᵐ)ᵏ</div><div class="v" id="stBfTheo" style="color:var(--gold)">0.00%</div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>2. Live 256-Register HyperLogLog (192 Bytes!)</h2>
+    <canvas id="cHll" width="500" height="250"></canvas>
+    <div class="btns">
+      <button id="hllAdd1k" class="primary">+1,000 Unique</button>
+      <button id="hllAdd10k" class="primary">+10,000 Unique</button>
+      <button id="hllDups" class="go">+5,000 Duplicates</button>
+      <button id="hllReset">Reset</button>
+    </div>
+    <div class="stats" style="margin-top:14px">
+      <div class="stat"><div class="k">Exact Distinct</div><div class="v" id="stHllTrue">0</div></div>
+      <div class="stat"><div class="k">HLL Estimate</div><div class="v" id="stHllEst" style="color:var(--green)">0</div></div>
+      <div class="stat"><div class="k">Relative Error</div><div class="v" id="stHllErr" style="color:var(--gold)">0.00%</div></div>
+      <div class="stat"><div class="k">Total Stream Events</div><div class="v" id="stHllTot" style="color:var(--cyan)">0</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+// Fast 32-bit FNV-1a + Murmur-style dual hash
+function h32(str, seed) {
+  let h = (2166136261 ^ seed) >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b) >>> 0;
+  h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35) >>> 0;
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+// --- Bloom Filter (m = 512, k = 4) ---
+const M = 512, K = 4;
+let bfBits = new Uint8Array(M), bfSet = new Set(), bfSeq = 0, bfHighlight = [];
+
+function bfHashes(k) {
+  const a = h32(k, 0x1337), b = h32(k, 0x9e3779b9) | 1;
+  return [0,1,2,3].map(i => (a + i*b) & (M - 1));
+}
+function bfAdd(k) {
+  bfSet.add(k);
+  const hs = bfHashes(k);
+  for (const idx of hs) bfBits[idx] = 1;
+  bfHighlight = hs;
+}
+function bfHas(k) {
+  const hs = bfHashes(k);
+  bfHighlight = hs;
+  return hs.every(idx => bfBits[idx] === 1);
+}
+
+function drawBloom(empText = null) {
+  const cv = document.getElementById('cBloom'), ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const cols = 32, rows = 16, cw = cv.width / cols, ch = cv.height / rows;
+  let setCnt = 0;
+  for (let i = 0; i < M; i++) {
+    const r = Math.floor(i / cols), c = i % cols;
+    const isHi = bfHighlight.includes(i);
+    if (bfBits[i]) setCnt++;
+    ctx.fillStyle = isHi ? (bfBits[i] ? '#fbbf24' : '#fb7185') : (bfBits[i] ? '#38bdf8' : '#0f172a');
+    ctx.fillRect(c*cw + 1.5, r*ch + 1.5, cw - 3, ch - 3);
+  }
+  const n = bfSet.size;
+  const theo = Math.pow(1 - Math.exp(-K * n / M), K);
+  document.getElementById('stBfN').textContent = String(n);
+  document.getElementById('stBfFill').textContent = `${setCnt} (${(100*setCnt/M).toFixed(1)}%)`;
+  document.getElementById('stBfTheo').textContent = (100*theo).toFixed(2) + '%';
+  if (empText !== null) document.getElementById('stBfEmp').textContent = empText;
+}
+
+// --- HyperLogLog (p = 8 -> 256 registers = 192 bytes!) ---
+const HP = 8, HM = 256, ALPHA = 0.7213 / (1 + 1.079 / HM);
+let regs = new Uint8Array(HM), hllExact = 0, hllEvents = 0;
+
+function hllFeed(key) {
+  hllEvents++;
+  const h = h32(key, 0x517cc1b7);
+  const idx = h & (HM - 1);
+  const w = h >>> HP;
+  const rho = w === 0 ? (32 - HP + 1) : (Math.clz32(w) - HP + 1);
+  if (rho > regs[idx]) regs[idx] = rho;
+}
+
+function hllEstimate() {
+  let Z = 0, zeros = 0;
+  for (let i = 0; i < HM; i++) { Z += Math.pow(2, -regs[i]); if (regs[i] === 0) zeros++; }
+  let E = ALPHA * HM * HM / Z;
+  if (E <= 2.5 * HM && zeros > 0) E = HM * Math.log(HM / zeros);
+  return E;
+}
+
+function drawHLL() {
+  const cv = document.getElementById('cHll'), ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const cols = 16, rows = 16, cw = cv.width / cols, ch = cv.height / rows;
+  const maxR = Math.max(8, ...regs);
+  for (let i = 0; i < HM; i++) {
+    const r = Math.floor(i / cols), c = i % cols, val = regs[i];
+    const t = val / maxR;
+    ctx.fillStyle = val === 0 ? '#0f172a' : `hsl(${200 - 155*t}, 85%, ${22 + 45*t}%)`;
+    ctx.fillRect(c*cw + 1.5, r*ch + 1.5, cw - 3, ch - 3);
+    ctx.fillStyle = val > maxR*0.6 ? '#050811' : '#cbd5e1';
+    ctx.font = 'bold 9px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(String(val), c*cw + cw/2, r*ch + ch/2 + 0.5);
+  }
+  const est = hllEstimate();
+  const err = hllExact ? Math.abs(est - hllExact) / hllExact : 0;
+  document.getElementById('stHllTrue').textContent = hllExact.toLocaleString();
+  document.getElementById('stHllEst').textContent = Math.round(est).toLocaleString();
+  document.getElementById('stHllErr').textContent = (100*err).toFixed(2) + '%';
+  document.getElementById('stHllTot').textContent = hllEvents.toLocaleString();
+}
+
+document.getElementById('bfAdd20').onclick = () => { for (let i=0;i<20;i++) bfAdd('k-'+(++bfSeq)); drawBloom(); };
+document.getElementById('bfAdd80').onclick = () => { for (let i=0;i<80;i++) bfAdd('k-'+(++bfSeq)); drawBloom(); };
+document.getElementById('bfProbe').onclick = () => {
+  let fp = 0;
+  for (let i=0;i<500;i++) if (bfHas('probe-unseen-'+(bfSeq*1000+i))) fp++;
+  bfHighlight = [];
+  drawBloom(`${fp}/500 (${(fp/5).toFixed(2)}%)`);
+};
+document.getElementById('bfReset').onclick = () => { bfBits.fill(0); bfSet.clear(); bfHighlight = []; drawBloom('—'); };
+document.getElementById('bfInsertKey').onclick = () => { const k = document.getElementById('bfKey').value; bfAdd(k); document.getElementById('bfVerdict').textContent = 'Inserted!'; document.getElementById('bfVerdict').style.color = '#38bdf8'; drawBloom(); };
+document.getElementById('bfCheckKey').onclick = () => {
+  const k = document.getElementById('bfKey').value, hit = bfHas(k), real = bfSet.has(k);
+  const v = document.getElementById('bfVerdict');
+  v.textContent = hit ? (real ? 'TRUE HIT!' : 'FALSE POSITIVE!') : 'DEFINITE MISS';
+  v.style.color = hit ? (real ? '#34d399' : '#fb7185') : '#94a3b8';
+  drawBloom();
+};
+
+document.getElementById('hllAdd1k').onclick = () => { for (let i=0;i<1000;i++) hllFeed('u-'+(++hllExact)); drawHLL(); };
+document.getElementById('hllAdd10k').onclick = () => { for (let i=0;i<10000;i++) hllFeed('u-'+(++hllExact)); drawHLL(); };
+document.getElementById('hllDups').onclick = () => { if (!hllExact) return; for (let i=0;i<5000;i++) hllFeed('u-'+(1 + Math.floor(Math.random()*hllExact))); drawHLL(); };
+document.getElementById('hllReset').onclick = () => { regs.fill(0); hllExact = 0; hllEvents = 0; drawHLL(); };
+
+for (let i=0;i<60;i++) bfAdd('k-'+(++bfSeq));
+for (let i=0;i<5000;i++) hllFeed('u-'+(++hllExact));
+drawBloom('—'); drawHLL();
+</script>
+</body>
+</html>

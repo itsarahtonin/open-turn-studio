@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kirchhoff Resistor Mesh &amp; Random-Walk Voltage Lab</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #38bdf8;
+    --gold: #f6ad55;
+    --good: #34d399;
+    --canvas-bg: #080b10;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #0284c7;
+      --gold: #d97706;
+      --good: #059669;
+      --canvas-bg: #0d121c;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--gold); }
+  button.active {
+    background: color-mix(in srgb, var(--gold) 20%, transparent);
+    border-color: var(--gold);
+    color: var(--gold);
+  }
+  canvas {
+    width: 100%;
+    height: 274px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    cursor: pointer;
+  }
+  .footer {
+    margin-top: 7px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">Kirchhoff Resistor Mesh &amp; Doyle–Snell Random-Walk Lab</div>
+      <div class="sub">Click any resistor edge to cut/heal it · voltage V(x) = exact random-walk probability of hitting +1V before 0V!</div>
+    </div>
+    <div class="btns">
+      <button id="btnSlit">Bottleneck Slit</button>
+      <button id="btnFull" class="active">Full Mesh</button>
+      <button id="btnWalker" class="active">Live Walker</button>
+      <button id="btnSwap">Move +1V / 0V</button>
+    </div>
+  </div>
+
+  <canvas id="cv" width="756" height="274" aria-label="Interactive Kirchhoff resistor network and random walker"></canvas>
+
+  <div class="footer">
+    <span>Rayleigh's Monotonicity Law: cutting ANY wire can ONLY increase R_eff (edge brightness = current |ΔV|)</span>
+    <span class="badge" id="stats">R_eff = 0.000 Ω · Live Edges: 0 · Commute 2|E|R = 0</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const btnSlit = document.getElementById('btnSlit');
+  const btnFull = document.getElementById('btnFull');
+  const btnWalker = document.getElementById('btnWalker');
+  const btnSwap = document.getElementById('btnSwap');
+  const stats = document.getElementById('stats');
+
+  const W = cv.width, H = cv.height;
+  const COLS = 15, ROWS = 8;
+  const STEP = 36;
+  const OX = Math.floor((W - (COLS - 1) * STEP) * 0.5);
+  const OY = Math.floor((H - (ROWS - 1) * STEP) * 0.5);
+
+  // Edge states: hEdge[r][c] connects (r,c)-(r,c+1); vEdge[r][c] connects (r,c)-(r+1,c)
+  let hEdge = [], vEdge = [], V = [];
+  let src = { r: 3, c: 1 }, dst = { r: 4, c: COLS - 2 };
+  let pinPreset = 0;
+  let showWalker = true;
+  let walker = { r: 3, c: 7, trail: [] };
+  let rEff = 0, edgeCount = 0;
+  let visible = true;
+  let tick = 0;
+
+  function initMesh(slit = false) {
+    hEdge = Array.from({ length: ROWS }, () => Array(COLS - 1).fill(1));
+    vEdge = Array.from({ length: ROWS - 1 }, () => Array(COLS).fill(1));
+    V = Array.from({ length: ROWS }, () => Array(COLS).fill(0.5));
+    if (slit) {
+      // Cut a vertical wall down the middle leaving only a 1-wire pinhole bottleneck!
+      const midC = (COLS >> 1) - 1;
+      for (let r = 0; r < ROWS; r++) {
+        if (r !== 3) hEdge[r][midC] = 0;
+      }
+    }
+    solveKirchhoff();
+    walker = { r: 3, c: 7, trail: [] };
+    draw();
+  }
+
+  function neighbors(r, c) {
+    const out = [];
+    if (c > 0 && hEdge[r][c - 1]) out.push([r, c - 1]);
+    if (c + 1 < COLS && hEdge[r][c]) out.push([r, c + 1]);
+    if (r > 0 && vEdge[r - 1][c]) out.push([r - 1, c]);
+    if (r + 1 < ROWS && vEdge[r][c]) out.push([r + 1, c]);
+    return out;
+  }
+
+  function solveKirchhoff() {
+    V[src.r][src.c] = 1.0;
+    V[dst.r][dst.c] = 0.0;
+    const omega = 1.55;
+    for (let it = 0; it < 260; it++) {
+      let maxD = 0;
+      for (let r = 0; r < ROWS; r++) {
+        for (let c = 0; c < COLS; c++) {
+          if ((r === src.r && c === src.c) || (r === dst.r && c === dst.c)) continue;
+          const nbs = neighbors(r, c);
+          if (!nbs.length) continue;
+          let sum = 0;
+          for (let i = 0; i < nbs.length; i++) sum += V[nbs[i][0]][nbs[i][1]];
+          const nv = V[r][c] + omega * (sum / nbs.length - V[r][c]);
+          const d = Math.abs(nv - V[r][c]);
+          if (d > maxD) maxD = d;
+          V[r][c] = nv;
+        }
+      }
+      if (maxD < 1e-7) break;
+    }
+
+    let curOut = 0;
+    for (const [nr, nc] of neighbors(src.r, src.c)) curOut += (1.0 - V[nr][nc]);
+    rEff = curOut > 1e-7 ? (1.0 / curOut) : Infinity;
+
+    edgeCount = 0;
+    for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS - 1; c++) edgeCount += hEdge[r][c];
+    for (let r = 0; r < ROWS - 1; r++) for (let c = 0; c < COLS; c++) edgeCount += vEdge[r][c];
+  }
+
+  function voltColor(v) {
+    // 0.0V (deep cyan) -> 0.5V (slate/teal) -> 1.0V (bright amber/gold)
+    const hue = 205 - v * 168; // 205 (blue) -> 37 (gold)
+    const light = 42 + Math.abs(v - 0.5) * 36;
+    return `hsl(${hue.toFixed(0)}, 86%, ${light.toFixed(0)}%)`;
+  }
+
+  function draw() {
+    ctx.fillStyle = '#080b10';
+    ctx.fillRect(0, 0, W, H);
+
+    const nx = (c) => OX + c * STEP;
+    const ny = (r) => OY + r * STEP;
+
+    // Draw horizontal & vertical resistor wires colored by current intensity |ΔV|
+    const drawWire = (x1, y1, x2, y2, alive, dv) => {
+      if (!alive) {
+        ctx.save();
+        ctx.setLineDash([3, 4]);
+        ctx.strokeStyle = 'rgba(248, 113, 113, 0.25)';
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+        ctx.restore();
+        return;
+      }
+      const curr = Math.abs(dv);
+      const glow = Math.min(1.0, curr * 3.8);
+      ctx.strokeStyle = `rgba(246, 173, 85, ${(0.18 + glow * 0.82).toFixed(2)})`;
+      ctx.lineWidth = 1.6 + glow * 3.6;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    };
+
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS - 1; c++) {
+        drawWire(nx(c), ny(r), nx(c + 1), ny(r), hEdge[r][c], V[r][c] - V[r][c + 1]);
+      }
+    }
+    for (let r = 0; r < ROWS - 1; r++) {
+      for (let c = 0; c < COLS; c++) {
+        drawWire(nx(c), ny(r), nx(c), ny(r + 1), vEdge[r][c], V[r][c] - V[r + 1][c]);
+      }
+    }
+
+    // Draw random walker trail
+    if (showWalker && walker.trail.length > 1) {
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.55)';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      for (let i = 0; i < walker.trail.length; i++) {
+        const p = walker.trail[i];
+        if (i === 0) ctx.moveTo(nx(p.c), ny(p.r)); else ctx.lineTo(nx(p.c), ny(p.r));
+      }
+      ctx.stroke();
+    }
+
+    // Draw nodes colored by exact voltage V(r, c)
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const isS = (r === src.r && c === src.c);
+        const isD = (r === dst.r && c === dst.c);
+        const rad = (isS || isD) ? 9.5 : 4.6;
+        ctx.fillStyle = isS ? '#f59e0b' : (isD ? '#0284c7' : voltColor(V[r][c]));
+        ctx.beginPath();
+        ctx.arc(nx(c), ny(r), rad, 0, Math.PI * 2);
+        ctx.fill();
+        if (isS || isD) {
+          ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.6; ctx.stroke();
+          ctx.fillStyle = '#fff';
+          ctx.font = 'bold 9.5px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(isS ? '+1' : '0', nx(c), ny(r) + 0.5);
+        }
+      }
+    }
+
+    // Walker orb
+    if (showWalker) {
+      ctx.fillStyle = '#34d399';
+      ctx.beginPath(); ctx.arc(nx(walker.c), ny(walker.r), 6.2, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
+    }
+
+    if (isFinite(rEff)) {
+      const commute = 2 * edgeCount * rEff;
+      stats.textContent = `R_eff = ${rEff.toFixed(3)} Ω · Active Wires: ${edgeCount} · Commute 2|E|R = ${commute.toFixed(0)} steps`;
+    } else {
+      stats.textContent = `DISCONNECTED (R_eff = ∞ Ω) · Active Wires: ${edgeCount}`;
+    }
+  }
+
+  cv.addEventListener('click', (e) => {
+    const r = cv.getBoundingClientRect();
+    const mx = (e.clientX - r.left) * (W / r.width);
+    const my = (e.clientY - r.top) * (H / r.height);
+
+    // Find closest resistor midpoint
+    let best = null, bestD = 16;
+    for (let row = 0; row < ROWS; row++) {
+      for (let col = 0; col < COLS - 1; col++) {
+        const px = OX + (col + 0.5) * STEP, py = OY + row * STEP;
+        const d = Math.hypot(mx - px, my - py);
+        if (d < bestD) { bestD = d; best = { type: 'h', r: row, c: col }; }
+      }
+    }
+    for (let row = 0; row < ROWS - 1; row++) {
+      for (let col = 0; col < COLS; col++) {
+        const px = OX + col * STEP, py = OY + (row + 0.5) * STEP;
+        const d = Math.hypot(mx - px, my - py);
+        if (d < bestD) { bestD = d; best = { type: 'v', r: row, c: col }; }
+      }
+    }
+    if (best) {
+      if (best.type === 'h') hEdge[best.r][best.c] ^= 1;
+      else vEdge[best.r][best.c] ^= 1;
+      solveKirchhoff();
+      draw();
+    }
+  });
+
+  btnSlit.addEventListener('click', () => {
+    btnSlit.classList.add('active'); btnFull.classList.remove('active');
+    initMesh(true);
+  });
+  btnFull.addEventListener('click', () => {
+    btnFull.classList.add('active'); btnSlit.classList.remove('active');
+    initMesh(false);
+  });
+  btnWalker.addEventListener('click', () => {
+    showWalker = !showWalker;
+    btnWalker.classList.toggle('active', showWalker);
+    draw();
+  });
+  btnSwap.addEventListener('click', () => {
+    pinPreset = (pinPreset + 1) % 3;
+    if (pinPreset === 0) { src = { r: 3, c: 1 }; dst = { r: 4, c: COLS - 2 }; }
+    else if (pinPreset === 1) { src = { r: 0, c: 0 }; dst = { r: ROWS - 1, c: COLS - 1 }; }
+    else { src = { r: 3, c: 6 }; dst = { r: 3, c: 7 }; } // Adjacent 0.5 Ohm benchmark!
+    solveKirchhoff();
+    draw();
+  });
+
+  function stepWalker() {
+    if ((walker.r === src.r && walker.c === src.c) || (walker.r === dst.r && walker.c === dst.c)) {
+      walker = { r: 3, c: 7, trail: [{ r: 3, c: 7 }] };
+      return;
+    }
+    const nbs = neighbors(walker.r, walker.c);
+    if (!nbs.length) return;
+    const pick = nbs[(Math.random() * nbs.length) | 0];
+    walker.r = pick[0]; walker.c = pick[1];
+    walker.trail.push({ r: walker.r, c: walker.c });
+    if (walker.trail.length > 26) walker.trail.shift();
+  }
+
+  function loop() {
+    if (visible && showWalker) {
+      tick++;
+      if (tick % 8 === 0) { stepWalker(); draw(); }
+    }
+    requestAnimationFrame(loop);
+  }
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; }).observe(cv);
+  }
+
+  initMesh(false);
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

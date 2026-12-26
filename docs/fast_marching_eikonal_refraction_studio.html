@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,412 - 2D Fast Marching Eikonal Wavefront &amp; Snell Refraction Studio</title>
+<style>
+  :root { --bg:#070c17; --panel:#10192c; --ink:#ecf3ff; --muted:#91a7cc; --accent:#38bdf8; --gold:#f59e0b; --mint:#34d399; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:radial-gradient(circle at top,#14233f,#060a13 74%); color:var(--ink); min-height:100vh; padding:18px; }
+  .wrap { max-width:1120px; margin:0 auto; }
+  header { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:1px solid #223456; padding-bottom:12px; margin-bottom:14px; flex-wrap:wrap; gap:10px; }
+  h1 { font-size:1.32rem; color:var(--accent); }
+  .sub { font-size:.85rem; color:var(--muted); margin-top:4px; }
+  .grid { display:grid; grid-template-columns:1fr 315px; gap:14px; }
+  @media (max-width:880px){ .grid{ grid-template-columns:1fr; } }
+  .card { background:rgba(16,25,44,.93); border:1px solid #233659; border-radius:12px; padding:14px; box-shadow:0 12px 30px rgba(0,0,0,.45); }
+  canvas { width:100%; height:auto; display:block; border-radius:8px; background:#050914; border:1px solid #1d2f52; cursor:crosshair; }
+  .ctrl { display:flex; flex-direction:column; gap:10px; }
+  label { display:flex; justify-content:space-between; font-size:.82rem; color:var(--muted); margin-bottom:4px; }
+  label strong { color:var(--ink); }
+  input[type=range] { width:100%; accent-color:var(--accent); }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:7px; }
+  button { background:#182642; color:var(--ink); border:1px solid #2c446e; border-radius:8px; padding:8px 9px; font-size:.78rem; font-weight:600; cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.active { background:linear-gradient(135deg,#0284c7,#2563eb); border-color:#7dd3fc; }
+  .metrics { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .m { background:#0b1324; border:1px solid #1d2f52; border-radius:8px; padding:8px 10px; }
+  .m .k { font-size:.69rem; color:var(--muted); text-transform:uppercase; }
+  .m .v { font-size:.96rem; font-weight:700; color:var(--gold); margin-top:2px; font-variant-numeric:tabular-nums; }
+  .note { font-size:.77rem; color:var(--muted); line-height:1.46; background:#0b1324; border-left:3px solid var(--gold); padding:9px 10px; border-radius:6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,412: Fast Marching Eikonal Wavefront &amp; Fermat-Snell Ray Studio</h1>
+      <div class="sub">Real-time Sethian upwind quadratic solver (|grad T| = n(x,y)): paint slow glass or walls, move the target, and watch geodesic optical rays refract automatically.</div>
+    </div>
+    <div style="font-size:.8rem;color:var(--mint);font-weight:700;">Exact Gradient-Descent Ray Backtracking</div>
+  </header>
+  <div class="grid">
+    <div class="card">
+      <canvas id="cv" width="600" height="480"></canvas>
+    </div>
+    <div class="card ctrl">
+      <div class="btns">
+        <button id="bTarget" class="active">Move Target</button>
+        <button id="bGlass">Paint Glass (n=2.2)</button>
+        <button id="bWall">Paint Wall (n=inf)</button>
+        <button id="bErase">Erase to Air (n=1)</button>
+      </div>
+      <div>
+        <label><span>Glass Refractive Index (n2)</span><strong id="nVal">2.20</strong></label>
+        <input id="nSl" type="range" min="1.20" max="3.50" step="0.10" value="2.20">
+      </div>
+      <div class="btns">
+        <button id="pSnell">Preset: Snell Slab</button>
+        <button id="pLens">Preset: Convex Lens</button>
+        <button id="pSlit">Preset: Double Wall</button>
+        <button id="pClear">Preset: Open Air</button>
+      </div>
+      <div class="metrics">
+        <div class="m"><div class="k">Fermat Travel Time</div><div id="mTime" class="v">0.000</div></div>
+        <div class="m"><div class="k">Ray Path Length</div><div id="mLen" class="v" style="color:var(--mint)">0.000</div></div>
+      </div>
+      <div class="note">
+        <strong>Fermat Principle:</strong> Light minimizes optical travel time <code>T = integral n(x,y) ds</code>. Solving the Eikonal PDE via Fast Marching yields exact arrival-time contours (isochrones) whose steepest-descent trajectories automatically satisfy Snell's Law!
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const NX = 75, NY = 60, N = NX * NY;
+let nIdx = new Float32Array(N).fill(1.0);
+let T = new Float32Array(N);
+let tool = 'target', painting = false;
+let src = { x: 10, y: 12 }, dst = { x: 64, y: 48 };
+const nSl = document.getElementById('nSl'), nVal = document.getElementById('nVal');
+
+function setPreset(kind) {
+  const n2 = parseFloat(nSl.value);
+  nIdx.fill(1.0);
+  if (kind === 'snell') {
+    src = { x: 10, y: 12 }; dst = { x: 64, y: 48 };
+    for (let y = 0; y < NY; y++) for (let x = 37; x < NX; x++) nIdx[y * NX + x] = n2;
+  } else if (kind === 'lens') {
+    src = { x: 8, y: 30 }; dst = { x: 66, y: 30 };
+    for (let y = 0; y < NY; y++) for (let x = 0; x < NX; x++) {
+      const dx = (x - 37) / 9, dy = (y - 30) / 20;
+      if (dx * dx + dy * dy <= 1.0) nIdx[y * NX + x] = n2;
+    }
+  } else if (kind === 'slit') {
+    src = { x: 10, y: 30 }; dst = { x: 65, y: 46 };
+    for (let y = 0; y < NY; y++) {
+      if ((y < 14 || y > 22) && (y < 38 || y > 46)) {
+        for (let x = 35; x <= 38; x++) nIdx[y * NX + x] = 999.0;
+      }
+    }
+  }
+  solveAndRender();
+}
+
+function solveFMM() {
+  const INF = 1e9;
+  T.fill(INF);
+  const st = new Uint8Array(N); // 0 far, 1 trial, 2 accepted
+  const heap = [];
+  function push(t, idx) {
+    heap.push([t, idx]);
+    let i = heap.length - 1;
+    while (i > 0) {
+      const p = (i - 1) >> 1;
+      if (heap[p][0] <= heap[i][0]) break;
+      const tmp = heap[p]; heap[p] = heap[i]; heap[i] = tmp; i = p;
+    }
+  }
+  function pop() {
+    const top = heap[0], last = heap.pop();
+    if (heap.length > 0) {
+      heap[0] = last;
+      let i = 0;
+      while (true) {
+        let l = 2 * i + 1, r = 2 * i + 2, m = i;
+        if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
+        if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+        if (m === i) break;
+        const tmp = heap[i]; heap[i] = heap[m]; heap[m] = tmp; i = m;
+      }
+    }
+    return top;
+  }
+  function solveCell(y, x) {
+    const id = y * NX + x;
+    if (nIdx[id] >= 500) return INF;
+    let tx = INF, ty = INF;
+    if (x > 0 && st[id - 1] === 2) tx = Math.min(tx, T[id - 1]);
+    if (x + 1 < NX && st[id + 1] === 2) tx = Math.min(tx, T[id + 1]);
+    if (y > 0 && st[id - NX] === 2) ty = Math.min(ty, T[id - NX]);
+    if (y + 1 < NY && st[id + NX] === 2) ty = Math.min(ty, T[id + NX]);
+    const rhs = nIdx[id] / NX;
+    const a = tx <= ty ? tx : ty, b = tx <= ty ? ty : tx;
+    if (b >= INF * 0.5 || a + rhs <= b) return a + rhs;
+    const disc = Math.max(0, 2 * rhs * rhs - (b - a) * (b - a));
+    return 0.5 * (a + b + Math.sqrt(disc));
+  }
+  const sIdx = src.y * NX + src.x;
+  T[sIdx] = 0; st[sIdx] = 1; push(0, sIdx);
+  const dirs = [[-1,0],[1,0],[0,-1],[0,1]];
+  while (heap.length > 0) {
+    const [, idx] = pop();
+    if (st[idx] === 2) continue;
+    st[idx] = 2;
+    const y = Math.floor(idx / NX), x = idx % NX;
+    for (const [dy, dx] of dirs) {
+      const ny = y + dy, nx = x + dx;
+      if (ny >= 0 && ny < NY && nx >= 0 && nx < NX) {
+        const nid = ny * NX + nx;
+        if (st[nid] !== 2) {
+          const cand = solveCell(ny, nx);
+          if (cand < T[nid]) { T[nid] = cand; st[nid] = 1; push(cand, nid); }
+        }
+      }
+    }
+  }
+}
+
+function traceRay() {
+  const path = [[dst.x + 0.5, dst.y + 0.5]];
+  let cx = dst.x + 0.5, cy = dst.y + 0.5;
+  for (let step = 0; step < 600; step++) {
+    if (Math.hypot(cx - (src.x + 0.5), cy - (src.y + 0.5)) < 1.1) break;
+    const ix = Math.max(1, Math.min(NX - 2, Math.floor(cx)));
+    const iy = Math.max(1, Math.min(NY - 2, Math.floor(cy)));
+    const gx = (T[iy * NX + (ix + 1)] - T[iy * NX + (ix - 1)]) * 0.5;
+    const gy = (T[(iy + 1) * NX + ix] - T[(iy - 1) * NX + ix]) * 0.5;
+    const gnorm = Math.hypot(gx, gy);
+    if (gnorm < 1e-9 || !isFinite(gnorm)) break;
+    cx -= (gx / gnorm) * 0.45;
+    cy -= (gy / gnorm) * 0.45;
+    cx = Math.max(0.5, Math.min(NX - 0.5, cx));
+    cy = Math.max(0.5, Math.min(NY - 0.5, cy));
+    path.push([cx, cy]);
+  }
+  path.push([src.x + 0.5, src.y + 0.5]);
+  return path;
+}
+
+function solveAndRender() {
+  solveFMM();
+  const cw = cv.width / NX, ch = cv.height / NY;
+  const maxT = Math.max(0.5, T[dst.y * NX + dst.x] < 1e6 ? T[dst.y * NX + dst.x] * 1.4 : 2.0);
+  for (let y = 0; y < NY; y++) {
+    for (let x = 0; x < NX; x++) {
+      const id = y * NX + x;
+      if (nIdx[id] >= 500) {
+        ctx.fillStyle = '#334155';
+      } else {
+        const tv = T[id];
+        const norm = Math.min(1, tv / maxT);
+        const contour = Math.abs((tv * 18) % 1 - 0.5) < 0.06 ? 34 : 0;
+        const glassTint = nIdx[id] > 1.05 ? 32 : 0;
+        const r = Math.min(255, Math.round(12 + norm * 48 + contour));
+        const g = Math.min(255, Math.round(28 + (1 - norm) * 140 + contour));
+        const b = Math.min(255, Math.round(54 + (1 - norm) * 175 + glassTint + contour));
+        ctx.fillStyle = 'rgb(' + r + ',' + g + ',' + b + ')';
+      }
+      ctx.fillRect(x * cw, y * ch, Math.ceil(cw), Math.ceil(ch));
+    }
+  }
+  // Draw optical ray
+  const ray = traceRay();
+  let rayLen = 0;
+  ctx.strokeStyle = '#fbbf24';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  for (let i = 0; i < ray.length; i++) {
+    const px = ray[i][0] * cw, py = ray[i][1] * ch;
+    if (i === 0) ctx.moveTo(px, py);
+    else {
+      ctx.lineTo(px, py);
+      rayLen += Math.hypot(ray[i][0] - ray[i - 1][0], ray[i][1] - ray[i - 1][1]) / NX;
+    }
+  }
+  ctx.stroke();
+
+  // Source & Target markers
+  ctx.beginPath(); ctx.arc((src.x + 0.5) * cw, (src.y + 0.5) * ch, 7, 0, Math.PI * 2);
+  ctx.fillStyle = '#34d399'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.beginPath(); ctx.arc((dst.x + 0.5) * cw, (dst.y + 0.5) * ch, 7, 0, Math.PI * 2);
+  ctx.fillStyle = '#f43f5e'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+
+  const td = T[dst.y * NX + dst.x];
+  document.getElementById('mTime').textContent = td < 1e6 ? td.toFixed(4) : 'BLOCKED';
+  document.getElementById('mLen').textContent = rayLen.toFixed(4);
+}
+
+function applyPointer(ev) {
+  const rect = cv.getBoundingClientRect();
+  const gx = Math.max(0, Math.min(NX - 1, Math.floor(((ev.clientX - rect.left) / rect.width) * NX)));
+  const gy = Math.max(0, Math.min(NY - 1, Math.floor(((ev.clientY - rect.top) / rect.height) * NY)));
+  if (tool === 'target') { dst = { x: gx, y: gy }; }
+  else {
+    const val = tool === 'glass' ? parseFloat(nSl.value) : (tool === 'wall' ? 999.0 : 1.0);
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const nx = gx + dx, ny = gy + dy;
+      if (nx >= 0 && nx < NX && ny >= 0 && ny < NY && dx * dx + dy * dy <= 5) nIdx[ny * NX + nx] = val;
+    }
+  }
+  solveAndRender();
+}
+
+cv.addEventListener('pointerdown', (e) => { painting = true; applyPointer(e); });
+cv.addEventListener('pointermove', (e) => { if (painting) applyPointer(e); });
+window.addEventListener('pointerup', () => { painting = false; });
+
+function setTool(t, btnId) {
+  tool = t;
+  ['bTarget','bGlass','bWall','bErase'].forEach((id) => document.getElementById(id).classList.remove('active'));
+  document.getElementById(btnId).classList.add('active');
+}
+document.getElementById('bTarget').addEventListener('click', () => setTool('target', 'bTarget'));
+document.getElementById('bGlass').addEventListener('click', () => setTool('glass', 'bGlass'));
+document.getElementById('bWall').addEventListener('click', () => setTool('wall', 'bWall'));
+document.getElementById('bErase').addEventListener('click', () => setTool('erase', 'bErase'));
+nSl.addEventListener('input', () => { nVal.textContent = parseFloat(nSl.value).toFixed(2); setPreset('snell'); });
+document.getElementById('pSnell').addEventListener('click', () => setPreset('snell'));
+document.getElementById('pLens').addEventListener('click', () => setPreset('lens'));
+document.getElementById('pSlit').addEventListener('click', () => setPreset('slit'));
+document.getElementById('pClear').addEventListener('click', () => setPreset('clear'));
+
+setPreset('snell');
+</script>
+</body>
+</html>

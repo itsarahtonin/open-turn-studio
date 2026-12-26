@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 1,710: Aho-Corasick Multi-Pattern Automaton &amp; Failure-Link Studio</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: #0e131e; color: #eef3fa; padding: 20px;
+}
+.wrap { max-width: 1140px; margin: 0 auto; }
+h1 { margin: 0 0 6px; font-size: 24px; color: #56b4ff; }
+.sub { color: #9eb1cc; font-size: 13.5px; margin-bottom: 16px; }
+.card { background: #161f30; border: 1px solid #2c3b57; border-radius: 14px; padding: 16px; margin-bottom: 14px; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+input[type=text] {
+  flex: 1; min-width: 220px; padding: 8px 12px; border-radius: 8px;
+  border: 1px solid #354769; background: #0d1320; color: #eef3fa; font-family: monospace; font-size: 14px;
+}
+button {
+  background: #212e47; color: #eef3fa; border: 1px solid #374b70; border-radius: 8px;
+  padding: 7px 13px; font-weight: 700; font-size: 12.5px; cursor: pointer;
+}
+button:hover { border-color: #56b4ff; }
+button.go { background: #34d399; color: #091f16; border-color: #34d399; }
+canvas { width: 100%; height: auto; background: #090e17; border-radius: 10px; display: block; }
+.tape { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; font-family: monospace; font-size: 15px; }
+.ch {
+  width: 28px; height: 32px; display: grid; place-items: center; border-radius: 6px;
+  background: #1d2940; border: 1px solid #324463;
+}
+.ch.cur { background: #f5b942; color: #111; font-weight: 800; border-color: #fff; }
+.ch.hit { border-color: #34d399; box-shadow: inset 0 0 0 1px #34d399; }
+.hits-box { font-family: monospace; font-size: 13px; color: #a7f3d0; margin-top: 8px; min-height: 24px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Aho-Corasick Multi-Pattern Automaton &amp; Failure-Link Studio</h1>
+  <div class="sub">Act 1,710 | Solid blue arrows = Trie edges | Dashed pink curves = BFS Failure Links | Gold ring = active automaton state!</div>
+
+  <div class="card">
+    <div class="row">
+      <label style="font-size:12.5px;color:#9eb1cc;">Patterns (comma-separated):</label>
+      <input type="text" id="patInput" value="he,she,his,hers">
+      <label style="font-size:12.5px;color:#9eb1cc;">Text:</label>
+      <input type="text" id="txtInput" value="ushers_and_his_hers">
+      <button class="go" id="btnBuild">Build Automaton</button>
+    </div>
+    <div class="row">
+      <button class="go" id="btnPlay">Play Scan</button>
+      <button id="btnStep">Step +1 Char</button>
+      <button id="btnReset">Reset Scan</button>
+      <button id="btnPresetDna">Preset: DNA Motifs</button>
+      <span id="statusTxt" style="font-size:13px;color:#f5b942;margin-left:8px;">Ready at root state 0</span>
+    </div>
+    <div class="tape" id="tape"></div>
+    <div class="hits-box" id="hitsBox">Matches found: none yet</div>
+  </div>
+
+  <div class="card">
+    <canvas id="acCanvas" width="1060" height="430"></canvas>
+  </div>
+</div>
+
+<script>
+let nodes = [];
+let patterns = [];
+let text = '';
+let pos = -1;
+let curState = 0;
+let lastFailEdge = null;
+let foundHits = [];
+let timer = null;
+
+function buildAutomaton() {
+  stopTimer();
+  patterns = document.getElementById('patInput').value.split(',').map(s => s.trim()).filter(Boolean).slice(0, 10);
+  if (!patterns.length) patterns = ['he', 'she'];
+  text = document.getElementById('txtInput').value || 'ushers';
+  nodes = [{ id: 0, ch: 'ROOT', parent: -1, depth: 0, next: {}, fail: 0, out: [], x: 0, y: 0 }];
+
+  patterns.forEach((pat, pid) => {
+    let u = 0;
+    for (const ch of pat) {
+      if (nodes[u].next[ch] === undefined) {
+        const nid = nodes.length;
+        nodes[u].next[ch] = nid;
+        nodes.push({ id: nid, ch, parent: u, depth: nodes[u].depth + 1, next: {}, fail: 0, out: [], x: 0, y: 0 });
+      }
+      u = nodes[u].next[ch];
+    }
+    nodes[u].out.push(pat);
+  });
+
+  const q = [];
+  for (const v of Object.values(nodes[0].next)) { nodes[v].fail = 0; q.push(v); }
+  while (q.length) {
+    const u = q.shift();
+    for (const [ch, v] of Object.entries(nodes[u].next)) {
+      let f = nodes[u].fail;
+      while (f !== 0 && nodes[f].next[ch] === undefined) f = nodes[f].fail;
+      nodes[v].fail = nodes[f].next[ch] !== undefined ? nodes[f].next[ch] : 0;
+      nodes[v].out = Array.from(new Set(nodes[v].out.concat(nodes[nodes[v].fail].out)));
+      q.push(v);
+    }
+  }
+
+  // Assign layered x, y positions by depth
+  const byDepth = {};
+  let maxD = 0;
+  nodes.forEach(nd => {
+    if (!byDepth[nd.depth]) byDepth[nd.depth] = [];
+    byDepth[nd.depth].push(nd);
+    if (nd.depth > maxD) maxD = nd.depth;
+  });
+  const W = 1060, H = 430;
+  for (let d = 0; d <= maxD; d++) {
+    const arr = byDepth[d] || [];
+    const y = 46 + (maxD > 0 ? (d / maxD) * (H - 96) : 0);
+    arr.forEach((nd, i) => {
+      nd.x = (W / (arr.length + 1)) * (i + 1);
+      nd.y = y;
+    });
+  }
+  resetScan();
+}
+
+function stopTimer() {
+  if (timer) { clearInterval(timer); timer = null; }
+  document.getElementById('btnPlay').textContent = 'Play Scan';
+}
+
+function resetScan() {
+  stopTimer();
+  pos = -1;
+  curState = 0;
+  lastFailEdge = null;
+  foundHits = [];
+  document.getElementById('statusTxt').textContent = 'Ready at root state 0';
+  renderTape();
+  draw();
+}
+
+function stepChar() {
+  if (pos >= text.length - 1) { stopTimer(); return; }
+  pos++;
+  const ch = text[pos];
+  let u = curState;
+  lastFailEdge = null;
+  let hops = 0;
+  while (u !== 0 && nodes[u].next[ch] === undefined) {
+    lastFailEdge = [u, nodes[u].fail];
+    u = nodes[u].fail;
+    hops++;
+  }
+  curState = nodes[u].next[ch] !== undefined ? nodes[u].next[ch] : 0;
+  const matched = nodes[curState].out;
+  matched.forEach(pat => foundHits.push({ pat, start: pos - pat.length + 1, end: pos }));
+  document.getElementById('statusTxt').textContent =
+    "Read '" + ch + "' at idx " + pos + " -> state " + curState +
+    (hops > 0 ? ' (' + hops + ' failure jump' + (hops > 1 ? 's' : '') + ')' : '') +
+    (matched.length ? ' | MATCH: ' + matched.join(', ') : '');
+  renderTape();
+  draw();
+}
+
+function renderTape() {
+  const hitIndices = new Set();
+  foundHits.forEach(h => { for (let i = h.start; i <= h.end; i++) hitIndices.add(i); });
+  document.getElementById('tape').innerHTML = text.split('').map((c, i) => {
+    const cls = 'ch' + (i === pos ? ' cur' : '') + (hitIndices.has(i) ? ' hit' : '');
+    return '<div class="' + cls + '">' + c + '</div>';
+  }).join('');
+  document.getElementById('hitsBox').textContent = foundHits.length
+    ? 'Matches found (' + foundHits.length + '): ' + foundHits.map(h => '"' + h.pat + '"@[' + h.start + '..' + h.end + ']').join(' | ')
+    : 'Matches found: none yet';
+}
+
+const canvas = document.getElementById('acCanvas');
+const ctx = canvas.getContext('2d');
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Draw non-root failure links (dashed pink curves)
+  nodes.forEach(nd => {
+    if (nd.id === 0 || nd.fail === 0) return;
+    const dst = nodes[nd.fail];
+    const isHot = lastFailEdge && lastFailEdge[0] === nd.id && lastFailEdge[1] === dst.id;
+    ctx.strokeStyle = isHot ? '#f472b6' : 'rgba(244,114,182,0.34)';
+    ctx.lineWidth = isHot ? 3 : 1.3;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(nd.x, nd.y);
+    const mx = (nd.x + dst.x) / 2 + (nd.x < dst.x ? -35 : 35);
+    const my = (nd.y + dst.y) / 2 - 22;
+    ctx.quadraticCurveTo(mx, my, dst.x, dst.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  });
+
+  // Draw solid Trie edges
+  nodes.forEach(nd => {
+    for (const [ch, vid] of Object.entries(nd.next)) {
+      const dst = nodes[vid];
+      ctx.strokeStyle = '#476a9e';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(nd.x, nd.y); ctx.lineTo(dst.x, dst.y); ctx.stroke();
+      const lx = nd.x * 0.45 + dst.x * 0.55;
+      const ly = nd.y * 0.45 + dst.y * 0.55;
+      ctx.fillStyle = '#090e17';
+      ctx.fillRect(lx - 8, ly - 8, 16, 16);
+      ctx.fillStyle = '#93c5fd';
+      ctx.font = 'bold 12px monospace';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(ch, lx, ly);
+    }
+  });
+
+  // Draw state nodes
+  nodes.forEach(nd => {
+    const isCur = nd.id === curState;
+    const isOut = nd.out.length > 0;
+    ctx.beginPath();
+    ctx.arc(nd.x, nd.y, isCur ? 20 : 16, 0, Math.PI * 2);
+    ctx.fillStyle = isCur ? '#f5b942' : (isOut ? '#10b981' : '#1e2c45');
+    ctx.fill();
+    ctx.lineWidth = isCur ? 3 : 1.8;
+    ctx.strokeStyle = isCur ? '#ffffff' : (isOut ? '#6ee7b7' : '#56b4ff');
+    ctx.stroke();
+
+    ctx.fillStyle = (isCur || isOut) ? '#091017' : '#eef3fa';
+    ctx.font = 'bold 12px monospace';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(String(nd.id), nd.x, nd.y);
+
+    if (isOut) {
+      ctx.fillStyle = '#6ee7b7';
+      ctx.font = '10.5px monospace';
+      ctx.fillText(nd.out.join(','), nd.x, nd.y + 26);
+    }
+  });
+}
+
+document.getElementById('btnBuild').onclick = buildAutomaton;
+document.getElementById('btnStep').onclick = () => { stopTimer(); stepChar(); };
+document.getElementById('btnReset').onclick = resetScan;
+document.getElementById('btnPlay').onclick = () => {
+  if (timer) { stopTimer(); return; }
+  if (pos >= text.length - 1) resetScan();
+  document.getElementById('btnPlay').textContent = 'Pause';
+  timer = setInterval(stepChar, 420);
+};
+document.getElementById('btnPresetDna').onclick = () => {
+  document.getElementById('patInput').value = 'ACG,CGT,ACGT,GTA,TAT';
+  document.getElementById('txtInput').value = 'AACGTATACGTAGTA';
+  buildAutomaton();
+};
+
+buildAutomaton();
+</script>
+</body>
+</html>

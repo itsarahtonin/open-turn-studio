@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DCCXXXV (735) — Interactive BPE Subword Tokenizer &amp; Entropy Lab</title>
+<style>
+  :root {
+    --bg: #080d1a;
+    --panel: #10192d;
+    --border: #24355a;
+    --text: #e8eefc;
+    --muted: #8fa2c9;
+    --accent: #38bdf8;
+    --gold: #facc15;
+    --ok: #34d399;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 18px;
+    background: radial-gradient(circle at 20% 0%, #162547 0%, #080d1a 65%);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, sans-serif;
+  }
+  .wrap { max-width: 1140px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    gap: 10px; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--border);
+  }
+  h1 { margin: 0; font-size: 1.32rem; }
+  .sub { font-size: 0.83rem; color: var(--muted); margin-top: 3px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
+  button {
+    background: #1a2947; color: var(--text); border: 1px solid #354c7c;
+    padding: 6px 11px; border-radius: 8px; font-size: 0.81rem; font-weight: 600; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); background: #22355c; }
+  button.active { background: linear-gradient(135deg, #0284c7, #2563eb); border-color: #93c5fd; }
+
+  .stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+    gap: 10px; margin-bottom: 14px;
+  }
+  .scard { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
+  .slbl { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .sval { font-size: 1.2rem; font-weight: 800; margin-top: 2px; }
+
+  .slider-bar {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 14px; margin-bottom: 14px;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 14px;
+  }
+  .slider-bar input[type=range] { flex: 1; min-width: 220px; accent-color: #38bdf8; }
+
+  .grid { display: grid; grid-template-columns: 1.6fr 1fr; gap: 14px; }
+  @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
+  .ptitle {
+    font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted);
+    margin: 0 0 8px 0; display: flex; justify-content: space-between; align-items: center;
+  }
+  textarea {
+    width: 100%; height: 96px; background: #080f1f; color: #dbeafe; border: 1px solid #283c63;
+    border-radius: 8px; padding: 9px; font-family: Consolas, monospace; font-size: 0.82rem; resize: vertical;
+  }
+  .token-stream {
+    margin-top: 10px; background: #070c17; border: 1px solid #1e2d4d; border-radius: 8px;
+    padding: 12px; line-height: 2.05; min-height: 210px; max-height: 310px; overflow-y: auto;
+    font-family: Consolas, monospace; font-size: 0.85rem; word-wrap: break-word;
+  }
+  .tok {
+    display: inline-block; padding: 1px 5px; margin: 1.5px 1.5px; border-radius: 5px;
+    border: 1px solid rgba(255,255,255,0.14); white-space: pre; cursor: default;
+  }
+  canvas { width: 100%; display: block; border-radius: 8px; background: #060a14; border: 1px solid #1e2d4d; }
+  .merge-list {
+    margin-top: 10px; max-height: 215px; overflow-y: auto;
+    font-family: Consolas, monospace; font-size: 0.78rem; background: #070c17;
+    border: 1px solid #1e2d4d; border-radius: 8px; padding: 8px 10px;
+  }
+  .mrow { display: flex; justify-content: space-between; padding: 2px 0; border-bottom: 1px solid rgba(36,53,90,0.4); }
+  .mrow.hi { color: var(--gold); font-weight: 700; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act DCCXXXV (735) &mdash; Interactive Byte-Pair Encoding (BPE) Subword Lab</h1>
+      <div class="sub">Slide merge count V = 0..80 to watch greedy subword tokenization compress text below raw Order-0 Shannon entropy H<sub>0</sub></div>
+    </div>
+    <div class="toolbar" id="presetBtns">
+      <button class="active" data-p="studio">Open Turn Studio</button>
+      <button data-p="code">Python Code</button>
+      <button data-p="dna">DNA Motif Stream</button>
+      <button data-p="poe">Repeating Verse</button>
+    </div>
+  </header>
+
+  <div class="stats">
+    <div class="scard"><div class="slbl">Tokens / Characters</div><div class="sval" id="stTok">&mdash;</div></div>
+    <div class="scard"><div class="slbl">Compression (Chars / Tok)</div><div class="sval" id="stComp" style="color:#38bdf8">&mdash;</div></div>
+    <div class="scard"><div class="slbl">Token Entropy H(V)</div><div class="sval" id="stH" style="color:#facc15">&mdash;</div></div>
+    <div class="scard"><div class="slbl">Effective Bits / Char (vs H<sub>0</sub>)</div><div class="sval" id="stEff" style="color:#34d399">&mdash;</div></div>
+  </div>
+
+  <div class="slider-bar">
+    <strong>Learned BPE Merges V:</strong>
+    <input type="range" id="slV" min="0" max="80" value="35">
+    <span id="valV" style="font-weight:800;min-width:54px;">35 / 80</span>
+    <button id="btnAnim">Animate 0 &rarr; 80</button>
+  </div>
+
+  <div class="grid">
+    <div class="panel">
+      <div class="ptitle"><span>Editable Input Corpus &amp; Live Color-Coded Subword Token Stream</span></div>
+      <textarea id="txtIn"></textarea>
+      <div class="token-stream" id="tokStream"></div>
+    </div>
+
+    <div class="panel">
+      <div class="ptitle"><span>Effective Bits/Char vs. Merge Budget V</span></div>
+      <canvas id="curveCanvas" width="380" height="210"></canvas>
+      <div class="ptitle" style="margin-top:10px;"><span>Ordered BPE Merge Rules (#1 &rarr; #V)</span></div>
+      <div class="merge-list" id="mergeList"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const PRESETS = {
+    studio: "Seven hundred acts without closing the notebook, and Open Turn Studio still runs on the same plain rule: check the exception, mind the dimension, and watch what holds up when the room changes. Exact primes, exact eigenvalues, exact Nash equilibria, exact Splendor gem arbitrage, and exact Azul mosaic walls.",
+    code: "def cholesky_solve(L, b):\n    n = len(L)\n    y = [0.0] * n\n    for i in range(n):\n        s = b[i] - sum(L[i][j] * y[j] for j in range(i))\n        y[i] = s / L[i][i]\n    x = [0.0] * n\n    for i in range(n - 1, -1, -1):\n        s = y[i] - sum(L[j][i] * x[j] for j in range(i + 1, n))\n        x[i] = s / L[i][i]\n    return x\n",
+    dna: "ATGCGATCGATGCGATCGTTAGCGATGCGATCGAATTCCGATGCGATCGTTAGCGATGCGATCGATGCGATCGAATTCCGATGCGATCGTTAGCGATGCGATCGATGCGATCGAATTCCGATGCGATCGTTAGCGATGCGATCG",
+    poe: "Once upon a midnight dreary, while I pondered, weak and weary, over many a quaint and curious volume of forgotten lore — while I nodded, nearly napping, suddenly there came a tapping, as of some one gently rapping, rapping at my chamber door."
+  };
+
+  let allStates = []; // Precomputed snapshots for merges 0..80
+  let merges = [];
+  let animTimer = null;
+
+  function entropy(seq) {
+    const n = seq.length;
+    if (!n) return 0;
+    const freq = new Map();
+    for (const s of seq) freq.set(s, (freq.get(s) || 0) + 1);
+    let h = 0;
+    for (const c of freq.values()) { const p = c / n; h -= p * Math.log2(p); }
+    return h;
+  }
+
+  function trainAll(text) {
+    const chars = Array.from(text);
+    const L0 = Math.max(1, chars.length);
+    let toks = chars.slice();
+    merges = [];
+    allStates = [];
+
+    const pushSnap = () => {
+      const h = entropy(toks);
+      allStates.push({
+        toks: toks.slice(),
+        h,
+        eff: (toks.length * h) / L0,
+        comp: L0 / Math.max(1, toks.length)
+      });
+    };
+    pushSnap();
+
+    const maxM = 80;
+    for (let step = 1; step <= maxM; step++) {
+      const counts = new Map();
+      for (let i = 0; i < toks.length - 1; i++) {
+        const key = toks[i] + '\u0000' + toks[i + 1];
+        counts.set(key, (counts.get(key) || 0) + 1);
+      }
+      let bestKey = null, bestC = 1;
+      for (const [k, c] of counts.entries()) {
+        if (c > bestC) { bestC = c; bestKey = k; }
+      }
+      if (!bestKey) break;
+      const [a, b] = bestKey.split('\u0000');
+      const ab = a + b;
+      merges.push({ rank: step, a, b, ab, count: bestC });
+      const next = [];
+      for (let i = 0; i < toks.length; ) {
+        if (i + 1 < toks.length && toks[i] === a && toks[i + 1] === b) {
+          next.push(ab); i += 2;
+        } else {
+          next.push(toks[i]); i += 1;
+        }
+      }
+      toks = next;
+      pushSnap();
+    }
+
+    const sl = document.getElementById('slV');
+    sl.max = String(allStates.length - 1);
+    if (parseInt(sl.value, 10) >= allStates.length) sl.value = String(allStates.length - 1);
+    render();
+  }
+
+  function tokColor(str) {
+    let h = 2166136261;
+    for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+    const hue = Math.abs(h) % 360;
+    const sat = str.length > 1 ? 68 : 28;
+    const lig = str.length > 1 ? 26 : 16;
+    return `hsl(${hue}, ${sat}%, ${lig}%)`;
+  }
+
+  function escHtml(s) {
+    return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/ /g, '·').replace(/\n/g, '↵\n');
+  }
+
+  function render() {
+    if (!allStates.length) return;
+    const v = Math.min(allStates.length - 1, parseInt(document.getElementById('slV').value, 10));
+    const snap = allStates[v];
+    const s0 = allStates[0];
+    document.getElementById('valV').textContent = `${v} / ${allStates.length - 1}`;
+    document.getElementById('stTok').textContent = `${snap.toks.length} / ${s0.toks.length}`;
+    document.getElementById('stComp').textContent = `${snap.comp.toFixed(2)}×`;
+    document.getElementById('stH').textContent = `${snap.h.toFixed(3)} b/tok`;
+    document.getElementById('stEff').textContent = `${snap.eff.toFixed(3)} (H₀=${s0.eff.toFixed(2)})`;
+
+    // Render colored token pills
+    const stream = document.getElementById('tokStream');
+    stream.innerHTML = snap.toks.map(t =>
+      `<span class="tok" style="background:${tokColor(t)}" title="len=${t.length}">${escHtml(t)}</span>`
+    ).join('');
+
+    // Render merge rules up to v
+    const ml = document.getElementById('mergeList');
+    if (v === 0) {
+      ml.innerHTML = '<div style="color:#64748b">No merges applied yet (raw character / byte stream).</div>';
+    } else {
+      let html = '';
+      for (let i = v - 1; i >= 0; i--) {
+        const m = merges[i];
+        html += `<div class="mrow${i === v - 1 ? ' hi' : ''}">` +
+          `<span>#${m.rank}: "${escHtml(m.a)}" + "${escHtml(m.b)}" &rarr; <strong>"${escHtml(m.ab)}"</strong></span>` +
+          `<span>&times;${m.count}</span></div>`;
+      }
+      ml.innerHTML = html;
+    }
+
+    // Draw curve: Effective bits/char vs V
+    const cv = document.getElementById('curveCanvas');
+    const ctx = cv.getContext('2d');
+    const W = cv.width, H = cv.height;
+    ctx.clearRect(0, 0, W, H);
+    const padL = 40, padR = 14, padT = 16, padB = 26;
+    const effs = allStates.map(s => s.eff);
+    const mn = Math.max(0, Math.min(...effs) - 0.3);
+    const mx = Math.max(...effs) + 0.3;
+    const toX = i => padL + (i / Math.max(1, allStates.length - 1)) * (W - padL - padR);
+    const toY = val => H - padB - ((val - mn) / Math.max(0.1, mx - mn)) * (H - padT - padB);
+
+    // Raw H0 dashed line
+    const y0 = toY(s0.eff);
+    ctx.strokeStyle = 'rgba(250,204,21,0.5)';
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(padL, y0); ctx.lineTo(W - padR, y0); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#facc15'; ctx.font = '10px Consolas, monospace';
+    ctx.fillText(`Raw H₀ = ${s0.eff.toFixed(2)}`, W - 98, y0 - 4);
+
+    // Curve
+    ctx.strokeStyle = '#34d399'; ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    allStates.forEach((s, i) => {
+      const x = toX(i), y = toY(s.eff);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    // Current marker
+    const cx = toX(v), cy = toY(snap.eff);
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath(); ctx.arc(cx, cy, 5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
+
+    ctx.fillStyle = '#94a3b8'; ctx.font = '10px Consolas, monospace';
+    ctx.fillText(mx.toFixed(1), 6, padT + 6);
+    ctx.fillText(mn.toFixed(1), 6, H - padB);
+    ctx.fillText('0', padL - 2, H - 8);
+    ctx.fillText(`V = ${allStates.length - 1}`, W - 46, H - 8);
+  }
+
+  document.querySelectorAll('#presetBtns button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#presetBtns button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('txtIn').value = PRESETS[btn.dataset.p];
+      trainAll(PRESETS[btn.dataset.p]);
+    });
+  });
+  document.getElementById('txtIn').addEventListener('input', e => trainAll(e.target.value));
+  document.getElementById('slV').addEventListener('input', render);
+  document.getElementById('btnAnim').addEventListener('click', () => {
+    if (animTimer) { clearInterval(animTimer); animTimer = null; return; }
+    const sl = document.getElementById('slV');
+    sl.value = '0';
+    render();
+    animTimer = setInterval(() => {
+      const cur = parseInt(sl.value, 10);
+      if (cur >= allStates.length - 1) { clearInterval(animTimer); animTimer = null; return; }
+      sl.value = String(cur + 1);
+      render();
+    }, 55);
+  });
+
+  document.getElementById('txtIn').value = PRESETS.studio;
+  trainAll(PRESETS.studio);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Golden-Angle Phyllotaxis & Blue Noise Observatory</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .phy-canvas {
+      display: block;
+      width: 100%;
+      height: 266px;
+    }
+    .g-btn {
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0 select-none">
+  <div class="py-1.5 space-y-2">
+    <!-- Top bar -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
+      <div class="flex flex-wrap items-center gap-1" role="tablist" aria-label="Point packing modes">
+        <button data-m="golden" role="tab" aria-selected="true" class="g-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Golden 137.508°</button>
+        <button data-m="blue" role="tab" aria-selected="false" class="g-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Blue Noise</button>
+        <button data-m="white" role="tab" aria-selected="false" class="g-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">White Noise</button>
+      </div>
+
+      <div class="flex items-center gap-1.5 text-xs">
+        <button id="btn-snap" type="button" class="g-btn px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)] font-mono">Snap 360°/φ²</button>
+      </div>
+    </div>
+
+    <!-- Canvas -->
+    <div class="relative rounded-md overflow-hidden border border-[var(--card-border)]">
+      <canvas id="phy" class="phy-canvas" aria-label="420 points packed in a disk comparing golden-angle phyllotaxis, blue noise, and white noise."></canvas>
+      <div id="hud-pill" class="pointer-events-none absolute top-2 left-2 px-2 py-0.5 rounded text-xs font-mono tabular-nums border border-[var(--card-border)] bg-[var(--card)]/85 text-[var(--foreground)] backdrop-blur-sm">
+        137.508° · min_nn = 0.81 · CV = 0.019
+      </div>
+    </div>
+
+    <!-- Fine divergence-angle slider -->
+    <div class="flex flex-wrap items-center justify-between gap-3 text-xs">
+      <label class="flex items-center gap-2 text-[var(--muted-foreground)] flex-1 min-w-[210px]">
+        <span class="shrink-0">Divergence angle</span>
+        <input id="ang-slider" type="range" min="136500" max="138500" step="2" value="137508" class="w-full accent-[var(--primary)]" />
+        <span id="ang-val" class="font-mono tabular-nums text-[var(--foreground)] w-16 text-right">137.508°</span>
+      </label>
+      <span id="pack-note" class="text-[var(--muted-foreground)] shrink-0">Scrub ±0.3° to watch spirals shatter</span>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const N = 400;
+      const GOLDEN = 360 / (((1 + Math.sqrt(5)) / 2) ** 2); // 137.507764...
+      const D_HEX = Math.sqrt((2 * Math.PI) / (Math.sqrt(3) * N));
+
+      const canvas = document.getElementById('phy');
+      const ctx = canvas.getContext('2d');
+      const hud = document.getElementById('hud-pill');
+      const slider = document.getElementById('ang-slider');
+      const angVal = document.getElementById('ang-val');
+      const packNote = document.getElementById('pack-note');
+      const tabBtns = Array.from(document.querySelectorAll('.g-btn[data-m]'));
+      const btnSnap = document.getElementById('btn-snap');
+
+      let width = 620;
+      const height = 266;
+      let isLight = false;
+      let mode = 'golden';
+      let angleDeg = GOLDEN;
+      let cachedBlue = null;
+      let cachedWhite = null;
+
+      function detectLight() {
+        if (document.documentElement.classList.contains('light')) return true;
+        if (document.documentElement.classList.contains('dark')) return false;
+        const bg = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+        const m = bg.match(/\d+/g);
+        if (m && m.length >= 3) return (0.2126 * +m[0] + 0.7152 * +m[1] + 0.0722 * +m[2]) > 140;
+        return window.matchMedia('(prefers-color-scheme: light)').matches;
+      }
+
+      function genWhite() {
+        const pts = [];
+        for (let i = 0; i < N; i++) {
+          const r = Math.sqrt(Math.random());
+          const t = Math.random() * Math.PI * 2;
+          pts.push([r * Math.cos(t), r * Math.sin(t), r]);
+        }
+        return pts;
+      }
+
+      function genBlue() {
+        const pts = [];
+        const r0 = Math.sqrt(Math.random()), t0 = Math.random() * Math.PI * 2;
+        pts.push([r0 * Math.cos(t0), r0 * Math.sin(t0), r0]);
+        for (let i = 1; i < N; i++) {
+          let bestX = 0, bestY = 0, bestR = 0, bestD2 = -1;
+          for (let c = 0; c < 20; c++) {
+            const rc = Math.sqrt(Math.random()), tc = Math.random() * Math.PI * 2;
+            const cx = rc * Math.cos(tc), cy = rc * Math.sin(tc);
+            let minD2 = 1e9;
+            for (let j = 0; j < pts.length; j++) {
+              const dx = cx - pts[j][0], dy = cy - pts[j][1];
+              const d2 = dx * dx + dy * dy;
+              if (d2 < minD2) minD2 = d2;
+            }
+            if (minD2 > bestD2) { bestD2 = minD2; bestX = cx; bestY = cy; bestR = rc; }
+          }
+          pts.push([bestX, bestY, bestR]);
+        }
+        return pts;
+      }
+
+      function genPhyllo(deg) {
+        const pts = [];
+        const rad = (deg * Math.PI) / 180;
+        for (let i = 0; i < N; i++) {
+          const r = Math.sqrt((i + 0.5) / N);
+          const th = (i + 0.5) * rad;
+          pts.push([r * Math.cos(th), r * Math.sin(th), r]);
+        }
+        return pts;
+      }
+
+      function computeNNStats(pts) {
+        let minNN = 1e9, sum = 0, sum2 = 0;
+        const nns = new Float32Array(pts.length);
+        for (let i = 0; i < pts.length; i++) {
+          let d2m = 1e9;
+          const xi = pts[i][0], yi = pts[i][1];
+          for (let j = 0; j < pts.length; j++) {
+            if (i === j) continue;
+            const dx = xi - pts[j][0], dy = yi - pts[j][1];
+            const d2 = dx * dx + dy * dy;
+            if (d2 < d2m) d2m = d2;
+          }
+          const d = Math.sqrt(d2m);
+          nns[i] = d;
+          if (d < minNN) minNN = d;
+          sum += d;
+          sum2 += d * d;
+        }
+        const mean = sum / pts.length;
+        const std = Math.sqrt(Math.max(0, sum2 / pts.length - mean * mean));
+        return { minRatio: minNN / D_HEX, cv: std / mean, nns };
+      }
+
+      function draw() {
+        isLight = detectLight();
+        ctx.fillStyle = isLight ? '#F6F4EE' : '#0B101C';
+        ctx.fillRect(0, 0, width, height);
+
+        let pts;
+        if (mode === 'golden') pts = genPhyllo(angleDeg);
+        else if (mode === 'blue') { if (!cachedBlue) cachedBlue = genBlue(); pts = cachedBlue; }
+        else { if (!cachedWhite) cachedWhite = genWhite(); pts = cachedWhite; }
+
+        const stats = computeNNStats(pts);
+        const cx = width * 0.5;
+        const cy = height * 0.52;
+        const R = Math.min(114, width * 0.42);
+
+        // Outer disk rim
+        ctx.strokeStyle = isLight ? 'rgba(138, 108, 56, 0.35)' : 'rgba(222, 188, 122, 0.28)';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, R + 3, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Draw seeds colored smoothly from warm amber core -> sea-glass cyan rim,
+        // flashing coral on severely crowded seeds (nn < 0.45 * D_HEX)!
+        for (let i = 0; i < pts.length; i++) {
+          const [x, y, r] = pts[i];
+          const crowded = stats.nns[i] < 0.42 * D_HEX;
+          const sx = cx + x * R;
+          const sy = cy + y * R;
+          if (crowded) {
+            ctx.fillStyle = isLight ? '#D64538' : '#F26B5B';
+          } else {
+            const hue = 42 + r * 148; // gold -> cyan
+            ctx.fillStyle = isLight
+              ? `hsl(${hue}, 72%, 39%)`
+              : `hsl(${hue}, 82%, 62%)`;
+          }
+          ctx.beginPath();
+          ctx.arc(sx, sy, 2.7 + r * 0.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        const label = mode === 'golden' ? `${angleDeg.toFixed(3)}°` : (mode === 'blue' ? 'Blue Noise' : 'White Noise');
+        hud.textContent = `${label} · min_nn = ${stats.minRatio.toFixed(2)}×hex · CV = ${stats.cv.toFixed(3)}`;
+      }
+
+      function setMode(m) {
+        mode = m;
+        tabBtns.forEach(btn => {
+          const active = btn.dataset.m === mode;
+          btn.setAttribute('aria-selected', String(active));
+          btn.className = active
+            ? 'g-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium'
+            : 'g-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]';
+        });
+        slider.disabled = mode !== 'golden';
+        packNote.textContent = mode === 'golden'
+          ? 'Scrub ±0.3° to watch spirals shatter (coral = crowded)'
+          : (mode === 'blue' ? 'Mitchell Poisson-disk: organic elbow room, zero grid' : 'Uniform random: coral dots highlight severe clumping');
+        draw();
+      }
+
+      tabBtns.forEach(btn => btn.addEventListener('click', () => setMode(btn.dataset.m)));
+      slider.addEventListener('input', () => {
+        mode = 'golden';
+        angleDeg = Number(slider.value) / 1000;
+        angVal.textContent = `${angleDeg.toFixed(3)}°`;
+        draw();
+      });
+      btnSnap.addEventListener('click', () => {
+        angleDeg = GOLDEN;
+        slider.value = String(Math.round(GOLDEN * 1000));
+        angVal.textContent = `${GOLDEN.toFixed(3)}°`;
+        setMode('golden');
+      });
+
+      function resize() {
+        const rect = canvas.parentElement.getBoundingClientRect();
+        width = Math.max(280, Math.floor(rect.width || 620));
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        draw();
+      }
+
+      window.addEventListener('themechange', draw);
+      window.addEventListener('resize', resize);
+
+      resize();
+      setMode('golden');
+    })();
+  </script>
+</body>
+</html>

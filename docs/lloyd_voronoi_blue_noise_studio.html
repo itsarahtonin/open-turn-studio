@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act MXXXVI (1,036) — Lloyd Voronoi CVT &amp; Delaunay Dual Studio</title>
+<style>
+  :root {
+    --bg: #0b1019;
+    --panel: #141c2c;
+    --border: #2a3752;
+    --ink: #eef4ff;
+    --muted: #93a4c3;
+    --gold: #f5bf4f;
+    --cyan: #48d6ce;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at top, #17233a 0%, var(--bg) 72%);
+    color: var(--ink);
+    padding: 20px;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 1.5rem; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 0.9rem; margin-bottom: 16px; }
+  .grid { display: grid; grid-template-columns: minmax(340px, 560px) 1fr; gap: 18px; align-items: start; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+  }
+  canvas {
+    width: 100%;
+    aspect-ratio: 1;
+    background: #080d16;
+    border-radius: 10px;
+    border: 1px solid #2e3e5d;
+    cursor: crosshair;
+    display: block;
+  }
+  .controls { display: grid; gap: 12px; }
+  label { display: flex; justify-content: space-between; font-size: 0.86rem; color: var(--muted); margin-bottom: 4px; }
+  label strong { color: var(--ink); }
+  input[type="range"] { width: 100%; accent-color: var(--gold); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  button {
+    background: #1d283d;
+    color: var(--ink);
+    border: 1px solid #394d72;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 0.86rem;
+    cursor: pointer;
+  }
+  button.primary { background: var(--gold); color: #111622; font-weight: 700; border-color: var(--gold); }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 12px; }
+  .stat { background: #0d1320; border: 1px solid #24314a; border-radius: 10px; padding: 10px; }
+  .stat .k { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .stat .v { font-size: 1rem; font-weight: 700; color: var(--cyan); margin-top: 2px; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act MXXXVI (1,036) — Lloyd Voronoi CVT &amp; Delaunay Dual Studio</h1>
+  <div class="sub">Click to seed new sites &bull; Run Lloyd Centroidal Relaxation to watch random Poisson points crystallize into a hexagonal blue-noise honeycomb!</div>
+
+  <div class="grid">
+    <div class="card">
+      <canvas id="vorCanvas" width="560" height="560"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="controls">
+        <div class="row">
+          <button id="stepBtn" class="primary">Lloyd Step (+1)</button>
+          <button id="autoBtn">Auto-Relax</button>
+          <button id="clusterBtn">Clustered Seed</button>
+          <button id="randBtn">Random Poisson</button>
+        </div>
+        <div>
+          <label><span>Number of Sites N</span><strong id="nVal">42</strong></label>
+          <input id="nSlider" type="range" min="12" max="80" step="2" value="42" />
+        </div>
+        <div class="row">
+          <label style="gap:6px;align-items:center;"><input id="chkVor" type="checkbox" checked /> Voronoi Cells</label>
+          <label style="gap:6px;align-items:center;"><input id="chkDel" type="checkbox" checked /> Delaunay Dual</label>
+          <label style="gap:6px;align-items:center;"><input id="chkCirc" type="checkbox" /> Circumcircles</label>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><div class="k">Lloyd Iteration</div><div class="v" id="iterStat">0</div></div>
+        <div class="stat"><div class="k">Quantization Energy</div><div class="v" id="engStat">0.0000</div></div>
+        <div class="stat"><div class="k">Min Site Spacing</div><div class="v" id="minStat">0.000</div></div>
+        <div class="stat"><div class="k">Delaunay Triangles</div><div class="v" id="triStat">0</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById("vorCanvas");
+const ctx = canvas.getContext("2d");
+const nSlider = document.getElementById("nSlider");
+const chkVor = document.getElementById("chkVor");
+const chkDel = document.getElementById("chkDel");
+const chkCirc = document.getElementById("chkCirc");
+
+let sites = [];
+let iter = 0;
+let autoRun = false;
+
+function seedRandom(clustered = false) {
+  const N = Number(nSlider.value);
+  document.getElementById("nVal").textContent = String(N);
+  sites = [];
+  for (let i = 0; i < N; i++) {
+    if (clustered) {
+      const cx = i % 2 === 0 ? 0.28 : 0.72;
+      const cy = i % 3 === 0 ? 0.30 : 0.68;
+      sites.push([
+        Math.max(0.03, Math.min(0.97, cx + (Math.random() - 0.5) * 0.28)),
+        Math.max(0.03, Math.min(0.97, cy + (Math.random() - 0.5) * 0.28)),
+      ]);
+    } else {
+      sites.push([0.04 + Math.random() * 0.92, 0.04 + Math.random() * 0.92]);
+    }
+  }
+  iter = 0;
+  render();
+}
+
+function circumcircle(a, b, c) {
+  const [ax, ay] = a, [bx, by] = b, [cx, cy] = c;
+  const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+  if (Math.abs(d) < 1e-12) return [0, 0, Infinity];
+  const a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+  const ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d;
+  const uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d;
+  return [ux, uy, (ux - ax) ** 2 + (uy - ay) ** 2];
+}
+
+function bowyerWatson(pts) {
+  const n = pts.length;
+  const all = [...pts, [-10, -10], [11, -10], [0.5, 12]];
+  let tris = [[n, n + 1, n + 2]];
+  for (let p = 0; p < n; p++) {
+    const [px, py] = all[p];
+    const bad = [], keep = [];
+    for (const t of tris) {
+      const [ux, uy, r2] = circumcircle(all[t[0]], all[t[1]], all[t[2]]);
+      if ((px - ux) ** 2 + (py - uy) ** 2 < r2 - 1e-12) bad.push(t);
+      else keep.push(t);
+    }
+    const ec = new Map();
+    for (const [i, j, k] of bad) {
+      for (const [u, v] of [[i, j], [j, k], [k, i]]) {
+        const key = u < v ? `${u},${v}` : `${v},${u}`;
+        ec.set(key, (ec.get(key) || 0) + 1);
+      }
+    }
+    tris = keep;
+    for (const [key, cnt] of ec.entries()) {
+      if (cnt === 1) {
+        const [u, v] = key.split(",").map(Number);
+        tris.push([u, v, p]);
+      }
+    }
+  }
+  return tris.filter(([i, j, k]) => i < n && j < n && k < n);
+}
+
+function clipPoly(poly, px, py, nx, ny) {
+  if (!poly.length) return [];
+  const out = [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length];
+    const da = (a[0] - px) * nx + (a[1] - py) * ny;
+    const db = (b[0] - px) * nx + (b[1] - py) * ny;
+    if (da <= 1e-11) out.push(a);
+    if ((da <= 1e-11) !== (db <= 1e-11)) {
+      const t = da / (da - db);
+      out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
+    }
+  }
+  return out;
+}
+
+function voronoiCells(pts) {
+  return pts.map(([sx, sy], i) => {
+    let poly = [[0, 0], [1, 0], [1, 1], [0, 1]];
+    for (let j = 0; j < pts.length; j++) {
+      if (i === j) continue;
+      const [ox, oy] = pts[j];
+      poly = clipPoly(poly, 0.5 * (sx + ox), 0.5 * (sy + oy), ox - sx, oy - sy);
+      if (poly.length < 3) break;
+    }
+    return poly;
+  });
+}
+
+function polyStats(poly, site) {
+  let area2 = 0, cx = 0, cy = 0, eng = 0;
+  const [sx, sy] = site;
+  for (let i = 0; i < poly.length; i++) {
+    const [x1, y1] = poly[i], [x2, y2] = poly[(i + 1) % poly.length];
+    const cr = x1 * y2 - x2 * y1;
+    area2 += cr;
+    cx += (x1 + x2) * cr;
+    cy += (y1 + y2) * cr;
+    const ax = x1 - sx, ay = y1 - sy, bx = x2 - sx, by = y2 - sy;
+    eng += 0.5 * (ax * by - ay * bx) * (ax * ax + ax * bx + bx * bx + ay * ay + ay * by + by * by) / 6;
+  }
+  return { area: Math.abs(0.5 * area2), cx: cx / (3 * area2), cy: cy / (3 * area2), eng: Math.abs(eng) };
+}
+
+function lloydStep() {
+  const cells = voronoiCells(sites);
+  sites = cells.map((poly, i) => {
+    if (poly.length < 3) return sites[i];
+    const st = polyStats(poly, sites[i]);
+    return [st.cx, st.cy];
+  });
+  iter++;
+  render();
+}
+
+function render() {
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  const cells = voronoiCells(sites);
+  const tris = bowyerWatson(sites);
+
+  let totEng = 0;
+  if (chkVor.checked) {
+    cells.forEach((poly, i) => {
+      if (poly.length < 3) return;
+      const st = polyStats(poly, sites[i]);
+      totEng += st.eng;
+      const hue = (190 + (poly.length - 4) * 28) % 360;
+      ctx.fillStyle = `hsla(${hue}, 58%, 42%, 0.25)`;
+      ctx.strokeStyle = "rgba(72, 214, 206, 0.72)";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      poly.forEach(([x, y], k) => {
+        if (k === 0) ctx.moveTo(x * w, y * h);
+        else ctx.lineTo(x * w, y * h);
+      });
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    });
+  } else {
+    cells.forEach((poly, i) => { if (poly.length >= 3) totEng += polyStats(poly, sites[i]).eng; });
+  }
+
+  if (chkCirc.checked) {
+    ctx.strokeStyle = "rgba(255, 107, 139, 0.22)";
+    ctx.lineWidth = 1;
+    for (const [i, j, k] of tris) {
+      const [ux, uy, r2] = circumcircle(sites[i], sites[j], sites[k]);
+      ctx.beginPath();
+      ctx.arc(ux * w, uy * h, Math.sqrt(r2) * w, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+
+  if (chkDel.checked) {
+    ctx.strokeStyle = "rgba(245, 191, 79, 0.36)";
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    for (const [i, j, k] of tris) {
+      const a = sites[i], b = sites[j], c = sites[k];
+      ctx.moveTo(a[0] * w, a[1] * h); ctx.lineTo(b[0] * w, b[1] * h);
+      ctx.lineTo(c[0] * w, c[1] * h); ctx.lineTo(a[0] * w, a[1] * h);
+    }
+    ctx.stroke();
+  }
+
+  let dmin = Infinity;
+  for (let i = 0; i < sites.length; i++) {
+    for (let j = i + 1; j < sites.length; j++) {
+      dmin = Math.min(dmin, Math.hypot(sites[i][0] - sites[j][0], sites[i][1] - sites[j][1]));
+    }
+    ctx.fillStyle = "#f5bf4f";
+    ctx.beginPath();
+    ctx.arc(sites[i][0] * w, sites[i][1] * h, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  document.getElementById("iterStat").textContent = String(iter);
+  document.getElementById("engStat").textContent = totEng.toFixed(5);
+  document.getElementById("minStat").textContent = isFinite(dmin) ? dmin.toFixed(4) : "0";
+  document.getElementById("triStat").textContent = String(tris.length);
+}
+
+canvas.addEventListener("click", (ev) => {
+  const rect = canvas.getBoundingClientRect();
+  sites.push([(ev.clientX - rect.left) / rect.width, (ev.clientY - rect.top) / rect.height]);
+  render();
+});
+document.getElementById("stepBtn").addEventListener("click", lloydStep);
+document.getElementById("autoBtn").addEventListener("click", (e) => {
+  autoRun = !autoRun;
+  e.target.textContent = autoRun ? "Stop Relax" : "Auto-Relax";
+});
+document.getElementById("randBtn").addEventListener("click", () => seedRandom(false));
+document.getElementById("clusterBtn").addEventListener("click", () => seedRandom(true));
+nSlider.addEventListener("input", () => seedRandom(false));
+[chkVor, chkDel, chkCirc].forEach((el) => el.addEventListener("change", render));
+
+setInterval(() => { if (autoRun) lloydStep(); }, 180);
+seedRandom(true);
+</script>
+</body>
+</html>

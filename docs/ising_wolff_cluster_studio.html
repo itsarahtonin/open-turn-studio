@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act CMLXVI (966) — 2D Ising Wolff Cluster vs. Metropolis Criticality Studio</title>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --gold:#f0b94a; --cyan:#58a6ff; --green:#3fb950; --pink:#f778ba; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; }
+  body { background:var(--bg); color:var(--text); padding:18px; }
+  h1 { font-size:1.22rem; color:var(--gold); margin-bottom:4px; }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .bar { display:flex; gap:12px; flex-wrap:wrap; align-items:center; background:var(--card); border:1px solid var(--border); padding:12px; border-radius:10px; margin-bottom:14px; }
+  button, select { background:#21262d; color:var(--text); border:1px solid var(--border); padding:7px 11px; border-radius:6px; font-size:0.82rem; cursor:pointer; }
+  button:hover { border-color:var(--gold); }
+  button.primary { background:#238636; border-color:#2ea043; font-weight:600; }
+  .grid { display:grid; grid-template-columns: 1fr 1fr; gap:14px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; }
+  .card h2 { font-size:0.82rem; text-transform:uppercase; letter-spacing:0.07em; color:var(--muted); margin-bottom:10px; }
+  canvas { width:100%; display:block; background:#090d12; border-radius:8px; border:1px solid #21262d; }
+  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:10px; }
+  .stat { background:#0d1117; border:1px solid var(--border); border-radius:7px; padding:8px; text-align:center; }
+  .stat .v { font-size:1.05rem; font-weight:700; color:var(--cyan); }
+  .stat .k { font-size:0.72rem; color:var(--muted); }
+</style>
+</head>
+<body>
+<h1>Act CMLXVI (966) — 2D Ising Wolff Cluster vs. Metropolis Criticality Studio</h1>
+<div class="sub">Slide T right onto Onsager's exact critical point T_c = 2 / ln(1 + √2) ≈ 2.269 — watch Wolff flip fractal scale-invariant gold clusters instantly while Metropolis stalls!</div>
+<div class="bar">
+  <label style="font-size:0.83rem;color:var(--muted)">Algorithm:
+    <select id="algo">
+      <option value="wolff">Wolff Single-Cluster (No Slowing Down!)</option>
+      <option value="metro">Local Metropolis (Critical Slowing Down)</option>
+    </select>
+  </label>
+  <label style="font-size:0.83rem;color:var(--muted)">Temperature T = <strong id="tVal" style="color:var(--gold)">2.269</strong>
+    <input id="tSlider" type="range" min="1.20" max="3.80" step="0.01" value="2.27" style="width:180px;vertical-align:middle">
+  </label>
+  <button id="btnTc" class="primary">Snap to Onsager T_c (2.269)</button>
+  <button id="btnPause">Pause / Resume</button>
+  <button id="btnRand">Randomize Spins</button>
+</div>
+<div class="grid">
+  <div class="card">
+    <h2>64×64 Spin Lattice (Blue = +1, Ink = −1, Gold = Last Flipped Wolff Cluster)</h2>
+    <canvas id="spinCanvas" width="384" height="384" style="height:384px"></canvas>
+    <div class="stats">
+      <div class="stat"><div class="v" id="stM">0.000</div><div class="k">Magnetization M</div></div>
+      <div class="stat"><div class="v" id="stE" style="color:var(--pink)">0.000</div><div class="k">Energy E/N</div></div>
+      <div class="stat"><div class="v" id="stCl" style="color:var(--gold)">0</div><div class="k">Last Cluster Size</div></div>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Live Magnetization M(t) Trace (Watch ±M Tunneling!)</h2>
+    <canvas id="plotCanvas" width="480" height="384" style="height:384px"></canvas>
+    <div style="margin-top:10px;font-size:0.8rem;color:var(--muted);line-height:1.5">
+      At <strong>T_c = 2.269</strong>, switch between <strong>Wolff</strong> and <strong>Metropolis</strong>: Wolff flips fractal clusters spanning the entire 64×64 grid so M(t) jumps freely between +1 and −1 with τ ≈ 1, whereas Metropolis gets frozen in sluggish domains!
+    </div>
+  </div>
+</div>
+<script>
+const L = 64, N = L * L, TC = 2 / Math.log(1 + Math.SQRT2);
+let spins = new Int8Array(N);
+let lastCluster = new Uint8Array(N);
+let mHist = [], running = true, lastClSize = 0;
+
+function resetSpins() {
+  for (let i = 0; i < N; i++) spins[i] = Math.random() < 0.5 ? 1 : -1;
+  lastCluster.fill(0);
+  mHist = [];
+}
+
+function stepWolff(T) {
+  lastCluster.fill(0);
+  const pAdd = 1 - Math.exp(-2 / T);
+  const s0 = Math.floor(Math.random() * N);
+  const old = spins[s0];
+  spins[s0] = -old;
+  lastCluster[s0] = 1;
+  const q = [s0];
+  let head = 0;
+  while (head < q.length) {
+    const idx = q[head++];
+    const r = (idx / L) | 0, c = idx % L;
+    const nbs = [
+      ((r + L - 1) % L) * L + c,
+      ((r + 1) % L) * L + c,
+      r * L + ((c + L - 1) % L),
+      r * L + ((c + 1) % L)
+    ];
+    for (let k = 0; k < 4; k++) {
+      const nb = nbs[k];
+      if (spins[nb] === old && Math.random() < pAdd) {
+        spins[nb] = -old;
+        lastCluster[nb] = 1;
+        q.push(nb);
+      }
+    }
+  }
+  lastClSize = q.length;
+}
+
+function stepMetropolis(T) {
+  lastCluster.fill(0);
+  const e4 = Math.exp(-4 / T), e8 = Math.exp(-8 / T);
+  let flips = 0;
+  for (let k = 0; k < N; k++) {
+    const idx = Math.floor(Math.random() * N);
+    const r = (idx / L) | 0, c = idx % L;
+    const sum = spins[((r + L - 1) % L) * L + c] + spins[((r + 1) % L) * L + c] +
+                spins[r * L + ((c + L - 1) % L)] + spins[r * L + ((c + 1) % L)];
+    const dE = 2 * spins[idx] * sum;
+    if (dE <= 0 || (dE === 4 && Math.random() < e4) || (dE === 8 && Math.random() < e8)) {
+      spins[idx] = -spins[idx];
+      flips++;
+    }
+  }
+  lastClSize = flips;
+}
+
+function computeObs() {
+  let m = 0, e = 0;
+  for (let r = 0; r < L; r++) {
+    for (let c = 0; c < L; c++) {
+      const s = spins[r * L + c];
+      m += s;
+      e -= s * (spins[((r + 1) % L) * L + c] + spins[r * L + ((c + 1) % L)]);
+    }
+  }
+  return [m / N, e / N];
+}
+
+function render() {
+  const sc = document.getElementById("spinCanvas"), ctx = sc.getContext("2d");
+  const cell = sc.width / L;
+  const img = ctx.createImageData(sc.width, sc.height);
+  const d = img.data;
+  for (let r = 0; r < L; r++) {
+    for (let c = 0; c < L; c++) {
+      const idx = r * L + c;
+      let R, G, B;
+      if (lastCluster[idx]) { R = 240; G = 185; B = 74; }
+      else if (spins[idx] > 0) { R = 64; G = 148; B = 245; }
+      else { R = 17; G = 24; B = 39; }
+      for (let py = 0; py < cell; py++) {
+        for (let px = 0; px < cell; px++) {
+          const p = ((r * cell + py) * sc.width + (c * cell + px)) * 4;
+          d[p] = R; d[p+1] = G; d[p+2] = B; d[p+3] = 255;
+        }
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const [M, E] = computeObs();
+  mHist.push(M);
+  if (mHist.length > 240) mHist.shift();
+  document.getElementById("stM").textContent = (M >= 0 ? "+" : "") + M.toFixed(3);
+  document.getElementById("stE").textContent = E.toFixed(3);
+  document.getElementById("stCl").textContent = lastClSize;
+
+  const pc = document.getElementById("plotCanvas"), pctx = pc.getContext("2d");
+  pctx.clearRect(0, 0, pc.width, pc.height);
+  const midY = pc.height / 2;
+  pctx.strokeStyle = "#30363d"; pctx.beginPath(); pctx.moveTo(0, midY); pctx.lineTo(pc.width, midY); pctx.stroke();
+  pctx.strokeStyle = "#3fb950"; pctx.lineWidth = 2;
+  pctx.beginPath();
+  for (let i = 0; i < mHist.length; i++) {
+    const x = (i / 239) * pc.width;
+    const y = midY - mHist[i] * (pc.height * 0.44);
+    if (i === 0) pctx.moveTo(x, y); else pctx.lineTo(x, y);
+  }
+  pctx.stroke();
+}
+
+function tick() {
+  if (running) {
+    const T = Number(document.getElementById("tSlider").value);
+    document.getElementById("tVal").textContent = T.toFixed(3);
+    if (document.getElementById("algo").value === "wolff") stepWolff(T);
+    else stepMetropolis(T);
+    render();
+  }
+  requestAnimationFrame(tick);
+}
+
+document.getElementById("btnTc").onclick = () => { document.getElementById("tSlider").value = TC.toFixed(3); document.getElementById("tVal").textContent = TC.toFixed(3); };
+document.getElementById("btnPause").onclick = () => { running = !running; };
+document.getElementById("btnRand").onclick = resetSpins;
+resetSpins();
+tick();
+</script>
+</body>
+</html>

@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Double Pendulum Flip-Time Fractal & Twin Launcher</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .stage-wrap {
+      content-visibility: auto;
+      contain-intrinsic-size: auto none auto 268px;
+    }
+    .dp-canvas {
+      display: block;
+      width: 100%;
+      height: 268px;
+    }
+    .map-canvas {
+      cursor: crosshair;
+      touch-action: none;
+    }
+    .d-btn {
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0 select-none">
+  <div class="py-1.5 space-y-2">
+    <!-- Top bar -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
+      <div class="flex flex-wrap items-center gap-1 text-xs">
+        <button data-spot="lake" type="button" class="d-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Calm Lake</button>
+        <button data-spot="cliff" type="button" class="d-btn px-2 py-1 rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Fractal Cliff</button>
+        <button data-spot="wild" type="button" class="d-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Wild Flip</button>
+      </div>
+
+      <div class="flex items-center gap-1.5 text-xs">
+        <button id="btn-toggle" type="button" class="d-btn px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)]">Pause</button>
+        <button id="btn-drop" type="button" class="d-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Redrop</button>
+      </div>
+    </div>
+
+    <!-- Split view: Left = 72x72 Flip-Time Fractal, Right = Live Twin Pendulums -->
+    <div id="stage-wrap" class="stage-wrap grid grid-cols-2 gap-2">
+      <div class="relative rounded-md overflow-hidden border border-[var(--card-border)]">
+        <canvas id="map" class="dp-canvas map-canvas" aria-label="72 by 72 double pendulum flip-time fractal over theta1 and theta2. Click any pixel to launch twins from that angle pair."></canvas>
+        <div class="pointer-events-none absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded text-xs font-mono border border-[var(--card-border)] bg-[var(--card)]/88 text-[var(--foreground)]">
+          Click (θ₁, θ₂) map
+        </div>
+      </div>
+
+      <div class="relative rounded-md overflow-hidden border border-[var(--card-border)]">
+        <canvas id="sim" class="dp-canvas" aria-label="Two identical double pendulums released 0.1 degrees apart"></canvas>
+        <div id="hud-pill" class="pointer-events-none absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded text-xs font-mono tabular-nums border border-[var(--card-border)] bg-[var(--card)]/88 text-[var(--foreground)]">
+          Δθ₀ = 0.1° · t = 0.0s
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom readout -->
+    <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
+      <span id="coord-line" class="font-mono tabular-nums min-w-0 flex-1 truncate"></span>
+      <span class="shrink-0">Dark = calm no-flip · Bright = rapid flip</span>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const RES = 72;
+      const B36 = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+      const ROWS = [
+        "TWXXXXXXXXXXXXWD3DDDDD760737GMB090000WXXXXXXXXXXXXXXXWWVVVUUTTTTSSRLMMLK",
+        "VTVWWWWWWWWWFF874C905897DD300080000000UWWWWXXXWWWWWWWVVVVUUUTTTSSRMMMLLL",
+        "WKTUVVVVVVEGGGDAFGGHHHC52400000000000000VVWWWWWWWWWVVVVUUUUTTTSSSMMMMKMK",
+        "WTKLTUUIIFGGFCFGGC3D8GGGGDD04054000000000TVVVVVVVVVVVVUUUUTTTTSSMNMMFMMK",
+        "XULKLLLLJGIIJJDG9FC0ED4EFE0DDD30400000000BBUUVVVVVVVVUUUUTTTTSSMNNMILMKK",
+        "XULJKLLLLLKIHIJGF7B5DEC88650CDD00000000000B00UUUVVVUUUUUTTTTSSMNNMLLMMLK",
+        "XULLKKLLLLLLIHJGE8CDDB093600CDD0000000000000000UUUUUUUUTTTTSSFNNNMFMNKLR",
+        "XMLMKLKLLLLLJHIFF2D7FGGGF000CCC00000000000000CE6FTUUUUTTTTSDANNNMJLNMLLS",
+        "XMLMEKLKHLLLEIFG7AGGGHGGGE40CC00000000000000000CEF0ETTTTSIJFNNNNLJMNKLKS",
+        "XMLMMKKLKFEHFFCDGGGGGCDDDCCCC00000000000000000000998FFFA9HGNNNNMGMNELLST",
+        "XMLMMHELLHBGFGGGGGD405300000000000000000000000A077048CIIJCNNNNMKKNNILLST",
+        "WMLMMJHKLKG98GGC666000000107000000000000000000BCCA94FGFDNNNNNNLFMNDLLKTT",
+        "WMMMNLAFKKHCB033444003000010000000000000000000900DD8FBNNOOONNMKKNNHLLITT",
+        "MJMMNME9BHHBBC66656660000000000000000000000000000D2NNNOOOONNNLGMN7KLLSTU",
+        "MEMMNMGFGCCCB9CC9990770000000000000000000000000050NNOOOOOONNMKGMNHLLLTTU",
+        "MFMMNNLCGB9BB7CCC990600000000000000000000000000090NNOOOOONNMLHLNNHLLCTUV",
+        "NDMMNNMCGF03CCCB94667000000000000000000000000000949NNNNNNNNMLGMN7ILLGTUV",
+        "N9MMNNMH9F500306420000000000000000000000000000000A0MNNNNNNMLAAMNAILLFTUV",
+        "NCMMNNNLD0800003443000000000000000000000000000000074MNNNNMMLHGMMGKLLFUUW",
+        "NDLMNNNM98000000000000000000000000000000000000000000ACMMMMLECFMFHKLLDUVW",
+        "MDLMNNNNL9600000000000000000000000000000000000000000802C6E9HCFMGIKLLBUVW",
+        "MDJMNNNNM9C6900000000000000000000000000000000000000070H05IIGDFBGIJLLIUVW",
+        "M7IMNNNNNH009901000000000000000000000000000000000000009HHHGBDFEGHDLLJUVW",
+        "M6HMMNNNNMHA299700000000000000000000000000000000000000099AADEEGGHELLKUVX",
+        "MGILMNNNNNM9027770000000000000000000000000000000000000DEEEEEDFGHHHLLKUVX",
+        "LFIJMNNNNNNH6B0430000000000000000000000000000000000024DEEEED9GHHDIKLKUVX",
+        "LADFMMNNNNNMH6B20000000000000000000000000000000000000000918GHHHH2I7LLUVX",
+        "ELCILMNNNNNNMH6A000000000000000000000000000000000000003FHHHHHHHHDHGLLIVX",
+        "6MCIBMMNNNNNNMH0100000000000000000000000000000000000000HIIIIHHHHGHIJLJVX",
+        "BL8IFKMNNNNNNN6H09300000000000000000000000000000000000GHIIIIIIHHHGIBKKVX",
+        "FLGDIELMNNNNNNMGH0900000000000000000000000000000000000GHIIIIIIHHHGHHGKUX",
+        "7LG4IGIMMNNNNNM4G70000000000000000000000000000000000000HIIIIIIIHHGGHHJFX",
+        "CKG6IIEJLMMNNNML0G00000000000000000000000000000000000040HIIIIIIIHGDGHGDW",
+        "55G9HIIFILMMMMML6G000000000000000000000000000000000000040FHIIIIIIHD9GHGW",
+        "80GG7IIHE9KLLLLJ060000000000000000000000000000000000000379ADHIIIIHD903GD",
+        "FFGG6HIIHC814I0F000000000000000000000000000000000000000077BABDIIIIG5CF55",
+        "55FC5GIIIIDBAB770000000000000000000000000000000000000000F0I418CHIIH6GGFF",
+        "DG309DHIIIIHDA973000000000000000000000000000000000000060JLLLLK9EHII7GG08",
+        "WGHG9DHIIIIIIHF040000000000000000000000000000000000000G6LMMMMMLIFIIH9G55",
+        "WDGHGDGHIIIIIIIH04000000000000000000000000000000000000G0LMNNNMMLJEII6GKC",
+        "XFJHHGGHHIIIIIIIH00000000000000000000000000000000000007G4MNNNNNMMIGI4GL7",
+        "XUKGHHGHHHIIIIIIHG0000000000000000000000000000000000090HGMNNNNNNMLEIDGLF",
+        "XVKKBIGHHHIIIIIIHG00000000000000000000000000000000000390H6NNNNNNNMKFI8LB",
+        "XVJLJIHGHHHHIIIIH0000000000000000000000000000000000000010HMNNNNNNMMBICM6",
+        "XVILLGHDHHHHHHHHF300000000000000000000000000000000000000A6HMNNNNNNMLICLE",
+        "XVULL7I2HHHHG81900000000000000000000000000000000000000002B6HMNNNNNMMFDAL",
+        "XVUKLKIDHHG9DEEEED4200000000000000000000000000000000000340B6HNNNNNNMJIFL",
+        "XVUKLLHHHGFDEEEEED0000000000000000000000000000000000000777209MNNNNNMLIGM",
+        "XVUKLLEHGGEEDAA990000000000000000000000000000000000000007992AHMNNNNMMH6M",
+        "WVUJLLDHGEFDBGHHH900000000000000000000000000000000000000109900HNNNNNMI7M",
+        "WVUILLJIGBFDGII50H0700000000000000000000000000000000000000096C9MNNNNMJDM",
+        "WVUBLLKIGMFCH9E6C2080000000000000000000000000000000000000000069LNNNNMLDM",
+        "WVUDLLKHFMFCELMMMMCA00000000000000000000000000000000000000000089MNNNMLDN",
+        "WUUFLLKGMMGHLMMNNNNM4700000000000000000000000000000003443000080DLNNNMMCN",
+        "VUTFLLIANMAALMNNNNNNM0A000000000000000000000000000000024603005F9HMNNMM9N",
+        "VUTGLLI7NMGLMNNNNNNNN94900000000000000000000000000076649BCCC30FGCMNNMMDN",
+        "VUTCLLHNNLHLMNNOOOOONN090000000000000000000000000006099CCC7BB9BGCLNNMMFM",
+        "UTTLLLHNMGKMNNOOOOOONN0500000000000000000000000000770999CC9BCCCGFGMNMMEM",
+        "UTSLLK7NMGLNNNOOOONNN2D00000000000000000000000000006665666CBBHHB9EMNMMJM",
+        "TTILLHNNKKMNNOOONNBF8DD009000000000000000000010000300444330BCHKKFALNMMMW",
+        "TTKLLDNMFLNNNNNNDFGF49ACCB000000000000000000701000000666CGG89GKLKHJMMLMW",
+        "TSLLINNKKMNNNNCJIIC840770A000000000000000000000003504DGGGGGFGBHLLEHMMLMX",
+        "TSLLENMGMNNNNGH9AFFF89900000000000000000000CCCCDDDCGGGGGDCFFHEFKLKKMMLMX",
+        "SKLKNMJLNNNNFJISTTTTE0FEC0000000000000000CC04EGGGHGGGA7GFIELLLHKLKEMLMX",
+        "SLLMNLJMNNNADSTTTTUUUUTF6EC00000000000000CCC000FGGGF7D2FFIHJLLLLLKLKMLMX",
+        "RLKNMFMNNNFSSTTTTUUUUUUUU0000000000000000DDC006390BDDC8EGJHILLLLLLKKLLUX",
+        "KLMMLLMNNMSSTTTTUUUUUVVVUUU00B00000000000DDC05688CED5B7FGJIHIKLLLLLKJLUX",
+        "KKMLIMNNMSSTTTTUUUUVVVVVVVVUUBB00000000403DDD0EFE4DE0CF9GDJJIIGJLLLLKLUX",
+        "KMMFMMNMSSTTTTUUUUVVVVVVVVVVVVT00000000045040DDGGGG8D3CGGFCFGGFIIUUTLKTW",
+        "KMKMMMMSSSTTTUUUUVVVVWWWWWWWWWVV00000000000000425CHHHGGFADGGGEVVVVVVUTKW",
+        "LLLMMMRSSTTTUUUUVVVVWWWWWWWXXXWWWWU000000080003DD798509C478FFWWWWWWWWWVTV",
+        "KLMMLRSSTTTTUUVVVWWXXXXXXXXXXXXXXXW000090BMG737067DDDDD3DWXXXXXXXXXXXXWT"
+      ];
+
+      const G = 9.81;
+      const SPOTS = {
+        lake:  { t1: 0.55, t2: 0.45, name: 'Calm Lake' },
+        cliff: { t1: 1.62, t2: 0.72, name: 'Fractal Cliff' },
+        wild:  { t1: 2.35, t2: 2.10, name: 'Wild Flip' }
+      };
+
+      const mapCanvas = document.getElementById('map');
+      const simCanvas = document.getElementById('sim');
+      const stage = document.getElementById('stage-wrap');
+      const mCtx = mapCanvas.getContext('2d');
+      const sCtx = simCanvas.getContext('2d');
+      const hud = document.getElementById('hud-pill');
+      const coordLine = document.getElementById('coord-line');
+      const spotBtns = Array.from(document.querySelectorAll('.d-btn[data-spot]'));
+      const btnToggle = document.getElementById('btn-toggle');
+      const btnDrop = document.getElementById('btn-drop');
+
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+      const off = document.createElement('canvas');
+      off.width = RES;
+      off.height = RES;
+      const offCtx = off.getContext('2d');
+      const imgData = offCtx.createImageData(RES, RES);
+
+      let mapW = 290, simW = 290;
+      const H = 268;
+      let isLight = false;
+      let selT1 = SPOTS.cliff.t1;
+      let selT2 = SPOTS.cliff.t2;
+      let pendulums = [];
+      let simTime = 0;
+      let userPaused = reducedMotion.matches;
+      let offscreenPaused = false;
+      let rafId = null;
+
+      function detectLight() {
+        if (document.documentElement.classList.contains('light')) return true;
+        if (document.documentElement.classList.contains('dark')) return false;
+        const bg = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+        const m = bg.match(/\d+/g);
+        if (m && m.length >= 3) return (0.2126 * +m[0] + 0.7152 * +m[1] + 0.0722 * +m[2]) > 140;
+        return window.matchMedia('(prefers-color-scheme: light)').matches;
+      }
+
+      function deriv(t1, t2, w1, w2) {
+        const d = t1 - t2;
+        const sd = Math.sin(d), cd = Math.cos(d);
+        const den = 2 - cd * cd;
+        const r1 = -w2 * w2 * sd - 2 * G * Math.sin(t1);
+        const r2 =  w1 * w1 * sd - G * Math.sin(t2);
+        return [w1, w2, (r1 - cd * r2) / den, (2 * r2 - cd * r1) / den];
+      }
+
+      function stepRK4(p, dt) {
+        const k1 = deriv(p.t1, p.t2, p.w1, p.w2);
+        const k2 = deriv(p.t1 + 0.5*dt*k1[0], p.t2 + 0.5*dt*k1[1], p.w1 + 0.5*dt*k1[2], p.w2 + 0.5*dt*k1[3]);
+        const k3 = deriv(p.t1 + 0.5*dt*k2[0], p.t2 + 0.5*dt*k2[1], p.w1 + 0.5*dt*k2[2], p.w2 + 0.5*dt*k2[3]);
+        const k4 = deriv(p.t1 + dt*k3[0], p.t2 + dt*k3[1], p.w1 + dt*k3[2], p.w2 + dt*k3[3]);
+        p.t1 += (dt / 6) * (k1[0] + 2*k2[0] + 2*k3[0] + k4[0]);
+        p.t2 += (dt / 6) * (k1[1] + 2*k2[1] + 2*k3[1] + k4[1]);
+        p.w1 += (dt / 6) * (k1[2] + 2*k2[2] + 2*k3[2] + k4[2]);
+        p.w2 += (dt / 6) * (k1[3] + 2*k2[3] + 2*k3[3] + k4[3]);
+      }
+
+      function dropTwins(t1, t2) {
+        selT1 = t1;
+        selT2 = t2;
+        const eps = 0.00175; // 0.1 degrees!
+        pendulums = [
+          { t1, t2, w1: 0, w2: 0, trail: [] },
+          { t1: t1 + eps, t2, w1: 0, w2: 0, trail: [] }
+        ];
+        simTime = 0;
+        const energyLake = (2 * Math.cos(t1) + Math.cos(t2)) > 1.0;
+        coordLine.textContent = `θ₁ = ${(t1 * 180 / Math.PI).toFixed(1)}°, θ₂ = ${(t2 * 180 / Math.PI).toFixed(1)}° · ${energyLake ? 'inside calm no-flip energy lake' : 'flip energetically allowed'}`;
+        if (reducedMotion.matches) {
+          for (let s = 0; s < 140; s++) {
+            pendulums.forEach(p => { stepRK4(p, 0.016); recordTip(p); });
+            simTime += 0.016;
+          }
+        }
+        drawMap();
+        drawSim();
+      }
+
+      function recordTip(p) {
+        const x2 = Math.sin(p.t1) + Math.sin(p.t2);
+        const y2 = Math.cos(p.t1) + Math.cos(p.t2);
+        p.trail.push([x2, y2]);
+        if (p.trail.length > 90) p.trail.shift();
+      }
+
+      function drawMap() {
+        isLight = detectLight();
+        const data = imgData.data;
+        for (let y = 0; y < RES; y++) {
+          const row = ROWS[y];
+          for (let x = 0; x < RES; x++) {
+            const v = B36.indexOf(row[x]);
+            let r, g, b;
+            if (v === 0) {
+              if (isLight) { r = 242; g = 239; b = 230; }
+              else { r = 11; g = 16; b = 28; }
+            } else {
+              const u = v / 35; // 0.03 (late flip) -> 1.0 (instant flip)
+              if (!isLight) {
+                if (u < 0.45) {
+                  const s = u / 0.45;
+                  r = 48 + s * (82 - 48);
+                  g = 46 + s * (209 - 46);
+                  b = 116 + s * (220 - 116);
+                } else {
+                  const s = (u - 0.45) / 0.55;
+                  r = 82 + s * (245 - 82);
+                  g = 209 + s * (162 - 209);
+                  b = 220 + s * (84 - 220);
+                }
+              } else {
+                if (u < 0.45) {
+                  const s = u / 0.45;
+                  r = 166 - s * (166 - 16);
+                  g = 154 - s * (154 - 142);
+                  b = 216 - s * (216 - 156);
+                } else {
+                  const s = (u - 0.45) / 0.55;
+                  r = 16 + s * (214 - 16);
+                  g = 142 - s * (142 - 92);
+                  b = 156 - s * (156 - 38);
+                }
+              }
+            }
+            const p = (y * RES + x) << 2;
+            data[p] = r; data[p + 1] = g; data[p + 2] = b; data[p + 3] = 255;
+          }
+        }
+        offCtx.putImageData(imgData, 0, 0);
+
+        mCtx.imageSmoothingEnabled = false;
+        mCtx.drawImage(off, 0, 0, mapW, H);
+
+        // Reticle on selected (selT1, selT2)
+        const rx = ((selT1 + Math.PI) / (2 * Math.PI)) * mapW;
+        const ry = ((selT2 + Math.PI) / (2 * Math.PI)) * H;
+        mCtx.strokeStyle = isLight ? '#111' : '#fff';
+        mCtx.lineWidth = 1.6;
+        mCtx.beginPath();
+        mCtx.arc(rx, ry, 5.5, 0, Math.PI * 2);
+        mCtx.stroke();
+      }
+
+      function drawSim() {
+        isLight = detectLight();
+        sCtx.fillStyle = isLight ? '#F6F4EE' : '#0B101C';
+        sCtx.fillRect(0, 0, simW, H);
+
+        const cx = simW * 0.5;
+        const cy = H * 0.48;
+        const Lpx = Math.min(simW, H) * 0.22;
+        const cols = isLight ? ['#0D8F9C', '#C98212'] : ['#52D1DC', '#F5B951'];
+
+        // Pivot
+        sCtx.fillStyle = isLight ? 'rgba(80,72,58,0.6)' : 'rgba(220,210,190,0.5)';
+        sCtx.beginPath();
+        sCtx.arc(cx, cy, 3, 0, Math.PI * 2);
+        sCtx.fill();
+
+        pendulums.forEach((p, idx) => {
+          const col = cols[idx];
+          // Fading tip trail
+          if (p.trail.length > 1) {
+            sCtx.strokeStyle = col;
+            sCtx.lineWidth = 1.5;
+            for (let k = 1; k < p.trail.length; k++) {
+              sCtx.globalAlpha = (k / p.trail.length) * 0.55;
+              sCtx.beginPath();
+              sCtx.moveTo(cx + p.trail[k - 1][0] * Lpx, cy + p.trail[k - 1][1] * Lpx);
+              sCtx.lineTo(cx + p.trail[k][0] * Lpx, cy + p.trail[k][1] * Lpx);
+              sCtx.stroke();
+            }
+          }
+          sCtx.globalAlpha = 1.0;
+
+          const x1 = cx + Math.sin(p.t1) * Lpx;
+          const y1 = cy + Math.cos(p.t1) * Lpx;
+          const x2 = x1 + Math.sin(p.t2) * Lpx;
+          const y2 = y1 + Math.cos(p.t2) * Lpx;
+
+          sCtx.strokeStyle = col;
+          sCtx.lineWidth = 2.0;
+          sCtx.beginPath();
+          sCtx.moveTo(cx, cy);
+          sCtx.lineTo(x1, y1);
+          sCtx.lineTo(x2, y2);
+          sCtx.stroke();
+
+          sCtx.fillStyle = col;
+          sCtx.beginPath();
+          sCtx.arc(x1, y1, 3.6, 0, Math.PI * 2);
+          sCtx.arc(x2, y2, 4.4, 0, Math.PI * 2);
+          sCtx.fill();
+        });
+
+        // Live angular separation between twins
+        const sep = Math.hypot(pendulums[0].t1 - pendulums[1].t1, pendulums[0].t2 - pendulums[1].t2) * 180 / Math.PI;
+        hud.textContent = `t = ${simTime.toFixed(1)}s · Δθ = ${sep.toFixed(1)}°`;
+      }
+
+      function tick() {
+        if (userPaused || offscreenPaused) { rafId = null; return; }
+        const dt = 0.012;
+        for (let s = 0; s < 2; s++) {
+          pendulums.forEach(p => stepRK4(p, dt));
+          simTime += dt;
+        }
+        pendulums.forEach(recordTip);
+        drawSim();
+        rafId = requestAnimationFrame(tick);
+      }
+
+      function ensureLoop() {
+        if (!userPaused && !offscreenPaused && rafId === null) rafId = requestAnimationFrame(tick);
+      }
+
+      function stopLoop() {
+        if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+      }
+
+      function selectSpot(key) {
+        spotBtns.forEach(btn => {
+          const active = btn.dataset.spot === key;
+          btn.className = active
+            ? 'd-btn px-2 py-1 rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium'
+            : 'd-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]';
+        });
+        dropTwins(SPOTS[key].t1, SPOTS[key].t2);
+        ensureLoop();
+      }
+
+      mapCanvas.addEventListener('pointerdown', (e) => {
+        const rect = mapCanvas.getBoundingClientRect();
+        const t1 = ((e.clientX - rect.left) / rect.width) * 2 * Math.PI - Math.PI;
+        const t2 = ((e.clientY - rect.top) / rect.height) * 2 * Math.PI - Math.PI;
+        spotBtns.forEach(btn => {
+          btn.className = 'd-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]';
+        });
+        dropTwins(t1, t2);
+        ensureLoop();
+      });
+
+      spotBtns.forEach(btn => btn.addEventListener('click', () => selectSpot(btn.dataset.spot)));
+      btnDrop.addEventListener('click', () => { dropTwins(selT1, selT2); ensureLoop(); });
+      btnToggle.addEventListener('click', () => {
+        userPaused = !userPaused;
+        btnToggle.textContent = userPaused ? 'Play' : 'Pause';
+        if (userPaused) stopLoop();
+        else ensureLoop();
+      });
+
+      function resize() {
+        const mr = mapCanvas.parentElement.getBoundingClientRect();
+        const sr = simCanvas.parentElement.getBoundingClientRect();
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        mapW = Math.max(140, Math.floor(mr.width || 290));
+        simW = Math.max(140, Math.floor(sr.width || 290));
+        mapCanvas.width = Math.floor(mapW * dpr);
+        mapCanvas.height = Math.floor(H * dpr);
+        mCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        simCanvas.width = Math.floor(simW * dpr);
+        simCanvas.height = Math.floor(H * dpr);
+        sCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        drawMap();
+        drawSim();
+      }
+
+      if ('contentVisibility' in document.documentElement.style) {
+        stage.addEventListener('contentvisibilityautostatechange', (e) => {
+          offscreenPaused = Boolean(e.skipped);
+          if (offscreenPaused) stopLoop();
+          else ensureLoop();
+        });
+      } else if ('IntersectionObserver' in window) {
+        const io = new IntersectionObserver((entries) => {
+          entries.forEach(entry => {
+            offscreenPaused = !entry.isIntersecting;
+            if (offscreenPaused) stopLoop();
+            else ensureLoop();
+          });
+        }, { rootMargin: '160px' });
+        io.observe(stage);
+      }
+
+      window.addEventListener('themechange', () => { drawMap(); drawSim(); });
+      window.addEventListener('resize', resize);
+
+      btnToggle.textContent = userPaused ? 'Play' : 'Pause';
+      resize();
+      selectSpot('cliff');
+    })();
+  </script>
+</body>
+</html>

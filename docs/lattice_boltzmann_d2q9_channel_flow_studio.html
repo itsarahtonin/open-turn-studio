@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 1,494 - 2D Lattice Boltzmann (D2Q9 BGK) Channel &amp; Vortex Street Studio</title>
+<style>
+  :root { --bg:#060a14; --panel:#0f172a; --border:#243554; --cyan:#22d3ee; --gold:#fbbf24; --rose:#fb7185; --mint:#34d399; --text:#e2e8f0; --muted:#94a3b8; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:radial-gradient(circle at 25% 10%, #13223e, var(--bg) 65%); color:var(--text); font-family:'Segoe UI',system-ui,sans-serif; padding:18px; min-height:100vh; }
+  .wrap { max-width:1160px; margin:0 auto; display:flex; flex-direction:column; gap:14px; }
+  header { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:16px 20px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; }
+  h1 { font-size:21px; color:var(--cyan); }
+  .sub { font-size:13px; color:var(--muted); margin-top:3px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px; display:flex; flex-direction:column; gap:10px; }
+  canvas { width:100%; border-radius:10px; background:#040811; border:1px solid #1e2d48; display:block; cursor:crosshair; image-rendering:pixelated; }
+  .controls { display:flex; flex-wrap:wrap; gap:12px; align-items:center; font-size:12px; color:var(--muted); }
+  button { background:#182742; color:var(--text); border:1px solid #354c73; border-radius:8px; padding:6px 12px; font-size:12px; font-weight:600; cursor:pointer; }
+  button.primary { background:linear-gradient(135deg,#0284c7,#22d3ee); color:#040811; border-color:#67e8f9; }
+  .mono { font-family:ui-monospace,Consolas,monospace; font-size:12px; color:var(--mint); background:#070d19; border:1px solid #1e2d48; border-radius:8px; padding:9px 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>2D Lattice Boltzmann (D2Q9 BGK): Channel Flow &amp; Von Karman Vortex Street</h1>
+      <div class="sub">Act 1,494 | Click Inside the Tunnel to Move the Cylinder Obstacle, Toggle Curl Vorticity vs. Speed Field &amp; Tune Viscosity tau</div>
+    </div>
+    <div style="font-size:12px;color:var(--gold);font-weight:700;">D2Q9 Collide-Stream | Bounce-Back Walls</div>
+  </header>
+
+  <div class="card">
+    <canvas id="lbmCanvas" width="160" height="60" style="height:360px;"></canvas>
+    <div class="controls">
+      <button class="primary" id="btnMode">View: Curl Vorticity</button>
+      <button id="btnCyl">Toggle Cylinder</button>
+      <button id="btnReset">Reset Flow</button>
+      <label>Viscosity nu: <strong id="nuLbl" style="color:var(--gold);">0.020</strong></label>
+      <input id="nuSlider" type="range" min="12" max="70" value="20" style="accent-color:var(--gold);">
+    </div>
+    <div class="mono" id="readout">Running D2Q9 BGK collide-stream...</div>
+  </div>
+</div>
+
+<script>
+(function() {
+  const NX = 160, NY = 60, N = NX * NY;
+  const cx = [0, 1, 0, -1, 0, 1, -1, -1, 1];
+  const cy = [0, 0, 1, 0, -1, 1, 1, -1, -1];
+  const w  = [4/9, 1/9, 1/9, 1/9, 1/9, 1/36, 1/36, 1/36, 1/36];
+  const opp = [0, 3, 4, 1, 2, 7, 8, 5, 6];
+
+  const canvas = document.getElementById('lbmCanvas');
+  const ctx = canvas.getContext('2d');
+  const imgData = ctx.createImageData(NX, NY);
+  const nuSlider = document.getElementById('nuSlider');
+  const nuLbl = document.getElementById('nuLbl');
+  const btnMode = document.getElementById('btnMode');
+  const readout = document.getElementById('readout');
+
+  let f = new Float32Array(9 * N);
+  let fNext = new Float32Array(9 * N);
+  let uxArr = new Float32Array(N), uyArr = new Float32Array(N);
+  let solid = new Uint8Array(N);
+
+  let cylX = 38, cylY = 30, cylOn = true, viewCurl = true, stepCount = 0;
+  const uIn = 0.11;
+
+  function rebuildSolid() {
+    solid.fill(0);
+    for (let x = 0; x < NX; x++) { solid[x] = 1; solid[(NY - 1) * NX + x] = 1; }
+    if (cylOn) {
+      const r2 = 6.5 * 6.5;
+      for (let y = 1; y < NY - 1; y++) {
+        for (let x = 2; x < NX - 2; x++) {
+          const dx = x - cylX, dy = y - cylY;
+          if (dx * dx + dy * dy <= r2) solid[y * NX + x] = 1;
+        }
+      }
+    }
+  }
+
+  function initFlow() {
+    rebuildSolid();
+    for (let idx = 0; idx < N; idx++) {
+      const ux = solid[idx] ? 0 : uIn;
+      const u2 = ux * ux;
+      for (let q = 0; q < 9; q++) {
+        const cu = cx[q] * ux;
+        f[q * N + idx] = w[q] * (1 + 3 * cu + 4.5 * cu * cu - 1.5 * u2);
+      }
+    }
+    stepCount = 0;
+  }
+
+  function stepLBM() {
+    const nu = Number(nuSlider.value) / 1000;
+    const omega = 1 / (3 * nu + 0.5);
+    nuLbl.textContent = nu.toFixed(3);
+
+    // Collide
+    for (let y = 0; y < NY; y++) {
+      for (let x = 0; x < NX; x++) {
+        const idx = y * NX + x;
+        if (solid[idx]) continue;
+        let rho = 0, ux = 0, uy = 0;
+        for (let q = 0; q < 9; q++) {
+          const fq = f[q * N + idx];
+          rho += fq; ux += fq * cx[q]; uy += fq * cy[q];
+        }
+        ux /= rho; uy /= rho;
+        // Zou-He style gentle inlet equilibrium nudge on x=0
+        if (x === 0) { rho = 1.0; ux = uIn; uy = 0.0; }
+        uxArr[idx] = ux; uyArr[idx] = uy;
+        const u2 = ux * ux + uy * uy;
+        for (let q = 0; q < 9; q++) {
+          const cu = cx[q] * ux + cy[q] * uy;
+          const feq = w[q] * rho * (1 + 3 * cu + 4.5 * cu * cu - 1.5 * u2);
+          f[q * N + idx] += omega * (feq - f[q * N + idx]);
+        }
+      }
+    }
+
+    // Stream + bounce-back
+    for (let y = 0; y < NY; y++) {
+      for (let x = 0; x < NX; x++) {
+        const idx = y * NX + x;
+        if (solid[idx]) continue;
+        for (let q = 0; q < 9; q++) {
+          const nx = (x + cx[q] + NX) % NX;
+          const ny = y + cy[q];
+          if (ny < 0 || ny >= NY) {
+            fNext[opp[q] * N + idx] = f[q * N + idx];
+          } else {
+            const nidx = ny * NX + nx;
+            if (solid[nidx]) fNext[opp[q] * N + idx] = f[q * N + idx];
+            else fNext[q * N + nidx] = f[q * N + idx];
+          }
+        }
+      }
+    }
+    const tmp = f; f = fNext; fNext = tmp;
+    stepCount++;
+  }
+
+  function render() {
+    for (let k = 0; k < 5; k++) stepLBM();
+    const data = imgData.data;
+    for (let y = 0; y < NY; y++) {
+      for (let x = 0; x < NX; x++) {
+        const idx = y * NX + x;
+        const p = idx * 4;
+        if (solid[idx]) {
+          data[p] = 148; data[p + 1] = 163; data[p + 2] = 184; data[p + 3] = 255;
+          continue;
+        }
+        if (viewCurl) {
+          const xm = Math.max(0, x - 1), xp = Math.min(NX - 1, x + 1);
+          const ym = Math.max(0, y - 1), yp = Math.min(NY - 1, y + 1);
+          const curl = (uyArr[y * NX + xp] - uyArr[y * NX + xm]) - (uxArr[yp * NX + x] - uxArr[ym * NX + x]);
+          const v = Math.max(-1, Math.min(1, curl * 14));
+          data[p] = v > 0 ? Math.floor(250 * v) : Math.floor(20 + 25 * (-v));
+          data[p + 1] = Math.floor(35 + 160 * Math.abs(v));
+          data[p + 2] = v < 0 ? Math.floor(255 * (-v)) : Math.floor(40 + 40 * v);
+          data[p + 3] = 255;
+        } else {
+          const spd = Math.min(1, Math.hypot(uxArr[idx], uyArr[idx]) / (uIn * 1.8));
+          data[p] = Math.floor(15 + 235 * spd * spd);
+          data[p + 1] = Math.floor(35 + 205 * spd);
+          data[p + 2] = Math.floor(70 + 180 * Math.sqrt(spd));
+          data[p + 3] = 255;
+        }
+      }
+    }
+    ctx.putImageData(imgData, 0, 0);
+    const nu = Number(nuSlider.value) / 1000;
+    const Re = (uIn * 13) / nu;
+    readout.textContent =
+      'Step ' + stepCount + ' | Reynolds Re ~ ' + Re.toFixed(0) + ' | ' +
+      (cylOn ? ('Cylinder @ (' + cylX + ', ' + cylY + ')') : 'Open Poiseuille Channel') +
+      ' | Click tunnel to reposition obstacle!';
+    requestAnimationFrame(render);
+  }
+
+  canvas.addEventListener('click', function(ev) {
+    const r = canvas.getBoundingClientRect();
+    cylX = Math.max(18, Math.min(NX - 24, Math.round((ev.clientX - r.left) / r.width * NX)));
+    cylY = Math.max(12, Math.min(NY - 12, Math.round((ev.clientY - r.top) / r.height * NY)));
+    cylOn = true;
+    rebuildSolid();
+  });
+  btnMode.addEventListener('click', function() {
+    viewCurl = !viewCurl;
+    btnMode.textContent = viewCurl ? 'View: Curl Vorticity' : 'View: Speed Magnitude';
+  });
+  document.getElementById('btnCyl').addEventListener('click', function() { cylOn = !cylOn; rebuildSolid(); });
+  document.getElementById('btnReset').addEventListener('click', initFlow);
+
+  initFlow();
+  render();
+})();
+</script>
+</body>
+</html>

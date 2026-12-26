@@ -1,0 +1,296 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Act CCXII — Complex Newton–Raphson Basin Fractal &amp; Wada Lakes</title>
+<style>
+  :root {
+    --bg: #070b15; --panel: #101729; --border: #233154;
+    --text: #e6eefc; --muted: #8fa3c6; --accent: #38bdf8;
+    --gold: #fbbf24;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f4f7fb; --panel: #ffffff; --border: #d5dfee;
+      --text: #0f172a; --muted: #475569; --accent: #0284c7;
+      --gold: #d97706;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 10px 12px; max-width: 900px; margin: 0 auto;
+    content-visibility: auto;
+  }
+  .hdr { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  h1 { font-size: 15px; font-weight: 700; }
+  .sub { font-size: 11.5px; color: var(--muted); }
+  .wrap { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 8px; }
+  canvas { width: 100%; height: 295px; display: block; border-radius: 6px; cursor: crosshair; }
+  .controls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    margin-top: 8px; padding: 7px 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  }
+  button {
+    background: transparent; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 9px; font-size: 11.5px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  label { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--muted); margin-left: 4px; }
+  input[type=range] { width: 78px; accent-color: var(--accent); }
+  .stats {
+    display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .stats b { color: var(--text); font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="hdr">
+  <h1>Act CCXII — Complex Newton–Raphson Basin Fractal &amp; Wada Lakes</h1>
+  <div class="sub"><em>z<sub>k+1</sub> = z<sub>k</sub> &minus; a &middot; f(z<sub>k</sub>)/f&prime;(z<sub>k</sub>)</em> &middot; Hover or click anywhere to trace a live complex orbit!</div>
+</div>
+
+<div class="wrap">
+  <canvas id="cv" width="520" height="245"></canvas>
+</div>
+
+<div class="controls">
+  <button id="pZ3" class="active">z&sup3; &minus; 1 (3-Way Wada)</button>
+  <button id="pZ5">z&sup5; &minus; 1 (Pentagon)</button>
+  <button id="pTrap">z&sup3; &minus; 2z + 2 (Black-Hole Loop!)</button>
+  <button id="btnZoomIn">Zoom In 2x</button>
+  <button id="btnReset">Reset View</button>
+  <label>Relax <em>a</em>: <b id="aVal">1.00</b><input id="aSlider" type="range" min="0.55" max="1.65" step="0.05" value="1.00"></label>
+</div>
+
+<div class="stats">
+  <span>Probe z<sub>0</sub>: <b id="stZ0">0.00 + 0.00i</b></span>
+  <span>Converged: <b id="stConv">Hover canvas to trace orbit</b></span>
+  <span>Zoom: <b id="stZoom">1.0x</b></span>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+
+  const PALETTE = [
+    [56, 189, 248],   // Cyan
+    [251, 113, 133],  // Coral
+    [251, 191, 36],   // Gold
+    [52, 211, 153],   // Emerald
+    [192, 132, 252],  // Violet
+  ];
+
+  const POLYS = {
+    z3: {
+      roots: [
+        [1, 0],
+        [-0.5, Math.sqrt(3) / 2],
+        [-0.5, -Math.sqrt(3) / 2],
+      ],
+      evalFG(x, y) {
+        // f = z^3 - 1, f' = 3 z^2
+        const x2 = x * x - y * y, y2 = 2 * x * y;
+        const fx = x * x2 - y * y2 - 1, fy = x * y2 + y * x2;
+        return [fx, fy, 3 * x2, 3 * y2];
+      }
+    },
+    z5: {
+      roots: Array.from({ length: 5 }, (_, k) => [Math.cos((2 * Math.PI * k) / 5), Math.sin((2 * Math.PI * k) / 5)]),
+      evalFG(x, y) {
+        const x2 = x * x - y * y, y2 = 2 * x * y;
+        const x4 = x2 * x2 - y2 * y2, y4 = 2 * x2 * y2;
+        const fx = x * x4 - y * y4 - 1, fy = x * y4 + y * x4;
+        return [fx, fy, 5 * x4, 5 * y4];
+      }
+    },
+    trap: {
+      // z^3 - 2z + 2: one real root ~ -1.76929235, two complex roots ~ 0.88464618 +/- 0.58974281i
+      // AND a fat black super-attracting 2-cycle 0 <-> 1 where Newton NEVER converges!
+      roots: [
+        [-1.7692923542, 0.0],
+        [0.8846461771, 0.5897428050],
+        [0.8846461771, -0.5897428050],
+      ],
+      evalFG(x, y) {
+        const x2 = x * x - y * y, y2 = 2 * x * y;
+        const fx = x * x2 - y * y2 - 2 * x + 2;
+        const fy = x * y2 + y * x2 - 2 * y;
+        return [fx, fy, 3 * x2 - 2, 3 * y2];
+      }
+    }
+  };
+
+  let polyKey = 'z3';
+  let relax = 1.0;
+  let cx = 0.0, cy = 0.0, spanY = 2.6;
+  let baseImg = null;
+  let traceStart = [-0.15, 0.52];
+
+  function toComplex(px, py) {
+    const spanX = spanY * (W / H);
+    return [cx + (px / W - 0.5) * spanX, cy - (py / H - 0.5) * spanY];
+  }
+  function toPx(zx, zy) {
+    const spanX = spanY * (W / H);
+    return [((zx - cx) / spanX + 0.5) * W, (0.5 - (zy - cy) / spanY) * H];
+  }
+
+  function newtonStep(x, y, poly) {
+    const [fx, fy, gx, gy] = poly.evalFG(x, y);
+    const den = gx * gx + gy * gy;
+    if (den < 1e-14) return [x, y, true];
+    const rx = (fx * gx + fy * gy) / den;
+    const ry = (fy * gx - fx * gy) / den;
+    return [x - relax * rx, y - relax * ry, false];
+  }
+
+  function renderFractal() {
+    const poly = POLYS[polyKey];
+    const roots = poly.roots;
+    const img = ctx.createImageData(W, H);
+    const d = img.data;
+    const maxIter = 34;
+    const spanX = spanY * (W / H);
+
+    for (let py = 0; py < H; py++) {
+      const zy0 = cy - (py / H - 0.5) * spanY;
+      for (let px = 0; px < W; px++) {
+        let zx = cx + (px / W - 0.5) * spanX;
+        let zy = zy0;
+        let hit = -1;
+        let it = 0;
+        for (; it < maxIter; it++) {
+          for (let r = 0; r < roots.length; r++) {
+            const dx = zx - roots[r][0], dy = zy - roots[r][1];
+            if (dx * dx + dy * dy < 1e-4) { hit = r; break; }
+          }
+          if (hit >= 0) break;
+          const [nx, ny, bad] = newtonStep(zx, zy, poly);
+          if (bad || !Number.isFinite(nx) || !Number.isFinite(ny)) break;
+          zx = nx; zy = ny;
+        }
+        const idx = (py * W + px) * 4;
+        if (hit >= 0) {
+          const [r, g, b] = PALETTE[hit];
+          const shade = 0.25 + 0.78 * Math.exp(-it * 0.085);
+          d[idx] = Math.min(255, Math.round(r * shade));
+          d[idx + 1] = Math.min(255, Math.round(g * shade));
+          d[idx + 2] = Math.min(255, Math.round(b * shade));
+        } else {
+          // Non-convergent chaotic / attracting cycle (e.g. 0 <-> 1 black hole!)
+          d[idx] = 8; d[idx + 1] = 10; d[idx + 2] = 18;
+        }
+        d[idx + 3] = 255;
+      }
+    }
+    baseImg = img;
+    drawOverlay();
+  }
+
+  function drawOverlay() {
+    if (!baseImg) return;
+    ctx.putImageData(baseImg, 0, 0);
+    const poly = POLYS[polyKey];
+
+    // Root markers
+    for (let r = 0; r < poly.roots.length; r++) {
+      const [rx, ry] = toPx(poly.roots[r][0], poly.roots[r][1]);
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#070b15';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(rx, ry, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+
+    // Live Newton orbit spiderweb from traceStart
+    if (traceStart) {
+      let [zx, zy] = traceStart;
+      const pts = [[zx, zy]];
+      let hit = -1;
+      for (let it = 0; it < 28; it++) {
+        for (let r = 0; r < poly.roots.length; r++) {
+          if (Math.hypot(zx - poly.roots[r][0], zy - poly.roots[r][1]) < 1e-3) { hit = r; break; }
+        }
+        if (hit >= 0) break;
+        const [nx, ny, bad] = newtonStep(zx, zy, poly);
+        if (bad || !Number.isFinite(nx)) break;
+        zx = nx; zy = ny;
+        pts.push([zx, zy]);
+      }
+
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i++) {
+        const [qx, qy] = toPx(pts[i][0], pts[i][1]);
+        if (i === 0) ctx.moveTo(qx, qy); else ctx.lineTo(qx, qy);
+      }
+      ctx.stroke();
+
+      for (let i = 0; i < Math.min(pts.length, 10); i++) {
+        const [qx, qy] = toPx(pts[i][0], pts[i][1]);
+        ctx.fillStyle = i === 0 ? '#fbbf24' : '#ffffff';
+        ctx.beginPath(); ctx.arc(qx, qy, i === 0 ? 4 : 2.3, 0, Math.PI * 2); ctx.fill();
+      }
+
+      const [s0, s1] = traceStart;
+      document.getElementById('stZ0').textContent = `${s0.toFixed(3)} ${s1 >= 0 ? '+' : '\u2212'} ${Math.abs(s1).toFixed(3)}i`;
+      const convEl = document.getElementById('stConv');
+      if (hit >= 0) {
+        convEl.textContent = `Root #${hit + 1} in ${pts.length - 1} steps`;
+        convEl.style.color = '#34d399';
+      } else {
+        convEl.textContent = `TRAPPED IN NON-CONVERGENT CYCLE (0 \u2194 1)!`;
+        convEl.style.color = '#fb7185';
+      }
+    }
+    document.getElementById('stZoom').textContent = (2.6 / spanY).toFixed(1) + 'x';
+  }
+
+  cv.addEventListener('pointermove', (e) => {
+    const r = cv.getBoundingClientRect();
+    traceStart = toComplex(((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H);
+    drawOverlay();
+  });
+  cv.addEventListener('click', (e) => {
+    const r = cv.getBoundingClientRect();
+    const [zx, zy] = toComplex(((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H);
+    cx = zx; cy = zy; spanY *= 0.52;
+    traceStart = [zx, zy];
+    renderFractal();
+  });
+
+  function setPoly(k) {
+    polyKey = k;
+    cx = k === 'trap' ? 0.35 : 0.0;
+    cy = 0.0;
+    spanY = k === 'trap' ? 2.8 : 2.6;
+    traceStart = k === 'trap' ? [0.05, 0.02] : [-0.15, 0.52];
+    document.getElementById('pZ3').classList.toggle('active', k === 'z3');
+    document.getElementById('pZ5').classList.toggle('active', k === 'z5');
+    document.getElementById('pTrap').classList.toggle('active', k === 'trap');
+    renderFractal();
+  }
+  document.getElementById('pZ3').onclick = () => setPoly('z3');
+  document.getElementById('pZ5').onclick = () => setPoly('z5');
+  document.getElementById('pTrap').onclick = () => setPoly('trap');
+  document.getElementById('btnZoomIn').onclick = () => { spanY *= 0.5; renderFractal(); };
+  document.getElementById('btnReset').onclick = () => setPoly(polyKey);
+  document.getElementById('aSlider').oninput = (e) => {
+    relax = parseFloat(e.target.value);
+    document.getElementById('aVal').textContent = relax.toFixed(2);
+    renderFractal();
+  };
+
+  renderFractal();
+})();
+</script>
+</body>
+</html>

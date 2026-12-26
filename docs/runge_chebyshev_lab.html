@@ -1,0 +1,408 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Runge Phenomenon &amp; Chebyshev Semicircle Lab — Act CCCXXIV</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #0a0e17; color: #e6edf3;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 12px;
+  }
+  header { text-align: center; max-width: 980px; }
+  h1 { font-size: 1.4rem; color: #f8fafc; }
+  .sub { font-size: 0.85rem; color: #94a3b8; margin-top: 3px; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: center;
+    background: #111827; border: 1px solid #24324a; border-radius: 10px; padding: 10px 16px;
+    max-width: 980px; width: 100%;
+  }
+  label { font-size: 0.82rem; color: #cbd5e1; display: flex; align-items: center; gap: 6px; }
+  input[type=range] { accent-color: #38bdf8; width: 160px; }
+  select, button {
+    background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
+    border-radius: 6px; padding: 6px 11px; font-size: 0.82rem; cursor: pointer;
+  }
+  button:hover, select:hover { background: #293852; border-color: #38bdf8; }
+  button.active { background: #0284c7; border-color: #38bdf8; color: #fff; font-weight: 600; }
+  .stats {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+    max-width: 980px; width: 100%;
+  }
+  .card {
+    background: #111827; border: 1px solid #1e293b; border-radius: 8px;
+    padding: 8px 10px; text-align: center;
+  }
+  .card .k { font-size: 0.72rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.04em; }
+  .card .v { font-size: 1.02rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  canvas {
+    background: #0d1321; border: 1px solid #23314d; border-radius: 10px;
+    max-width: 980px; width: 100%; display: block;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>The Runge Phenomenon &amp; Chebyshev Semicircle Projection</h1>
+  <div class="sub">Act CCCXXIV &middot; Drag polynomial degree N to watch Equispaced interpolation explode near &plusmn;1 while projected semicircle (Chebyshev) nodes converge geometrically</div>
+</header>
+
+<div class="controls">
+  <label>Degree N = <strong id="lblN" style="color:#38bdf8;min-width:22px">14</strong>
+    <input type="range" id="rngN" min="4" max="32" step="2" value="14">
+  </label>
+  <select id="selFn">
+    <option value="runge">Runge Bell: 1 / (1 + 25x²)</option>
+    <option value="witch">Sharp Peak: 1 / (1 + 64x²)</option>
+    <option value="tanh">Cliff: tanh(6x)</option>
+    <option value="abs">Cusp (Non-Smooth): |x|</option>
+  </select>
+  <button id="btnEq" class="active">Equispaced: ON</button>
+  <button id="btnCh" class="active">Chebyshev: ON</button>
+  <button id="btnAnim">Animate N Sweep</button>
+</div>
+
+<div class="stats">
+  <div class="card"><div class="k" style="color:#f87171">Equispaced Max Error</div><div class="v" style="color:#f87171" id="stEqErr">-</div></div>
+  <div class="card"><div class="k" style="color:#34d399">Chebyshev Max Error</div><div class="v" style="color:#34d399" id="stChErr">-</div></div>
+  <div class="card"><div class="k" style="color:#fbbf24">Equispaced Lebesgue &Lambda;<sub>N</sub></div><div class="v" style="color:#fbbf24" id="stEqLeb">-</div></div>
+  <div class="card"><div class="k" style="color:#38bdf8">Chebyshev Lebesgue &Lambda;<sub>N</sub></div><div class="v" style="color:#38bdf8" id="stChLeb">-</div></div>
+</div>
+
+<canvas id="cv" width="980" height="540"></canvas>
+
+<script>
+const FNS = {
+  runge: x => 1 / (1 + 25 * x * x),
+  witch: x => 1 / (1 + 64 * x * x),
+  tanh:  x => Math.tanh(6 * x),
+  abs:   x => Math.abs(x)
+};
+
+let N = 14;
+let fnKey = 'runge';
+let showEq = true;
+let showCh = true;
+let animating = false;
+let animTimer = 0;
+
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+
+function equiNodes(n) {
+  const a = [];
+  for (let j = 0; j <= n; j++) a.push(-1 + 2 * j / n);
+  return a;
+}
+function chebNodes(n) {
+  const a = [];
+  for (let j = 0; j <= n; j++) a.push(Math.cos(Math.PI * j / n));
+  return a;
+}
+function equiWeights(n) {
+  const w = [];
+  let c = 1;
+  for (let j = 0; j <= n; j++) {
+    w.push(j % 2 === 1 ? -c : c);
+    if (j < n) c = c * (n - j) / (j + 1);
+  }
+  const m = Math.max(...w.map(Math.abs));
+  return w.map(v => v / m);
+}
+function chebWeights(n) {
+  const w = [];
+  for (let j = 0; j <= n; j++) {
+    const s = j % 2 === 1 ? -1 : 1;
+    w.push((j === 0 || j === n) ? 0.5 * s : s);
+  }
+  return w;
+}
+function baryEval(x, nodes, vals, w) {
+  let num = 0, den = 0;
+  for (let j = 0; j < nodes.length; j++) {
+    const d = x - nodes[j];
+    if (Math.abs(d) < 1e-14) return vals[j];
+    const t = w[j] / d;
+    num += t * vals[j];
+    den += t;
+  }
+  return num / den;
+}
+function lebesgueVal(x, nodes, w) {
+  let den = 0, ab = 0;
+  for (let j = 0; j < nodes.length; j++) {
+    const d = x - nodes[j];
+    if (Math.abs(d) < 1e-13) return 1.0;
+    const t = w[j] / d;
+    den += t;
+    ab += Math.abs(t);
+  }
+  return ab / Math.abs(den);
+}
+function fmtSci(v) {
+  if (v >= 1000) return v.toExponential(2);
+  if (v >= 0.01) return v.toFixed(4);
+  return v.toExponential(2);
+}
+
+function draw() {
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  const f = FNS[fnKey];
+
+  const eqX = equiNodes(N), eqY = eqX.map(f), eqW = equiWeights(N);
+  const chX = chebNodes(N), chY = chX.map(f), chW = chebWeights(N);
+
+  const M = 600;
+  let eqMaxErr = 0, chMaxErr = 0, eqMaxLeb = 0, chMaxLeb = 0;
+  const xs = [], trueY = [], pEq = [], pCh = [], lEq = [], lCh = [];
+  for (let k = 0; k <= M; k++) {
+    const x = -1 + 2 * k / M;
+    const y = f(x);
+    const ye = baryEval(x, eqX, eqY, eqW);
+    const yc = baryEval(x, chX, chY, chW);
+    const le = lebesgueVal(x, eqX, eqW);
+    const lc = lebesgueVal(x, chX, chW);
+    xs.push(x); trueY.push(y); pEq.push(ye); pCh.push(yc); lEq.push(le); lCh.push(lc);
+    if (Math.abs(ye - y) > eqMaxErr) eqMaxErr = Math.abs(ye - y);
+    if (Math.abs(yc - y) > chMaxErr) chMaxErr = Math.abs(yc - y);
+    if (le > eqMaxLeb) eqMaxLeb = le;
+    if (lc > chMaxLeb) chMaxLeb = lc;
+  }
+
+  document.getElementById('stEqErr').textContent = fmtSci(eqMaxErr);
+  document.getElementById('stChErr').textContent = fmtSci(chMaxErr);
+  document.getElementById('stEqLeb').textContent = fmtSci(eqMaxLeb);
+  document.getElementById('stChLeb').textContent = chMaxLeb.toFixed(3);
+
+  // Main Plot Box (Left 640px)
+  const px0 = 56, px1 = 656, py0 = 36, py1 = 340;
+  const pw = px1 - px0, ph = py1 - py0;
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(16, 14, 654, 344);
+  ctx.strokeStyle = '#1e293b';
+  ctx.strokeRect(16, 14, 654, 344);
+
+  const yMin = fnKey === 'tanh' ? -1.5 : -0.5;
+  const yMax = 1.5;
+  const toSX = x => px0 + (x + 1) * 0.5 * pw;
+  const toSY = y => py1 - ((Math.max(yMin - 0.35, Math.min(yMax + 0.35, y)) - yMin) / (yMax - yMin)) * ph;
+
+  // Grid
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 1;
+  ctx.fillStyle = '#64748b';
+  ctx.font = '11px monospace';
+  for (let gx = -1; gx <= 1; gx += 0.5) {
+    const sx = toSX(gx);
+    ctx.beginPath(); ctx.moveTo(sx, py0); ctx.lineTo(sx, py1); ctx.stroke();
+    ctx.fillText(gx.toFixed(1), sx - 10, py1 + 14);
+  }
+  for (let gy = -1; gy <= 1.5; gy += 0.5) {
+    if (gy < yMin || gy > yMax) continue;
+    const sy = toSY(gy);
+    ctx.beginPath(); ctx.moveTo(px0, sy); ctx.lineTo(px1, sy); ctx.stroke();
+    ctx.fillText(gy.toFixed(1), 22, sy + 4);
+  }
+
+  // Clip main plot
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(px0, py0, pw, ph);
+  ctx.clip();
+
+  // True function (white dashed)
+  ctx.beginPath();
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 2.0;
+  ctx.setLineDash([6, 4]);
+  for (let k = 0; k <= M; k++) {
+    const sx = toSX(xs[k]), sy = toSY(trueY[k]);
+    if (k === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Equispaced interpolant (crimson)
+  if (showEq) {
+    ctx.beginPath();
+    ctx.strokeStyle = '#f87171';
+    ctx.lineWidth = 2.1;
+    for (let k = 0; k <= M; k++) {
+      const sx = toSX(xs[k]), sy = toSY(pEq[k]);
+      if (k === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+    }
+    ctx.stroke();
+    ctx.fillStyle = '#f87171';
+    for (let j = 0; j < eqX.length; j++) {
+      ctx.beginPath();
+      ctx.arc(toSX(eqX[j]), toSY(eqY[j]), 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Chebyshev interpolant (emerald)
+  if (showCh) {
+    ctx.beginPath();
+    ctx.strokeStyle = '#34d399';
+    ctx.lineWidth = 2.4;
+    for (let k = 0; k <= M; k++) {
+      const sx = toSX(xs[k]), sy = toSY(pCh[k]);
+      if (k === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+    }
+    ctx.stroke();
+    ctx.fillStyle = '#34d399';
+    for (let j = 0; j < chX.length; j++) {
+      ctx.beginPath();
+      ctx.arc(toSX(chX[j]), toSY(chY[j]), 3.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = '600 12px system-ui';
+  ctx.fillText(`Degree-${N} Polynomial Interpolants on [-1, 1] (White dashed = True f(x))`, 26, 30);
+
+  // Right Box: Chebyshev Semicircle Geometric Projection!
+  const sxBox = 684, syBox = 14, swBox = 280, shBox = 344;
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(sxBox, syBox, swBox, shBox);
+  ctx.strokeStyle = '#1e293b';
+  ctx.strokeRect(sxBox, syBox, swBox, shBox);
+
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = '600 12px system-ui';
+  ctx.fillText('Why Chebyshev Works:', sxBox + 14, syBox + 24);
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '11px system-ui';
+  ctx.fillText('Equal angles on semicircle ->', sxBox + 14, syBox + 42);
+  ctx.fillText('clustered x_j = cos(πj/N) at edges!', sxBox + 14, syBox + 57);
+
+  const cx = sxBox + swBox / 2, cy = syBox + 225, R = 108;
+  // Semicircle arc
+  ctx.beginPath();
+  ctx.arc(cx, cy, R, Math.PI, 0, false);
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+  // Diameter line
+  ctx.beginPath();
+  ctx.moveTo(cx - R - 10, cy); ctx.lineTo(cx + R + 10, cy);
+  ctx.strokeStyle = '#475569';
+  ctx.stroke();
+
+  // Drop projection lines from semicircle to x-axis
+  for (let j = 0; j <= N; j++) {
+    const th = Math.PI * j / N;
+    const ux = cx + R * Math.cos(th);
+    const uy = cy - R * Math.sin(th);
+    ctx.strokeStyle = '#38bdf844';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(ux, uy); ctx.lineTo(ux, cy); ctx.stroke();
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath(); ctx.arc(ux, uy, 2.8, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#34d399';
+    ctx.beginPath(); ctx.arc(ux, cy, 3.0, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Equispaced comparison strip underneath
+  const ey = cy + 56;
+  ctx.fillStyle = '#94a3b8';
+  ctx.font = '11px system-ui';
+  ctx.fillText('Equispaced x_j (sparse at edges -> blowup):', sxBox + 14, ey - 14);
+  ctx.beginPath(); ctx.moveTo(cx - R, ey); ctx.lineTo(cx + R, ey);
+  ctx.strokeStyle = '#475569'; ctx.stroke();
+  for (let j = 0; j <= N; j++) {
+    const ux = cx + R * (-1 + 2 * j / N);
+    ctx.fillStyle = '#f87171';
+    ctx.beginPath(); ctx.arc(ux, ey, 3.0, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Bottom Full-Width Box: Log10 Lebesgue Function lambda_N(x) = sum |L_j(x)|
+  const bx = 16, by = 370, bw = W - 32, bh = 156;
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(bx, by, bw, bh);
+  ctx.strokeStyle = '#1e293b';
+  ctx.strokeRect(bx, by, bw, bh);
+
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = '600 12px system-ui';
+  ctx.fillText('Log10 Lebesgue Noise-Amplification Function log10(∑ |L_j(x)|) — Why Equispaced Explodes Near ±1', bx + 12, by + 20);
+
+  const lx0 = 56, lx1 = W - 32, ly0 = by + 32, ly1 = by + bh - 22;
+  const lw = lx1 - lx0, lh = ly1 - ly0;
+  const maxLogL = Math.max(1.2, Math.log10(eqMaxLeb + 1) * 1.08);
+
+  ctx.strokeStyle = '#1e293b';
+  ctx.fillStyle = '#64748b';
+  ctx.font = '10px monospace';
+  for (let p = 0; p <= Math.ceil(maxLogL); p++) {
+    if (p > maxLogL) continue;
+    const sy = ly1 - (p / maxLogL) * lh;
+    ctx.beginPath(); ctx.moveTo(lx0, sy); ctx.lineTo(lx1, sy); ctx.stroke();
+    ctx.fillText(`10^${p}`, 20, sy + 3);
+  }
+
+  // Equispaced Lebesgue
+  ctx.beginPath();
+  ctx.strokeStyle = '#fbbf24';
+  ctx.lineWidth = 2;
+  for (let k = 0; k <= M; k++) {
+    const sx = lx0 + (xs[k] + 1) * 0.5 * lw;
+    const sy = ly1 - (Math.log10(Math.max(1, lEq[k])) / maxLogL) * lh;
+    if (k === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+  }
+  ctx.stroke();
+
+  // Chebyshev Lebesgue
+  ctx.beginPath();
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 2.2;
+  for (let k = 0; k <= M; k++) {
+    const sx = lx0 + (xs[k] + 1) * 0.5 * lw;
+    const sy = ly1 - (Math.log10(Math.max(1, lCh[k])) / maxLogL) * lh;
+    if (k === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+  }
+  ctx.stroke();
+}
+
+document.getElementById('rngN').oninput = (e) => {
+  N = parseInt(e.target.value, 10);
+  document.getElementById('lblN').textContent = N;
+  draw();
+};
+document.getElementById('selFn').onchange = (e) => { fnKey = e.target.value; draw(); };
+document.getElementById('btnEq').onclick = (e) => {
+  showEq = !showEq;
+  e.target.classList.toggle('active', showEq);
+  e.target.textContent = 'Equispaced: ' + (showEq ? 'ON' : 'OFF');
+  draw();
+};
+document.getElementById('btnCh').onclick = (e) => {
+  showCh = !showCh;
+  e.target.classList.toggle('active', showCh);
+  e.target.textContent = 'Chebyshev: ' + (showCh ? 'ON' : 'OFF');
+  draw();
+};
+document.getElementById('btnAnim').onclick = (e) => {
+  animating = !animating;
+  e.target.classList.toggle('active', animating);
+  e.target.textContent = animating ? 'Stop Sweep' : 'Animate N Sweep';
+  if (animating) {
+    animTimer = setInterval(() => {
+      N = (N >= 32) ? 4 : N + 2;
+      document.getElementById('rngN').value = N;
+      document.getElementById('lblN').textContent = N;
+      draw();
+    }, 550);
+  } else {
+    clearInterval(animTimer);
+  }
+};
+
+draw();
+</script>
+</body>
+</html>

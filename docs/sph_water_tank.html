@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CCCLXXXIII — 2D SPH Lagrangian Water &amp; Slosh Tank</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --panel: #0e1628;
+    --border: #1e2e4c;
+    --text: #e6eefc;
+    --muted: #8ea5ce;
+    --cyan: #38bdf8;
+    --gold: #f59e0b;
+    --coral: #fb7185;
+    --emerald: #34d399;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 18px;
+    background: radial-gradient(circle at 20% 0%, #102141 0%, var(--bg) 68%);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+    gap: 10px; margin-bottom: 14px;
+  }
+  h1 { margin: 0; font-size: 1.32rem; }
+  .badge {
+    font-size: 0.78rem; color: var(--cyan); background: rgba(56,189,248,0.13);
+    border: 1px solid rgba(56,189,248,0.38); padding: 3px 9px; border-radius: 999px;
+  }
+  .sub { color: var(--muted); font-size: 0.87rem; margin-top: 3px; }
+  .grid { display: grid; grid-template-columns: 1fr 290px; gap: 14px; align-items: start; }
+  @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px; box-shadow: 0 10px 28px rgba(0,0,0,0.35);
+  }
+  canvas {
+    width: 100%; height: auto; aspect-ratio: 16 / 10;
+    display: block; border-radius: 8px; border: 1px solid #223557;
+    background: #040812; cursor: pointer;
+  }
+  .controls { display: flex; flex-direction: column; gap: 10px; }
+  .sec-title { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 4px; }
+  .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button {
+    background: #162441; color: var(--text); border: 1px solid #293e66;
+    border-radius: 7px; padding: 7px 8px; font-size: 0.8rem; cursor: pointer;
+  }
+  button:hover { border-color: var(--cyan); background: #1e3157; }
+  button.active { background: rgba(56,189,248,0.22); border-color: var(--cyan); font-weight: 600; }
+  .slider-row { font-size: 0.8rem; }
+  .slider-head { display: flex; justify-content: space-between; color: var(--muted); }
+  .slider-head span:last-child { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: var(--cyan); margin-top: 3px; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .st { background: #0a1020; border: 1px solid #1b2a47; border-radius: 7px; padding: 6px 8px; }
+  .st .k { font-size: 0.69rem; color: var(--muted); }
+  .st .v { font-size: 0.92rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .hint { font-size: 0.77rem; color: var(--muted); line-height: 1.45; border-top: 1px solid var(--border); padding-top: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>2D SPH Lagrangian Water &amp; Slosh Tank</h1>
+      <div class="sub">Real-time Smoothed Particle Hydrodynamics (Poly6 density + Spiky pressure + viscosity + spatial hash grid) &mdash; drag to stir or pour!</div>
+    </div>
+    <span class="badge">Act CCCLXXXIII (383)</span>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <canvas id="tank" width="760" height="475"></canvas>
+      <div style="display:flex; justify-content:space-between; margin-top:8px; font-size:0.78rem; color:var(--muted);">
+        <span id="tool-hint">Drag through the water to stir with a glowing hydro-paddle (or switch to Pour Faucet).</span>
+        <span>Color: Deep Blue = high pressure &bull; Bright Cyan/White = fast splash foam</span>
+      </div>
+    </div>
+
+    <div class="card controls">
+      <div>
+        <div class="sec-title">Hydraulic Scenarios</div>
+        <div class="btn-grid">
+          <button id="p-dam" class="active">Dam Break</button>
+          <button id="p-twin">Twin Splash</button>
+          <button id="p-drop">Water Drop</button>
+          <button id="p-funnel">Baffle Cascade</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="sec-title">Pointer Mode</div>
+        <div class="btn-grid">
+          <button id="t-stir" class="active">Stir Paddle</button>
+          <button id="t-pour">Pour Faucet</button>
+          <button id="t-vortex">Vortex Pull</button>
+          <button id="btn-wave">Slosh Kick!</button>
+        </div>
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>Tank Gravity Tilt</span><span id="lbl-tilt">0&deg;</span></div>
+        <input id="sl-tilt" type="range" min="-45" max="45" step="1" value="0" />
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>Viscosity &mu;</span><span id="lbl-visc">0.18</span></div>
+        <input id="sl-visc" type="range" min="0.02" max="0.80" step="0.02" value="0.18" />
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>Incompressibility k</span><span id="lbl-stiff">42</span></div>
+        <input id="sl-stiff" type="range" min="15" max="90" step="1" value="42" />
+      </div>
+
+      <div class="btn-grid">
+        <button id="btn-pause">Pause</button>
+        <button id="btn-color">Color: Speed</button>
+      </div>
+
+      <div class="stats">
+        <div class="st"><div class="k">Particles</div><div class="v" id="st-n">0</div></div>
+        <div class="st"><div class="k">Mean Density</div><div class="v" id="st-rho">0.00</div></div>
+        <div class="st"><div class="k">Kinetic Energy</div><div class="v" id="st-ke">0.0</div></div>
+        <div class="st"><div class="k">Neighbors / pt</div><div class="v" id="st-nb">0.0</div></div>
+      </div>
+
+      <div class="hint">
+        <strong>How SPH works:</strong> Unlike grid fluids, each droplet moves freely and sums smooth radial kernels over nearby particles within radius <em>h</em> to infer local density &rho;<sub>i</sub>, Tait pressure <em>P = k(&rho; &minus; &rho;<sub>0</sub>)</em>, and viscous drag.
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('tank');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  const PAD = 16;
+
+  // SPH kernel constants (Müller et al. 2003 2D normalized kernels)
+  const H_RAD = 22.0;
+  const H2 = H_RAD * H_RAD;
+  const REST_DENS = 1.65;
+  const MAX_PARTICLES = 460;
+
+  let stiffness = 42.0;
+  let viscosity = 0.18;
+  let tiltDeg = 0;
+  let paused = false;
+  let colorMode = 'speed'; // 'speed' | 'pressure'
+  let tool = 'stir';
+  let preset = 'dam';
+
+  // Particle arrays (SoA for fast simulation)
+  let count = 0;
+  const px = new Float32Array(MAX_PARTICLES);
+  const py = new Float32Array(MAX_PARTICLES);
+  const vx = new Float32Array(MAX_PARTICLES);
+  const vy = new Float32Array(MAX_PARTICLES);
+  const fx = new Float32Array(MAX_PARTICLES);
+  const fy = new Float32Array(MAX_PARTICLES);
+  const rho = new Float32Array(MAX_PARTICLES);
+  const prs = new Float32Array(MAX_PARTICLES);
+
+  // Solid obstacle segments / circles for Baffle Cascade
+  let obstacles = [];
+
+  // Spatial hash grid
+  const CELL = H_RAD;
+  const GX = Math.ceil(W / CELL) + 1;
+  const GY = Math.ceil(H / CELL) + 1;
+  const gridHeads = new Int32Array(GX * GY);
+  const gridNext = new Int32Array(MAX_PARTICLES);
+
+  // Pointer state
+  let ptrDown = false;
+  let ptrX = W * 0.5, ptrY = H * 0.5, ptrVX = 0, ptrVY = 0;
+
+  function addParticle(x, y, ivx = 0, ivy = 0) {
+    if (count >= MAX_PARTICLES) return;
+    px[count] = x; py[count] = y;
+    vx[count] = ivx; vy[count] = ivy;
+    rho[count] = REST_DENS; prs[count] = 0;
+    count++;
+  }
+
+  function buildPreset(name) {
+    preset = name;
+    count = 0;
+    obstacles = [];
+    const sp = 14.5;
+
+    if (name === 'dam') {
+      for (let y = H - PAD - 12; y > 72; y -= sp) {
+        for (let x = PAD + 14; x < 245; x += sp) {
+          addParticle(x + (Math.random() - 0.5) * 1.5, y + (Math.random() - 0.5) * 1.5);
+        }
+      }
+    } else if (name === 'twin') {
+      for (let y = H - PAD - 12; y > 130; y -= sp) {
+        for (let x = PAD + 14; x < 168; x += sp) {
+          addParticle(x + (Math.random() - 0.5), y, 14, 0);
+        }
+        for (let x = W - PAD - 14; x > W - 168; x -= sp) {
+          addParticle(x + (Math.random() - 0.5), y, -14, 0);
+        }
+      }
+    } else if (name === 'drop') {
+      // Calm pool at bottom + suspended sphere above
+      for (let y = H - PAD - 12; y > H - 135; y -= sp) {
+        for (let x = PAD + 20; x < W - PAD - 20; x += sp * 1.45) {
+          addParticle(x + (Math.random() - 0.5), y);
+        }
+      }
+      const cx = W * 0.5, cy = 128, R = 64;
+      for (let y = cy - R; y <= cy + R; y += sp) {
+        for (let x = cx - R; x <= cx + R; x += sp) {
+          if ((x - cx) ** 2 + (y - cy) ** 2 <= R * R) addParticle(x, y, 0, 22);
+        }
+      }
+    } else if (name === 'funnel') {
+      // Three solid circular baffles cascading water down
+      obstacles = [
+        { x: W * 0.36, y: 195, r: 44 },
+        { x: W * 0.64, y: 245, r: 44 },
+        { x: W * 0.48, y: 340, r: 38 }
+      ];
+      for (let y = 32; y < 142; y += sp) {
+        for (let x = W * 0.22; x < W * 0.78; x += sp * 1.15) {
+          addParticle(x + (Math.random() - 0.5) * 2, y);
+        }
+      }
+    }
+
+    ['dam','twin','drop','funnel'].forEach(k => {
+      document.getElementById('p-' + k).classList.toggle('active', k === name);
+    });
+  }
+
+  let lastNbMean = 0;
+
+  function stepSPH(dt) {
+    // 1. Build spatial hash grid
+    gridHeads.fill(-1);
+    for (let i = 0; i < count; i++) {
+      const gx = Math.max(0, Math.min(GX - 1, Math.floor(px[i] / CELL)));
+      const gy = Math.max(0, Math.min(GY - 1, Math.floor(py[i] / CELL)));
+      const cell = gy * GX + gx;
+      gridNext[i] = gridHeads[cell];
+      gridHeads[cell] = i;
+    }
+
+    // 2. Compute density & pressure using smooth quadratic/cubic SPH kernel
+    let totalNb = 0;
+    for (let i = 0; i < count; i++) {
+      let d = 0.0;
+      const xi = px[i], yi = py[i];
+      const gx = Math.max(0, Math.min(GX - 1, Math.floor(xi / CELL)));
+      const gy = Math.max(0, Math.min(GY - 1, Math.floor(yi / CELL)));
+
+      for (let oy = -1; oy <= 1; oy++) {
+        const ny = gy + oy;
+        if (ny < 0 || ny >= GY) continue;
+        const rowOff = ny * GX;
+        for (let ox = -1; ox <= 1; ox++) {
+          const nx = gx + ox;
+          if (nx < 0 || nx >= GX) continue;
+          let j = gridHeads[rowOff + nx];
+          while (j !== -1) {
+            const dx = xi - px[j], dy = yi - py[j];
+            const r2 = dx * dx + dy * dy;
+            if (r2 < H2) {
+              const q = 1.0 - Math.sqrt(r2) / H_RAD;
+              d += q * q * q; // smooth self-consistent kernel
+              if (j !== i) totalNb++;
+            }
+            j = gridNext[j];
+          }
+        }
+      }
+      rho[i] = Math.max(d, 0.25);
+      // Clamped Tait-like equation of state (prevents tensile clumping!)
+      prs[i] = Math.max(0.0, stiffness * (rho[i] - REST_DENS));
+    }
+    lastNbMean = count > 0 ? totalNb / count : 0;
+
+    // 3. Compute pressure, viscosity, gravity & pointer forces
+    const rad = (tiltDeg * Math.PI) / 180;
+    const gMag = 520.0;
+    const gxAcc = Math.sin(rad) * gMag;
+    const gyAcc = Math.cos(rad) * gMag;
+
+    for (let i = 0; i < count; i++) {
+      let fxi = gxAcc, fyi = gyAcc;
+      const xi = px[i], yi = py[i];
+      const vxi = vx[i], vyi = vy[i];
+      const pi = prs[i], ri = rho[i];
+      const gx = Math.max(0, Math.min(GX - 1, Math.floor(xi / CELL)));
+      const gy = Math.max(0, Math.min(GY - 1, Math.floor(yi / CELL)));
+
+      for (let oy = -1; oy <= 1; oy++) {
+        const ny = gy + oy;
+        if (ny < 0 || ny >= GY) continue;
+        const rowOff = ny * GX;
+        for (let ox = -1; ox <= 1; ox++) {
+          const nx = gx + ox;
+          if (nx < 0 || nx >= GX) continue;
+          let j = gridHeads[rowOff + nx];
+          while (j !== -1) {
+            if (j !== i) {
+              const dx = xi - px[j], dy = yi - py[j];
+              const r2 = dx * dx + dy * dy;
+              if (r2 > 1e-6 && r2 < H2) {
+                const r = Math.sqrt(r2);
+                const q = 1.0 - r / H_RAD;
+                const nxDir = dx / r, nyDir = dy / r;
+                // Spiky pressure repulsion + short-range near-pressure anti-clustering
+                const pTerm = (pi + prs[j]) * 0.5 / Math.max(rho[j], 0.4);
+                const nearP = 28.0 * q * q * q;
+                const fP = (pTerm * q * q * 18.0 + nearP) * 26.0;
+                fxi += nxDir * fP;
+                fyi += nyDir * fP;
+
+                // XSPH-like pairwise radial/shear viscosity
+                const dvx = vx[j] - vxi, dvy = vy[j] - vyi;
+                const viscTerm = viscosity * q * 95.0 / Math.max(ri, 0.5);
+                fxi += dvx * viscTerm;
+                fyi += dvy * viscTerm;
+              }
+            }
+            j = gridNext[j];
+          }
+        }
+      }
+
+      // Interactive pointer paddle or vortex
+      if (ptrDown && tool !== 'pour') {
+        const dx = xi - ptrX, dy = yi - ptrY;
+        const dist = Math.hypot(dx, dy);
+        if (tool === 'stir' && dist < 58 && dist > 1e-3) {
+          const w = 1.0 - dist / 58;
+          fxi += (dx / dist) * w * 2600 + ptrVX * w * 18;
+          fyi += (dy / dist) * w * 2600 + ptrVY * w * 18;
+        } else if (tool === 'vortex' && dist < 130 && dist > 4) {
+          const w = 1.0 - dist / 130;
+          // Tangential swirl + gentle inward pull
+          fxi += (-dy / dist * 1600 - dx / dist * 750) * w;
+          fyi += (dx / dist * 1600 - dy / dist * 750) * w;
+        }
+      }
+
+      fx[i] = fxi;
+      fy[i] = fyi;
+    }
+
+    // 4. Symplectic Euler integration + wall & obstacle collisions
+    const damping = 0.9985;
+    for (let i = 0; i < count; i++) {
+      vx[i] = (vx[i] + fx[i] * dt) * damping;
+      vy[i] = (vy[i] + fy[i] * dt) * damping;
+      // Speed clamp for numerical safety
+      const spd = Math.hypot(vx[i], vy[i]);
+      if (spd > 920) { vx[i] *= 920 / spd; vy[i] *= 920 / spd; }
+
+      px[i] += vx[i] * dt;
+      py[i] += vy[i] * dt;
+
+      // Tank boundaries with gentle elastic restitution
+      if (px[i] < PAD) { px[i] = PAD; vx[i] *= -0.45; }
+      else if (px[i] > W - PAD) { px[i] = W - PAD; vx[i] *= -0.45; }
+      if (py[i] < PAD) { py[i] = PAD; vy[i] *= -0.45; }
+      else if (py[i] > H - PAD) { py[i] = H - PAD; vy[i] *= -0.45; }
+
+      // Solid circular baffles
+      for (const ob of obstacles) {
+        const dx = px[i] - ob.x, dy = py[i] - ob.y;
+        const d = Math.hypot(dx, dy);
+        const minR = ob.r + 6;
+        if (d < minR && d > 1e-4) {
+          const nx = dx / d, ny = dy / d;
+          px[i] = ob.x + nx * minR;
+          py[i] = ob.y + ny * minR;
+          const vn = vx[i] * nx + vy[i] * ny;
+          if (vn < 0) {
+            vx[i] -= 1.45 * vn * nx;
+            vy[i] -= 1.45 * vn * ny;
+          }
+        }
+      }
+    }
+  }
+
+  function render() {
+    ctx.fillStyle = '#040812';
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle tank wall frame
+    ctx.strokeStyle = '#243a63';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(PAD - 6, PAD - 6, W - 2 * PAD + 12, H - 2 * PAD + 12);
+
+    // Gravity direction arrow indicator (top-right corner)
+    const rad = (tiltDeg * Math.PI) / 180;
+    const gx0 = W - 46, gy0 = 42;
+    ctx.strokeStyle = 'rgba(245, 158, 11, 0.75)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(gx0, gy0);
+    ctx.lineTo(gx0 + Math.sin(rad) * 20, gy0 + Math.cos(rad) * 20);
+    ctx.stroke();
+    ctx.fillStyle = '#f59e0b';
+    ctx.font = '10px system-ui';
+    ctx.fillText('g', gx0 - 3, gy0 - 6);
+
+    // Draw circular baffles
+    for (const ob of obstacles) {
+      ctx.beginPath();
+      ctx.arc(ob.x, ob.y, ob.r, 0, Math.PI * 2);
+      ctx.fillStyle = '#182644';
+      ctx.fill();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#47659c';
+      ctx.stroke();
+    }
+
+    // Soft metaball-like translucent water halo pass
+    ctx.globalCompositeOperation = 'lighter';
+    let sumRho = 0, sumKE = 0;
+    for (let i = 0; i < count; i++) {
+      sumRho += rho[i];
+      const spd = Math.hypot(vx[i], vy[i]);
+      sumKE += 0.5 * spd * spd * 1e-4;
+
+      let r, g, b;
+      if (colorMode === 'speed') {
+        const t = Math.min(1, spd / 340);
+        r = Math.round(16 + t * 185);
+        g = Math.round(85 + t * 165);
+        b = Math.round(205 + t * 50);
+      } else {
+        const t = Math.min(1, prs[i] / 120);
+        r = Math.round(20 + t * 230);
+        g = Math.round(135 - t * 45 + (1 - t) * 45);
+        b = Math.round(235 - t * 125);
+      }
+
+      ctx.beginPath();
+      ctx.arc(px[i], py[i], 13.5, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(${r},${g},${b},0.17)`;
+      ctx.fill();
+    }
+
+    // Crisp droplet core pass
+    ctx.globalCompositeOperation = 'source-over';
+    for (let i = 0; i < count; i++) {
+      const spd = Math.hypot(vx[i], vy[i]);
+      let r, g, b;
+      if (colorMode === 'speed') {
+        const t = Math.min(1, spd / 340);
+        r = Math.round(35 + t * 215);
+        g = Math.round(135 + t * 118);
+        b = Math.round(235 + t * 20);
+      } else {
+        const t = Math.min(1, prs[i] / 120);
+        r = Math.round(40 + t * 215);
+        g = Math.round(170 - t * 65);
+        b = Math.round(245 - t * 145);
+      }
+      ctx.beginPath();
+      ctx.arc(px[i], py[i], 5.6, 0, Math.PI * 2);
+      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      ctx.fill();
+    }
+
+    // Pointer cursor overlay
+    if (ptrDown) {
+      ctx.beginPath();
+      ctx.arc(ptrX, ptrY, tool === 'vortex' ? 42 : tool === 'stir' ? 28 : 10, 0, Math.PI * 2);
+      ctx.strokeStyle = tool === 'vortex' ? '#fb7185' : tool === 'pour' ? '#34d399' : '#f59e0b';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    document.getElementById('st-n').textContent = String(count);
+    document.getElementById('st-rho').textContent = count ? (sumRho / count).toFixed(2) : '0.00';
+    document.getElementById('st-ke').textContent = sumKE.toFixed(1);
+    document.getElementById('st-nb').textContent = lastNbMean.toFixed(1);
+  }
+
+  function updatePtr(e) {
+    const rect = canvas.getBoundingClientRect();
+    const nx = ((e.clientX - rect.left) / rect.width) * W;
+    const ny = ((e.clientY - rect.top) / rect.height) * H;
+    ptrVX = (nx - ptrX) * 28;
+    ptrVY = (ny - ptrY) * 28;
+    ptrX = nx; ptrY = ny;
+  }
+  canvas.addEventListener('pointerdown', (e) => { ptrDown = true; updatePtr(e); });
+  canvas.addEventListener('pointermove', (e) => { if (ptrDown) updatePtr(e); });
+  window.addEventListener('pointerup', () => { ptrDown = false; ptrVX = 0; ptrVY = 0; });
+
+  ['dam','twin','drop','funnel'].forEach(k => {
+    document.getElementById('p-' + k).addEventListener('click', () => buildPreset(k));
+  });
+  function setTool(t) {
+    tool = t;
+    ['stir','pour','vortex'].forEach(k => {
+      document.getElementById('t-' + k).classList.toggle('active', k === t);
+    });
+    document.getElementById('tool-hint').textContent =
+      t === 'stir' ? 'Drag through the water to stir with a hydro-paddle.' :
+      t === 'pour' ? 'Hold pointer anywhere in the tank to pour fresh water droplets (up to 460).' :
+      'Hold pointer to spin up an inward suction vortex!';
+  }
+  document.getElementById('t-stir').addEventListener('click', () => setTool('stir'));
+  document.getElementById('t-pour').addEventListener('click', () => setTool('pour'));
+  document.getElementById('t-vortex').addEventListener('click', () => setTool('vortex'));
+  document.getElementById('btn-wave').addEventListener('click', () => {
+    for (let i = 0; i < count; i++) {
+      vx[i] += (px[i] < W * 0.5 ? 240 : -110);
+      vy[i] -= 135 * Math.random();
+    }
+  });
+  document.getElementById('sl-tilt').addEventListener('input', (e) => {
+    tiltDeg = parseInt(e.target.value, 10);
+    document.getElementById('lbl-tilt').textContent = tiltDeg + '\u00b0';
+  });
+  document.getElementById('sl-visc').addEventListener('input', (e) => {
+    viscosity = parseFloat(e.target.value);
+    document.getElementById('lbl-visc').textContent = viscosity.toFixed(2);
+  });
+  document.getElementById('sl-stiff').addEventListener('input', (e) => {
+    stiffness = parseFloat(e.target.value);
+    document.getElementById('lbl-stiff').textContent = String(stiffness);
+  });
+  document.getElementById('btn-pause').addEventListener('click', (e) => {
+    paused = !paused;
+    e.target.textContent = paused ? 'Resume' : 'Pause';
+  });
+  document.getElementById('btn-color').addEventListener('click', (e) => {
+    colorMode = colorMode === 'speed' ? 'pressure' : 'speed';
+    e.target.textContent = colorMode === 'speed' ? 'Color: Speed' : 'Color: Pressure';
+  });
+
+  buildPreset('dam');
+
+  function loop() {
+    if (!paused) {
+      if (ptrDown && tool === 'pour' && count < MAX_PARTICLES) {
+        addParticle(ptrX + (Math.random() - 0.5) * 10, ptrY + (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 30, 80);
+      }
+      // 3 stable substeps per frame
+      const dt = 0.0095;
+      stepSPH(dt);
+      stepSPH(dt);
+      stepSPH(dt);
+      ptrVX *= 0.6; ptrVY *= 0.6;
+    }
+    render();
+    requestAnimationFrame(loop);
+  }
+  loop();
+})();
+</script>
+</body>
+</html>

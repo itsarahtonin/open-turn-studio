@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CCXCII · Lights Out over F₂ — Exact GF(2) Solver &amp; Quiet-Pattern Nullspace</title>
+<style>
+  :root {
+    --bg: #080d17;
+    --panel: #111829;
+    --ink: #eaf0fc;
+    --muted: #93a3c0;
+    --border: #23314d;
+    --lit: #38bdf8;
+    --off: #172033;
+    --hint: #fbbf24;
+    --good: #34d399;
+    --bad: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 18px 20px 32px; }
+  h1 { margin: 0; font-size: 1.32rem; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin: 3px 0 14px; }
+  .bar {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; font-size: 0.85rem;
+  }
+  button, select {
+    font: inherit; padding: 6px 11px; border-radius: 8px;
+    border: 1px solid var(--border); background: #19243a; color: var(--ink);
+    cursor: pointer;
+  }
+  button.primary { background: var(--hint); border-color: var(--hint); color: #1a1200; font-weight: 700; }
+  button.active { background: var(--good); border-color: var(--good); color: #05160e; font-weight: 700; }
+  button:hover, select:hover { border-color: var(--lit); }
+  .stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+    gap: 10px; margin-bottom: 14px;
+  }
+  .st {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px 12px;
+  }
+  .st .k { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .st .v { font-size: 1.08rem; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .stage {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 14px; padding: 20px; display: flex; flex-direction: column;
+    align-items: center; gap: 14px; content-visibility: auto;
+  }
+  .board {
+    display: grid; gap: 8px;
+  }
+  .cell {
+    width: 62px; height: 62px; border-radius: 12px;
+    border: 2px solid var(--border); background: var(--off);
+    cursor: pointer; position: relative;
+    transition: transform 0.08s ease, background 0.14s ease, box-shadow 0.14s ease;
+  }
+  .cell:active { transform: scale(0.94); }
+  .cell.on {
+    background: radial-gradient(circle at 35% 30%, #bae6fd 0%, #0284c7 85%);
+    border-color: #7dd3fc;
+    box-shadow: 0 0 18px rgba(56, 189, 248, 0.45);
+  }
+  .cell.hint::after {
+    content: '';
+    position: absolute; inset: 12px;
+    border-radius: 50%;
+    border: 3.5px solid var(--hint);
+    box-shadow: 0 0 10px rgba(251, 191, 36, 0.8);
+  }
+  .cell.quiet::before {
+    content: 'Q';
+    position: absolute; top: 4px; right: 6px;
+    font: bold 11px ui-monospace, monospace;
+    color: #f472b6;
+  }
+  .status {
+    font-size: 0.9rem; font-weight: 600; text-align: center; min-height: 24px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Lights Out over F<sub>2</sub> · Exact GF(2) Solver &amp; Quiet-Pattern Nullspace</h1>
+  <p class="sub">Act CCXCII (292) · Toggle a lamp and its 4 neighbors (A&middot;x = b over GF(2)) — inspect rank, nullity, minimal-click cosets, and provably unsolvable boards!</p>
+
+  <div class="bar">
+    <label>Grid:
+      <select id="sizeSel">
+        <option value="3">3 &times; 3 (Full Rank 9, Nullity 0)</option>
+        <option value="4">4 &times; 4 (Rank 12, Nullity 4!)</option>
+        <option value="5" selected>5 &times; 5 Classic (Rank 23, Nullity 2!)</option>
+        <option value="6">6 &times; 6 (Full Rank 36, Nullity 0!)</option>
+        <option value="7">7 &times; 7 (Full Rank 49, Nullity 0!)</option>
+      </select>
+    </label>
+    <button id="btnSolve" class="primary">Toggle Gold Hints</button>
+    <button id="btnStep">Apply 1 Hint Click</button>
+    <button id="btnSolvable">Random Solvable</button>
+    <button id="btnAllOn">All Lights ON</button>
+    <button id="btnUnsolv">Load Unsolvable Trap!</button>
+    <button id="btnQuiet">Cycle Quiet Basis (ker A)</button>
+    <button id="btnEdit">Mode: Play</button>
+  </div>
+
+  <div class="stats">
+    <div class="st"><div class="k">Matrix Rank / Nullity</div><div class="v" id="stRank">23 / 2</div></div>
+    <div class="st"><div class="k">Solvable Fraction</div><div class="v" id="stFrac">1 / 4 (25%)</div></div>
+    <div class="st"><div class="k">Lights Remaining</div><div class="v" id="stLit">0</div></div>
+    <div class="st"><div class="k">Min Clicks Needed</div><div class="v" id="stMin" style="color:var(--hint)">0</div></div>
+    <div class="st"><div class="k">Your Clicks</div><div class="v" id="stMoves">0</div></div>
+  </div>
+
+  <div class="stage">
+    <div class="board" id="board"></div>
+    <div class="status" id="statusMsg">Click any tile to toggle it and its 4 orthogonal neighbors!</div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const boardEl = document.getElementById('board');
+  const sizeSel = document.getElementById('sizeSel');
+  const btnSolve = document.getElementById('btnSolve');
+  const btnEdit = document.getElementById('btnEdit');
+  const stRank = document.getElementById('stRank');
+  const stFrac = document.getElementById('stFrac');
+  const stLit = document.getElementById('stLit');
+  const stMin = document.getElementById('stMin');
+  const stMoves = document.getElementById('stMoves');
+  const statusMsg = document.getElementById('statusMsg');
+
+  let N = 5;
+  let state = [];      // 0/1 array of length N*N
+  let showHints = true;
+  let editMode = false;
+  let moves = 0;
+  let quietIdx = -1;   // -1 = off, >=0 = show basis vector of ker(A)
+  let nullBasis = [];
+  let rankVal = 0;
+
+  function buildAdjacency(n) {
+    const m = n * n;
+    const A = Array.from({ length: m }, () => new Uint8Array(m));
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        const i = r * n + c;
+        A[i][i] = 1;
+        if (r > 0) A[i][(r - 1) * n + c] = 1;
+        if (r + 1 < n) A[i][(r + 1) * n + c] = 1;
+        if (c > 0) A[i][r * n + (c - 1)] = 1;
+        if (c + 1 < n) A[i][r * n + (c + 1)] = 1;
+      }
+    }
+    return A;
+  }
+
+  // Exact GF(2) RREF solver returning { solvable, minSol, nullBasis, rank }
+  function solveGF2(n, targetVec) {
+    const m = n * n;
+    const A = buildAdjacency(n);
+    const M = A.map((row, i) => {
+      const ext = new Uint8Array(m + 1);
+      ext.set(row);
+      ext[m] = targetVec[i];
+      return ext;
+    });
+
+    const pivCols = [];
+    let r = 0;
+    for (let c = 0; c < m && r < m; c++) {
+      let piv = -1;
+      for (let i = r; i < m; i++) if (M[i][c]) { piv = i; break; }
+      if (piv === -1) continue;
+      if (piv !== r) { const tmp = M[r]; M[r] = M[piv]; M[piv] = tmp; }
+      for (let i = 0; i < m; i++) {
+        if (i !== r && M[i][c]) {
+          for (let j = c; j <= m; j++) M[i][j] ^= M[r][j];
+        }
+      }
+      pivCols.push(c);
+      r++;
+    }
+
+    let solvable = true;
+    for (let i = r; i < m; i++) {
+      if (M[i][m]) { solvable = false; break; }
+    }
+
+    const pivSet = new Set(pivCols);
+    const freeCols = [];
+    for (let c = 0; c < m; c++) if (!pivSet.has(c)) freeCols.push(c);
+
+    // Nullspace basis (symmetric A -> ker(A) == orthogonal complement of col(A)!)
+    const basis = freeCols.map((fc) => {
+      const vec = new Uint8Array(m);
+      vec[fc] = 1;
+      for (let i = 0; i < pivCols.length; i++) {
+        vec[pivCols[i]] = M[i][fc];
+      }
+      return vec;
+    });
+
+    let bestSol = null;
+    if (solvable) {
+      const x0 = new Uint8Array(m);
+      for (let i = 0; i < pivCols.length; i++) x0[pivCols[i]] = M[i][m];
+      // Search all 2^nullity coset members to pick STRICT minimum-click solution!
+      const k = basis.length;
+      let bestW = Infinity;
+      for (let mask = 0; mask < (1 << k); mask++) {
+        const cand = x0.slice();
+        for (let b = 0; b < k; b++) {
+          if (mask & (1 << b)) {
+            for (let j = 0; j < m; j++) cand[j] ^= basis[b][j];
+          }
+        }
+        let w = 0;
+        for (let j = 0; j < m; j++) w += cand[j];
+        if (w < bestW) { bestW = w; bestSol = cand; }
+      }
+    }
+
+    return { solvable, minSol: bestSol, nullBasis: basis, rank: pivCols.length };
+  }
+
+  function press(idx) {
+    if (editMode) {
+      state[idx] ^= 1;
+    } else {
+      const r = Math.floor(idx / N), c = idx % N;
+      state[idx] ^= 1;
+      if (r > 0) state[(r - 1) * N + c] ^= 1;
+      if (r + 1 < N) state[(r + 1) * N + c] ^= 1;
+      if (c > 0) state[r * N + (c - 1)] ^= 1;
+      if (c + 1 < N) state[r * N + (c + 1)] ^= 1;
+      moves++;
+    }
+    render();
+  }
+
+  function setupSize(n) {
+    N = n;
+    quietIdx = -1;
+    moves = 0;
+    const meta = solveGF2(N, new Uint8Array(N * N));
+    nullBasis = meta.nullBasis;
+    rankVal = meta.rank;
+    randomSolvable();
+  }
+
+  function randomSolvable() {
+    state = new Array(N * N).fill(0);
+    const savedEdit = editMode;
+    editMode = false;
+    const presses = Math.max(4, Math.floor(N * N * 0.45));
+    for (let k = 0; k < presses; k++) {
+      const idx = Math.floor(Math.random() * N * N);
+      const r = Math.floor(idx / N), c = idx % N;
+      state[idx] ^= 1;
+      if (r > 0) state[(r - 1) * N + c] ^= 1;
+      if (r + 1 < N) state[(r + 1) * N + c] ^= 1;
+      if (c > 0) state[r * N + (c - 1)] ^= 1;
+      if (c + 1 < N) state[r * N + (c + 1)] ^= 1;
+    }
+    editMode = savedEdit;
+    moves = 0;
+    render();
+  }
+
+  function loadUnsolvableTrap() {
+    if (nullBasis.length === 0) {
+      statusMsg.textContent = `${N}\u00D7${N} has Nullity 0 (full rank!) — EVERY board is 100% solvable! Try 5\u00D75 or 4\u00D74!`;
+      statusMsg.style.color = 'var(--good)';
+      return;
+    }
+    // Single light on a support cell of Quiet Pattern #0 has dot(b, q0) == 1 mod 2 -> PROVABLY UNSOLVABLE!
+    state = new Array(N * N).fill(0);
+    const q0 = nullBasis[0];
+    const firstOne = q0.findIndex(v => v === 1);
+    state[firstOne] = 1;
+    quietIdx = 0;
+    moves = 0;
+    render();
+  }
+
+  function render() {
+    const res = solveGF2(N, state);
+    const nullity = N * N - res.rank;
+    stRank.textContent = `${res.rank} / ${nullity}`;
+    stFrac.textContent = nullity === 0 ? '100% (All!)' : `1 / ${1 << nullity} (${(100 / (1 << nullity)).toFixed(1)}%)`;
+    const lit = state.reduce((a, b) => a + b, 0);
+    stLit.textContent = String(lit);
+    stMoves.textContent = String(moves);
+
+    if (lit === 0) {
+      stMin.textContent = '0 (Cleared!)';
+      statusMsg.textContent = 'All lights extinguished! Exact zero vector reached.';
+      statusMsg.style.color = 'var(--good)';
+    } else if (res.solvable) {
+      const w = res.minSol.reduce((a, b) => a + b, 0);
+      stMin.textContent = `${w} clicks`;
+      statusMsg.textContent = showHints
+        ? `Solvable! Follow the ${w} gold ring(s) for the exact minimum-click solution (GF(2) coset optimum).`
+        : `Solvable in ${w} minimum clicks — toggle Gold Hints anytime!`;
+      statusMsg.style.color = 'var(--good)';
+    } else {
+      stMin.textContent = 'UNSOLVABLE!';
+      statusMsg.textContent = 'PROVABLY UNSOLVABLE: dot(board, Quiet Pattern) = 1 (mod 2) — orthogonal to column space of A!';
+      statusMsg.style.color = 'var(--bad)';
+    }
+
+    const cellPx = N <= 5 ? 64 : (N === 6 ? 54 : 46);
+    boardEl.style.gridTemplateColumns = `repeat(${N}, ${cellPx}px)`;
+    boardEl.innerHTML = '';
+    const qVec = (quietIdx >= 0 && quietIdx < nullBasis.length) ? nullBasis[quietIdx] : null;
+
+    for (let i = 0; i < N * N; i++) {
+      const btn = document.createElement('button');
+      btn.className = 'cell';
+      btn.style.width = cellPx + 'px';
+      btn.style.height = cellPx + 'px';
+      if (state[i]) btn.classList.add('on');
+      if (showHints && res.solvable && res.minSol[i]) btn.classList.add('hint');
+      if (qVec && qVec[i]) btn.classList.add('quiet');
+      btn.addEventListener('click', () => press(i));
+      boardEl.appendChild(btn);
+    }
+  }
+
+  sizeSel.addEventListener('change', () => setupSize(parseInt(sizeSel.value, 10)));
+  btnSolve.addEventListener('click', () => {
+    showHints = !showHints;
+    btnSolve.textContent = showHints ? 'Gold Hints: ON' : 'Gold Hints: OFF';
+    render();
+  });
+  document.getElementById('btnStep').addEventListener('click', () => {
+    const res = solveGF2(N, state);
+    if (!res.solvable || !res.minSol) return;
+    const idx = res.minSol.findIndex(v => v === 1);
+    if (idx !== -1) {
+      const prevEdit = editMode;
+      editMode = false;
+      press(idx);
+      editMode = prevEdit;
+    }
+  });
+  document.getElementById('btnSolvable').addEventListener('click', randomSolvable);
+  document.getElementById('btnAllOn').addEventListener('click', () => {
+    state = new Array(N * N).fill(1);
+    moves = 0;
+    render();
+  });
+  document.getElementById('btnUnsolv').addEventListener('click', loadUnsolvableTrap);
+  document.getElementById('btnQuiet').addEventListener('click', () => {
+    if (nullBasis.length === 0) {
+      statusMsg.textContent = `${N}\u00D7${N} has trivial kernel {0} — no quiet patterns! Switch to 5\u00D75 or 4\u00D74.`;
+      statusMsg.style.color = 'var(--muted)';
+      return;
+    }
+    quietIdx = (quietIdx + 2) % (nullBasis.length + 1) - 1;
+    render();
+  });
+  btnEdit.addEventListener('click', () => {
+    editMode = !editMode;
+    btnEdit.classList.toggle('active', editMode);
+    btnEdit.textContent = editMode ? 'Mode: Paint Lights' : 'Mode: Play';
+  });
+
+  setupSize(5);
+})();
+</script>
+</body>
+</html>

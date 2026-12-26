@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DLXXX (580) — Inverted Cart-Pole LQR &amp; Energy Swing-Up Lab</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --panel: #131823;
+    --border: #252f42;
+    --accent: #52d1a0;
+    --amber: #f5bf5b;
+    --rose: #ff6b7a;
+    --text: #e6edf7;
+    --muted: #8a95aa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at 25% 10%, #172030 0%, var(--bg) 72%);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px 14px 28px;
+  }
+  header {
+    width: 100%;
+    max-width: 1160px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  h1 { margin: 0; font-size: 1.22rem; color: var(--accent); }
+  .sub { color: var(--muted); font-size: 0.86rem; }
+  .grid {
+    width: 100%;
+    max-width: 1160px;
+    display: grid;
+    grid-template-columns: minmax(320px, 700px) 1fr;
+    gap: 16px;
+    align-items: start;
+  }
+  @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 14px;
+    box-shadow: 0 18px 40px rgba(0,0,0,0.45);
+  }
+  canvas#sim {
+    width: 100%;
+    aspect-ratio: 700 / 410;
+    border-radius: 10px;
+    background: #0a0d13;
+    display: block;
+    cursor: grab;
+  }
+  .sub-canvases {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 10px;
+  }
+  canvas.mini {
+    width: 100%;
+    height: 148px;
+    border-radius: 8px;
+    background: #0a0e16;
+    border: 1px solid #202838;
+    display: block;
+  }
+  .sec { margin-bottom: 13px; }
+  .sec-title {
+    font-size: 0.76rem;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: #6bc7ff;
+    margin-bottom: 6px;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 7px; }
+  button {
+    background: #1d2536;
+    color: var(--text);
+    border: 1px solid #313d56;
+    border-radius: 8px;
+    padding: 7px 11px;
+    font-size: 0.81rem;
+    cursor: pointer;
+  }
+  button:hover { background: #273248; border-color: var(--accent); }
+  button.active {
+    background: rgba(82,209,160,0.18);
+    border-color: var(--accent);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  button.warn:hover { border-color: var(--rose); color: var(--rose); }
+  .ctrl { margin-bottom: 8px; }
+  .ctrl label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.81rem;
+    color: var(--muted);
+    margin-bottom: 2px;
+  }
+  .ctrl label span { color: var(--text); font-family: ui-monospace, monospace; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .gain-box {
+    background: #0b0f17;
+    border: 1px solid #202838;
+    border-radius: 8px;
+    padding: 9px 11px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.77rem;
+    line-height: 1.5;
+    color: #cfe0f5;
+  }
+  .gain-box b { color: var(--amber); }
+  .hud {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 8px;
+    font-family: ui-monospace, monospace;
+    font-size: 0.79rem;
+    color: var(--muted);
+  }
+  .hud b { color: var(--text); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DLXXX (580) · Inverted Cart-Pole LQR &amp; Energy Swing-Up Lab</h1>
+  <div class="sub">Exact nonlinear RK4 dynamics · live Riccati LQR solver · click/drag pendulum bob or press ← / → to push</div>
+</header>
+
+<div class="grid">
+  <div class="card">
+    <canvas id="sim" width="700" height="410"></canvas>
+    <div class="hud">
+      <div>Mode: <b id="hudMode">Swing-Up + LQR Catch</b></div>
+      <div>Angle θ: <b id="hudTh">0.0°</b></div>
+      <div>Cart x: <b id="hudX">0.00 m</b></div>
+      <div>Force u: <b id="hudU">0.0 N</b></div>
+    </div>
+    <div class="sub-canvases">
+      <canvas id="phase" class="mini" width="320" height="148"></canvas>
+      <canvas id="scope" class="mini" width="320" height="148"></canvas>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="sec">
+      <div class="sec-title">Controller Mode</div>
+      <div class="row" id="modeBtns">
+        <button data-m="swingup" class="active">Swing-Up + LQR</button>
+        <button data-m="lqr">Pure LQR Balance</button>
+        <button data-m="manual">Manual (← / →)</button>
+        <button data-m="off">Open-Loop (u = 0)</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">Disturbances &amp; Scenarios</div>
+      <div class="row">
+        <button id="btnKickL" class="warn">Kick Left ◄</button>
+        <button id="btnKickR" class="warn">Kick Right ►</button>
+        <button id="btnDropDown">Drop to Bottom (180°)</button>
+        <button id="btnTilt22">Reset 22° Lean</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">Live LQR Weights (Solved via DARE in Real Time)</div>
+      <div class="ctrl">
+        <label>Target Cart Setpoint x* <span id="valTarget">0.00 m</span></label>
+        <input id="slTarget" type="range" min="-1.4" max="1.4" step="0.05" value="0.0">
+      </div>
+      <div class="ctrl">
+        <label>Angle Penalty Q_θ <span id="valQth">25.0</span></label>
+        <input id="slQth" type="range" min="2" max="80" step="1" value="25">
+      </div>
+      <div class="ctrl">
+        <label>Position Penalty Q_x <span id="valQx">3.0</span></label>
+        <input id="slQx" type="range" min="0.2" max="20" step="0.2" value="3.0">
+      </div>
+      <div class="ctrl">
+        <label>Control Cost R <span id="valR">0.20</span></label>
+        <input id="slR" type="range" min="0.03" max="2.5" step="0.02" value="0.20">
+      </div>
+    </div>
+
+    <div class="sec" style="margin-bottom:0">
+      <div class="sec-title">Optimal Riccati Gain Vector K*</div>
+      <div class="gain-box" id="gainBox">
+        u = −K · (x − x*)<br>
+        K = [0, 0, 0, 0]
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const simC = document.getElementById('sim');
+const sctx = simC.getContext('2d');
+const phC = document.getElementById('phase');
+const pctx = phC.getContext('2d');
+const scC = document.getElementById('scope');
+const octx = scC.getContext('2d');
+
+const mc = 1.0, mp = 0.25, L = 0.65, G = 9.81;
+const TRACK_LIM = 2.1;
+
+let mode = 'swingup'; // 'swingup' | 'lqr' | 'manual' | 'off'
+let xTarget = 0.0;
+let qTheta = 25.0;
+let qPos = 3.0;
+let rCost = 0.20;
+let K = [-3.0, -3.5, -35.0, -7.5];
+
+// State: [x, v, theta (0 = UP!), omega]
+let state = [0.0, 0.0, Math.PI - 0.15, 0.0];
+let lastU = 0.0;
+let lqrCaught = false;
+const phaseTrail = [];
+const uHist = [];
+const thHist = [];
+
+// 4x4 matrix helpers for real-time DARE Riccati solver
+function matMul(A, B) {
+  const r = A.length, k = A[0].length, c = B[0].length;
+  const out = Array.from({length: r}, () => new Array(c).fill(0));
+  for (let i = 0; i < r; i++)
+    for (let t = 0; t < k; t++) {
+      const a = A[i][t];
+      if (a) for (let j = 0; j < c; j++) out[i][j] += a * B[t][j];
+    }
+  return out;
+}
+function matT(A) {
+  const r = A.length, c = A[0].length;
+  return Array.from({length: c}, (_, j) => Array.from({length: r}, (_, i) => A[i][j]));
+}
+
+function solveDAREGain() {
+  // Fast discrete-time Riccati iteration (dt = 0.02 s Euler-2nd-order Ad, Bd)
+  const dt = 0.02;
+  const a12 = -(mp * G) / mc;
+  const a32 = ((mc + mp) * G) / (mc * L);
+  const b1 = 1.0 / mc;
+  const b3 = -1.0 / (mc * L);
+  const A = [
+    [0, 1, 0, 0],
+    [0, 0, a12, 0],
+    [0, 0, 0, 1],
+    [0, 0, a32, 0]
+  ];
+  const B = [[0], [b1], [0], [b3]];
+  // Ad = I + A dt + 0.5 A^2 dt^2
+  const A2 = matMul(A, A);
+  const Ad = Array.from({length: 4}, (_, i) =>
+    Array.from({length: 4}, (_, j) => (i === j ? 1 : 0) + A[i][j] * dt + 0.5 * A2[i][j] * dt * dt)
+  );
+  const AB = matMul(A, B);
+  const Bd = Array.from({length: 4}, (_, i) => [B[i][0] * dt + 0.5 * AB[i][0] * dt * dt]);
+
+  const Q = [
+    [qPos, 0, 0, 0],
+    [0, 0.5, 0, 0],
+    [0, 0, qTheta, 0],
+    [0, 0, 0, 2.0]
+  ];
+  const AdT = matT(Ad), BdT = matT(Bd);
+  let P = Q.map(r => [...r]);
+  let Kmat = [[0, 0, 0, 0]];
+  for (let it = 0; it < 550; it++) {
+    const PA = matMul(P, Ad);
+    const PB = matMul(P, Bd);
+    const denom = rCost + matMul(BdT, PB)[0][0];
+    const BtPA = matMul(BdT, PA)[0];
+    Kmat = [BtPA.map(v => v / denom)];
+    const AtPA = matMul(AdT, PA);
+    const AtPB = matMul(AdT, PB);
+    const Pnew = Array.from({length: 4}, (_, i) =>
+      Array.from({length: 4}, (_, j) => Q[i][j] + AtPA[i][j] - AtPB[i][0] * Kmat[0][j])
+    );
+    let diff = 0;
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) diff += Math.abs(Pnew[i][j] - P[i][j]);
+    P = Pnew;
+    if (diff < 1e-8) break;
+  }
+  K = Kmat[0];
+  document.getElementById('gainBox').innerHTML =
+    `u = −K · (x − x*) &nbsp;&nbsp;(DARE converged)<br>` +
+    `K_x = <b>${K[0].toFixed(2)}</b>, K_v = <b>${K[1].toFixed(2)}</b><br>` +
+    `K_θ = <b>${K[2].toFixed(2)}</b>, K_ω = <b>${K[3].toFixed(2)}</b>`;
+}
+
+function wrapAngle(a) {
+  while (a > Math.PI) a -= 2 * Math.PI;
+  while (a < -Math.PI) a += 2 * Math.PI;
+  return a;
+}
+
+function deriv(s, u) {
+  const [, v, th, om] = s;
+  const sn = Math.sin(th), cs = Math.cos(th);
+  const denom = mc + mp * sn * sn;
+  const dampC = 0.08 * v;
+  const dampP = 0.015 * om;
+  const fNet = u - dampC;
+  const xdd = (fNet + mp * sn * (L * om * om - G * cs)) / denom;
+  const thdd = (-fNet * cs - mp * L * om * om * cs * sn + (mc + mp) * G * sn - dampP) / (L * denom);
+  return [v, xdd, om, thdd];
+}
+
+function rk4(s, u, dt) {
+  const k1 = deriv(s, u);
+  const s2 = s.map((v, i) => v + 0.5 * dt * k1[i]);
+  const k2 = deriv(s2, u);
+  const s3 = s.map((v, i) => v + 0.5 * dt * k2[i]);
+  const k3 = deriv(s3, u);
+  const s4 = s.map((v, i) => v + dt * k3[i]);
+  const k4 = deriv(s4, u);
+  return s.map((v, i) => v + (dt / 6) * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]));
+}
+
+// Keyboard manual drive
+const keys = { left: false, right: false };
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = true;
+  if (e.key === 'ArrowRight' || e.key === 'd') keys.right = true;
+});
+window.addEventListener('keyup', (e) => {
+  if (e.key === 'ArrowLeft' || e.key === 'a') keys.left = false;
+  if (e.key === 'ArrowRight' || e.key === 'd') keys.right = false;
+});
+
+// Mouse click / drag on pendulum bob to flick it!
+let dragging = false, dragX = 0, dragY = 0;
+function cartPx(x) { return 350 + x * 135; }
+const TRACK_Y = 265, POLE_PX = 132;
+
+simC.addEventListener('pointerdown', (e) => {
+  const r = simC.getBoundingClientRect();
+  dragX = ((e.clientX - r.left) / r.width) * simC.width;
+  dragY = ((e.clientY - r.top) / r.height) * simC.height;
+  dragging = true;
+});
+simC.addEventListener('pointermove', (e) => {
+  if (!dragging) return;
+  const r = simC.getBoundingClientRect();
+  dragX = ((e.clientX - r.left) / r.width) * simC.width;
+  dragY = ((e.clientY - r.top) / r.height) * simC.height;
+});
+window.addEventListener('pointerup', () => { dragging = false; });
+
+function computeControl(s) {
+  const [x, v, thRaw, om] = s;
+  const th = wrapAngle(thRaw);
+  if (mode === 'off') { lqrCaught = false; return 0.0; }
+  if (mode === 'manual') {
+    lqrCaught = false;
+    return (keys.right ? 18 : 0) - (keys.left ? 18 : 0);
+  }
+  if (mode === 'lqr') {
+    lqrCaught = true;
+    const u = -(K[0] * (x - xTarget) + K[1] * v + K[2] * th + K[3] * om);
+    return Math.max(-45, Math.min(45, u));
+  }
+  // Swing-Up (Astrom-Furuta energy pumping) + smooth LQR catch when |th| < 26 deg!
+  if (Math.abs(th) < 0.45 && Math.abs(om) < 4.5) {
+    lqrCaught = true;
+    const u = -(K[0] * (x - xTarget) + K[1] * v + K[2] * th + K[3] * om);
+    return Math.max(-45, Math.min(45, u));
+  }
+  lqrCaught = false;
+  // Total pendulum mechanical energy (upright equilibrium E_top = mp * G * L)
+  const E = 0.5 * mp * L * L * om * om + mp * G * L * Math.cos(th);
+  const E_des = mp * G * L;
+  const eErr = E - E_des;
+  // Energy-pumping acceleration + centering spring on track
+  let uPump = 9.5 * eErr * Math.sign(om * Math.cos(th) + 1e-4);
+  if (Math.abs(om) < 0.15 && Math.abs(Math.abs(th) - Math.PI) < 0.25) uPump = 14.0;
+  const uCenter = -4.5 * (x - xTarget) - 2.2 * v;
+  return Math.max(-28, Math.min(28, uPump + uCenter));
+}
+
+function stepSim() {
+  const substeps = 6, dt = 0.016 / substeps;
+  for (let k = 0; k < substeps; k++) {
+    let u = computeControl(state);
+    if (dragging) {
+      // Virtual spring pulling bob toward pointer
+      const cx = cartPx(state[0]);
+      const bx = cx + POLE_PX * Math.sin(state[2]);
+      const by = TRACK_Y - POLE_PX * Math.cos(state[2]);
+      const tx = Math.cos(state[2]), ty = Math.sin(state[2]);
+      const torque = ((dragX - bx) * tx + (dragY - by) * ty) * 0.045;
+      state[3] += torque * dt * 15;
+    }
+    state = rk4(state, u, dt);
+    state[2] = wrapAngle(state[2]);
+    // Elastic track bumpers
+    if (state[0] > TRACK_LIM) { state[0] = TRACK_LIM; state[1] *= -0.4; }
+    if (state[0] < -TRACK_LIM) { state[0] = -TRACK_LIM; state[1] *= -0.4; }
+    lastU = u;
+  }
+  phaseTrail.push([state[2], state[3]]);
+  if (phaseTrail.length > 260) phaseTrail.shift();
+  uHist.push(lastU);
+  thHist.push(state[2]);
+  if (uHist.length > 260) { uHist.shift(); thHist.shift(); }
+}
+
+function drawSim() {
+  const W = simC.width, H = simC.height;
+  sctx.fillStyle = '#0a0d13';
+  sctx.fillRect(0, 0, W, H);
+
+  // Grid lines
+  sctx.strokeStyle = '#141b27';
+  sctx.lineWidth = 1;
+  for (let gx = 50; gx < W; gx += 50) {
+    sctx.beginPath(); sctx.moveTo(gx, 0); sctx.lineTo(gx, H); sctx.stroke();
+  }
+  for (let gy = 50; gy < H; gy += 50) {
+    sctx.beginPath(); sctx.moveTo(0, gy); sctx.lineTo(W, gy); sctx.stroke();
+  }
+
+  // Target marker
+  const tx = cartPx(xTarget);
+  sctx.strokeStyle = 'rgba(82, 209, 160, 0.45)';
+  sctx.setLineDash([5, 5]);
+  sctx.beginPath(); sctx.moveTo(tx, 60); sctx.lineTo(tx, TRACK_Y + 34); sctx.stroke();
+  sctx.setLineDash([]);
+
+  // Track rail
+  sctx.strokeStyle = '#384660';
+  sctx.lineWidth = 6;
+  sctx.lineCap = 'round';
+  sctx.beginPath(); sctx.moveTo(45, TRACK_Y + 14); sctx.lineTo(W - 45, TRACK_Y + 14); sctx.stroke();
+
+  const cx = cartPx(state[0]);
+  const bx = cx + POLE_PX * Math.sin(state[2]);
+  const by = TRACK_Y - POLE_PX * Math.cos(state[2]);
+
+  // Force arrow on cart
+  if (Math.abs(lastU) > 0.3) {
+    const len = Math.max(-90, Math.min(90, lastU * 2.6));
+    sctx.strokeStyle = '#f5bf5b';
+    sctx.lineWidth = 4;
+    sctx.beginPath();
+    sctx.moveTo(cx, TRACK_Y);
+    sctx.lineTo(cx + len, TRACK_Y);
+    sctx.stroke();
+  }
+
+  // Cart chassis
+  sctx.fillStyle = lqrCaught ? '#1f4f42' : '#253147';
+  sctx.strokeStyle = lqrCaught ? '#52d1a0' : '#6bc7ff';
+  sctx.lineWidth = 2.5;
+  sctx.beginPath();
+  sctx.roundRect(cx - 34, TRACK_Y - 16, 68, 28, 7);
+  sctx.fill();
+  sctx.stroke();
+
+  // Wheels
+  sctx.fillStyle = '#0e131c';
+  sctx.strokeStyle = '#8b9ab5';
+  sctx.lineWidth = 2;
+  for (const dx of [-20, 20]) {
+    sctx.beginPath(); sctx.arc(cx + dx, TRACK_Y + 13, 7, 0, Math.PI * 2); sctx.fill(); sctx.stroke();
+  }
+
+  // Pendulum rod & bob
+  sctx.strokeStyle = '#d7e2f2';
+  sctx.lineWidth = 5;
+  sctx.beginPath(); sctx.moveTo(cx, TRACK_Y - 6); sctx.lineTo(bx, by); sctx.stroke();
+
+  sctx.fillStyle = lqrCaught ? '#52d1a0' : '#f5bf5b';
+  sctx.strokeStyle = '#0a0d13';
+  sctx.lineWidth = 2.5;
+  sctx.beginPath(); sctx.arc(bx, by, 13, 0, Math.PI * 2); sctx.fill(); sctx.stroke();
+
+  // Pivot pin
+  sctx.fillStyle = '#e7edf7';
+  sctx.beginPath(); sctx.arc(cx, TRACK_Y - 6, 4.5, 0, Math.PI * 2); sctx.fill();
+
+  // Status badge
+  sctx.font = '12px ui-monospace, monospace';
+  sctx.fillStyle = lqrCaught ? '#52d1a0' : '#f5bf5b';
+  sctx.fillText(lqrCaught ? '● LQR LOCKED' : (mode === 'swingup' ? '◐ ENERGY SWING-UP' : '○ ' + mode.toUpperCase()), 16, 24);
+}
+
+function drawMinis() {
+  // Phase portrait (theta vs omega)
+  const pw = phC.width, ph = phC.height;
+  pctx.fillStyle = '#0a0e16'; pctx.fillRect(0, 0, pw, ph);
+  pctx.strokeStyle = '#1e2738'; pctx.lineWidth = 1;
+  pctx.beginPath(); pctx.moveTo(0, ph / 2); pctx.lineTo(pw, ph / 2); pctx.moveTo(pw / 2, 0); pctx.lineTo(pw / 2, ph); pctx.stroke();
+  pctx.font = '10px monospace'; pctx.fillStyle = '#7b879e';
+  pctx.fillText('Phase Portrait (θ vs ω)', 8, 13);
+
+  if (phaseTrail.length > 1) {
+    pctx.strokeStyle = '#52d1a0'; pctx.lineWidth = 1.6;
+    pctx.beginPath();
+    for (let i = 0; i < phaseTrail.length; i++) {
+      const px = pw / 2 + (phaseTrail[i][0] / Math.PI) * (pw * 0.45);
+      const py = ph / 2 - (phaseTrail[i][1] / 10.0) * (ph * 0.44);
+      if (i === 0 || Math.abs(phaseTrail[i][0] - phaseTrail[i - 1][0]) > 2.5) pctx.moveTo(px, py);
+      else pctx.lineTo(px, py);
+    }
+    pctx.stroke();
+  }
+
+  // Oscilloscope: force u(t) & angle theta(t)
+  const sw = scC.width, sh = scC.height;
+  octx.fillStyle = '#0a0e16'; octx.fillRect(0, 0, sw, sh);
+  octx.strokeStyle = '#1e2738'; octx.lineWidth = 1;
+  octx.beginPath(); octx.moveTo(0, sh / 2); octx.lineTo(sw, sh / 2); octx.stroke();
+  octx.font = '10px monospace';
+  octx.fillStyle = '#f5bf5b'; octx.fillText('Force u(t)', 8, 13);
+  octx.fillStyle = '#6bc7ff'; octx.fillText('Angle θ(t)', 84, 13);
+
+  if (uHist.length > 1) {
+    octx.strokeStyle = '#f5bf5b'; octx.lineWidth = 1.5;
+    octx.beginPath();
+    for (let i = 0; i < uHist.length; i++) {
+      const x = (i / 259) * sw;
+      const y = sh / 2 - (uHist[i] / 42) * (sh * 0.42);
+      if (i === 0) octx.moveTo(x, y); else octx.lineTo(x, y);
+    }
+    octx.stroke();
+
+    octx.strokeStyle = '#6bc7ff'; octx.lineWidth = 1.5;
+    octx.beginPath();
+    for (let i = 0; i < thHist.length; i++) {
+      const x = (i / 259) * sw;
+      const y = sh / 2 - (thHist[i] / Math.PI) * (sh * 0.42);
+      if (i === 0) octx.moveTo(x, y); else octx.lineTo(x, y);
+    }
+    octx.stroke();
+  }
+}
+
+document.querySelectorAll('#modeBtns button').forEach(btn => {
+  btn.onclick = () => {
+    mode = btn.dataset.m;
+    document.querySelectorAll('#modeBtns button').forEach(b => b.classList.toggle('active', b === btn));
+    document.getElementById('hudMode').textContent = btn.textContent;
+  };
+});
+document.getElementById('btnKickL').onclick = () => { state[3] -= 2.2; };
+document.getElementById('btnKickR').onclick = () => { state[3] += 2.2; };
+document.getElementById('btnDropDown').onclick = () => { state = [0, 0, Math.PI - 0.12, 0]; phaseTrail.length = 0; };
+document.getElementById('btnTilt22').onclick = () => { state = [0, 0, 22 * Math.PI / 180, 0]; phaseTrail.length = 0; };
+
+document.getElementById('slTarget').oninput = (e) => {
+  xTarget = +e.target.value;
+  document.getElementById('valTarget').textContent = xTarget.toFixed(2) + ' m';
+};
+document.getElementById('slQth').oninput = (e) => {
+  qTheta = +e.target.value;
+  document.getElementById('valQth').textContent = qTheta.toFixed(1);
+  solveDAREGain();
+};
+document.getElementById('slQx').oninput = (e) => {
+  qPos = +e.target.value;
+  document.getElementById('valQx').textContent = qPos.toFixed(1);
+  solveDAREGain();
+};
+document.getElementById('slR').oninput = (e) => {
+  rCost = +e.target.value;
+  document.getElementById('valR').textContent = rCost.toFixed(2);
+  solveDAREGain();
+};
+
+function frameLoop() {
+  stepSim();
+  drawSim();
+  drawMinis();
+  document.getElementById('hudTh').textContent = (state[2] * 180 / Math.PI).toFixed(1) + '°';
+  document.getElementById('hudX').textContent = state[0].toFixed(2) + ' m';
+  document.getElementById('hudU').textContent = lastU.toFixed(1) + ' N';
+  requestAnimationFrame(frameLoop);
+}
+
+solveDAREGain();
+requestAnimationFrame(frameLoop);
+</script>
+</body>
+</html>

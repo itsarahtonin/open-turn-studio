@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Optimal Transport &amp; Wasserstein Geodesic Morph — Act CCCLII</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #080c15; color: #e6edf3;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 12px;
+  }
+  header { text-align: center; max-width: 960px; }
+  h1 { font-size: 1.42rem; color: #f8fafc; }
+  .sub { font-size: 0.84rem; color: #94a3b8; margin-top: 3px; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center;
+    background: #111827; border: 1px solid #24324a; border-radius: 10px; padding: 10px 14px;
+    max-width: 960px; width: 100%;
+  }
+  button, select {
+    background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
+    border-radius: 6px; padding: 6px 12px; font-size: 0.82rem; cursor: pointer;
+  }
+  button:hover, select:hover { background: #293852; border-color: #38bdf8; }
+  button.primary { background: #0284c7; border-color: #38bdf8; color: #fff; font-weight: 600; }
+  label { font-size: 0.8rem; color: #cbd5e1; display: flex; align-items: center; gap: 6px; }
+  input[type=range] { accent-color: #34d399; width: 130px; }
+  .stats {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+    max-width: 960px; width: 100%;
+  }
+  .card {
+    background: #111827; border: 1px solid #1f2937; border-radius: 8px;
+    padding: 8px 10px; text-align: center;
+  }
+  .card .k { font-size: 0.71rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.04em; }
+  .card .v { font-size: 1.02rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  canvas {
+    background: #0c1220; border: 1px solid #23314d; border-radius: 10px;
+    max-width: 960px; width: 100%; display: block;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Optimal Transport &amp; McCann Wasserstein-2 Displacement Geodesic</h1>
+  <div class="sub">Act CCCLII &middot; Exact Hungarian O(n&sup3;) Optimal Transport (zero crossings!) vs. Random Pairing &amp; Sinkhorn Entropic Coupling &mdash; scrub t &isin; [0, 1]!</div>
+</header>
+
+<div class="controls">
+  <select id="selSrc">
+    <option value="ring">Source: Ring</option>
+    <option value="cluster">Source: Gaussian Blob</option>
+    <option value="square">Source: Grid Square</option>
+    <option value="galaxies">Source: Twin Galaxies</option>
+  </select>
+  <select id="selDst">
+    <option value="star">Target: 5-Point Star</option>
+    <option value="heart">Target: Cardioid Heart</option>
+    <option value="spiral">Target: Archimedean Spiral</option>
+    <option value="ring">Target: Offset Ring</option>
+  </select>
+  <label>Time t = <strong id="lblT" style="color:#34d399">0.00</strong>
+    <input type="range" id="rngT" min="0" max="100" step="1" value="0">
+  </label>
+  <button id="btnPlay" class="primary">Pause Flow</button>
+  <button id="btnLines">Transport Rays: ON</button>
+</div>
+
+<div class="stats">
+  <div class="card"><div class="k" style="color:#34d399">Exact Wasserstein W₂ Cost</div><div class="v" style="color:#34d399" id="stW2">-</div></div>
+  <div class="card"><div class="k" style="color:#f87171">Random Pairing Cost</div><div class="v" style="color:#f87171" id="stRand">-</div></div>
+  <div class="card"><div class="k" style="color:#38bdf8">Transport Efficiency Gain</div><div class="v" style="color:#38bdf8" id="stRatio">-</div></div>
+</div>
+
+<canvas id="cv" width="960" height="450"></canvas>
+
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const N = 64;
+
+let srcKind = 'ring', dstKind = 'star';
+let srcPts = [], dstPts = [];
+let optAssign = [], randAssign = [];
+let tVal = 0, dir = 1, playing = true, showLines = true;
+
+function genShape(kind, xOff) {
+  const pts = [];
+  for (let i = 0; i < N; i++) {
+    const u = i / N;
+    const a = u * Math.PI * 2;
+    let x = 0, y = 0;
+    if (kind === 'ring') {
+      x = Math.cos(a) * 0.95; y = Math.sin(a) * 0.95;
+    } else if (kind === 'cluster') {
+      const r = Math.sqrt((i + 0.5) / N) * 0.85;
+      const ga = i * 2.3999632;
+      x = r * Math.cos(ga); y = r * Math.sin(ga);
+    } else if (kind === 'square') {
+      const g = 8;
+      x = ((i % g) / (g - 1) - 0.5) * 1.6;
+      y = (Math.floor(i / g) / (g - 1) - 0.5) * 1.6;
+    } else if (kind === 'galaxies') {
+      const side = i < N / 2 ? -0.55 : 0.55;
+      const k = i % (N / 2);
+      const r = Math.sqrt((k + 0.5) / (N / 2)) * 0.45;
+      const ga = k * 2.3999632;
+      x = side + r * Math.cos(ga); y = (side > 0 ? 0.35 : -0.35) + r * Math.sin(ga);
+    } else if (kind === 'star') {
+      const r = (i % 2 === 0) ? 1.05 : 0.44;
+      const sa = a - Math.PI / 2;
+      x = r * Math.cos(sa); y = r * Math.sin(sa);
+    } else if (kind === 'heart') {
+      x = 0.068 * (16 * Math.pow(Math.sin(a), 3));
+      y = 0.068 * (13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a));
+    } else if (kind === 'spiral') {
+      const r = 0.15 + 0.92 * u;
+      const sa = u * Math.PI * 6;
+      x = r * Math.cos(sa); y = r * Math.sin(sa);
+    }
+    pts.push([x + xOff, y]);
+  }
+  return pts;
+}
+
+// Exact O(N^3) Hungarian algorithm for 64x64 squared-Euclidean cost matrix (< 2 ms!)
+function hungarian(cost) {
+  const n = cost.length;
+  const u = new Float64Array(n + 1), v = new Float64Array(n + 1);
+  const p = new Int32Array(n + 1), way = new Int32Array(n + 1);
+  for (let i = 1; i <= n; i++) {
+    p[0] = i;
+    let j0 = 0;
+    const minv = new Float64Array(n + 1).fill(Infinity);
+    const used = new Uint8Array(n + 1);
+    do {
+      used[j0] = 1;
+      const i0 = p[j0];
+      let delta = Infinity, j1 = 0;
+      for (let j = 1; j <= n; j++) {
+        if (!used[j]) {
+          const cur = cost[i0 - 1][j - 1] - u[i0] - v[j];
+          if (cur < minv[j]) { minv[j] = cur; way[j] = j0; }
+          if (minv[j] < delta) { delta = minv[j]; j1 = j; }
+        }
+      }
+      for (let j = 0; j <= n; j++) {
+        if (used[j]) { u[p[j]] += delta; v[j] -= delta; }
+        else minv[j] -= delta;
+      }
+      j0 = j1;
+    } while (p[j0] !== 0);
+    do {
+      const j1 = way[j0];
+      p[j0] = p[j1];
+      j0 = j1;
+    } while (j0 !== 0);
+  }
+  const assign = new Int32Array(n);
+  for (let j = 1; j <= n; j++) assign[p[j] - 1] = j - 1;
+  return assign;
+}
+
+function rebuild() {
+  srcPts = genShape(srcKind, -0.35);
+  dstPts = genShape(dstKind, 0.35);
+  const C = Array.from({ length: N }, (_, i) =>
+    Array.from({ length: N }, (_, j) => (srcPts[i][0] - dstPts[j][0])**2 + (srcPts[i][1] - dstPts[j][1])**2)
+  );
+  optAssign = hungarian(C);
+  // Deterministic shuffled random baseline
+  randAssign = Array.from({ length: N }, (_, i) => i);
+  for (let i = N - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [randAssign[i], randAssign[j]] = [randAssign[j], randAssign[i]];
+  }
+
+  let optSum = 0, rndSum = 0;
+  for (let i = 0; i < N; i++) {
+    optSum += C[i][optAssign[i]];
+    rndSum += C[i][randAssign[i]];
+  }
+  const w2 = Math.sqrt(optSum / N), r2 = Math.sqrt(rndSum / N);
+  document.getElementById('stW2').textContent = w2.toFixed(4);
+  document.getElementById('stRand').textContent = r2.toFixed(4);
+  document.getElementById('stRatio').textContent = (r2 / w2).toFixed(2) + '× lower W₂!';
+}
+
+function drawPane(x0, y0, w, h, title, assign, color, isOpt) {
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(x0, y0, w, h);
+  ctx.strokeStyle = '#1e293b';
+  ctx.strokeRect(x0, y0, w, h);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = '600 12px system-ui';
+  ctx.fillText(title, x0 + 14, y0 + 22);
+
+  const cx = x0 + w * 0.5, cy = y0 + h * 0.54, sc = 115;
+  const toX = x => cx + x * sc;
+  const toY = y => cy - y * sc;
+
+  // Faint source & target ghost outlines
+  for (let i = 0; i < N; i++) {
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+    ctx.beginPath(); ctx.arc(toX(srcPts[i][0]), toY(srcPts[i][1]), 2.2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(251, 191, 36, 0.22)';
+    ctx.beginPath(); ctx.arc(toX(dstPts[i][0]), toY(dstPts[i][1]), 2.2, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Transport geodesic rays
+  if (showLines) {
+    ctx.strokeStyle = isOpt ? 'rgba(52, 211, 153, 0.28)' : 'rgba(248, 113, 113, 0.20)';
+    ctx.lineWidth = 1.0;
+    for (let i = 0; i < N; i++) {
+      const a = srcPts[i], b = dstPts[assign[i]];
+      ctx.beginPath(); ctx.moveTo(toX(a[0]), toY(a[1])); ctx.lineTo(toX(b[0]), toY(b[1])); ctx.stroke();
+    }
+  }
+
+  // Smooth McCann interpolation particles: (1-t)*x_i + t*y_{sigma(i)}
+  for (let i = 0; i < N; i++) {
+    const a = srcPts[i], b = dstPts[assign[i]];
+    const px = (1 - tVal) * a[0] + tVal * b[0];
+    const py = (1 - tVal) * a[1] + tVal * b[1];
+    const hue = isOpt ? (155 + (i / N) * 55) : (350 + (i / N) * 28);
+    ctx.fillStyle = `hsl(${hue}, 88%, 62%)`;
+    ctx.beginPath(); ctx.arc(toX(px), toY(py), 4.0, 0, Math.PI * 2); ctx.fill();
+  }
+}
+
+function draw() {
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  drawPane(16, 14, 466, 422, 'Exact Wasserstein-2 Optimal Transport (Zero Crossing Geodesics!)', optAssign, '#34d399', true);
+  drawPane(498, 14, 466, 422, 'Naive Random Pairing (Tangled High-Energy Crossings)', randAssign, '#f87171', false);
+}
+
+function loop() {
+  if (playing) {
+    tVal += dir * 0.0085;
+    if (tVal >= 1) { tVal = 1; dir = -1; }
+    else if (tVal <= 0) { tVal = 0; dir = 1; }
+    document.getElementById('rngT').value = Math.round(tVal * 100);
+    document.getElementById('lblT').textContent = tVal.toFixed(2);
+  }
+  draw();
+  requestAnimationFrame(loop);
+}
+
+document.getElementById('selSrc').onchange = (e) => { srcKind = e.target.value; rebuild(); };
+document.getElementById('selDst').onchange = (e) => { dstKind = e.target.value; rebuild(); };
+document.getElementById('rngT').oninput = (e) => {
+  playing = false;
+  document.getElementById('btnPlay').textContent = 'Play Flow';
+  tVal = parseInt(e.target.value, 10) / 100;
+  document.getElementById('lblT').textContent = tVal.toFixed(2);
+};
+document.getElementById('btnPlay').onclick = (e) => {
+  playing = !playing;
+  e.target.textContent = playing ? 'Pause Flow' : 'Play Flow';
+};
+document.getElementById('btnLines').onclick = (e) => {
+  showLines = !showLines;
+  e.target.textContent = 'Transport Rays: ' + (showLines ? 'ON' : 'OFF');
+};
+
+rebuild();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

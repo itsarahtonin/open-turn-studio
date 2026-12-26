@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act MXV (1,015) — Cahn–Hilliard Spinodal Decomposition Studio</title>
+<style>
+  :root {
+    --bg: #0c0f16;
+    --panel: #151b26;
+    --border: #2a3447;
+    --ink: #ecf2ff;
+    --muted: #93a3bd;
+    --accent: #f4b956;
+    --teal: #45d1c6;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at top, #172033 0%, var(--bg) 70%);
+    color: var(--ink);
+    min-height: 100vh;
+    padding: 20px;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 12px; margin-bottom: 16px; }
+  h1 { margin: 0; font-size: 1.55rem; letter-spacing: 0.01em; color: var(--accent); }
+  .sub { color: var(--muted); font-size: 0.92rem; }
+  .grid { display: grid; grid-template-columns: minmax(340px, 520px) 1fr; gap: 18px; align-items: start; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+  }
+  #fieldCanvas {
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: 10px;
+    border: 1px solid #35415a;
+    image-rendering: pixelated;
+    cursor: crosshair;
+    display: block;
+  }
+  #energyCanvas {
+    width: 100%;
+    height: 170px;
+    border-radius: 10px;
+    background: #0d121c;
+    border: 1px solid #2b364c;
+    display: block;
+    margin-top: 10px;
+  }
+  .controls { display: grid; gap: 12px; }
+  label { display: flex; justify-content: space-between; font-size: 0.88rem; color: var(--muted); margin-bottom: 4px; }
+  label strong { color: var(--ink); }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  button, select {
+    background: #1f283a;
+    color: var(--ink);
+    border: 1px solid #394866;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 0.88rem;
+    cursor: pointer;
+  }
+  button.primary { background: var(--accent); color: #111622; font-weight: 700; border-color: var(--accent); }
+  button:hover { filter: brightness(1.1); }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 12px; }
+  .stat {
+    background: #101622;
+    border: 1px solid #253045;
+    border-radius: 10px;
+    padding: 10px;
+  }
+  .stat .k { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .stat .v { font-size: 1.08rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; color: var(--teal); }
+  .hint { font-size: 0.82rem; color: var(--muted); margin-top: 10px; line-height: 1.45; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act MXV (1,015) — Cahn–Hilliard Spinodal Decomposition Studio</h1>
+      <div class="sub">Conserved 4th-order phase separation: &part;c/&part;t = &nabla;&sup2;(c&sup3; &minus; c &minus; &epsilon;&sup2;&nabla;&sup2;c) &bull; Paint on the alloy to seed defects!</div>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <canvas id="fieldCanvas" width="96" height="96"></canvas>
+      <div class="hint">Drag across the canvas to inject phase-A (+) nuclei (hold Shift to inject phase-B (&minus;)). Watch Ostwald ripening dissolve small droplets into larger ones while total mass stays conserved!</div>
+    </div>
+
+    <div class="card">
+      <div class="controls">
+        <div>
+          <label><span>Alloy Composition &lang;c&rang; (0 = labyrinth, &plusmn;0.35 = droplets)</span><strong id="compVal">0.00</strong></label>
+          <input id="compSlider" type="range" min="-0.45" max="0.45" step="0.05" value="0.00" />
+        </div>
+        <div>
+          <label><span>Interface Width &epsilon;</span><strong id="epsVal">1.15</strong></label>
+          <input id="epsSlider" type="range" min="0.70" max="1.80" step="0.05" value="1.15" />
+        </div>
+        <div>
+          <label><span>Simulation Speed (steps/frame)</span><strong id="spdVal">12</strong></label>
+          <input id="spdSlider" type="range" min="1" max="30" step="1" value="12" />
+        </div>
+        <div class="row">
+          <button id="toggleBtn" class="primary">Pause</button>
+          <button id="quenchBtn">Re-Quench Alloy</button>
+          <button id="dropletBtn">Droplet Preset (+0.35)</button>
+          <select id="paletteSel">
+            <option value="gold">Molten Gold / Obsidian</option>
+            <option value="teal">Liquid Teal / Copper</option>
+            <option value="cobalt">Alabaster / Cobalt</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><div class="k">Step</div><div class="v" id="stepStat">0</div></div>
+        <div class="stat"><div class="k">Conserved Mass &lang;c&rang;</div><div class="v" id="massStat">0.000000</div></div>
+        <div class="stat"><div class="k">Free Energy F[c]</div><div class="v" id="energyStat">0.00</div></div>
+        <div class="stat"><div class="k">Peak |c| Saturation</div><div class="v" id="satStat">0.00</div></div>
+      </div>
+
+      <canvas id="energyCanvas" width="460" height="170"></canvas>
+    </div>
+  </div>
+</div>
+
+<script>
+const N = 96;
+const SIZE = N * N;
+let c = new Float64Array(SIZE);
+let mu = new Float64Array(SIZE);
+let nextC = new Float64Array(SIZE);
+let running = true;
+let stepCount = 0;
+let energyHist = [];
+
+const fieldCanvas = document.getElementById("fieldCanvas");
+const fctx = fieldCanvas.getContext("2d");
+const imgData = fctx.createImageData(N, N);
+
+const energyCanvas = document.getElementById("energyCanvas");
+const ectx = energyCanvas.getContext("2d");
+
+const compSlider = document.getElementById("compSlider");
+const epsSlider = document.getElementById("epsSlider");
+const spdSlider = document.getElementById("spdSlider");
+const paletteSel = document.getElementById("paletteSel");
+
+function idx(x, y) {
+  return ((y + N) % N) * N + ((x + N) % N);
+}
+
+function lap(arr, x, y) {
+  return (
+    arr[idx(x + 1, y)] +
+    arr[idx(x - 1, y)] +
+    arr[idx(x, y + 1)] +
+    arr[idx(x, y - 1)] -
+    4.0 * arr[idx(x, y)]
+  );
+}
+
+function initField(meanVal) {
+  let sum = 0;
+  for (let i = 0; i < SIZE; i++) {
+    c[i] = meanVal + (Math.random() * 2 - 1) * 0.08;
+    sum += c[i];
+  }
+  const shift = sum / SIZE - meanVal;
+  for (let i = 0; i < SIZE; i++) c[i] -= shift;
+  stepCount = 0;
+  energyHist = [];
+}
+
+function stepPDE(dt, eps2) {
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const i = y * N + x;
+      const v = c[i];
+      mu[i] = v * v * v - v - eps2 * lap(c, x, y);
+    }
+  }
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const i = y * N + x;
+      nextC[i] = c[i] + dt * lap(mu, x, y);
+    }
+  }
+  const tmp = c;
+  c = nextC;
+  nextC = tmp;
+  stepCount++;
+}
+
+function computeStats(eps2) {
+  let mass = 0, energy = 0, maxAbs = 0;
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const i = y * N + x;
+      const v = c[i];
+      mass += v;
+      if (Math.abs(v) > maxAbs) maxAbs = Math.abs(v);
+      const gx = 0.5 * (c[idx(x + 1, y)] - c[idx(x - 1, y)]);
+      const gy = 0.5 * (c[idx(x, y + 1)] - c[idx(x, y - 1)]);
+      const t = v * v - 1.0;
+      energy += 0.25 * t * t + 0.5 * eps2 * (gx * gx + gy * gy);
+    }
+  }
+  return { mass: mass / SIZE, energy: energy / SIZE, maxAbs };
+}
+
+function colorMap(v, pal) {
+  const u = Math.max(0, Math.min(1, 0.5 * (v + 1.0)));
+  if (pal === "teal") {
+    return [
+      Math.round(28 + 205 * (1 - u)),
+      Math.round(45 + 175 * u),
+      Math.round(62 + 148 * u),
+    ];
+  }
+  if (pal === "cobalt") {
+    return [
+      Math.round(18 + 225 * u),
+      Math.round(35 + 205 * u),
+      Math.round(92 + 155 * u),
+    ];
+  }
+  return [
+    Math.round(14 + 236 * Math.pow(u, 0.9)),
+    Math.round(18 + 178 * Math.pow(u, 1.15)),
+    Math.round(28 + 68 * Math.pow(u, 1.4)),
+  ];
+}
+
+function renderField() {
+  const pal = paletteSel.value;
+  const d = imgData.data;
+  for (let i = 0; i < SIZE; i++) {
+    const [r, g, b] = colorMap(c[i], pal);
+    const p = i * 4;
+    d[p] = r;
+    d[p + 1] = g;
+    d[p + 2] = b;
+    d[p + 3] = 255;
+  }
+  fctx.putImageData(imgData, 0, 0);
+}
+
+function renderEnergy() {
+  const w = energyCanvas.width, h = energyCanvas.height;
+  ectx.clearRect(0, 0, w, h);
+  ectx.fillStyle = "#93a3bd";
+  ectx.font = "12px Inter, sans-serif";
+  ectx.fillText("Ginzburg-Landau Free Energy F[c] (Monotone Lyapunov Decay)", 12, 18);
+  if (energyHist.length < 2) return;
+  let eMax = Math.max(...energyHist, 0.26);
+  let eMin = Math.min(...energyHist, 0.0);
+  const span = Math.max(1e-4, eMax - eMin);
+  ectx.beginPath();
+  for (let i = 0; i < energyHist.length; i++) {
+    const x = 12 + (i / (energyHist.length - 1)) * (w - 24);
+    const y = h - 16 - ((energyHist[i] - eMin) / span) * (h - 46);
+    if (i === 0) ectx.moveTo(x, y);
+    else ectx.lineTo(x, y);
+  }
+  ectx.strokeStyle = "#f4b956";
+  ectx.lineWidth = 2.2;
+  ectx.stroke();
+}
+
+let painting = false;
+function paintAt(ev) {
+  const rect = fieldCanvas.getBoundingClientRect();
+  const cx = Math.floor(((ev.clientX - rect.left) / rect.width) * N);
+  const cy = Math.floor(((ev.clientY - rect.top) / rect.height) * N);
+  const sign = ev.shiftKey ? -0.95 : 0.95;
+  for (let dy = -3; dy <= 3; dy++) {
+    for (let dx = -3; dx <= 3; dx++) {
+      if (dx * dx + dy * dy <= 10) c[idx(cx + dx, cy + dy)] = sign;
+    }
+  }
+}
+
+fieldCanvas.addEventListener("pointerdown", (e) => { painting = true; paintAt(e); });
+fieldCanvas.addEventListener("pointermove", (e) => { if (painting) paintAt(e); });
+window.addEventListener("pointerup", () => { painting = false; });
+
+compSlider.addEventListener("input", () => {
+  document.getElementById("compVal").textContent = Number(compSlider.value).toFixed(2);
+});
+epsSlider.addEventListener("input", () => {
+  document.getElementById("epsVal").textContent = Number(epsSlider.value).toFixed(2);
+});
+spdSlider.addEventListener("input", () => {
+  document.getElementById("spdVal").textContent = spdSlider.value;
+});
+document.getElementById("toggleBtn").addEventListener("click", (e) => {
+  running = !running;
+  e.target.textContent = running ? "Pause" : "Resume";
+});
+document.getElementById("quenchBtn").addEventListener("click", () => {
+  initField(Number(compSlider.value));
+});
+document.getElementById("dropletBtn").addEventListener("click", () => {
+  compSlider.value = "0.35";
+  document.getElementById("compVal").textContent = "0.35";
+  initField(0.35);
+});
+
+initField(0.0);
+
+function tick() {
+  const eps = Number(epsSlider.value);
+  const eps2 = eps * eps;
+  const dt = Math.min(0.012, 0.028 / Math.max(1.0, eps2 * 1.9));
+  const sub = Number(spdSlider.value);
+  if (running) {
+    for (let s = 0; s < sub; s++) stepPDE(dt, eps2);
+    const st = computeStats(eps2);
+    energyHist.push(st.energy);
+    if (energyHist.length > 260) energyHist.shift();
+    document.getElementById("stepStat").textContent = String(stepCount);
+    document.getElementById("massStat").textContent = st.mass.toFixed(6);
+    document.getElementById("energyStat").textContent = st.energy.toFixed(4);
+    document.getElementById("satStat").textContent = st.maxAbs.toFixed(3);
+  }
+  renderField();
+  renderEnergy();
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

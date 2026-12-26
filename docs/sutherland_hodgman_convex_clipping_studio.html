@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 1,684: Sutherland-Hodgman Convex Polygon Clipping Studio</title>
+<style>
+  :root {
+    --bg: #0b0f18; --panel: #141c2a; --border: #26344d;
+    --text: #e8effa; --muted: #92a6c4; --gold: #f5b942;
+    --cyan: #38d9f5; --rose: #ff5c7c; --mint: #3be8a0;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at top, #172236 0%, var(--bg) 68%);
+    color: var(--text); padding: 18px;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; }
+  header {
+    display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 10px;
+    border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 16px;
+  }
+  h1 { margin: 0; font-size: 1.42rem; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 0.9rem; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 14px; box-shadow: 0 10px 26px rgba(0,0,0,0.35);
+  }
+  canvas {
+    width: 100%; height: auto; display: block; border-radius: 9px;
+    background: #080c14; border: 1px solid #1f2e45; cursor: grab;
+  }
+  canvas:active { cursor: grabbing; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
+  button {
+    background: #1d2b42; color: var(--text); border: 1px solid #354b6e;
+    padding: 7px 12px; border-radius: 8px; font-size: 0.84rem; cursor: pointer;
+  }
+  button:hover { background: #293c5c; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+  @media (max-width: 720px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stat { background: #0e1522; border: 1px solid #213049; border-radius: 8px; padding: 9px 11px; }
+  .stat .k { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .stat .v { font-size: 1.06rem; font-weight: 700; margin-top: 3px; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,684: Sutherland-Hodgman Convex Polygon Clipping Studio</h1>
+      <div class="sub">Drag either polygon (or scroll mouse wheel over a polygon to rotate!) and watch exact half-plane clipping A cap B update live!</div>
+    </div>
+    <div class="sub">Green's Theorem Shoelace Area + Inclusion-Exclusion Union Identity</div>
+  </header>
+
+  <div class="card">
+    <canvas id="clipCanvas" width="960" height="460"></canvas>
+    <div class="bar">
+      <button id="btnHexPent">Hexagon vs Pentagon</button>
+      <button id="btnTriSq">Triangle vs Rotated Square</button>
+      <button id="btnRand">Random Convex Pair</button>
+      <button id="btnRot">Auto-Rotate B: OFF</button>
+    </div>
+    <div class="stats">
+      <div class="stat"><div class="k">Area(A) / Area(B)</div><div class="v" id="sAB" style="color:var(--cyan)">-</div></div>
+      <div class="stat"><div class="k">Intersection Area(A cap B)</div><div class="v" id="sInter" style="color:var(--gold)">-</div></div>
+      <div class="stat"><div class="k">Union Area(A cup B)</div><div class="v" id="sUnion" style="color:var(--mint)">-</div></div>
+      <div class="stat"><div class="k">IoU / Clipped Vertices</div><div class="v" id="sIoU" style="color:var(--rose)">-</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById("clipCanvas");
+const ctx = cv.getContext("2d");
+
+let polyA = { cx: 380, cy: 230, ang: 0.2, local: [] };
+let polyB = { cx: 520, cy: 240, ang: 0.5, local: [] };
+let autoRot = false;
+let dragWho = null;
+let dragOff = { x: 0, y: 0 };
+
+function makeReg(k, r) {
+  const out = [];
+  for (let i = 0; i < k; i++) {
+    const a = (i / k) * Math.PI * 2;
+    out.push({ x: r * Math.cos(a), y: r * Math.sin(a) });
+  }
+  return out;
+}
+
+function makeRandConvex(k, rMin, rMax) {
+  const angs = Array.from({ length: k }, () => Math.random() * Math.PI * 2).sort((a, b) => a - b);
+  return angs.map(a => {
+    const r = rMin + Math.random() * (rMax - rMin);
+    return { x: r * Math.cos(a), y: r * Math.sin(a) };
+  });
+}
+
+function toWorld(p) {
+  const c = Math.cos(p.ang), s = Math.sin(p.ang);
+  return p.local.map(v => ({
+    x: p.cx + v.x * c - v.y * s,
+    y: p.cy + v.x * s + v.y * c
+  }));
+}
+
+function cross(a, b, c) {
+  return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
+
+function intersect(a, b, c, d) {
+  const dcx = c.x - d.x, dcy = c.y - d.y;
+  const dpx = a.x - b.x, dpy = a.y - b.y;
+  const n1 = a.x * b.y - a.y * b.x;
+  const n2 = c.x * d.y - c.y * d.x;
+  const den = dpx * dcy - dpy * dcx;
+  if (Math.abs(den) < 1e-12) return a;
+  return { x: (n1 * dcx - n2 * dpx) / den, y: (n1 * dcy - n2 * dpy) / den };
+}
+
+function clipSutherlandHodgman(subj, clip) {
+  let out = subj.slice();
+  for (let i = 0; i < clip.length; i++) {
+    if (out.length === 0) return [];
+    const cp1 = clip[i], cp2 = clip[(i + 1) % clip.length];
+    const inp = out;
+    out = [];
+    let s = inp[inp.length - 1];
+    let sIn = cross(cp1, cp2, s) >= -1e-9;
+    for (const e of inp) {
+      const eIn = cross(cp1, cp2, e) >= -1e-9;
+      if (eIn) {
+        if (!sIn) out.push(intersect(s, e, cp1, cp2));
+        out.push(e);
+      } else if (sIn) {
+        out.push(intersect(s, e, cp1, cp2));
+      }
+      s = e; sIn = eIn;
+    }
+  }
+  return out;
+}
+
+function areaAndCentroid(pts) {
+  if (pts.length < 3) return { area: 0, cx: 0, cy: 0 };
+  let a2 = 0, cx = 0, cy = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i], q = pts[(i + 1) % pts.length];
+    const cr = p.x * q.y - q.x * p.y;
+    a2 += cr;
+    cx += (p.x + q.x) * cr;
+    cy += (p.y + q.y) * cr;
+  }
+  if (Math.abs(a2) < 1e-9) return { area: 0, cx: 0, cy: 0 };
+  return { area: Math.abs(a2) * 0.5, cx: cx / (3 * a2), cy: cy / (3 * a2) };
+}
+
+function ptInConvex(pt, poly) {
+  for (let i = 0; i < poly.length; i++) {
+    if (cross(poly[i], poly[(i + 1) % poly.length], pt) < -1e-6) return false;
+  }
+  return true;
+}
+
+function drawPoly(pts, fill, stroke, lw) {
+  if (pts.length < 3) return;
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = lw;
+  ctx.stroke();
+}
+
+function render() {
+  if (autoRot) polyB.ang += 0.012;
+  ctx.clearRect(0, 0, cv.width, cv.height);
+
+  const A = toWorld(polyA);
+  const B = toWorld(polyB);
+  const I = clipSutherlandHodgman(A, B);
+
+  drawPoly(A, "rgba(56, 217, 245, 0.14)", "#38d9f5", 2.4);
+  drawPoly(B, "rgba(255, 92, 124, 0.14)", "#ff5c7c", 2.4);
+  drawPoly(I, "rgba(245, 185, 66, 0.34)", "#f5b942", 3.0);
+
+  const acA = areaAndCentroid(A);
+  const acB = areaAndCentroid(B);
+  const acI = areaAndCentroid(I);
+  const unionA = acA.area + acB.area - acI.area;
+  const iou = unionA > 0 ? (acI.area / unionA) * 100 : 0;
+
+  if (acI.area > 1) {
+    ctx.beginPath();
+    ctx.arc(acI.cx, acI.cy, 5, 0, Math.PI * 2);
+    ctx.fillStyle = "#f5b942";
+    ctx.fill();
+    for (const v of I) {
+      ctx.beginPath(); ctx.arc(v.x, v.y, 4, 0, Math.PI * 2);
+      ctx.fillStyle = "#ffffff"; ctx.fill();
+    }
+  }
+
+  document.getElementById("sAB").textContent = (acA.area / 1000).toFixed(2) + "k / " + (acB.area / 1000).toFixed(2) + "k";
+  document.getElementById("sInter").textContent = (acI.area / 1000).toFixed(2) + "k px^2";
+  document.getElementById("sUnion").textContent = (unionA / 1000).toFixed(2) + "k px^2";
+  document.getElementById("sIoU").textContent = iou.toFixed(1) + "% (" + I.length + " verts)";
+
+  if (autoRot) requestAnimationFrame(render);
+}
+
+function posOf(e) {
+  const r = cv.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * (cv.width / r.width), y: (e.clientY - r.top) * (cv.height / r.height) };
+}
+
+cv.addEventListener("mousedown", e => {
+  const p = posOf(e);
+  if (ptInConvex(p, toWorld(polyB))) { dragWho = polyB; dragOff = { x: p.x - polyB.cx, y: p.y - polyB.cy }; }
+  else if (ptInConvex(p, toWorld(polyA))) { dragWho = polyA; dragOff = { x: p.x - polyA.cx, y: p.y - polyA.cy }; }
+});
+window.addEventListener("mousemove", e => {
+  if (!dragWho) return;
+  const p = posOf(e);
+  dragWho.cx = Math.max(60, Math.min(cv.width - 60, p.x - dragOff.x));
+  dragWho.cy = Math.max(60, Math.min(cv.height - 60, p.y - dragOff.y));
+  if (!autoRot) render();
+});
+window.addEventListener("mouseup", () => { dragWho = null; });
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  const p = posOf(e);
+  const tgt = ptInConvex(p, toWorld(polyA)) ? polyA : polyB;
+  tgt.ang += e.deltaY * 0.0012;
+  if (!autoRot) render();
+}, { passive: false });
+
+function loadHexPent() {
+  polyA = { cx: 400, cy: 230, ang: 0.15, local: makeReg(6, 130) };
+  polyB = { cx: 525, cy: 235, ang: 0.4, local: makeReg(5, 125) };
+  render();
+}
+function loadTriSq() {
+  polyA = { cx: 420, cy: 240, ang: -0.3, local: makeReg(3, 155) };
+  polyB = { cx: 510, cy: 225, ang: 0.55, local: makeReg(4, 130) };
+  render();
+}
+function loadRand() {
+  polyA = { cx: 410, cy: 230, ang: 0.0, local: makeRandConvex(7, 85, 145) };
+  polyB = { cx: 530, cy: 235, ang: 0.0, local: makeRandConvex(6, 85, 145) };
+  render();
+}
+
+document.getElementById("btnHexPent").addEventListener("click", loadHexPent);
+document.getElementById("btnTriSq").addEventListener("click", loadTriSq);
+document.getElementById("btnRand").addEventListener("click", loadRand);
+document.getElementById("btnRot").addEventListener("click", e => {
+  autoRot = !autoRot;
+  e.target.textContent = "Auto-Rotate B: " + (autoRot ? "ON" : "OFF");
+  if (autoRot) render();
+});
+
+loadHexPent();
+</script>
+</body>
+</html>

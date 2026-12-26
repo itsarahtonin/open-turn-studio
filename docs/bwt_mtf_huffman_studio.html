@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 906 — BWT + Move-to-Front + Huffman Compression Studio</title>
+<style>
+  :root { --bg: #070b14; --panel: #0f172a; --border: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --cyan: #38bdf8; --emerald: #34d399; --gold: #fbbf24; --rose: #fb7185; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  header { text-align: center; max-width: 960px; }
+  h1 { font-size: 1.42rem; background: linear-gradient(90deg, #38bdf8, #34d399, #fbbf24); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin-top: 4px; }
+  .grid { display: grid; grid-template-columns: 470px 440px; gap: 16px; max-width: 930px; width: 100%; }
+  @media (max-width: 930px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .card h2 { font-size: 0.9rem; color: var(--cyan); text-transform: uppercase; letter-spacing: 0.08em; }
+  textarea { width: 100%; height: 74px; background: #020617; color: #f8fafc; border: 1px solid #334155; border-radius: 9px; padding: 9px; font-family: Consolas, monospace; font-size: 0.84rem; resize: vertical; }
+  .controls { display: flex; flex-wrap: wrap; gap: 7px; }
+  button { background: #1e293b; color: var(--text); border: 1px solid #334155; padding: 5px 10px; border-radius: 8px; cursor: pointer; font-size: 0.78rem; font-weight: 600; }
+  button:hover { border-color: var(--cyan); }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .stat { background: #020617; border: 1px solid #1e293b; border-radius: 9px; padding: 8px 10px; }
+  .stat .k { font-size: 0.69rem; color: var(--muted); text-transform: uppercase; }
+  .stat .v { font-size: 0.96rem; font-weight: 700; font-family: Consolas, monospace; margin-top: 2px; }
+  .box { background: #020617; border: 1px solid #1e293b; border-radius: 9px; padding: 10px; font-family: Consolas, monospace; font-size: 0.78rem; line-height: 1.5; word-break: break-all; max-height: 175px; overflow-y: auto; }
+  canvas { width: 100%; background: #020617; border: 1px solid #1e293b; border-radius: 10px; display: block; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act CMVI (906) — Burrows-Wheeler (BWT) + Move-to-Front + Huffman Compression Studio</h1>
+  <div class="sub">Type Any String · Watch Context Sorting Cluster Identical Characters, MTF Collapse Them to Zero-Runs, &amp; Exact LF-Mapping Invert Without Loss!</div>
+</header>
+<div class="grid">
+  <div class="card">
+    <h2>Input Text &amp; Pipeline Stages</h2>
+    <textarea id="txt">SIX_MIXED_PIXIES_SIFT_SIXTY_PIXIE_BOXES_IN_THE_OPEN_TURN_STUDIO_THE_THE_THE!</textarea>
+    <div class="controls">
+      <button id="p-ban">BANANA</button>
+      <button id="p-mis">MISSISSIPPI</button>
+      <button id="p-dna">Repetitive DNA</button>
+      <button id="p-eng">English Prose</button>
+    </div>
+    <div class="box" id="bwt-out"></div>
+    <div class="box" id="mtf-out"></div>
+  </div>
+  <div class="card">
+    <h2>Shannon Entropy Collapse &amp; MTF Histogram</h2>
+    <div class="stats">
+      <div class="stat"><div class="k">Raw H₀ (bits/char)</div><div class="v" id="st-hr" style="color:#fb7185">—</div></div>
+      <div class="stat"><div class="k">BWT + MTF H₀</div><div class="v" id="st-hm" style="color:#34d399">—</div></div>
+      <div class="stat"><div class="k">MTF Exact Zeros</div><div class="v" id="st-z" style="color:#fbbf24">—</div></div>
+      <div class="stat"><div class="k">Huffman Ratio / Check</div><div class="v" id="st-rat" style="color:#38bdf8">—</div></div>
+    </div>
+    <canvas id="histCanvas" width="410" height="235"></canvas>
+  </div>
+</div>
+<script>
+(() => {
+  function entropy(arr) {
+    const cnt = new Map();
+    arr.forEach(x => cnt.set(x, (cnt.get(x) || 0) + 1));
+    let h = 0; const n = arr.length;
+    cnt.forEach(c => { const p = c / n; h -= p * Math.log2(p); });
+    return h;
+  }
+  function bwtFwd(s) {
+    const n = s.length;
+    const rots = Array.from({ length: n }, (_, i) => i);
+    rots.sort((a, b) => {
+      for (let k = 0; k < n; k++) {
+        const ca = s.charCodeAt((a + k) % n), cb = s.charCodeAt((b + k) % n);
+        if (ca !== cb) return ca - cb;
+      }
+      return 0;
+    });
+    const last = rots.map(i => s[(i + n - 1) % n]).join('');
+    return { last, primary: rots.indexOf(0) };
+  }
+  function bwtInv(last, primary) {
+    const n = last.length;
+    const sorted = last.split('').map((ch, i) => [ch, i]).sort((a, b) => a[0].localeCompare(b[0]) || a[1] - b[1]);
+    const lf = new Int32Array(n);
+    sorted.forEach(([, origIdx], sortedIdx) => { lf[origIdx] = sortedIdx; });
+    const out = new Array(n);
+    let idx = primary;
+    for (let pos = n - 1; pos >= 0; pos--) { out[pos] = last[idx]; idx = lf[idx]; }
+    return out.join('');
+  }
+  function mtfEnc(s) {
+    const alpha = Array.from(new Set(s.split(''))).sort();
+    const list = alpha.slice();
+    const out = [];
+    for (const ch of s) {
+      const idx = list.indexOf(ch);
+      out.push(idx);
+      list.splice(idx, 1); list.unshift(ch);
+    }
+    return out;
+  }
+  function huffBits(arr) {
+    const cnt = new Map();
+    arr.forEach(x => cnt.set(x, (cnt.get(x) || 0) + 1));
+    if (cnt.size <= 1) return arr.length;
+    const nodes = Array.from(cnt.entries()).map(([sym, w]) => ({ sym, w }));
+    while (nodes.length > 1) {
+      nodes.sort((a, b) => a.w - b.w);
+      const a = nodes.shift(), b = nodes.shift();
+      nodes.push({ w: a.w + b.w, l: a, r: b });
+    }
+    const lens = new Map();
+    const walk = (nd, d) => { if ('sym' in nd) lens.set(nd.sym, d); else { walk(nd.l, d + 1); walk(nd.r, d + 1); } };
+    walk(nodes[0], 0);
+    let tot = 0; arr.forEach(x => { tot += lens.get(x); });
+    return tot;
+  }
+
+  const hCtx = document.getElementById('histCanvas').getContext('2d');
+
+  function run() {
+    const raw = (document.getElementById('txt').value || 'BANANA').slice(0, 400);
+    const { last, primary } = bwtFwd(raw);
+    const inv = bwtInv(last, primary);
+    const ok = inv === raw;
+    const mtf = mtfEnc(last);
+
+    const hRaw = entropy(raw.split(''));
+    const hMtf = entropy(mtf);
+    const zPct = mtf.filter(x => x === 0).length / mtf.length * 100;
+    const bits = huffBits(mtf);
+    const ratio = (raw.length * 8) / Math.max(1, bits);
+
+    document.getElementById('st-hr').textContent = hRaw.toFixed(3);
+    document.getElementById('st-hm').textContent = hMtf.toFixed(3);
+    document.getElementById('st-z').textContent = zPct.toFixed(1) + '%';
+    document.getElementById('st-rat').textContent = `${ratio.toFixed(2)}× (${ok ? 'EXACT' : 'ERR'})`;
+
+    document.getElementById('bwt-out').innerHTML =
+      `<strong style="color:#38bdf8">BWT Last Column (primary=${primary}):</strong><br>${last.replace(/</g, '&lt;')}`;
+    document.getElementById('mtf-out').innerHTML =
+      `<strong style="color:#fbbf24">Move-to-Front Stream (${mtf.length} ints):</strong><br>` +
+      mtf.map(v => v === 0 ? '<span style="color:#34d399;font-weight:700">0</span>' : String(v)).join(' ');
+
+    // Draw MTF symbol histogram (ranks 0..15)
+    const W = 410, H = 235;
+    hCtx.fillStyle = '#020617'; hCtx.fillRect(0, 0, W, H);
+    const bins = new Array(16).fill(0);
+    mtf.forEach(v => { bins[Math.min(15, v)]++; });
+    const mx = Math.max(1, ...bins);
+    const bw = (W - 36) / 16;
+    bins.forEach((cnt, i) => {
+      const bh = (cnt / mx) * (H - 52);
+      hCtx.fillStyle = i === 0 ? '#34d399' : (i <= 2 ? '#38bdf8' : '#fbbf24');
+      hCtx.fillRect(18 + i * bw + 2, H - 28 - bh, bw - 4, bh);
+      hCtx.fillStyle = '#94a3b8'; hCtx.font = '10px Consolas';
+      hCtx.fillText(i === 15 ? '15+' : String(i), 18 + i * bw + 4, H - 11);
+    });
+    hCtx.fillStyle = '#94a3b8'; hCtx.font = '11px Consolas';
+    hCtx.fillText('MTF Rank Distribution (Rank 0 = Emerald Run-Clustering!)', 14, 16);
+  }
+
+  document.getElementById('txt').addEventListener('input', run);
+  document.getElementById('p-ban').addEventListener('click', () => { document.getElementById('txt').value = 'BANANA'; run(); });
+  document.getElementById('p-mis').addEventListener('click', () => { document.getElementById('txt').value = 'MISSISSIPPI_MISSISSIPPI_RIVER'; run(); });
+  document.getElementById('p-dna').addEventListener('click', () => { document.getElementById('txt').value = 'ACGTACGTACGT_GCTAGCTA_ACGTACGTACGT_GCTAGCTA_ACGTACGT_TTAA'; run(); });
+  document.getElementById('p-eng').addEventListener('click', () => { document.getElementById('txt').value = 'the quick brown fox and the quick silver fox crossed the bridge and the river together in the quiet night'; run(); });
+  run();
+})();
+</script>
+</body>
+</html>

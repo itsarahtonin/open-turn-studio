@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Act CCIV — 2D Wave Equation Ripple Tank &amp; Double-Slit Interference</title>
+<style>
+  :root {
+    --bg: #070b15; --panel: #101729; --border: #233154;
+    --text: #e6eefc; --muted: #8fa3c6; --accent: #38bdf8;
+    --gold: #fbbf24;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f3f6fb; --panel: #ffffff; --border: #d5dfee;
+      --text: #0f172a; --muted: #475569; --accent: #0284c7;
+      --gold: #d97706;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 10px 12px; max-width: 900px; margin: 0 auto;
+    content-visibility: auto;
+  }
+  .hdr { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  h1 { font-size: 15px; font-weight: 700; }
+  .sub { font-size: 11.5px; color: var(--muted); }
+  .wrap { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 8px; }
+  canvas { width: 100%; height: 285px; display: block; border-radius: 6px; cursor: crosshair; }
+  .controls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    margin-top: 8px; padding: 7px 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  }
+  button {
+    background: transparent; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 9px; font-size: 11.5px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  label { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--muted); margin-left: 4px; }
+  input[type=range] { width: 78px; accent-color: var(--accent); }
+  .stats {
+    display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .stats b { color: var(--text); }
+</style>
+</head>
+<body>
+<div class="hdr">
+  <h1>Act CCIV — 2D FDTD Wave Equation Ripple Tank &amp; Double-Slit Lab</h1>
+  <div class="sub"><em>&part;&sup2;u/&part;t&sup2; = c&sup2; &nabla;&sup2;u</em> with absorbing sponge edges &middot; Click anywhere to drop waves</div>
+</div>
+
+<div class="wrap">
+  <canvas id="cv" width="480" height="228"></canvas>
+</div>
+
+<div class="controls">
+  <button id="mDouble" class="active">Double-Slit Interference</button>
+  <button id="mSingle">Single-Slit Diffraction</button>
+  <button id="mEllipse">Whispering-Gallery Ellipse</button>
+  <button id="mOpen">Free Ripple Pond</button>
+  <button id="btnClear">Clear Tank</button>
+  <label>Freq &omega;: <span id="fVal">0.34</span><input id="fSlider" type="range" min="0.18" max="0.52" step="0.02" value="0.34"></label>
+  <label>Slit Gap: <span id="gVal">22</span><input id="gSlider" type="range" min="10" max="36" step="2" value="22"></label>
+</div>
+
+<div class="stats">
+  <span>Scene: <b id="stScene">Young's Double Slit (Right bar = live time-averaged interference fringes!)</b></span>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  // Simulation grid (left 410 px) + right 70 px interference screen panel
+  const SIM_W = 205, SIM_H = 114;
+  const SCREEN_W = 70;
+  const N = SIM_W * SIM_H;
+
+  let uPrev = new Float32Array(N);
+  let uCurr = new Float32Array(N);
+  let uNext = new Float32Array(N);
+  let wall = new Uint8Array(N);
+  let screenIntensity = new Float32Array(SIM_H);
+
+  let mode = 'double';
+  let omega = 0.34;
+  let slitSep = 22;
+  let tickCount = 0;
+  let visible = true;
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const offCv = document.createElement('canvas');
+  offCv.width = SIM_W; offCv.height = SIM_H;
+  const offCtx = offCv.getContext('2d');
+  const imgData = offCtx.createImageData(SIM_W, SIM_H);
+
+  function buildWalls() {
+    wall.fill(0);
+    uPrev.fill(0); uCurr.fill(0); uNext.fill(0);
+    screenIntensity.fill(0);
+    tickCount = 0;
+
+    if (mode === 'double' || mode === 'single') {
+      const wx = 68;
+      const mid = Math.floor(SIM_H / 2);
+      const slitHalf = 3;
+      const halfGap = Math.floor(slitSep / 2);
+      for (let y = 0; y < SIM_H; y++) {
+        let open = false;
+        if (mode === 'single') {
+          open = Math.abs(y - mid) <= slitHalf + 2;
+        } else {
+          open = Math.abs(y - (mid - halfGap)) <= slitHalf || Math.abs(y - (mid + halfGap)) <= slitHalf;
+        }
+        if (!open) {
+          wall[y * SIM_W + wx] = 1;
+          wall[y * SIM_W + wx + 1] = 1;
+        }
+      }
+      document.getElementById('stScene').textContent = mode === 'double'
+        ? 'Young\'s Double Slit — watch constructive/destructive nodal rays paint bright fringes on the detector!'
+        : 'Single-Slit Diffraction — narrow opening bends plane waves into circular Huygens wavefronts!';
+    } else if (mode === 'ellipse') {
+      // Elliptical reflecting cavity: semi-axes a = 84, b = 46 -> focal distance c = sqrt(a^2 - b^2) = 70.3
+      const cx = SIM_W * 0.5, cy = SIM_H * 0.5;
+      const a = 84, b = 46;
+      for (let y = 0; y < SIM_H; y++) {
+        for (let x = 0; x < SIM_W; x++) {
+          const dx = (x - cx) / a, dy = (y - cy) / b;
+          if (dx * dx + dy * dy >= 1.0) wall[y * SIM_W + x] = 1;
+        }
+      }
+      document.getElementById('stScene').textContent =
+        'Whispering-Gallery Ellipse — waves emitted from Focus F₁ (left) reflect off every wall and refocus sharply on Focus F₂ (right)!';
+    } else {
+      document.getElementById('stScene').textContent =
+        'Free Ripple Pond — click or drag anywhere to launch interference ripples!';
+    }
+  }
+
+  function stepWave() {
+    tickCount++;
+    const c2 = 0.24; // Courant-stable c^2 dt^2 / dx^2 < 0.5
+
+    // Inject continuous source
+    if (mode === 'double' || mode === 'single') {
+      const val = Math.sin(tickCount * omega) * 1.15;
+      for (let y = 8; y < SIM_H - 8; y++) {
+        uCurr[y * SIM_W + 14] = val;
+      }
+    } else if (mode === 'ellipse') {
+      // Left focus F1 at cx - 70
+      const fx = Math.round(SIM_W * 0.5 - 70);
+      const fy = Math.round(SIM_H * 0.5);
+      const pulse = Math.sin(tickCount * omega * 1.1) * 2.4;
+      uCurr[fy * SIM_W + fx] = pulse;
+      uCurr[fy * SIM_W + fx + 1] = pulse * 0.6;
+      uCurr[(fy + 1) * SIM_W + fx] = pulse * 0.6;
+    }
+
+    // 2D 5-point Laplacian FDTD with absorbing sponge border
+    for (let y = 1; y < SIM_H - 1; y++) {
+      const row = y * SIM_W;
+      const edgeY = Math.min(y, SIM_H - 1 - y);
+      for (let x = 1; x < SIM_W - 1; x++) {
+        const idx = row + x;
+        if (wall[idx]) { uNext[idx] = 0; continue; }
+        const lap = uCurr[idx - 1] + uCurr[idx + 1] + uCurr[idx - SIM_W] + uCurr[idx + SIM_W] - 4.0 * uCurr[idx];
+        let damp = 0.9985;
+        if (mode !== 'ellipse') {
+          const edgeX = Math.min(x, SIM_W - 1 - x);
+          const edge = Math.min(edgeX, edgeY);
+          if (edge < 10) damp = 0.88 + 0.0115 * edge;
+        } else {
+          damp = 0.996;
+        }
+        uNext[idx] = (2.0 * uCurr[idx] - uPrev[idx] + c2 * lap) * damp;
+      }
+    }
+
+    // Rotate buffers
+    const tmp = uPrev; uPrev = uCurr; uCurr = uNext; uNext = tmp;
+
+    // Sample detector screen at x = SIM_W - 14
+    const detX = SIM_W - 14;
+    for (let y = 0; y < SIM_H; y++) {
+      const v = uCurr[y * SIM_W + detX];
+      screenIntensity[y] = screenIntensity[y] * 0.96 + v * v * 0.35;
+    }
+  }
+
+  function render() {
+    const d = imgData.data;
+    for (let i = 0; i < N; i++) {
+      const k = i * 4;
+      if (wall[i]) {
+        d[k] = 56; d[k + 1] = 68; d[k + 2] = 94; d[k + 3] = 255;
+      } else {
+        const v = Math.max(-1, Math.min(1, uCurr[i] * 1.45));
+        if (v >= 0) {
+          d[k]     = Math.round(10 + 48 * v);
+          d[k + 1] = Math.round(18 + 195 * v);
+          d[k + 2] = Math.round(38 + 217 * v);
+        } else {
+          const av = -v;
+          d[k]     = Math.round(10 + 235 * av);
+          d[k + 1] = Math.round(18 + 82 * av);
+          d[k + 2] = Math.round(38 + 100 * av);
+        }
+        d[k + 3] = 255;
+      }
+    }
+    offCtx.putImageData(imgData, 0, 0);
+
+    const tankW = cv.width - SCREEN_W;
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(offCv, 0, 0, tankW, cv.height);
+
+    // Annotate ellipse foci if in ellipse mode
+    if (mode === 'ellipse') {
+      const sx = tankW / SIM_W, sy = cv.height / SIM_H;
+      const f1x = (SIM_W * 0.5 - 70) * sx, f2x = (SIM_W * 0.5 + 70) * sx, fy = (SIM_H * 0.5) * sy;
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(f1x, fy, 6, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(f2x, fy, 6, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = '700 10px system-ui, sans-serif';
+      ctx.fillText('F\u2081', f1x - 5, fy - 10);
+      ctx.fillText('F\u2082', f2x - 5, fy - 10);
+    }
+
+    // Right detector screen panel
+    ctx.fillStyle = '#090f1d';
+    ctx.fillRect(tankW, 0, SCREEN_W, cv.height);
+    ctx.strokeStyle = '#253459';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(tankW, 0); ctx.lineTo(tankW, cv.height); ctx.stroke();
+
+    // Find max intensity for clean normalization
+    let maxI = 0.02;
+    for (let y = 6; y < SIM_H - 6; y++) if (screenIntensity[y] > maxI) maxI = screenIntensity[y];
+
+    const sy = cv.height / SIM_H;
+    ctx.fillStyle = '#fbbf24';
+    for (let y = 2; y < SIM_H - 2; y++) {
+      const frac = Math.min(1, screenIntensity[y] / maxI);
+      const bw = frac * (SCREEN_W - 12);
+      ctx.fillStyle = `rgba(251, 191, 36, ${0.22 + 0.78 * frac})`;
+      ctx.fillRect(tankW + 4, y * sy, bw, Math.max(1.5, sy));
+    }
+    ctx.fillStyle = '#93a4c8';
+    ctx.font = '600 9.5px system-ui, sans-serif';
+    ctx.fillText('FRINGES', tankW + 10, 13);
+  }
+
+  function dropSplash(e) {
+    const r = cv.getBoundingClientRect();
+    const tankW = cv.width - SCREEN_W;
+    const mx = ((e.clientX - r.left) / r.width) * cv.width;
+    const my = ((e.clientY - r.top) / r.height) * cv.height;
+    if (mx >= tankW) return;
+    const gx = Math.floor((mx / tankW) * SIM_W);
+    const gy = Math.floor((my / cv.height) * SIM_H);
+    for (let dy = -3; dy <= 3; dy++) {
+      for (let dx = -3; dx <= 3; dx++) {
+        const x = gx + dx, y = gy + dy;
+        if (x > 2 && x < SIM_W - 2 && y > 2 && y < SIM_H - 2 && !wall[y * SIM_W + x]) {
+          const d2 = dx * dx + dy * dy;
+          uCurr[y * SIM_W + x] += 2.2 * Math.exp(-d2 * 0.35);
+        }
+      }
+    }
+  }
+
+  let pointerDown = false;
+  cv.addEventListener('pointerdown', (e) => { pointerDown = true; dropSplash(e); });
+  cv.addEventListener('pointermove', (e) => { if (pointerDown) dropSplash(e); });
+  window.addEventListener('pointerup', () => { pointerDown = false; });
+
+  function setMode(m) {
+    mode = m;
+    ['mDouble', 'mSingle', 'mEllipse', 'mOpen'].forEach((id) => {
+      document.getElementById(id).classList.toggle('active', id.toLowerCase().slice(1) === m);
+    });
+    buildWalls();
+  }
+  document.getElementById('mDouble').onclick = () => setMode('double');
+  document.getElementById('mSingle').onclick = () => setMode('single');
+  document.getElementById('mEllipse').onclick = () => setMode('ellipse');
+  document.getElementById('mOpen').onclick = () => setMode('open');
+  document.getElementById('btnClear').onclick = buildWalls;
+  document.getElementById('fSlider').oninput = (e) => {
+    omega = parseFloat(e.target.value);
+    document.getElementById('fVal').textContent = omega.toFixed(2);
+  };
+  document.getElementById('gSlider').oninput = (e) => {
+    slitSep = parseInt(e.target.value, 10);
+    document.getElementById('gVal').textContent = slitSep;
+    if (mode === 'double') buildWalls();
+  };
+
+  const io = new IntersectionObserver((entries) => {
+    visible = entries[0].isIntersecting;
+  }, { threshold: 0.05 });
+  io.observe(cv);
+
+  buildWalls();
+  // Pre-warm wave slightly so fringes appear immediately
+  for (let i = 0; i < 65; i++) stepWave();
+
+  function loop() {
+    if (visible) {
+      stepWave();
+      if (!reducedMotion) stepWave();
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+  loop();
+})();
+</script>
+</body>
+</html>

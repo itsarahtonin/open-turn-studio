@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,784 - Dilworth's Poset Chain Cover & Max-Antichain Studio</title>
+<style>
+  :root { --bg:#0d1018; --card:#151a26; --b:#273049; --ink:#edf2ff; --mut:#9aa8c7; --gold:#f6c453; --cyan:#4fd1ff; --eme:#4ee09c; --rose:#ff729f; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:'Segoe UI',system-ui,sans-serif; background:var(--bg); color:var(--ink); padding:20px; }
+  .wrap { max-width:980px; margin:0 auto; }
+  h1 { margin:0 0 4px; color:var(--gold); font-size:25px; }
+  .sub { color:var(--mut); font-size:14px; margin:0 0 14px; }
+  .bar { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+  button { background:#1d2436; color:var(--ink); border:1px solid var(--b); border-radius:8px; padding:7px 12px; font-weight:600; cursor:pointer; font-size:13px; }
+  button:hover, button.hi { background:var(--gold); color:#111; border-color:var(--gold); }
+  canvas { width:100%; height:410px; background:#090c12; border:1px solid var(--b); border-radius:12px; display:block; }
+  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-top:12px; }
+  .stat { background:var(--card); border:1px solid var(--b); border-radius:10px; padding:10px; text-align:center; }
+  .stat b { display:block; font-size:19px; color:var(--cyan); }
+  .stat span { font-size:12px; color:var(--mut); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Dilworth's Theorem: Min Chain Cover &amp; Max Antichain Studio</h1>
+  <p class="sub">Act 1,784: Every finite poset's minimum number of color-coded chains EQUALS the size of its largest pairwise-incomparable Antichain (gold halos)!</p>
+  <div class="bar">
+    <button class="hi" id="btnD24">Divisor Poset D_24</button>
+    <button id="btnB3">Boolean Cube B_3 (Sperner = 3)</button>
+    <button id="btnRand">Random 11-Task DAG Poset</button>
+  </div>
+  <canvas id="cv" width="940" height="410"></canvas>
+  <div class="stats">
+    <div class="stat"><b id="stChains" style="color:var(--cyan);">0</b><span>Minimum Chain Cover</span></div>
+    <div class="stat"><b id="stAnti" style="color:var(--gold);">0</b><span>Maximum Antichain (Gold)</span></div>
+    <div class="stat"><b id="stEq" style="color:var(--eme);">EXACT</b><span>Dilworth Theorem</span></div>
+  </div>
+</div>
+
+<script>
+const CPAL = ['#4fd1ff','#4ee09c','#ff729f','#a78bfa','#fb923c','#f43f5e','#38bdf8'];
+let labels = [], pos = [], reach = [];
+
+function solveDilworth(n) {
+  const adj = Array.from({ length: n }, (_, u) => {
+    const row = [];
+    for (let v = 0; v < n; v++) if (u !== v && reach[u][v]) row.push(v);
+    return row;
+  });
+  const ml = new Array(n).fill(-1), mr = new Array(n).fill(-1);
+  function dfs(u, vis) {
+    for (const v of adj[u]) {
+      if (vis[v]) continue;
+      vis[v] = true;
+      if (mr[v] === -1 || dfs(mr[v], vis)) { mr[v] = u; ml[u] = v; return true; }
+    }
+    return false;
+  }
+  for (let u = 0; u < n; u++) dfs(u, new Array(n).fill(false));
+
+  const chains = [];
+  for (let u = 0; u < n; u++) {
+    if (mr[u] === -1) {
+      const ch = [u];
+      let c = u;
+      while (ml[c] !== -1) { c = ml[c]; ch.push(c); }
+      chains.push(ch);
+    }
+  }
+  const zL = new Array(n).fill(false), zR = new Array(n).fill(false), q = [];
+  for (let u = 0; u < n; u++) if (ml[u] === -1) { zL[u] = true; q.push(u); }
+  while (q.length) {
+    const u = q.shift();
+    for (const v of adj[u]) {
+      if (v !== ml[u] && !zR[v]) {
+        zR[v] = true;
+        if (mr[v] !== -1 && !zL[mr[v]]) { zL[mr[v]] = true; q.push(mr[v]); }
+      }
+    }
+  }
+  const anti = new Set();
+  for (let u = 0; u < n; u++) if (zL[u] && !zR[u]) anti.add(u);
+  return { chains, anti };
+}
+
+function render() {
+  const n = labels.length;
+  const { chains, anti } = solveDilworth(n);
+  const chainOf = new Array(n).fill(0);
+  const chainEdges = new Set();
+  chains.forEach((ch, ci) => {
+    ch.forEach(u => chainOf[u] = ci);
+    for (let i = 0; i < ch.length - 1; i++) chainEdges.add(`${ch[i]}-${ch[i+1]}`);
+  });
+
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, cv.width, cv.height);
+
+  // Draw Hasse cover edges (no transitive shortcut edges!)
+  for (let u = 0; u < n; u++) {
+    for (let v = 0; v < n; v++) {
+      if (!reach[u][v]) continue;
+      let isCover = true;
+      for (let k = 0; k < n; k++) if (reach[u][k] && reach[k][v]) { isCover = false; break; }
+      if (!isCover && !chainEdges.has(`${u}-${v}`)) continue;
+      const inCh = chainEdges.has(`${u}-${v}`);
+      ctx.beginPath(); ctx.moveTo(pos[u][0], pos[u][1]); ctx.lineTo(pos[v][0], pos[v][1]);
+      ctx.strokeStyle = inCh ? CPAL[chainOf[u] % CPAL.length] : 'rgba(130,155,200,0.28)';
+      ctx.lineWidth = inCh ? 3.5 : 1.4;
+      ctx.stroke();
+    }
+  }
+
+  for (let u = 0; u < n; u++) {
+    const [x, y] = pos[u];
+    const isA = anti.has(u);
+    if (isA) {
+      ctx.beginPath(); ctx.arc(x, y, 25, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(246,196,83,0.22)'; ctx.fill();
+      ctx.strokeStyle = '#f6c453'; ctx.lineWidth = 2.5; ctx.stroke();
+    }
+    ctx.beginPath(); ctx.arc(x, y, 18, 0, Math.PI * 2);
+    ctx.fillStyle = CPAL[chainOf[u] % CPAL.length]; ctx.fill();
+    ctx.strokeStyle = '#090c12'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#0d1018'; ctx.font = 'bold 12px Segoe UI'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(labels[u], x, y);
+  }
+
+  document.getElementById('stChains').textContent = chains.length;
+  document.getElementById('stAnti').textContent = anti.size;
+  document.getElementById('stEq').textContent = chains.length === anti.size ? `${chains.length} == ${anti.size}` : 'ERR';
+}
+
+function loadD24() {
+  const divs = [1, 2, 3, 4, 6, 8, 12, 24];
+  labels = divs.map(String);
+  pos = [[470,360],[360,280],[580,280],[270,200],[470,200],[220,120],[420,120],[470,50]];
+  reach = divs.map((a, i) => divs.map((b, j) => i !== j && b % a === 0));
+  render();
+}
+function loadB3() {
+  labels = ['{}','{a}','{b}','{c}','{ab}','{ac}','{bc}','{abc}'];
+  pos = [[470,360],[270,260],[470,260],[670,260],[270,150],[470,150],[670,150],[470,50]];
+  reach = Array.from({ length: 8 }, (_, u) => Array.from({ length: 8 }, (_, v) => u !== v && ((u & v) === u)));
+  render();
+}
+function loadRand() {
+  const n = 11;
+  labels = Array.from({ length: n }, (_, i) => 'T' + i);
+  reach = Array.from({ length: n }, () => new Array(n).fill(false));
+  for (let u = 0; u < n; u++)
+    for (let v = u + 1; v < n; v++)
+      if (Math.random() < 0.28) reach[u][v] = true;
+  for (let k = 0; k < n; k++)
+    for (let i = 0; i < n; i++)
+      if (reach[i][k]) for (let j = 0; j < n; j++) if (reach[k][j]) reach[i][j] = true;
+  // Rank by longest path from bottom
+  const rank = new Array(n).fill(0);
+  for (let v = 0; v < n; v++)
+    for (let u = 0; u < v; u++) if (reach[u][v]) rank[v] = Math.max(rank[v], rank[u] + 1);
+  const maxR = Math.max(1, ...rank);
+  const buckets = Array.from({ length: maxR + 1 }, () => []);
+  rank.forEach((r, i) => buckets[r].push(i));
+  pos = new Array(n);
+  buckets.forEach((b, r) => {
+    const y = 355 - (r / maxR) * 300;
+    b.forEach((u, idx) => pos[u] = [140 + ((idx + 1) / (b.length + 1)) * 660, y]);
+  });
+  render();
+}
+
+document.getElementById('btnD24').onclick = loadD24;
+document.getElementById('btnB3').onclick = loadB3;
+document.getElementById('btnRand').onclick = loadRand;
+loadD24();
+</script>
+</body>
+</html>

@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,770 - Suurballe Edge-Disjoint Shortest Paths vs. Greedy Trap Studio</title>
+<style>
+  :root { --bg:#0d1018; --card:#151a26; --b:#273049; --ink:#edf2ff; --mut:#9aa8c7; --gold:#f6c453; --cyan:#4fd1ff; --eme:#4ee09c; --rose:#ff729f; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:'Segoe UI',system-ui,sans-serif; background:var(--bg); color:var(--ink); padding:20px; }
+  .wrap { max-width:1080px; margin:0 auto; }
+  h1 { margin:0 0 4px; color:var(--gold); font-size:25px; }
+  .sub { color:var(--mut); font-size:14px; margin:0 0 14px; }
+  .bar { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+  button { background:#1d2436; color:var(--ink); border:1px solid var(--b); border-radius:8px; padding:7px 12px; font-weight:600; cursor:pointer; font-size:13px; }
+  button:hover, button.hi { background:var(--gold); color:#111; border-color:var(--gold); }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  .card { background:var(--card); border:1px solid var(--b); border-radius:14px; padding:14px; }
+  canvas { width:100%; height:330px; background:#090c12; border:1px solid var(--b); border-radius:10px; display:block; }
+  .info { margin-top:12px; background:var(--card); border:1px solid var(--b); border-radius:12px; padding:12px 16px; font-family:Consolas,monospace; font-size:13px; color:#dce6ff; }
+  @media (max-width:860px) { .grid { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Suurballe Edge-Disjoint Shortest Paths vs. Greedy Trap Studio</h1>
+  <p class="sub">Act 1,770: Why naive "find shortest path, delete it, repeat" fails! Watch Suurballe's residual edge cancellation beat Greedy on classic deadlock &amp; cost-bloat traps.</p>
+  <div class="bar">
+    <button class="hi" id="btnTrap">Classic Deadlock Trap</button>
+    <button id="btnBloat">Cost-Bloat Trap (+100%)</button>
+    <button id="btnRand">Random 7-Node Network</button>
+  </div>
+  <div class="grid">
+    <div class="card">
+      <div style="font-weight:700;color:var(--rose);margin-bottom:8px;">Naive Greedy 2-Pass Dijkstra: <span id="gScore">-</span></div>
+      <canvas id="cvGreedy" width="500" height="330"></canvas>
+    </div>
+    <div class="card">
+      <div style="font-weight:700;color:var(--eme);margin-bottom:8px;">Suurballe Exact Optimal Pair: <span id="sScore">-</span></div>
+      <canvas id="cvSuur" width="500" height="330"></canvas>
+    </div>
+  </div>
+  <div class="info" id="info"></div>
+</div>
+
+<script>
+let N = 4, POS = [], EDGES = [];
+
+function dijkstra(n, adj, s) {
+  const d = new Array(n).fill(1e9), par = new Array(n).fill(-1), vis = new Array(n).fill(false);
+  d[s] = 0;
+  for (let it = 0; it < n; it++) {
+    let u = -1;
+    for (let i = 0; i < n; i++) if (!vis[i] && (u === -1 || d[i] < d[u])) u = i;
+    if (u === -1 || d[u] >= 1e9) break;
+    vis[u] = true;
+    for (const [v, w] of adj[u]) if (d[u] + w < d[v]) { d[v] = d[u] + w; par[v] = u; }
+  }
+  return { d, par };
+}
+
+function getPathEdges(par, s, t) {
+  const out = [];
+  for (let cur = t; cur !== s; cur = par[cur]) out.push([par[cur], cur]);
+  out.reverse();
+  return out;
+}
+
+function solveGreedy() {
+  const adj1 = Array.from({ length: N }, () => []);
+  EDGES.forEach(([u, v, w]) => adj1[u].push([v, w]));
+  const r1 = dijkstra(N, adj1, 0);
+  if (r1.d[N - 1] >= 1e9) return { cost: null, p1: [], p2: [] };
+  const p1 = getPathEdges(r1.par, 0, N - 1);
+  const used = new Set(p1.map(e => e.join('-')));
+  const adj2 = Array.from({ length: N }, () => []);
+  EDGES.forEach(([u, v, w]) => { if (!used.has(`${u}-${v}`)) adj2[u].push([v, w]); });
+  const r2 = dijkstra(N, adj2, 0);
+  if (r2.d[N - 1] >= 1e9) return { cost: null, p1, p2: [] };
+  const p2 = getPathEdges(r2.par, 0, N - 1);
+  return { cost: r1.d[N - 1] + r2.d[N - 1], p1, p2 };
+}
+
+function solveSuurballe() {
+  const adj1 = Array.from({ length: N }, () => []);
+  const wmap = new Map();
+  EDGES.forEach(([u, v, w]) => { adj1[u].push([v, w]); wmap.set(`${u}-${v}`, w); });
+  const r1 = dijkstra(N, adj1, 0);
+  if (r1.d[N - 1] >= 1e9) return { cost: null, p1: [], p2: [], canceled: [] };
+  const p1 = getPathEdges(r1.par, 0, N - 1);
+  const s1 = new Set(p1.map(e => e.join('-')));
+
+  const radj = Array.from({ length: N }, () => []);
+  EDGES.forEach(([u, v, w]) => {
+    if (r1.d[u] >= 1e9 || r1.d[v] >= 1e9) return;
+    if (s1.has(`${u}-${v}`)) radj[v].push([u, 0]);
+    else radj[u].push([v, w + r1.d[u] - r1.d[v]]);
+  });
+  const r2 = dijkstra(N, radj, 0);
+  if (r2.d[N - 1] >= 1e9) return { cost: null, p1, p2: [], canceled: [] };
+  const p2raw = getPathEdges(r2.par, 0, N - 1);
+  const s2 = new Set(p2raw.map(e => e.join('-')));
+
+  const union = [], canceled = [];
+  p1.forEach(([u, v]) => { if (s2.has(`${v}-${u}`)) canceled.push([u, v]); else union.push([u, v]); });
+  p2raw.forEach(([u, v]) => { if (!s1.has(`${v}-${u}`)) union.push([u, v]); });
+
+  const out = Array.from({ length: N }, () => []);
+  union.forEach(([u, v]) => out[u].push(v));
+  const paths = [[], []];
+  for (let k = 0; k < 2; k++) {
+    let cur = 0;
+    while (cur !== N - 1) {
+      const nxt = out[cur].pop();
+      paths[k].push([cur, nxt]);
+      cur = nxt;
+    }
+  }
+  const cost = union.reduce((acc, [u, v]) => acc + (wmap.get(`${u}-${v}`) || 0), 0);
+  return { cost, p1: paths[0], p2: paths[1], canceled };
+}
+
+function drawArrow(ctx, x1, y1, x2, y2, color, lw, dashed, lbl) {
+  const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
+  const ux = dx / len, uy = dy / len;
+  const sx = x1 + ux * 20, sy = y1 + uy * 20, ex = x2 - ux * 22, ey = y2 - uy * 22;
+  ctx.save();
+  ctx.strokeStyle = color; ctx.fillStyle = color; ctx.lineWidth = lw;
+  if (dashed) ctx.setLineDash([6, 4]);
+  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
+  ctx.setLineDash([]);
+  // Arrowhead
+  const ang = Math.atan2(ey - sy, ex - sx);
+  ctx.beginPath();
+  ctx.moveTo(ex, ey);
+  ctx.lineTo(ex - 9 * Math.cos(ang - 0.35), ey - 9 * Math.sin(ang - 0.35));
+  ctx.lineTo(ex - 9 * Math.cos(ang + 0.35), ey - 9 * Math.sin(ang + 0.35));
+  ctx.closePath(); ctx.fill();
+  const mx = (sx + ex) / 2 - uy * 12, my = (sy + ey) / 2 + ux * 12;
+  ctx.fillStyle = '#090c12'; ctx.fillRect(mx - 10, my - 8, 20, 15);
+  ctx.fillStyle = color; ctx.font = 'bold 11px Consolas'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText(lbl, mx, my);
+  ctx.restore();
+}
+
+function renderNet(cvId, res) {
+  const ctx = document.getElementById(cvId).getContext('2d');
+  ctx.clearRect(0, 0, 500, 330);
+  const s1 = new Set(res.p1.map(e => e.join('-')));
+  const s2 = new Set(res.p2.map(e => e.join('-')));
+  const sc = new Set((res.canceled || []).map(e => e.join('-')));
+
+  EDGES.forEach(([u, v, w]) => {
+    const k = `${u}-${v}`;
+    const [x1, y1] = POS[u], [x2, y2] = POS[v];
+    if (s1.has(k)) drawArrow(ctx, x1, y1, x2, y2, '#4fd1ff', 3.6, false, String(w));
+    else if (s2.has(k)) drawArrow(ctx, x1, y1, x2, y2, '#f6c453', 3.6, false, String(w));
+    else if (sc.has(k)) drawArrow(ctx, x1, y1, x2, y2, '#ff729f', 2.4, true, `X(${w})`);
+    else drawArrow(ctx, x1, y1, x2, y2, 'rgba(135,160,210,0.38)', 1.6, false, String(w));
+  });
+
+  for (let i = 0; i < N; i++) {
+    const [x, y] = POS[i];
+    ctx.beginPath(); ctx.arc(x, y, 18, 0, Math.PI * 2);
+    ctx.fillStyle = i === 0 ? '#4ee09c' : (i === N - 1 ? '#ff729f' : '#242f49');
+    ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = '#edf2ff'; ctx.stroke();
+    ctx.fillStyle = (i === 0 || i === N - 1) ? '#0d1018' : '#edf2ff';
+    ctx.font = 'bold 13px Segoe UI'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(i === 0 ? 'S' : (i === N - 1 ? 'T' : 'V' + i), x, y);
+  }
+}
+
+function runAll(note) {
+  const g = solveGreedy(), s = solveSuurballe();
+  renderNet('cvGreedy', g);
+  renderNet('cvSuur', s);
+  document.getElementById('gScore').textContent = g.cost === null ? 'DEADLOCK (No 2nd path!)' : `Total Cost = ${g.cost}`;
+  document.getElementById('sScore').textContent = s.cost === null ? 'No disjoint pair' : `Total Cost = ${s.cost}`;
+  document.getElementById('info').textContent = note + (s.canceled && s.canceled.length ? ` | Canceled bridge edge(s): ${s.canceled.map(e => `V${e[0]}->V${e[1]}`).join(', ')}` : '');
+}
+
+document.getElementById('btnTrap').onclick = () => {
+  N = 4;
+  POS = [[70, 165], [220, 75], [280, 255], [430, 165]];
+  EDGES = [[0,1,1],[1,2,1],[2,3,1],[0,2,3],[1,3,3]];
+  runAll('Classic Trap: Greedy grabs S->V1->V2->T (cost 3) and blocks ALL remaining routes! Suurballe cancels V1->V2 to find S->V1->T (4) + S->V2->T (4) = 8.');
+};
+document.getElementById('btnBloat').onclick = () => {
+  N = 4;
+  POS = [[70, 165], [220, 75], [280, 255], [430, 165]];
+  EDGES = [[0,1,1],[1,2,1],[2,3,1],[0,2,3],[1,3,3],[0,3,14]];
+  runAll('Cost-Bloat Trap: Greedy takes S->V1->V2->T (3) + forced fallback S->T (14) = 17! Suurballe cancels V1->V2 for total cost 8 (2.1x cheaper!).');
+};
+document.getElementById('btnRand').onclick = () => {
+  N = 7;
+  POS = [[55,165],[165,70],[165,260],[250,165],[335,70],[335,260],[445,165]];
+  EDGES = [[0,1,2+Math.floor(Math.random()*6)],[0,2,2+Math.floor(Math.random()*6)],[1,3,1+Math.floor(Math.random()*3)],[3,5,1+Math.floor(Math.random()*3)],[1,4,4+Math.floor(Math.random()*5)],[2,3,4+Math.floor(Math.random()*5)],[2,5,3+Math.floor(Math.random()*6)],[4,6,2+Math.floor(Math.random()*5)],[5,6,2+Math.floor(Math.random()*5)],[3,4,2+Math.floor(Math.random()*5)],[0,6,18]];
+  runAll('Random 7-node directed network comparing Greedy 2-pass vs. Suurballe exact optimal pair.');
+};
+
+document.getElementById('btnTrap').click();
+</script>
+</body>
+</html>

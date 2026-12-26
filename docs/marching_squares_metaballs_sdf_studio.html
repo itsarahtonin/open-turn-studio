@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act MLXXI (1,071) — Marching Squares &amp; SDF Metaballs Studio</title>
+<style>
+  :root {
+    --bg: #080c15;
+    --panel: #131b2b;
+    --border: #2a3752;
+    --ink: #eef4ff;
+    --muted: #93a4c3;
+    --gold: #f5bf4f;
+    --cyan: #48d6ce;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at top, #17233a 0%, var(--bg) 72%);
+    color: var(--ink);
+    padding: 20px;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 1.5rem; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 0.9rem; margin-bottom: 16px; }
+  .grid { display: grid; grid-template-columns: minmax(340px, 600px) 1fr; gap: 18px; align-items: start; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+  }
+  canvas {
+    width: 100%;
+    aspect-ratio: 1;
+    background: #060911;
+    border-radius: 10px;
+    border: 1px solid #2b3a56;
+    cursor: crosshair;
+    display: block;
+  }
+  .controls { display: grid; gap: 12px; }
+  label { display: flex; justify-content: space-between; font-size: 0.86rem; color: var(--muted); margin-bottom: 4px; }
+  label strong { color: var(--ink); }
+  input[type="range"] { width: 100%; accent-color: var(--gold); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  button {
+    background: #1d283d;
+    color: var(--ink);
+    border: 1px solid #394d72;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+  button.primary { background: var(--gold); color: #111622; font-weight: 700; border-color: var(--gold); }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 12px; }
+  .stat { background: #0d1320; border: 1px solid #24314a; border-radius: 10px; padding: 10px; }
+  .stat .k { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .stat .v { font-size: 1rem; font-weight: 700; color: var(--cyan); margin-top: 2px; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act MLXXI (1,071) — Marching Squares &amp; Smooth-Min SDF Metaballs Studio</h1>
+  <div class="sub">Real-time 16-case linear-interpolated Marching Squares over C&sup1; smooth-min metaballs &bull; Move cursor over the canvas to steer a live metaball!</div>
+
+  <div class="grid">
+    <div class="card">
+      <canvas id="msCanvas" width="560" height="560"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="controls">
+        <div class="row">
+          <button id="toggleBtn" class="primary">Pause</button>
+          <label style="gap:6px;align-items:center;"><input id="chkGrid" type="checkbox" /> Show Grid</label>
+          <label style="gap:6px;align-items:center;"><input id="chkRings" type="checkbox" checked /> Multi-Iso Rings</label>
+        </div>
+        <div>
+          <label><span>Smooth-Min Blend Radius k</span><strong id="kVal">0.28</strong></label>
+          <input id="kS" type="range" min="0.02" max="0.55" step="0.02" value="0.28" />
+        </div>
+        <div>
+          <label><span>Grid Resolution</span><strong id="gVal">44&times;44</strong></label>
+          <input id="gS" type="range" min="20" max="68" step="4" value="44" />
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><div class="k">Zero-Level Segments</div><div class="v" id="segStat">0</div></div>
+        <div class="stat"><div class="k">Active Metaballs</div><div class="v" id="ballStat">6</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById("msCanvas");
+const ctx = canvas.getContext("2d");
+const kS = document.getElementById("kS");
+const gS = document.getElementById("gS");
+const chkGrid = document.getElementById("chkGrid");
+const chkRings = document.getElementById("chkRings");
+
+const TABLE = {
+  0: [], 15: [],
+  1: [[3,0]], 14: [[3,0]],
+  2: [[0,1]], 13: [[0,1]],
+  3: [[3,1]], 12: [[3,1]],
+  4: [[1,2]], 11: [[1,2]],
+  5: [[3,2],[0,1]],
+  6: [[0,2]], 9: [[0,2]],
+  7: [[3,2]], 8: [[3,2]],
+  10: [[3,0],[1,2]],
+};
+
+const balls = [
+  { x: -0.45, y: 0.25, vx: 0.34, vy: -0.24, r: 0.22 },
+  { x: 0.42, y: -0.18, vx: -0.28, vy: 0.31, r: 0.24 },
+  { x: 0.05, y: 0.48, vx: 0.22, vy: -0.35, r: 0.19 },
+  { x: -0.35, y: -0.45, vx: 0.31, vy: 0.26, r: 0.21 },
+  { x: 0.38, y: 0.38, vx: -0.36, vy: -0.19, r: 0.18 },
+];
+let mouseBall = { x: 0, y: 0, active: false, r: 0.20 };
+let running = true;
+
+function smin(a, b, k) {
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.min(a, b) - h * h * k * 0.25;
+}
+
+function evalSDF(x, y, k) {
+  let d = Math.hypot(x - balls[0].x, y - balls[0].y) - balls[0].r;
+  for (let i = 1; i < balls.length; i++) {
+    const di = Math.hypot(x - balls[i].x, y - balls[i].y) - balls[i].r;
+    d = smin(d, di, k);
+  }
+  if (mouseBall.active) {
+    d = smin(d, Math.hypot(x - mouseBall.x, y - mouseBall.y) - mouseBall.r, k);
+  }
+  return d;
+}
+
+function drawIsoLevel(F, N, iso, color, lw) {
+  const w = canvas.width, h = canvas.height;
+  const cw = w / (N - 1), ch = h / (N - 1);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = lw;
+  ctx.beginPath();
+  let segs = 0;
+
+  for (let iy = 0; iy < N - 1; iy++) {
+    const y0 = iy * ch, y1 = (iy + 1) * ch;
+    for (let ix = 0; ix < N - 1; ix++) {
+      const x0 = ix * cw, x1 = (ix + 1) * cw;
+      const v0 = F[iy * N + ix] - iso;
+      const v1 = F[iy * N + ix + 1] - iso;
+      const v2 = F[(iy + 1) * N + ix + 1] - iso;
+      const v3 = F[(iy + 1) * N + ix] - iso;
+      const mask = (v0 < 0 ? 1 : 0) | (v1 < 0 ? 2 : 0) | (v2 < 0 ? 4 : 0) | (v3 < 0 ? 8 : 0);
+      const pairs = TABLE[mask];
+      if (!pairs.length) continue;
+
+      const pt = (e) => {
+        if (e === 0) return [x0 + (v0 / (v0 - v1)) * (x1 - x0), y0];
+        if (e === 1) return [x1, y0 + (v1 / (v1 - v2)) * (y1 - y0)];
+        if (e === 2) return [x0 + (v3 / (v3 - v2)) * (x1 - x0), y1];
+        return [x0, y0 + (v0 / (v0 - v3)) * (y1 - y0)];
+      };
+      for (const [e1, e2] of pairs) {
+        const [ax, ay] = pt(e1), [bx, by] = pt(e2);
+        ctx.moveTo(ax, ay);
+        ctx.lineTo(bx, by);
+        segs++;
+      }
+    }
+  }
+  ctx.stroke();
+  return segs;
+}
+
+function tick() {
+  const k = Number(kS.value);
+  const N = Number(gS.value);
+  document.getElementById("kVal").textContent = k.toFixed(2);
+  document.getElementById("gVal").textContent = `${N}×${N}`;
+
+  if (running) {
+    const dt = 0.016;
+    for (const b of balls) {
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      if (b.x > 0.72 || b.x < -0.72) b.vx *= -1;
+      if (b.y > 0.72 || b.y < -0.72) b.vy *= -1;
+    }
+  }
+
+  const F = new Float64Array(N * N);
+  for (let iy = 0; iy < N; iy++) {
+    const y = 1.0 - (iy / (N - 1)) * 2.0;
+    for (let ix = 0; ix < N; ix++) {
+      const x = -1.0 + (ix / (N - 1)) * 2.0;
+      F[iy * N + ix] = evalSDF(x, y, k);
+    }
+  }
+
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  if (chkGrid.checked) {
+    ctx.strokeStyle = "rgba(43, 58, 86, 0.4)";
+    ctx.lineWidth = 0.8;
+    const step = w / (N - 1);
+    ctx.beginPath();
+    for (let i = 0; i < N; i++) {
+      ctx.moveTo(i * step, 0); ctx.lineTo(i * step, h);
+      ctx.moveTo(0, i * step); ctx.lineTo(w, i * step);
+    }
+    ctx.stroke();
+  }
+
+  if (chkRings.checked) {
+    drawIsoLevel(F, N, 0.24, "rgba(72, 214, 206, 0.16)", 1.2);
+    drawIsoLevel(F, N, 0.12, "rgba(72, 214, 206, 0.34)", 1.5);
+    drawIsoLevel(F, N, -0.07, "rgba(255, 107, 139, 0.55)", 1.6);
+  }
+  const seg0 = drawIsoLevel(F, N, 0.0, "#f5bf4f", 3.0);
+
+  document.getElementById("segStat").textContent = String(seg0);
+  document.getElementById("ballStat").textContent = String(balls.length + (mouseBall.active ? 1 : 0));
+  requestAnimationFrame(tick);
+}
+
+canvas.addEventListener("pointermove", (ev) => {
+  const rect = canvas.getBoundingClientRect();
+  mouseBall.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+  mouseBall.y = 1 - ((ev.clientY - rect.top) / rect.height) * 2;
+  mouseBall.active = true;
+});
+canvas.addEventListener("pointerleave", () => { mouseBall.active = false; });
+document.getElementById("toggleBtn").addEventListener("click", (e) => {
+  running = !running;
+  e.target.textContent = running ? "Pause" : "Resume";
+});
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

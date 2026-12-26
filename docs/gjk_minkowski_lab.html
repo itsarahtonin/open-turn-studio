@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>GJK Minkowski Difference (A &minus; B) &amp; EPA Penetration Lab — Act CCCLXXIV</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #080d17; color: #e6edf3;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 12px;
+  }
+  header { text-align: center; max-width: 980px; }
+  h1 { font-size: 1.42rem; color: #f8fafc; }
+  .sub { font-size: 0.84rem; color: #94a3b8; margin-top: 3px; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center;
+    background: #111827; border: 1px solid #24324a; border-radius: 10px; padding: 10px 14px;
+    max-width: 980px; width: 100%;
+  }
+  button, select {
+    background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
+    border-radius: 6px; padding: 6px 12px; font-size: 0.82rem; cursor: pointer;
+  }
+  button:hover, select:hover { background: #293852; border-color: #38bdf8; }
+  button.primary { background: #059669; border-color: #10b981; color: #fff; font-weight: 600; }
+  label { font-size: 0.8rem; color: #cbd5e1; display: flex; align-items: center; gap: 6px; }
+  input[type=range] { accent-color: #34d399; width: 105px; }
+  .stats {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+    max-width: 980px; width: 100%;
+  }
+  .card {
+    background: #111827; border: 1px solid #1f2937; border-radius: 8px;
+    padding: 8px 10px; text-align: center;
+  }
+  .card .k { font-size: 0.71rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.04em; }
+  .card .v { font-size: 1.02rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  canvas {
+    background: #0c1220; border: 1px solid #23314d; border-radius: 10px;
+    max-width: 980px; width: 100%; display: block; cursor: grab; touch-action: none;
+  }
+  canvas:active { cursor: grabbing; }
+  .note { font-size: 0.78rem; color: #94a3b8; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>GJK Minkowski Difference (A &ominus; B) &amp; EPA Penetration-Depth Lab</h1>
+  <div class="sub">Act CCCLXXIV &middot; Drag Polygon A (Emerald) into Polygon B (Cyan) &mdash; they collide IF AND ONLY IF Origin (0, 0) enters Minkowski Difference A &ominus; B!</div>
+</header>
+
+<div class="controls">
+  <select id="selA">
+    <option value="tri">Shape A: Triangle</option>
+    <option value="pent" selected>Shape A: Pentagon</option>
+    <option value="box">Shape A: Rotated Box</option>
+  </select>
+  <select id="selB">
+    <option value="hex" selected>Shape B: Hexagon</option>
+    <option value="tri">Shape B: Triangle</option>
+    <option value="diamond">Shape B: Diamond</option>
+  </select>
+  <label>Rotate A <strong id="lblRot" style="color:#34d399">18°</strong>
+    <input type="range" id="rngRot" min="0" max="360" step="3" value="18">
+  </label>
+  <button id="btnPush" class="primary">Push Out by EPA MTV</button>
+</div>
+
+<div class="stats">
+  <div class="card"><div class="k">GJK Status</div><div class="v" id="stHit">-</div></div>
+  <div class="card"><div class="k" style="color:#fbbf24">Separation / Penetration</div><div class="v" style="color:#fbbf24" id="stDist">-</div></div>
+  <div class="card"><div class="k" style="color:#38bdf8">Minkowski Vertices</div><div class="v" style="color:#38bdf8" id="stMink">-</div></div>
+</div>
+
+<canvas id="cv" width="980" height="460"></canvas>
+<div class="note">Left: World Space (drag Emerald Polygon A freely!) &middot; Right: Exact Minkowski Difference A &ominus; B with Origin (0,0) crosshair, GJK Simplex (gold), &amp; EPA escape normal (coral)!</div>
+
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+
+let shapeA = 'pent', shapeB = 'hex';
+let posA = [-58, -12], posB = [46, 12];
+let rotA = 18;
+
+const dot = (a, b) => a[0]*b[0] + a[1]*b[1];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
+const neg = a => [-a[0], -a[1]];
+const cross = (a, b) => a[0]*b[1] - a[1]*b[0];
+const triple = (a, b, c) => {
+  const ac = dot(a, c), bc = dot(b, c);
+  return [b[0]*ac - a[0]*bc, b[1]*ac - a[1]*bc];
+};
+
+function makeLocalPoly(kind) {
+  if (kind === 'tri') return [[0, -68], [64, 48], [-64, 48]];
+  if (kind === 'box') return [[-56, -34], [56, -34], [56, 34], [-56, 34]];
+  if (kind === 'diamond') return [[0, -72], [46, 0], [0, 72], [-46, 0]];
+  const n = kind === 'pent' ? 5 : 6;
+  const r = kind === 'pent' ? 58 : 64;
+  return Array.from({ length: n }, (_, i) => {
+    const a = (2 * Math.PI * i) / n - Math.PI / 2;
+    return [r * Math.cos(a), r * Math.sin(a)];
+  });
+}
+
+function worldPoly(kind, pos, deg) {
+  const rad = (deg * Math.PI) / 180, c = Math.cos(rad), s = Math.sin(rad);
+  return makeLocalPoly(kind).map(([x, y]) => [pos[0] + x*c - y*s, pos[1] + x*s + y*c]);
+}
+
+function convexHull(pts) {
+  const s = pts.slice().sort((a, b) => a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1]);
+  const lo = [], up = [];
+  for (const p of s) {
+    while (lo.length >= 2 && cross(sub(lo[lo.length-1], lo[lo.length-2]), sub(p, lo[lo.length-2])) <= 1e-7) lo.pop();
+    lo.push(p);
+  }
+  for (let i = s.length - 1; i >= 0; i--) {
+    const p = s[i];
+    while (up.length >= 2 && cross(sub(up[up.length-1], up[up.length-2]), sub(p, up[up.length-2])) <= 1e-7) up.pop();
+    up.push(p);
+  }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+
+function support(poly, d) {
+  let best = poly[0], bd = dot(best, d);
+  for (let i = 1; i < poly.length; i++) {
+    const v = dot(poly[i], d);
+    if (v > bd) { bd = v; best = poly[i]; }
+  }
+  return best;
+}
+function mSup(A, B, d) { return sub(support(A, d), support(B, neg(d))); }
+
+function runGJK(A, B) {
+  let d = [1, 0];
+  let simp = [mSup(A, B, d)];
+  d = neg(simp[0]);
+  for (let it = 0; it < 36; it++) {
+    const a = mSup(A, B, d);
+    if (dot(a, d) <= 1e-6) return { hit: false, simp };
+    simp.push(a);
+    if (simp.length === 2) {
+      const [b, a0] = simp, ab = sub(b, a0), ao = neg(a0);
+      if (dot(ab, ao) > 0) d = triple(ab, ao, ab);
+      else { simp = [a0]; d = ao; }
+    } else {
+      const [c, b, a0] = simp, ab = sub(b, a0), ac = sub(c, a0), ao = neg(a0);
+      const abp = triple(ac, ab, ab), acp = triple(ab, ac, ac);
+      if (dot(abp, ao) > 0) { simp = [b, a0]; d = abp; }
+      else if (dot(acp, ao) > 0) { simp = [c, a0]; d = acp; }
+      else return { hit: true, simp };
+    }
+  }
+  return { hit: false, simp };
+}
+
+function runEPA(A, B, simp) {
+  const poly = simp.slice();
+  if (poly.length < 3) return { norm: [1, 0], depth: 0 };
+  if (cross(sub(poly[1], poly[0]), sub(poly[2], poly[0])) < 0) [poly[1], poly[2]] = [poly[2], poly[1]];
+  let bestNorm = [1, 0], bestDist = 0;
+  for (let it = 0; it < 40; it++) {
+    bestDist = Infinity;
+    let bestIdx = 0;
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i], b = poly[(i + 1) % poly.length];
+      const e = sub(b, a);
+      const len = Math.hypot(e[0], e[1]) || 1;
+      const n = [e[1] / len, -e[0] / len];
+      const dist = dot(n, a);
+      if (dist < bestDist) { bestDist = dist; bestNorm = n; bestIdx = i + 1; }
+    }
+    const sup = mSup(A, B, bestNorm);
+    if (dot(sup, bestNorm) - bestDist < 1e-5) return { norm: bestNorm, depth: bestDist };
+    poly.splice(bestIdx, 0, sup);
+  }
+  return { norm: bestNorm, depth: bestDist };
+}
+
+function closestPointOnHullToOrigin(hull) {
+  let bestPt = hull[0], bestD = Infinity;
+  for (let i = 0; i < hull.length; i++) {
+    const a = hull[i], b = hull[(i + 1) % hull.length];
+    const ab = sub(b, a), l2 = dot(ab, ab) || 1;
+    const t = Math.max(0, Math.min(1, -dot(a, ab) / l2));
+    const p = [a[0] + t * ab[0], a[1] + t * ab[1]];
+    const d = Math.hypot(p[0], p[1]);
+    if (d < bestD) { bestD = d; bestPt = p; }
+  }
+  return { pt: bestPt, dist: bestD };
+}
+
+let lastEPA = null;
+
+function draw() {
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  const A = worldPoly(shapeA, posA, rotA);
+  const B = worldPoly(shapeB, posB, 0);
+
+  const gjk = runGJK(A, B);
+  const minkRaw = [];
+  for (const a of A) for (const b of B) minkRaw.push(sub(a, b));
+  const minkHull = convexHull(minkRaw);
+
+  let epa = null, sep = null;
+  if (gjk.hit) { epa = runEPA(A, B, gjk.simp); lastEPA = epa; }
+  else { sep = closestPointOnHullToOrigin(minkHull); lastEPA = null; }
+
+  const stHit = document.getElementById('stHit');
+  stHit.textContent = gjk.hit ? 'COLLIDING (0 ∈ A ⊖ B!)' : 'SEPARATED (0 ∉ A ⊖ B)';
+  stHit.style.color = gjk.hit ? '#fb7185' : '#34d399';
+  document.getElementById('stDist').textContent = gjk.hit
+    ? `Penetration = ${epa.depth.toFixed(1)} px`
+    : `Gap = ${sep.dist.toFixed(1)} px`;
+  document.getElementById('stMink').textContent = `${minkHull.length} hull verts`;
+
+  // --- Left Pane: World Space ---
+  const lx = 16, ly = 14, lw = 466, lh = H - 28;
+  ctx.fillStyle = '#0f172a'; ctx.fillRect(lx, ly, lw, lh);
+  ctx.strokeStyle = '#1e293b'; ctx.strokeRect(lx, ly, lw, lh);
+  ctx.fillStyle = '#cbd5e1'; ctx.font = '600 12px system-ui';
+  ctx.fillText('World Space (Drag Emerald Shape A!)', lx + 14, ly + 22);
+
+  const wcx = lx + lw / 2, wcy = ly + lh / 2 + 8;
+  function drawPoly(poly, ox, oy, sc, fill, stroke) {
+    ctx.beginPath();
+    poly.forEach((p, i) => {
+      const sx = ox + p[0] * sc, sy = oy + p[1] * sc;
+      if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+    });
+    ctx.closePath();
+    ctx.fillStyle = fill; ctx.fill();
+    ctx.strokeStyle = stroke; ctx.lineWidth = 2.2; ctx.stroke();
+  }
+  drawPoly(B, wcx, wcy, 1, 'rgba(56, 189, 248, 0.22)', '#38bdf8');
+  drawPoly(A, wcx, wcy, 1, gjk.hit ? 'rgba(251, 113, 133, 0.26)' : 'rgba(52, 211, 153, 0.24)', gjk.hit ? '#fb7185' : '#34d399');
+
+  // If colliding, draw EPA escape arrow from A's centroid!
+  if (gjk.hit && epa.depth > 0.5) {
+    const sx = wcx + posA[0], sy = wcy + posA[1];
+    const ex = sx - epa.norm[0] * epa.depth, ey = sy - epa.norm[1] * epa.depth;
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey);
+    ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 3.2; ctx.stroke();
+    ctx.beginPath(); ctx.arc(ex, ey, 4.5, 0, Math.PI * 2); ctx.fillStyle = '#fbbf24'; ctx.fill();
+  }
+
+  // --- Right Pane: Minkowski Difference A - B ---
+  const rx = 498, ry = 14, rw = 466, rh = H - 28;
+  ctx.fillStyle = '#0f172a'; ctx.fillRect(rx, ry, rw, rh);
+  ctx.strokeStyle = '#1e293b'; ctx.strokeRect(rx, ry, rw, rh);
+  ctx.fillStyle = '#cbd5e1'; ctx.font = '600 12px system-ui';
+  ctx.fillText('Minkowski Difference Space (A ⊖ B) & Origin (0, 0)', rx + 14, ry + 22);
+
+  const mcx = rx + rw / 2, mcy = ry + rh / 2 + 8, msc = 0.72;
+  // Axes through Origin (0, 0)
+  ctx.strokeStyle = '#334155'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(rx + 12, mcy); ctx.lineTo(rx + rw - 12, mcy); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(mcx, ry + 34); ctx.lineTo(mcx, ry + rh - 12); ctx.stroke();
+
+  drawPoly(minkHull, mcx, mcy, msc, gjk.hit ? 'rgba(251, 113, 133, 0.22)' : 'rgba(167, 139, 250, 0.18)', gjk.hit ? '#fb7185' : '#a78bfa');
+
+  // Enclosing GJK Simplex (gold triangle!)
+  if (gjk.hit && gjk.simp.length === 3) {
+    drawPoly(gjk.simp, mcx, mcy, msc, 'rgba(251, 191, 36, 0.18)', '#fbbf24');
+  }
+
+  // Shortest vector from Origin (0,0) to boundary of A - B!
+  if (gjk.hit) {
+    const ex = mcx + epa.norm[0] * epa.depth * msc, ey = mcy + epa.norm[1] * epa.depth * msc;
+    ctx.beginPath(); ctx.moveTo(mcx, mcy); ctx.lineTo(ex, ey);
+    ctx.strokeStyle = '#fb7185'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.beginPath(); ctx.arc(ex, ey, 4.5, 0, Math.PI * 2); ctx.fillStyle = '#fb7185'; ctx.fill();
+  } else {
+    const ex = mcx + sep.pt[0] * msc, ey = mcy + sep.pt[1] * msc;
+    ctx.beginPath(); ctx.moveTo(mcx, mcy); ctx.lineTo(ex, ey);
+    ctx.strokeStyle = '#34d399'; ctx.lineWidth = 2.6; ctx.stroke();
+    ctx.beginPath(); ctx.arc(ex, ey, 4.5, 0, Math.PI * 2); ctx.fillStyle = '#34d399'; ctx.fill();
+  }
+
+  // Origin (0,0) bright bullseye!
+  ctx.beginPath(); ctx.arc(mcx, mcy, 6, 0, Math.PI * 2);
+  ctx.fillStyle = gjk.hit ? '#fde68a' : '#f8fafc'; ctx.fill();
+  ctx.strokeStyle = '#080d17'; ctx.lineWidth = 2; ctx.stroke();
+}
+
+let dragging = false, offX = 0, offY = 0;
+cv.addEventListener('pointerdown', (e) => {
+  const rect = cv.getBoundingClientRect();
+  const mx = (e.clientX - rect.left) * (cv.width / rect.width);
+  const my = (e.clientY - rect.top) * (cv.height / rect.height);
+  if (mx < 490) {
+    const wcx = 16 + 466 / 2, wcy = 14 + (cv.height - 28) / 2 + 8;
+    dragging = true;
+    offX = (mx - wcx) - posA[0];
+    offY = (my - wcy) - posA[1];
+  }
+});
+window.addEventListener('pointermove', (e) => {
+  if (!dragging) return;
+  const rect = cv.getBoundingClientRect();
+  const mx = (e.clientX - rect.left) * (cv.width / rect.width);
+  const my = (e.clientY - rect.top) * (cv.height / rect.height);
+  const wcx = 16 + 466 / 2, wcy = 14 + (cv.height - 28) / 2 + 8;
+  posA[0] = Math.max(-175, Math.min(175, mx - wcx - offX));
+  posA[1] = Math.max(-145, Math.min(145, my - wcy - offY));
+  draw();
+});
+window.addEventListener('pointerup', () => { dragging = false; });
+
+document.getElementById('selA').onchange = (e) => { shapeA = e.target.value; draw(); };
+document.getElementById('selB').onchange = (e) => { shapeB = e.target.value; draw(); };
+document.getElementById('rngRot').oninput = (e) => {
+  rotA = parseInt(e.target.value, 10);
+  document.getElementById('lblRot').textContent = rotA + '°';
+  draw();
+};
+document.getElementById('btnPush').onclick = () => {
+  if (lastEPA && lastEPA.depth > 0) {
+    posA[0] -= lastEPA.norm[0] * (lastEPA.depth + 2);
+    posA[1] -= lastEPA.norm[1] * (lastEPA.depth + 2);
+    draw();
+  }
+};
+
+draw();
+</script>
+</body>
+</html>

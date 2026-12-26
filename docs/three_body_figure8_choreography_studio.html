@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Yoshida-4 Three-Body Choreography Studio (Act 1,190)</title>
+<style>
+  :root { --bg: #07080f; --panel: #101322; --border: #252c47; --cyan: #38bdf8; --gold: #fbbf24; --rose: #fb7185; --ink: #edf3ff; --muted: #8e9ec0; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--ink); padding: 16px; }
+  header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px; }
+  h1 { margin: 0; font-size: 1.35rem; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 0.85rem; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; max-width: 880px; margin: 0 auto; }
+  canvas { width: 100%; height: auto; display: block; border-radius: 8px; background: radial-gradient(circle at center, #11162b 0%, #05060c 85%); }
+  .ctrls { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; align-items: center; }
+  button, select { background: #1a2138; color: var(--ink); border: 1px solid var(--border); padding: 7px 12px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 0.84rem; }
+  button:hover { border-color: var(--gold); color: var(--gold); }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; }
+  .sbox { background: #0a0d18; border: 1px solid #1d2540; border-radius: 8px; padding: 8px; }
+  .slbl { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; }
+  .sval { font-size: 0.94rem; font-weight: 700; color: var(--cyan); margin-top: 2px; font-family: monospace; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Yoshida-4 Symplectic Three-Body Choreography Studio (Act 1,190)</h1>
+    <div class="sub">Exact 4th-order symplectic gravitational integration of Chenciner–Montgomery Figure-Eight, Lagrange Triangle &amp; Moth-I orbits</div>
+  </div>
+  <div class="ctrls" style="margin:0;">
+    <select id="selOrbit">
+      <option value="fig8">Chenciner–Montgomery Figure-Eight (T = 6.326)</option>
+      <option value="lagrange">Lagrange Equilateral Triangle</option>
+      <option value="moth">Suvakov–Dmitrasinovic Butterfly-I</option>
+      <option value="perturbed">Perturbed Figure-Eight (Chaotic Breakup!)</option>
+    </select>
+    <button id="btnPause">Pause</button>
+    <button id="btnReset">Reset Orbit</button>
+  </div>
+</header>
+
+<div class="card">
+  <canvas id="orbCanvas" width="840" height="480"></canvas>
+  <div class="stats">
+    <div class="sbox"><div class="slbl">Time t</div><div class="sval" id="stT">0.00</div></div>
+    <div class="sbox"><div class="slbl">Energy Drift |ΔH|/|H₀|</div><div class="sval" id="stH">0.00e+0</div></div>
+    <div class="sbox"><div class="slbl">Angular Mom. Lz</div><div class="sval" id="stLz">0.00e+0</div></div>
+    <div class="sbox"><div class="slbl">COM Drift</div><div class="sval" id="stCom">0.00e+0</div></div>
+  </div>
+</div>
+
+<script>
+const CBRT2 = Math.cbrt(2);
+const W1 = 1 / (2 - CBRT2), W0 = -CBRT2 / (2 - CBRT2);
+const YC = [0.5 * W1, 0.5 * (W0 + W1), 0.5 * (W0 + W1), 0.5 * W1];
+const YD = [W1, W0, W1];
+const COLORS = ["#38bdf8", "#fbbf24", "#fb7185"];
+
+let pos = [], vel = [], trails = [[], [], []], h0 = 0, tSim = 0, paused = false;
+
+function energyAndInv(q, p) {
+  let ke = 0, pe = 0, lz = 0, cx = 0, cy = 0;
+  for (let i = 0; i < 3; i++) {
+    ke += 0.5 * (p[i][0]*p[i][0] + p[i][1]*p[i][1]);
+    lz += q[i][0]*p[i][1] - q[i][1]*p[i][0];
+    cx += q[i][0]; cy += q[i][1];
+    for (let j = i + 1; j < 3; j++) {
+      pe -= 1 / Math.hypot(q[j][0] - q[i][0], q[j][1] - q[i][1]);
+    }
+  }
+  return { H: ke + pe, lz, com: Math.hypot(cx/3, cy/3) };
+}
+
+function initOrbit() {
+  const kind = document.getElementById("selOrbit").value;
+  tSim = 0; trails = [[], [], []];
+  if (kind === "fig8" || kind === "perturbed") {
+    const eps = kind === "perturbed" ? 0.045 : 0;
+    const vx3 = -0.93240737, vy3 = -0.86473146;
+    pos = [[0.97000436 + eps, -0.24308753], [-0.97000436, 0.24308753], [-eps, 0]];
+    vel = [[-0.5*vx3, -0.5*vy3], [-0.5*vx3, -0.5*vy3], [vx3, vy3]];
+  } else if (kind === "lagrange") {
+    const R = 1.0, om = Math.pow(3, -0.25); // omega^2 = 1 / sqrt(3) for unit-mass R=1!
+    pos = []; vel = [];
+    for (let k = 0; k < 3; k++) {
+      const a = k * 2 * Math.PI / 3;
+      pos.push([R * Math.cos(a), R * Math.sin(a)]);
+      vel.push([-R * om * Math.sin(a), R * om * Math.cos(a)]);
+    }
+  } else {
+    // Suvakov-Dmitrasinovic Butterfly-I (x1=-1, x2=1, x3=0)
+    const vx = 0.306893, vy = 0.125507;
+    pos = [[-1, 0], [1, 0], [0, 0]];
+    vel = [[vx, vy], [vx, vy], [-2*vx, -2*vy]];
+  }
+  h0 = energyAndInv(pos, vel).H;
+}
+
+function accel(q) {
+  const a = [[0,0],[0,0],[0,0]];
+  for (let i = 0; i < 3; i++) {
+    for (let j = i + 1; j < 3; j++) {
+      const dx = q[j][0] - q[i][0], dy = q[j][1] - q[i][1];
+      const r2 = dx*dx + dy*dy + 1e-9;
+      const inv = 1 / (r2 * Math.sqrt(r2));
+      a[i][0] += dx * inv; a[i][1] += dy * inv;
+      a[j][0] -= dx * inv; a[j][1] -= dy * inv;
+    }
+  }
+  return a;
+}
+
+function yoshidaStep(dt) {
+  for (let s = 0; s < 3; s++) {
+    for (let i = 0; i < 3; i++) { pos[i][0] += YC[s]*dt*vel[i][0]; pos[i][1] += YC[s]*dt*vel[i][1]; }
+    const a = accel(pos);
+    for (let i = 0; i < 3; i++) { vel[i][0] += YD[s]*dt*a[i][0]; vel[i][1] += YD[s]*dt*a[i][1]; }
+  }
+  for (let i = 0; i < 3; i++) { pos[i][0] += YC[3]*dt*vel[i][0]; pos[i][1] += YC[3]*dt*vel[i][1]; }
+  tSim += dt;
+}
+
+function render() {
+  if (!paused) {
+    for (let k = 0; k < 6; k++) yoshidaStep(0.0045);
+    for (let i = 0; i < 3; i++) {
+      trails[i].push([pos[i][0], pos[i][1]]);
+      if (trails[i].length > 360) trails[i].shift();
+    }
+  }
+  const cv = document.getElementById("orbCanvas");
+  const ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const scale = 200;
+  const toX = x => cv.width * 0.5 + x * scale;
+  const toY = y => cv.height * 0.5 - y * scale;
+
+  for (let i = 0; i < 3; i++) {
+    const tr = trails[i];
+    for (let k = 1; k < tr.length; k++) {
+      ctx.strokeStyle = COLORS[i];
+      ctx.globalAlpha = (k / tr.length) * 0.85;
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(toX(tr[k-1][0]), toY(tr[k-1][1]));
+      ctx.lineTo(toX(tr[k][0]), toY(tr[k][1]));
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = COLORS[i];
+    ctx.beginPath();
+    ctx.arc(toX(pos[i][0]), toY(pos[i][1]), 7.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5; ctx.stroke();
+  }
+
+  const inv = energyAndInv(pos, vel);
+  document.getElementById("stT").textContent = tSim.toFixed(2);
+  document.getElementById("stH").textContent = (Math.abs(inv.H - h0) / Math.abs(h0)).toExponential(2);
+  document.getElementById("stLz").textContent = inv.lz.toExponential(2);
+  document.getElementById("stCom").textContent = inv.com.toExponential(2);
+  requestAnimationFrame(render);
+}
+
+document.getElementById("selOrbit").addEventListener("change", initOrbit);
+document.getElementById("btnReset").addEventListener("click", initOrbit);
+document.getElementById("btnPause").addEventListener("click", (ev) => {
+  paused = !paused;
+  ev.currentTarget.textContent = paused ? "Resume" : "Pause";
+});
+
+initOrbit();
+requestAnimationFrame(render);
+</script>
+</body>
+</html>

@@ -1,0 +1,375 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act MXVIII (1,018) — Finite-Field Elliptic Curve Studio</title>
+<style>
+  :root {
+    --bg: #0b1019;
+    --panel: #141c2b;
+    --border: #2a3752;
+    --ink: #ecf3ff;
+    --muted: #92a4c2;
+    --gold: #f5bf4f;
+    --cyan: #4cd8d8;
+    --rose: #ff6b8b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at top, #17233a 0%, var(--bg) 72%);
+    color: var(--ink);
+    padding: 20px;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 1.5rem; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 0.9rem; margin-bottom: 16px; }
+  .grid { display: grid; grid-template-columns: minmax(340px, 560px) 1fr; gap: 18px; align-items: start; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+  }
+  canvas {
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: 10px;
+    background: #090e17;
+    border: 1px solid #304160;
+    cursor: pointer;
+    display: block;
+  }
+  .controls { display: grid; gap: 12px; }
+  label { display: flex; justify-content: space-between; font-size: 0.86rem; color: var(--muted); margin-bottom: 4px; }
+  label strong { color: var(--ink); }
+  input[type="range"] { width: 100%; accent-color: var(--gold); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  button, select {
+    background: #1d283e;
+    color: var(--ink);
+    border: 1px solid #394d72;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 0.86rem;
+    cursor: pointer;
+  }
+  button.primary { background: var(--gold); color: #101520; font-weight: 700; border-color: var(--gold); }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 12px; }
+  .stat { background: #0e1421; border: 1px solid #24314a; border-radius: 10px; padding: 10px; }
+  .stat .k { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .stat .v { font-size: 1rem; font-weight: 700; color: var(--cyan); margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .log {
+    margin-top: 12px;
+    background: #0c111c;
+    border: 1px solid #25324b;
+    border-radius: 10px;
+    padding: 10px;
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 0.82rem;
+    line-height: 1.5;
+    color: #d6e4ff;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act MXVIII (1,018) — Finite-Field Elliptic Curve Studio</h1>
+  <div class="sub">Exact Short Weierstrass group law y&sup2; &equiv; x&sup3; + ax + b (mod p) &bull; Click any point to set P/Q or trace scalar orbit k&middot;G!</div>
+
+  <div class="grid">
+    <div class="card">
+      <canvas id="ecCanvas" width="560" height="560"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="controls">
+        <div class="row">
+          <select id="primeSel">
+            <option value="61">F_61 (Crisp Lattice)</option>
+            <option value="97" selected>F_97 (Classic Field)</option>
+            <option value="131">F_131 (Dense Field)</option>
+            <option value="257">F_257 (Fermat Prime)</option>
+          </select>
+          <button id="stepOrbitBtn" class="primary">Step +G</button>
+          <button id="randPQBtn">Random P, Q</button>
+          <button id="clearOrbitBtn">Clear Orbit</button>
+        </div>
+        <div>
+          <label><span>Coefficient a</span><strong id="aVal">2</strong></label>
+          <input id="aSlider" type="range" min="0" max="15" step="1" value="2" />
+        </div>
+        <div>
+          <label><span>Coefficient b</span><strong id="bVal">3</strong></label>
+          <input id="bSlider" type="range" min="1" max="20" step="1" value="3" />
+        </div>
+        <div>
+          <label><span>Scalar Orbit Length k</span><strong id="kVal">12</strong></label>
+          <input id="kSlider" type="range" min="1" max="40" step="1" value="12" />
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><div class="k">Group Order #E(F_p)</div><div class="v" id="orderStat">0</div></div>
+        <div class="stat"><div class="k">Hasse Bound |a_p| &le; 2&radic;p</div><div class="v" id="hasseStat">0</div></div>
+        <div class="stat"><div class="k">Order of Generator P</div><div class="v" id="ptOrderStat">0</div></div>
+        <div class="stat"><div class="k">Discriminant &Delta; mod p</div><div class="v" id="discStat">0</div></div>
+      </div>
+
+      <div class="log" id="mathLog"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById("ecCanvas");
+const ctx = canvas.getContext("2d");
+const primeSel = document.getElementById("primeSel");
+const aSlider = document.getElementById("aSlider");
+const bSlider = document.getElementById("bSlider");
+const kSlider = document.getElementById("kSlider");
+
+let P_MOD = 97, A = 2, B = 3, K = 12;
+let points = [];
+let ptP = null, ptQ = null, pickNext = "P";
+
+function mod(x, p) {
+  return ((x % p) + p) % p;
+}
+
+function modPow(base, exp, p) {
+  let res = 1, b = mod(base, p), e = exp;
+  while (e > 0) {
+    if (e & 1) res = (res * b) % p;
+    b = (b * b) % p;
+    e >>= 1;
+  }
+  return res;
+}
+
+function modInv(a, p) {
+  return modPow(a, p - 2, p);
+}
+
+function ecAdd(P, Q, a, p) {
+  if (!P) return Q;
+  if (!Q) return P;
+  const [x1, y1] = P, [x2, y2] = Q;
+  let lam;
+  if (x1 === x2) {
+    if ((y1 + y2) % p === 0) return null;
+    lam = mod((3 * x1 * x1 + a) * modInv(2 * y1, p), p);
+  } else {
+    lam = mod((y2 - y1) * modInv(x2 - x1, p), p);
+  }
+  const x3 = mod(lam * lam - x1 - x2, p);
+  const y3 = mod(lam * (x1 - x3) - y1, p);
+  return [x3, y3];
+}
+
+function ptOrder(G, a, p) {
+  if (!G) return 1;
+  let cur = G, k = 1;
+  while (cur && k <= p + 2 * Math.ceil(Math.sqrt(p)) + 5) {
+    cur = ecAdd(cur, G, a, p);
+    k++;
+  }
+  return k;
+}
+
+function rebuildCurve() {
+  P_MOD = Number(primeSel.value);
+  A = Number(aSlider.value);
+  B = Number(bSlider.value);
+  K = Number(kSlider.value);
+  document.getElementById("aVal").textContent = A;
+  document.getElementById("bVal").textContent = B;
+  document.getElementById("kVal").textContent = K;
+
+  const disc = mod(4 * A * A * A + 27 * B * B, P_MOD);
+  document.getElementById("discStat").textContent = disc === 0 ? "0 (SINGULAR!)" : String(disc);
+
+  points = [];
+  if (disc !== 0) {
+    const sq = new Map();
+    for (let y = 0; y < P_MOD; y++) {
+      const r = (y * y) % P_MOD;
+      if (!sq.has(r)) sq.set(r, []);
+      sq.get(r).push(y);
+    }
+    for (let x = 0; x < P_MOD; x++) {
+      const rhs = mod(x * x * x + A * x + B, P_MOD);
+      if (sq.has(rhs)) {
+        for (const y of sq.get(rhs)) points.push([x, y]);
+      }
+    }
+  }
+  const order = points.length + 1;
+  const trace = P_MOD + 1 - order;
+  const bound = (2 * Math.sqrt(P_MOD)).toFixed(2);
+  document.getElementById("orderStat").textContent = String(order);
+  document.getElementById("hasseStat").textContent = `|${trace}| <= ${bound}`;
+
+  if (points.length >= 2) {
+    ptP = points[Math.min(2, points.length - 1)];
+    ptQ = points[Math.min(7, points.length - 1)];
+  } else {
+    ptP = null;
+    ptQ = null;
+  }
+  render();
+}
+
+function toPx(x, y) {
+  const pad = 28;
+  const span = canvas.width - 2 * pad;
+  return [
+    pad + (x / (P_MOD - 1)) * span,
+    canvas.height - pad - (y / (P_MOD - 1)) * span,
+  ];
+}
+
+function render() {
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  // Subtle horizontal symmetry axis y = p/2
+  const [, midY] = toPx(0, P_MOD / 2);
+  ctx.strokeStyle = "rgba(146, 164, 194, 0.16)";
+  ctx.setLineDash([5, 5]);
+  ctx.beginPath();
+  ctx.moveTo(20, midY);
+  ctx.lineTo(w - 20, midY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // All affine points on E(F_p)
+  const rad = P_MOD > 150 ? 2.1 : 3.2;
+  ctx.fillStyle = "rgba(76, 216, 216, 0.55)";
+  for (const [x, y] of points) {
+    const [px, py] = toPx(x, y);
+    ctx.beginPath();
+    ctx.arc(px, py, rad, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Scalar orbit k*P
+  let orbit = [];
+  if (ptP) {
+    let cur = ptP;
+    for (let i = 1; i <= K && cur; i++) {
+      orbit.push(cur);
+      cur = ecAdd(cur, ptP, A, P_MOD);
+    }
+    if (orbit.length >= 2) {
+      ctx.strokeStyle = "rgba(245, 191, 79, 0.48)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      for (let i = 0; i < orbit.length; i++) {
+        const [ox, oy] = toPx(orbit[i][0], orbit[i][1]);
+        if (i === 0) ctx.moveTo(ox, oy);
+        else ctx.lineTo(ox, oy);
+      }
+      ctx.stroke();
+    }
+  }
+
+  // Highlight P, Q, and R = P + Q
+  const ptR = ptP && ptQ ? ecAdd(ptP, ptQ, A, P_MOD) : null;
+  if (ptP && ptQ && ptR) {
+    const [x1, y1] = toPx(ptP[0], ptP[1]);
+    const [x2, y2] = toPx(ptQ[0], ptQ[1]);
+    const [x3, y3] = toPx(ptR[0], ptR[1]);
+    const [x3r, y3r] = toPx(ptR[0], mod(-ptR[1], P_MOD));
+
+    ctx.strokeStyle = "rgba(255, 107, 139, 0.85)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+
+    // Reflection vertical line from -R to R
+    ctx.strokeStyle = "rgba(245, 191, 79, 0.85)";
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(x3r, y3r);
+    ctx.lineTo(x3, y3);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  function drawBadge(pt, color, label) {
+    if (!pt) return;
+    const [px, py] = toPx(pt[0], pt[1]);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(px, py, 6.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 12px Inter, sans-serif";
+    ctx.fillText(label, px + 8, py - 6);
+  }
+
+  drawBadge(ptP, "#f5bf4f", "P");
+  drawBadge(ptQ, "#ff6b8b", "Q");
+  drawBadge(ptR, "#4cd8d8", "P+Q");
+
+  const ordP = ptP ? ptOrder(ptP, A, P_MOD) : 0;
+  document.getElementById("ptOrderStat").textContent = String(ordP);
+  const fmt = (pt) => (pt ? `(${pt[0]}, ${pt[1]})` : "O (infinity)");
+  const lastOrb = orbit.length ? orbit[orbit.length - 1] : null;
+  document.getElementById("mathLog").innerHTML =
+    `Curve: y&sup2; &equiv; x&sup3; + ${A}x + ${B} (mod ${P_MOD})<br>` +
+    `P = ${fmt(ptP)} &nbsp;|&nbsp; Q = ${fmt(ptQ)}<br>` +
+    `P + Q = <strong>${fmt(ptR)}</strong><br>` +
+    `${K}&middot;P = <strong>${fmt(lastOrb)}</strong> &nbsp;(ord(P) = ${ordP})`;
+}
+
+canvas.addEventListener("click", (ev) => {
+  if (!points.length) return;
+  const rect = canvas.getBoundingClientRect();
+  const mx = ((ev.clientX - rect.left) / rect.width) * canvas.width;
+  const my = ((ev.clientY - rect.top) / rect.height) * canvas.height;
+  let best = points[0], bestD = Infinity;
+  for (const pt of points) {
+    const [px, py] = toPx(pt[0], pt[1]);
+    const d = (px - mx) * (px - mx) + (py - my) * (py - my);
+    if (d < bestD) { bestD = d; best = pt; }
+  }
+  if (pickNext === "P") { ptP = best; pickNext = "Q"; }
+  else { ptQ = best; pickNext = "P"; }
+  render();
+});
+
+[primeSel, aSlider, bSlider, kSlider].forEach((el) => el.addEventListener("input", rebuildCurve));
+document.getElementById("stepOrbitBtn").addEventListener("click", () => {
+  const nxt = Math.min(40, Number(kSlider.value) + 1);
+  kSlider.value = String(nxt);
+  K = nxt;
+  document.getElementById("kVal").textContent = String(K);
+  render();
+});
+document.getElementById("clearOrbitBtn").addEventListener("click", () => {
+  kSlider.value = "1";
+  K = 1;
+  document.getElementById("kVal").textContent = "1";
+  render();
+});
+document.getElementById("randPQBtn").addEventListener("click", () => {
+  if (points.length >= 2) {
+    ptP = points[Math.floor(Math.random() * points.length)];
+    ptQ = points[Math.floor(Math.random() * points.length)];
+    render();
+  }
+});
+
+rebuildCurve();
+</script>
+</body>
+</html>

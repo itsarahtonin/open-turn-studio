@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 885 — Gale-Shapley Stable Matching &amp; Lattice Studio</title>
+<style>
+  :root { --bg: #070b14; --panel: #0f172a; --border: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --cyan: #38bdf8; --gold: #fbbf24; --emerald: #34d399; --rose: #fb7185; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  header { text-align: center; max-width: 960px; }
+  h1 { font-size: 1.42rem; background: linear-gradient(90deg, #38bdf8, #34d399, #fbbf24); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin-top: 4px; }
+  .grid { display: grid; grid-template-columns: 500px 400px; gap: 16px; max-width: 920px; width: 100%; }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .card h2 { font-size: 0.9rem; color: var(--cyan); text-transform: uppercase; letter-spacing: 0.08em; }
+  canvas { width: 100%; background: #020617; border: 1px solid #1e293b; border-radius: 10px; display: block; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { background: #1e293b; color: var(--text); border: 1px solid #334155; padding: 6px 11px; border-radius: 8px; cursor: pointer; font-size: 0.81rem; font-weight: 600; }
+  button:hover { border-color: var(--cyan); }
+  button.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+  .log { background: #020617; border: 1px solid #1e293b; border-radius: 10px; padding: 10px; font-family: Consolas, monospace; font-size: 0.77rem; height: 215px; overflow-y: auto; line-height: 1.5; color: #cbd5e1; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .stat { background: #020617; border: 1px solid #1e293b; border-radius: 9px; padding: 8px; text-align: center; }
+  .stat .k { font-size: 0.68rem; color: var(--muted); text-transform: uppercase; }
+  .stat .v { font-size: 0.98rem; font-weight: 700; font-family: Consolas, monospace; margin-top: 2px; }
+  .hint { font-size: 0.78rem; color: var(--muted); line-height: 1.48; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DCCCLXXXV (885) — Gale-Shapley Deferred Acceptance &amp; Stable-Matching Lattice</h1>
+  <div class="sub">Step Through Proposal &amp; Rejection Rounds · Flip Proposing Side to Compare Proposer-Optimal vs. Receiver-Optimal Extrema</div>
+</header>
+<div class="grid">
+  <div class="card">
+    <h2>Bipartite Matching &amp; Preference Ranks (N = 6)</h2>
+    <canvas id="gsCanvas" width="470" height="360"></canvas>
+    <div class="controls">
+      <button id="side-a" class="active">Cyan Proposes (A-Opt)</button>
+      <button id="side-b">Gold Proposes (B-Opt)</button>
+      <button id="btn-step">Step Proposal</button>
+      <button id="btn-finish">Run to Stability</button>
+      <button id="btn-new">New Market</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Stability &amp; Regret Telemetry</h2>
+    <div class="stats">
+      <div class="stat"><div class="k">Blocking Pairs</div><div class="v" id="st-blk" style="color:#34d399">0</div></div>
+      <div class="stat"><div class="k">Avg Cyan Rank</div><div class="v" id="st-ra" style="color:#38bdf8">—</div></div>
+      <div class="stat"><div class="k">Avg Gold Rank</div><div class="v" id="st-rb" style="color:#fbbf24">—</div></div>
+    </div>
+    <div class="log" id="evt-log"></div>
+    <div class="hint">
+      <strong>Polarity Theorem:</strong> Flip between <em>Cyan Proposes</em> and <em>Gold Proposes</em> on the exact same preference tables! The proposing side ALWAYS achieves its simultaneously best possible stable rank, while the receiving side is pushed to its worst stable rank (and total blocking pairs drop to exact <code>0</code>!).
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+  const N = 6;
+  const NAMES_A = ['A1', 'A2', 'A3', 'A4', 'A5', 'A6'];
+  const NAMES_B = ['B1', 'B2', 'B3', 'B4', 'B5', 'B6'];
+  let prefA = [], prefB = [], proposing = 'A';
+  let state = null;
+
+  function shuffle(arr) {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+    return a;
+  }
+
+  function newMarket() {
+    // Generate until A-opt != B-opt for maximum lattice contrast!
+    for (let tries = 0; tries < 40; tries++) {
+      prefA = Array.from({ length: N }, () => shuffle([0, 1, 2, 3, 4, 5]));
+      prefB = Array.from({ length: N }, () => shuffle([0, 1, 2, 3, 4, 5]));
+      const mA = runFull(prefA, prefB);
+      const mBinv = runFull(prefB, prefA);
+      const mB = new Array(N); mBinv.forEach((a, b) => { mB[a] = b; });
+      if (mA.some((v, i) => v !== mB[i])) break;
+    }
+    resetRun();
+  }
+
+  function runFull(P, R) {
+    const nxt = new Array(N).fill(0), free = [0, 1, 2, 3, 4, 5], rM = new Array(N).fill(-1);
+    while (free.length) {
+      const p = free.shift(), r = P[p][nxt[p]++];
+      if (rM[r] === -1) rM[r] = p;
+      else if (R[r].indexOf(p) < R[r].indexOf(rM[r])) { free.push(rM[r]); rM[r] = p; }
+      else free.push(p);
+    }
+    const pM = new Array(N).fill(-1);
+    rM.forEach((p, r) => { pM[p] = r; });
+    return pM;
+  }
+
+  function resetRun() {
+    state = {
+      nextIdx: new Array(N).fill(0),
+      free: [0, 1, 2, 3, 4, 5],
+      matchA: new Array(N).fill(-1),
+      matchB: new Array(N).fill(-1),
+      lastEdge: null,
+      logs: [`Ready (${proposing === 'A' ? 'Cyan' : 'Gold'} proposes). Click Step Proposal or Run to Stability.`]
+    };
+    render();
+  }
+
+  function stepOne() {
+    if (!state.free.length) return false;
+    const p = state.free.shift();
+    const P = proposing === 'A' ? prefA : prefB;
+    const R = proposing === 'A' ? prefB : prefA;
+    const pNames = proposing === 'A' ? NAMES_A : NAMES_B;
+    const rNames = proposing === 'A' ? NAMES_B : NAMES_A;
+    const r = P[p][state.nextIdx[p]++];
+    const cur = proposing === 'A' ? state.matchB[r] : state.matchA[r];
+    if (cur === -1) {
+      if (proposing === 'A') { state.matchA[p] = r; state.matchB[r] = p; }
+      else { state.matchB[p] = r; state.matchA[r] = p; }
+      state.lastEdge = proposing === 'A' ? [p, r, 'accept'] : [r, p, 'accept'];
+      state.logs.push(`${pNames[p]} → ${rNames[r]} : ACCEPTED (tentative)`);
+    } else if (R[r].indexOf(p) < R[r].indexOf(cur)) {
+      if (proposing === 'A') { state.matchA[cur] = -1; state.matchA[p] = r; state.matchB[r] = p; }
+      else { state.matchB[cur] = -1; state.matchB[p] = r; state.matchA[r] = p; }
+      state.free.push(cur);
+      state.lastEdge = proposing === 'A' ? [p, r, 'upgrade'] : [r, p, 'upgrade'];
+      state.logs.push(`${pNames[p]} → ${rNames[r]} : UPGRADE! (${rNames[r]} drops ${pNames[cur]})`);
+    } else {
+      state.free.push(p);
+      state.lastEdge = proposing === 'A' ? [p, r, 'reject'] : [r, p, 'reject'];
+      state.logs.push(`${pNames[p]} → ${rNames[r]} : REJECTED (keeps ${pNames[cur]})`);
+    }
+    render();
+    return true;
+  }
+
+  function countBlocking() {
+    let bl = 0;
+    for (let a = 0; a < N; a++) {
+      const ra = state.matchA[a] === -1 ? 99 : prefA[a].indexOf(state.matchA[a]);
+      for (let b = 0; b < N; b++) {
+        const rb = state.matchB[b] === -1 ? 99 : prefB[b].indexOf(state.matchB[b]);
+        if (prefA[a].indexOf(b) < ra && prefB[b].indexOf(a) < rb) bl++;
+      }
+    }
+    return bl;
+  }
+
+  const canvas = document.getElementById('gsCanvas');
+  const ctx = canvas.getContext('2d');
+
+  function render() {
+    const W = canvas.width, H = canvas.height;
+    ctx.fillStyle = '#020617'; ctx.fillRect(0, 0, W, H);
+    const yPos = i => 44 + i * 54;
+    const xA = 135, xB = 335;
+
+    // Last action highlight
+    if (state.lastEdge) {
+      const [a, b, kind] = state.lastEdge;
+      ctx.save();
+      ctx.strokeStyle = kind === 'reject' ? '#fb7185' : (kind === 'upgrade' ? '#fbbf24' : '#34d399');
+      ctx.lineWidth = 3.5;
+      if (kind === 'reject') ctx.setLineDash([5, 5]);
+      ctx.beginPath(); ctx.moveTo(xA, yPos(a)); ctx.lineTo(xB, yPos(b)); ctx.stroke();
+      ctx.restore();
+    }
+
+    // Current tentative matches
+    for (let a = 0; a < N; a++) {
+      const b = state.matchA[a];
+      if (b !== -1) {
+        ctx.strokeStyle = state.free.length === 0 ? '#34d399' : '#38bdf8';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath(); ctx.moveTo(xA, yPos(a)); ctx.lineTo(xB, yPos(b)); ctx.stroke();
+      }
+    }
+
+    // Nodes & preference strips
+    ctx.font = '11px Consolas';
+    for (let i = 0; i < N; i++) {
+      const y = yPos(i);
+      ctx.fillStyle = '#38bdf8'; ctx.beginPath(); ctx.arc(xA, y, 14, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#020617'; ctx.font = 'bold 11px Consolas'; ctx.fillText(NAMES_A[i], xA - 7, y + 4);
+      ctx.fillStyle = '#94a3b8'; ctx.font = '10px Consolas';
+      ctx.fillText(prefA[i].map(b => b + 1).join(' '), 12, y + 4);
+
+      ctx.fillStyle = '#fbbf24'; ctx.beginPath(); ctx.arc(xB, y, 14, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#020617'; ctx.font = 'bold 11px Consolas'; ctx.fillText(NAMES_B[i], xB - 7, y + 4);
+      ctx.fillStyle = '#94a3b8'; ctx.font = '10px Consolas';
+      ctx.fillText(prefB[i].map(a => a + 1).join(' '), xB + 26, y + 4);
+    }
+
+    const bl = countBlocking();
+    document.getElementById('st-blk').textContent = bl;
+    document.getElementById('st-blk').style.color = bl === 0 ? '#34d399' : '#fb7185';
+    let sA = 0, cA = 0, sB = 0, cB = 0;
+    for (let i = 0; i < N; i++) {
+      if (state.matchA[i] !== -1) { sA += prefA[i].indexOf(state.matchA[i]) + 1; cA++; }
+      if (state.matchB[i] !== -1) { sB += prefB[i].indexOf(state.matchB[i]) + 1; cB++; }
+    }
+    document.getElementById('st-ra').textContent = cA ? (sA / cA).toFixed(2) : '—';
+    document.getElementById('st-rb').textContent = cB ? (sB / cB).toFixed(2) : '—';
+    const box = document.getElementById('evt-log');
+    box.innerHTML = state.logs.slice(-14).map(l => `<div>${l}</div>`).join('');
+    box.scrollTop = box.scrollHeight;
+  }
+
+  document.getElementById('side-a').addEventListener('click', () => {
+    proposing = 'A'; document.getElementById('side-a').classList.add('active'); document.getElementById('side-b').classList.remove('active'); resetRun();
+  });
+  document.getElementById('side-b').addEventListener('click', () => {
+    proposing = 'B'; document.getElementById('side-b').classList.add('active'); document.getElementById('side-a').classList.remove('active'); resetRun();
+  });
+  document.getElementById('btn-step').addEventListener('click', stepOne);
+  document.getElementById('btn-finish').addEventListener('click', () => { while (stepOne()) {} });
+  document.getElementById('btn-new').addEventListener('click', newMarket);
+
+  newMarket();
+})();
+</script>
+</body>
+</html>

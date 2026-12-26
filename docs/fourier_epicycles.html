@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Fourier Epicycle Clockwork — Ptolemy’s Revenge</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .stage-wrap {
+      content-visibility: auto;
+      contain-intrinsic-size: auto none auto 272px;
+    }
+    .epi-canvas {
+      display: block;
+      width: 100%;
+      height: 272px;
+      cursor: crosshair;
+      touch-action: none;
+    }
+    .e-btn {
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0 select-none">
+  <div class="py-1.5 space-y-2">
+    <!-- Top bar -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
+      <div class="flex flex-wrap items-center gap-1" role="tablist" aria-label="Curve presets">
+        <button data-p="star" role="tab" aria-selected="true" class="e-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Star</button>
+        <button data-p="trefoil" role="tab" aria-selected="false" class="e-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Trefoil</button>
+        <button data-p="heart" role="tab" aria-selected="false" class="e-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Heart</button>
+        <button data-p="note" role="tab" aria-selected="false" class="e-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Infinity</button>
+      </div>
+
+      <div class="flex items-center gap-1.5 text-xs">
+        <button id="btn-toggle" type="button" class="e-btn px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)]">Pause</button>
+      </div>
+    </div>
+
+    <!-- Canvas stage -->
+    <div id="stage-wrap" class="stage-wrap relative rounded-md overflow-hidden border border-[var(--card-border)]">
+      <canvas id="epi" class="epi-canvas" aria-label="Spinning Fourier epicycles tracing a closed curve. Drag anywhere on the canvas to draw your own shape."></canvas>
+      <div id="hud-pill" class="pointer-events-none absolute top-2 left-2 px-2 py-0.5 rounded text-xs font-mono tabular-nums border border-[var(--card-border)] bg-[var(--card)]/85 text-[var(--foreground)] backdrop-blur-sm">
+        M = 16 circles · 99.4% Parseval energy
+      </div>
+      <div class="pointer-events-none absolute top-2 right-2 px-2 py-0.5 rounded text-xs font-mono border border-[var(--card-border)] bg-[var(--card)]/85 text-[var(--muted-foreground)] backdrop-blur-sm">
+        Draw any closed shape!
+      </div>
+    </div>
+
+    <!-- Harmonics slider -->
+    <div class="flex flex-wrap items-center justify-between gap-3 text-xs">
+      <label class="flex items-center gap-2 text-[var(--muted-foreground)] flex-1 min-w-[200px]">
+        <span class="shrink-0">Spinning circles M</span>
+        <input id="m-slider" type="range" min="2" max="64" value="18" class="w-full accent-[var(--primary)]" />
+        <span id="m-val" class="font-mono tabular-nums text-[var(--foreground)] w-8 text-right">18</span>
+      </label>
+      <span id="shape-label" class="text-[var(--muted-foreground)] shrink-0">Drag on canvas to replace with your doodle</span>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const N_SAMPLES = 128;
+      const TWO_PI = Math.PI * 2;
+
+      const canvas = document.getElementById('epi');
+      const stage = document.getElementById('stage-wrap');
+      const ctx = canvas.getContext('2d');
+      const hud = document.getElementById('hud-pill');
+      const slider = document.getElementById('m-slider');
+      const mVal = document.getElementById('m-val');
+      const shapeLabel = document.getElementById('shape-label');
+      const tabBtns = Array.from(document.querySelectorAll('.e-btn[data-p]'));
+      const btnToggle = document.getElementById('btn-toggle');
+
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+      let width = 620;
+      const height = 272;
+      let isLight = false;
+      let M = 18;
+      let coeffs = []; // sorted by amplitude descending: { freq, re, im, amp, phase }
+      let totalEnergy = 1;
+      let rawCurve = []; // original normalized target points for faint ghost guide
+      let trace = [];
+      let timeStep = 0;
+      let userPaused = reducedMotion.matches;
+      let offscreenPaused = false;
+      let rafId = null;
+
+      let drawing = false;
+      let userStroke = [];
+
+      function detectLight() {
+        if (document.documentElement.classList.contains('light')) return true;
+        if (document.documentElement.classList.contains('dark')) return false;
+        const bg = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+        const m = bg.match(/\d+/g);
+        if (m && m.length >= 3) return (0.2126 * +m[0] + 0.7152 * +m[1] + 0.0722 * +m[2]) > 140;
+        return window.matchMedia('(prefers-color-scheme: light)').matches;
+      }
+
+      // Resample any closed polyline to exact N_SAMPLES uniform arc-length points
+      function resampleClosed(pts, n) {
+        if (pts.length < 3) return [];
+        const closed = pts.slice();
+        closed.push(pts[0]);
+        const cum = [0];
+        for (let i = 1; i < closed.length; i++) {
+          cum.push(cum[i - 1] + Math.hypot(closed[i][0] - closed[i - 1][0], closed[i][1] - closed[i - 1][1]));
+        }
+        const total = cum[cum.length - 1] || 1;
+        const out = [];
+        let seg = 0;
+        for (let i = 0; i < n; i++) {
+          const target = (i / n) * total;
+          while (seg < cum.length - 2 && cum[seg + 1] < target) seg++;
+          const span = Math.max(1e-9, cum[seg + 1] - cum[seg]);
+          const u = (target - cum[seg]) / span;
+          out.push([
+            closed[seg][0] + u * (closed[seg + 1][0] - closed[seg][0]),
+            closed[seg][1] + u * (closed[seg + 1][1] - closed[seg][1])
+          ]);
+        }
+        return out;
+      }
+
+      // Exact Complex DFT sorted by amplitude descending
+      function computeDFT(pts) {
+        const N = pts.length;
+        // Center around (0,0) for clean screen placement
+        let mx = 0, my = 0;
+        for (let i = 0; i < N; i++) { mx += pts[i][0]; my += pts[i][1]; }
+        mx /= N; my /= N;
+        const centered = pts.map(([x, y]) => [x - mx, y - my]);
+        rawCurve = centered;
+
+        const out = [];
+        let energy = 0;
+        for (let kIdx = 0; kIdx < N; kIdx++) {
+          // Signed frequencies k in [-N/2 + 1 .. N/2]
+          const freq = kIdx <= N / 2 ? kIdx : kIdx - N;
+          let re = 0, im = 0;
+          for (let n = 0; n < N; n++) {
+            const ang = (TWO_PI * freq * n) / N;
+            const c = Math.cos(ang), s = Math.sin(ang);
+            const x = centered[n][0], y = centered[n][1];
+            re += x * c + y * s;
+            im += y * c - x * s;
+          }
+          re /= N; im /= N;
+          const amp = Math.hypot(re, im);
+          const phase = Math.atan2(im, re);
+          if (freq !== 0) energy += amp * amp;
+          out.push({ freq, re, im, amp, phase });
+        }
+        // Keep freq != 0 sorted by amplitude descending
+        coeffs = out.filter(c => c.freq !== 0).sort((a, b) => b.amp - a.amp);
+        totalEnergy = Math.max(1e-9, energy);
+        trace = [];
+        timeStep = 0;
+        if (reducedMotion.matches) {
+          // Pre-render the full closed Fourier approximation statically
+          for (let s = 0; s <= N_SAMPLES; s++) {
+            trace.push(evalTip((s / N_SAMPLES) * TWO_PI));
+          }
+          timeStep = 0;
+        }
+      }
+
+      function evalTip(t) {
+        let x = 0, y = 0;
+        const lim = Math.min(M, coeffs.length);
+        for (let i = 0; i < lim; i++) {
+          const c = coeffs[i];
+          const ang = c.freq * t + c.phase;
+          x += c.amp * Math.cos(ang);
+          y += c.amp * Math.sin(ang);
+        }
+        return [x, y];
+      }
+
+      function buildPreset(name) {
+        const pts = [];
+        const R = 96;
+        if (name === 'star') {
+          for (let i = 0; i < 10; i++) {
+            const ang = (i * Math.PI) / 5 - Math.PI * 0.5;
+            const r = i % 2 === 0 ? R : R * 0.42;
+            pts.push([Math.cos(ang) * r, Math.sin(ang) * r]);
+          }
+        } else if (name === 'trefoil') {
+          for (let i = 0; i < 128; i++) {
+            const t = (i / 128) * TWO_PI;
+            const x = (Math.sin(t) + 2 * Math.sin(2 * t)) * 31;
+            const y = (Math.cos(t) - 2 * Math.cos(2 * t)) * 31;
+            pts.push([x, y]);
+          }
+        } else if (name === 'heart') {
+          for (let i = 0; i < 128; i++) {
+            const t = (i / 128) * TWO_PI;
+            const x = 16 * Math.pow(Math.sin(t), 3) * 5.6;
+            const y = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t)) * 5.6;
+            pts.push([x, y]);
+          }
+        } else {
+          // Lemniscate + twin loop infinity
+          for (let i = 0; i < 128; i++) {
+            const t = (i / 128) * TWO_PI;
+            const denom = 1 + Math.sin(t) * Math.sin(t);
+            const x = (128 * Math.cos(t)) / denom;
+            const y = (118 * Math.sin(t) * Math.cos(t)) / denom;
+            pts.push([x, y]);
+          }
+        }
+        return resampleClosed(pts, N_SAMPLES);
+      }
+
+      function draw() {
+        isLight = detectLight();
+        ctx.fillStyle = isLight ? '#F6F4EE' : '#0B101C';
+        ctx.fillRect(0, 0, width, height);
+
+        const cx = width * 0.5;
+        const cy = height * 0.52;
+
+        if (drawing) {
+          ctx.strokeStyle = isLight ? '#0D8F9C' : '#52D1DC';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          userStroke.forEach(([x, y], i) => {
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+          hud.textContent = `Drawing… (${userStroke.length} pts) — release to transform`;
+          return;
+        }
+
+        // Faint ghost of original target shape
+        if (rawCurve.length > 2) {
+          ctx.strokeStyle = isLight ? 'rgba(110, 95, 70, 0.16)' : 'rgba(218, 224, 236, 0.13)';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          rawCurve.forEach(([x, y], i) => {
+            if (i === 0) ctx.moveTo(cx + x, cy + y);
+            else ctx.lineTo(cx + x, cy + y);
+          });
+          ctx.closePath();
+          ctx.stroke();
+        }
+
+        // Traced epicycle path
+        if (trace.length > 1) {
+          ctx.strokeStyle = isLight ? '#0D8F9C' : '#52D1DC';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          trace.forEach(([x, y], i) => {
+            if (i === 0) ctx.moveTo(cx + x, cy + y);
+            else ctx.lineTo(cx + x, cy + y);
+          });
+          ctx.stroke();
+        }
+
+        // Spinning antique-brass epicycle circles & radial arms
+        const t = (timeStep / N_SAMPLES) * TWO_PI;
+        let x = cx, y = cy;
+        const lim = Math.min(M, coeffs.length);
+        let captured = 0;
+
+        for (let i = 0; i < lim; i++) {
+          const c = coeffs[i];
+          captured += c.amp * c.amp;
+          const prevX = x, prevY = y;
+          const ang = c.freq * t + c.phase;
+          x += c.amp * Math.cos(ang);
+          y += c.amp * Math.sin(ang);
+
+          if (c.amp > 1.2) {
+            ctx.strokeStyle = isLight ? 'rgba(175, 118, 24, 0.30)' : 'rgba(245, 185, 81, 0.25)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.arc(prevX, prevY, c.amp, 0, TWO_PI);
+            ctx.stroke();
+
+            ctx.strokeStyle = isLight ? 'rgba(175, 118, 24, 0.62)' : 'rgba(245, 185, 81, 0.58)';
+            ctx.beginPath();
+            ctx.moveTo(prevX, prevY);
+            ctx.lineTo(x, y);
+            ctx.stroke();
+          }
+        }
+
+        // Glowing pen tip
+        ctx.fillStyle = isLight ? '#D64538' : '#F26B5B';
+        ctx.beginPath();
+        ctx.arc(x, y, 4.0, 0, TWO_PI);
+        ctx.fill();
+
+        const pct = Math.min(100, (captured / totalEnergy) * 100);
+        hud.textContent = `M = ${lim} circles · ${pct.toFixed(2)}% Parseval energy`;
+      }
+
+      function tick() {
+        if (userPaused || offscreenPaused || drawing) { rafId = null; return; }
+        timeStep += 0.65;
+        if (timeStep >= N_SAMPLES) {
+          timeStep -= N_SAMPLES;
+          trace = [];
+        }
+        trace.push(evalTip((timeStep / N_SAMPLES) * TWO_PI));
+        if (trace.length > N_SAMPLES * 2) trace.shift();
+        draw();
+        rafId = requestAnimationFrame(tick);
+      }
+
+      function ensureLoop() {
+        if (!userPaused && !offscreenPaused && !drawing && rafId === null) rafId = requestAnimationFrame(tick);
+      }
+
+      function stopLoop() {
+        if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+      }
+
+      function selectPreset(name) {
+        tabBtns.forEach(btn => {
+          const active = btn.dataset.p === name;
+          btn.setAttribute('aria-selected', String(active));
+          btn.className = active
+            ? 'e-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium'
+            : 'e-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]';
+        });
+        shapeLabel.textContent = 'Drag on canvas to replace with your doodle';
+        computeDFT(buildPreset(name));
+        draw();
+        ensureLoop();
+      }
+
+      tabBtns.forEach(btn => btn.addEventListener('click', () => selectPreset(btn.dataset.p)));
+
+      slider.addEventListener('input', () => {
+        M = Number(slider.value);
+        mVal.textContent = String(M);
+        trace = [];
+        if (reducedMotion.matches || userPaused) {
+          for (let s = 0; s <= N_SAMPLES; s++) trace.push(evalTip((s / N_SAMPLES) * TWO_PI));
+        }
+        draw();
+      });
+
+      btnToggle.addEventListener('click', () => {
+        userPaused = !userPaused;
+        btnToggle.textContent = userPaused ? 'Play' : 'Pause';
+        if (userPaused) stopLoop();
+        else ensureLoop();
+      });
+
+      canvas.addEventListener('pointerdown', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        drawing = true;
+        stopLoop();
+        userStroke = [[e.clientX - rect.left, e.clientY - rect.top]];
+        try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+        draw();
+      });
+
+      canvas.addEventListener('pointermove', (e) => {
+        if (!drawing) return;
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left, y = e.clientY - rect.top;
+        const prev = userStroke[userStroke.length - 1];
+        if (Math.hypot(x - prev[0], y - prev[1]) > 3) {
+          userStroke.push([x, y]);
+          draw();
+        }
+      });
+
+      function finishStroke() {
+        if (!drawing) return;
+        drawing = false;
+        if (userStroke.length >= 6) {
+          tabBtns.forEach(btn => {
+            btn.setAttribute('aria-selected', 'false');
+            btn.className = 'e-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]';
+          });
+          shapeLabel.textContent = 'Tracing your custom freehand doodle!';
+          computeDFT(resampleClosed(userStroke, N_SAMPLES));
+        }
+        draw();
+        ensureLoop();
+      }
+
+      canvas.addEventListener('pointerup', finishStroke);
+      canvas.addEventListener('pointercancel', finishStroke);
+
+      function resize() {
+        const rect = stage.getBoundingClientRect();
+        width = Math.max(280, Math.floor(rect.width || 620));
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        draw();
+      }
+
+      if ('contentVisibility' in document.documentElement.style) {
+        stage.addEventListener('contentvisibilityautostatechange', (e) => {
+          offscreenPaused = Boolean(e.skipped);
+          if (offscreenPaused) stopLoop();
+          else ensureLoop();
+        });
+      } else if ('IntersectionObserver' in window) {
+        const io = new IntersectionObserver((entries) => {
+          entries.forEach(entry => {
+            offscreenPaused = !entry.isIntersecting;
+            if (offscreenPaused) stopLoop();
+            else ensureLoop();
+          });
+        }, { rootMargin: '160px' });
+        io.observe(stage);
+      }
+
+      window.addEventListener('themechange', draw);
+      window.addEventListener('resize', resize);
+
+      btnToggle.textContent = userPaused ? 'Play' : 'Pause';
+      resize();
+      selectPreset('star');
+    })();
+  </script>
+</body>
+</html>

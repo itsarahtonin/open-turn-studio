@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,440 - Marchenko-Pastur Random Matrix Spectrum &amp; BBP Phase Transition Studio</title>
+<style>
+  :root { --bg:#080c17; --panel:#10192c; --ink:#ecf3ff; --muted:#91a7cc; --sky:#38bdf8; --gold:#f59e0b; --mint:#34d399; --rose:#fb7185; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:radial-gradient(circle at top,#14233f,#060a13 74%); color:var(--ink); min-height:100vh; padding:18px; }
+  .wrap { max-width:1120px; margin:0 auto; }
+  header { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:1px solid #223456; padding-bottom:12px; margin-bottom:14px; flex-wrap:wrap; gap:10px; }
+  h1 { font-size:1.32rem; color:var(--gold); }
+  .sub { font-size:.85rem; color:var(--muted); margin-top:4px; }
+  .grid { display:grid; grid-template-columns:1fr 315px; gap:14px; }
+  @media (max-width:880px){ .grid{ grid-template-columns:1fr; } }
+  .card { background:rgba(16,25,44,.93); border:1px solid #233659; border-radius:12px; padding:14px; box-shadow:0 12px 30px rgba(0,0,0,.45); }
+  canvas { width:100%; height:auto; display:block; border-radius:8px; background:#050914; border:1px solid #1d2f52; }
+  .ctrl { display:flex; flex-direction:column; gap:11px; }
+  label { display:flex; justify-content:space-between; font-size:.82rem; color:var(--muted); margin-bottom:4px; }
+  label strong { color:var(--ink); }
+  input[type=range] { width:100%; accent-color:var(--gold); }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  button { background:#182642; color:var(--ink); border:1px solid #2c446e; border-radius:8px; padding:8px 10px; font-size:.8rem; font-weight:600; cursor:pointer; }
+  button:hover { border-color:var(--gold); }
+  button.primary { background:linear-gradient(135deg,#d97706,#ea580c); border-color:#fbbf24; }
+  .metrics { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .m { background:#0b1324; border:1px solid #1d2f52; border-radius:8px; padding:8px 10px; }
+  .m .k { font-size:.69rem; color:var(--muted); text-transform:uppercase; }
+  .m .v { font-size:.96rem; font-weight:700; color:var(--mint); margin-top:2px; font-variant-numeric:tabular-nums; }
+  .note { font-size:.77rem; color:var(--muted); line-height:1.46; background:#0b1324; border-left:3px solid var(--gold); padding:9px 10px; border-radius:6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,440: Marchenko-Pastur Eigenvalue Bulk &amp; BBP Signal-Spike Phase Transition Studio</h1>
+      <div class="sub">Real-time Jacobi eigenvalue solver on Wishart sample covariances: sweep signal strength theta across the critical BBP threshold sqrt(gamma) to watch the outlier spike break free from the noise sea!</div>
+    </div>
+    <div style="font-size:.8rem;color:var(--sky);font-weight:700;">Exact MP Density + BBP Outlier Formula</div>
+  </header>
+  <div class="grid">
+    <div class="card">
+      <canvas id="cv" width="720" height="450"></canvas>
+    </div>
+    <div class="card ctrl">
+      <div>
+        <label><span>Aspect Ratio gamma = p/n</span><strong id="gVal">0.35</strong></label>
+        <input id="gSl" type="range" min="0.10" max="0.80" step="0.05" value="0.35">
+      </div>
+      <div>
+        <label><span>Planted Signal Spike (theta)</span><strong id="tVal">1.80</strong></label>
+        <input id="tSl" type="range" min="0.00" max="4.50" step="0.10" value="1.80">
+      </div>
+      <div class="btns">
+        <button id="resampBtn" class="primary">Resample Matrix</button>
+        <button id="critBtn">Jump to BBP Critical</button>
+        <button id="subBtn">Sub-Critical (Hidden)</button>
+        <button id="supBtn">Super-Critical (Pop!)</button>
+      </div>
+      <div class="metrics">
+        <div class="m"><div class="k">MP Upper Edge lam+</div><div id="mEdge" class="v" style="color:var(--sky)">0.00</div></div>
+        <div class="m"><div class="k">BBP Threshold sqrt(g)</div><div id="mCrit" class="v" style="color:var(--gold)">0.00</div></div>
+        <div class="m"><div class="k">Observed Top lam_1</div><div id="mTop" class="v">0.00</div></div>
+        <div class="m"><div class="k">BBP Theory Pred</div><div id="mPred" class="v" style="color:var(--rose)">0.00</div></div>
+      </div>
+      <div class="note">
+        <strong>BBP Phase Transition (2005):</strong> When <code>theta &le; sqrt(gamma)</code>, a rank-1 signal is <em>completely invisible</em> inside the Marchenko-Pastur noise bulk! Cross <code>theta &gt; sqrt(gamma)</code> and an isolated crimson outlier pops out at <code>(1+theta)(1+gamma/theta)</code>!
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+const gSl = document.getElementById('gSl'), tSl = document.getElementById('tSl');
+const P = 42;
+let eigs = [];
+
+function randn() {
+  let u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+function jacobiEigs(M) {
+  const n = M.length;
+  const A = M.map((r) => Float64Array.from(r));
+  for (let sweep = 0; sweep < 12; sweep++) {
+    for (let p = 0; p < n - 1; p++) {
+      for (let q = p + 1; q < n; q++) {
+        const apq = A[p][q];
+        if (Math.abs(apq) < 1e-10) continue;
+        const tau = (A[q][q] - A[p][p]) / (2 * apq);
+        const t = (tau >= 0 ? 1 : -1) / (Math.abs(tau) + Math.sqrt(1 + tau * tau));
+        const c = 1 / Math.sqrt(1 + t * t), s = t * c;
+        for (let i = 0; i < n; i++) {
+          if (i !== p && i !== q) {
+            const aip = A[i][p], aiq = A[i][q];
+            A[i][p] = A[p][i] = c * aip - s * aiq;
+            A[i][q] = A[q][i] = s * aip + c * aiq;
+          }
+        }
+        const app = A[p][p], aqq = A[q][q];
+        A[p][p] = c * c * app - 2 * s * c * apq + s * s * aqq;
+        A[q][q] = s * s * app + 2 * s * c * apq + c * c * aqq;
+        A[p][q] = A[q][p] = 0;
+      }
+    }
+  }
+  const vals = [];
+  for (let i = 0; i < n; i++) vals.push(Math.max(0, A[i][i]));
+  vals.sort((a, b) => a - b);
+  return vals;
+}
+
+function sampleAndRender() {
+  const gamma = parseFloat(gSl.value), theta = parseFloat(tSl.value);
+  document.getElementById('gVal').textContent = gamma.toFixed(2);
+  document.getElementById('tVal').textContent = theta.toFixed(2);
+  const N = Math.round(P / gamma);
+  // Build sample covariance S = (1/N) X X^T with spike on coordinate 0 (rotationally invariant!)
+  const X = Array.from({ length: P }, (_, i) => {
+    const scale = i === 0 ? Math.sqrt(1 + theta) : 1.0;
+    const row = new Float64Array(N);
+    for (let j = 0; j < N; j++) row[j] = randn() * scale;
+    return row;
+  });
+  const S = Array.from({ length: P }, () => new Float64Array(P));
+  for (let i = 0; i < P; i++) {
+    for (let j = i; j < P; j++) {
+      let sum = 0;
+      for (let k = 0; k < N; k++) sum += X[i][k] * X[j][k];
+      S[i][j] = S[j][i] = sum / N;
+    }
+  }
+  eigs = jacobiEigs(S);
+  draw(gamma, theta);
+}
+
+function draw(gamma, theta) {
+  ctx.fillStyle = '#050914'; ctx.fillRect(0, 0, W, H);
+  const lm = (1 - Math.sqrt(gamma)) ** 2;
+  const lp = (1 + Math.sqrt(gamma)) ** 2;
+  const crit = Math.sqrt(gamma);
+  const bbp = theta > crit ? (1 + theta) * (1 + gamma / theta) : lp;
+  const xMax = Math.max(4.5, bbp * 1.18, eigs[eigs.length - 1] * 1.12);
+  const padL = 48, padR = 24, padT = 32, padB = 46;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const tx = (x) => padL + (x / xMax) * plotW;
+
+  // Theoretical Marchenko-Pastur density curve
+  const mpVals = [];
+  let maxDens = 0.01;
+  for (let i = 0; i <= 240; i++) {
+    const x = (i / 240) * xMax;
+    let d = 0;
+    if (x > lm && x < lp) d = Math.sqrt((lp - x) * (x - lm)) / (2 * Math.PI * gamma * x);
+    if (d > maxDens) maxDens = d;
+    mpVals.push([x, d]);
+  }
+  const yMax = maxDens * 1.25;
+  const ty = (y) => H - padB - (y / yMax) * plotH;
+
+  // Empirical histogram
+  const nBins = 36, bw = xMax / nBins;
+  const counts = new Int32Array(nBins);
+  for (const e of eigs) {
+    const b = Math.min(nBins - 1, Math.floor(e / bw));
+    counts[b]++;
+  }
+  for (let b = 0; b < nBins; b++) {
+    const dens = counts[b] / (P * bw);
+    const x0 = tx(b * bw), x1 = tx((b + 1) * bw);
+    const y0 = ty(dens), yBase = ty(0);
+    const isOut = (b + 0.5) * bw > lp + 0.12;
+    ctx.fillStyle = isOut ? 'rgba(251,113,133,0.75)' : 'rgba(56,189,248,0.42)';
+    ctx.fillRect(x0 + 1, y0, Math.max(2, x1 - x0 - 2), yBase - y0);
+  }
+
+  // MP density line
+  ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2.8;
+  ctx.beginPath();
+  mpVals.forEach(([x, d], i) => {
+    const px = tx(x), py = ty(d);
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  });
+  ctx.stroke();
+
+  // MP edge & BBP vertical markers
+  ctx.strokeStyle = 'rgba(56,189,248,0.65)'; ctx.setLineDash([5, 4]); ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.moveTo(tx(lp), padT); ctx.lineTo(tx(lp), H - padB); ctx.stroke();
+  if (theta > crit) {
+    ctx.strokeStyle = '#fb7185';
+    ctx.beginPath(); ctx.moveTo(tx(bbp), padT); ctx.lineTo(tx(bbp), H - padB); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // Rug plot of individual eigenvalues along x-axis
+  for (let i = 0; i < eigs.length; i++) {
+    const px = tx(eigs[i]);
+    const isTop = i === eigs.length - 1 && eigs[i] > lp + 0.1;
+    ctx.strokeStyle = isTop ? '#fb7185' : '#34d399';
+    ctx.lineWidth = isTop ? 3 : 1.3;
+    ctx.beginPath(); ctx.moveTo(px, H - padB + 4); ctx.lineTo(px, H - padB + (isTop ? 18 : 12)); ctx.stroke();
+  }
+
+  ctx.fillStyle = '#91a7cc'; ctx.font = '11px Segoe UI, sans-serif';
+  ctx.fillText('Gold: Exact Marchenko-Pastur Density   |   Crimson: BBP Outlier Spike', padL, 20);
+  ctx.fillText('Eigenvalue lambda', W / 2 - 40, H - 10);
+
+  document.getElementById('mEdge').textContent = lp.toFixed(3);
+  document.getElementById('mCrit').textContent = crit.toFixed(3);
+  document.getElementById('mTop').textContent = eigs[eigs.length - 1].toFixed(3);
+  document.getElementById('mPred').textContent = theta > crit ? bbp.toFixed(3) : 'IN BULK';
+}
+
+gSl.addEventListener('input', sampleAndRender);
+tSl.addEventListener('input', sampleAndRender);
+document.getElementById('resampBtn').addEventListener('click', sampleAndRender);
+document.getElementById('critBtn').addEventListener('click', () => {
+  tSl.value = Math.sqrt(parseFloat(gSl.value)).toFixed(2); sampleAndRender();
+});
+document.getElementById('subBtn').addEventListener('click', () => { tSl.value = '0.20'; sampleAndRender(); });
+document.getElementById('supBtn').addEventListener('click', () => { tSl.value = '2.60'; sampleAndRender(); });
+
+sampleAndRender();
+</script>
+</body>
+</html>

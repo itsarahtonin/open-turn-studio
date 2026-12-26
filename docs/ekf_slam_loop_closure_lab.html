@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act DCXLV (645) — 2D EKF-SLAM &amp; Loop-Closure Covariance Collapse</title>
+<style>
+  :root {
+    --bg: #080c15;
+    --panel: #111829;
+    --border: #243252;
+    --text: #e6eefc;
+    --muted: #8fa3c4;
+    --cyan: #38bdf8;
+    --rose: #fb7185;
+    --mint: #34d399;
+    --gold: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+  }
+  header {
+    padding: 13px 20px;
+    background: #0e1423;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  header h1 { margin: 0; font-size: 1.12rem; }
+  header span { color: var(--muted); font-size: 0.84rem; }
+  main {
+    display: grid;
+    grid-template-columns: 1fr 340px;
+    gap: 12px;
+    padding: 12px;
+    flex: 1;
+  }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .box {
+    position: relative;
+    background: radial-gradient(circle at 50% 50%, #10192f 0%, #060911 78%);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    min-height: 550px;
+  }
+  canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+  aside {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .sec { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 5px; }
+  .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+  button {
+    background: #1b2842;
+    color: var(--text);
+    border: 1px solid #30456e;
+    border-radius: 7px;
+    padding: 8px 10px;
+    font-size: 0.8rem;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { background: #26385b; }
+  button.primary { background: #1c3d5a; border-color: var(--cyan); color: #bae6fd; }
+  .ctrl { display: flex; flex-direction: column; gap: 4px; font-size: 0.82rem; }
+  .ctrl-top { display: flex; justify-content: space-between; color: var(--muted); }
+  .ctrl-top b { color: var(--text); font-family: ui-monospace, Consolas, monospace; }
+  input[type=range] { width: 100%; accent-color: var(--cyan); }
+  .card {
+    background: #090f1d;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 9px 11px;
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 0.78rem;
+    line-height: 1.55;
+  }
+  .banner {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    background: rgba(16, 185, 129, 0.18);
+    border: 1px solid #34d399;
+    color: #a7f3d0;
+    padding: 6px 12px;
+    border-radius: 8px;
+    font-weight: 700;
+    font-size: 0.84rem;
+    display: none;
+  }
+  .hint {
+    position: absolute;
+    left: 12px;
+    bottom: 12px;
+    background: rgba(14, 20, 35, 0.9);
+    border: 1px solid var(--border);
+    padding: 6px 10px;
+    border-radius: 7px;
+    font-size: 0.77rem;
+    color: var(--muted);
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DCXLV (645) — 2D EKF-SLAM &amp; Loop-Closure Covariance Collapse</h1>
+  <span>White = Ground Truth • Rose = Noisy Dead-Reckoning • Cyan = Joint EKF-SLAM • Ellipses = 2σ Uncertainty</span>
+</header>
+<main>
+  <div class="box">
+    <canvas id="scene"></canvas>
+    <div class="banner" id="banner">★ LOOP CLOSURE! Entire Landmark Map Snapped Tight!</div>
+    <div class="hint">Click anywhere in the arena to plant an extra beacon landmark!</div>
+  </div>
+  <aside>
+    <div>
+      <div class="sec">Mission Controls</div>
+      <div class="btns">
+        <button class="primary" onclick="resetMission()">New Mission</button>
+        <button onclick="togglePause()" id="btn-p">Pause</button>
+      </div>
+    </div>
+
+    <div class="ctrl">
+      <div class="ctrl-top"><span>Odometry Noise Level</span><b id="lbl-noise">1.0×</b></div>
+      <input type="range" id="sl-noise" min="0.4" max="2.2" step="0.2" value="1.0" oninput="document.getElementById('lbl-noise').textContent=parseFloat(this.value).toFixed(1)+'×'" />
+    </div>
+
+    <div class="ctrl">
+      <div class="ctrl-top"><span>LiDAR Sensor Range</span><b id="lbl-rng">5.2 m</b></div>
+      <input type="range" id="sl-rng" min="3.5" max="8.0" step="0.3" value="5.2" oninput="document.getElementById('lbl-rng').textContent=parseFloat(this.value).toFixed(1)+' m'" />
+    </div>
+
+    <div>
+      <div class="sec">Live EKF-SLAM Telemetry</div>
+      <div class="card" id="metrics">—</div>
+    </div>
+
+    <div>
+      <div class="sec">How Loop Closure Works</div>
+      <div class="card" style="color:#9bb0d1;font-family:system-ui,sans-serif;font-size:0.78rem;line-height:1.45">
+        As the robot drives around the ring, pose &amp; landmark uncertainty ellipses grow steadily. Because the joint covariance matrix <b>P</b> tracks cross-correlations between the robot and <i>every</i> past landmark, re-sighting <b>Landmark #0</b> at loop completion propagates an instant global correction backward across the whole map!
+      </div>
+    </div>
+  </aside>
+</main>
+
+<script>
+const canvas = document.getElementById('scene');
+const ctx = canvas.getContext('2d');
+
+let paused = false;
+let landmarks = [];
+let mu = [], P = [], seen = [];
+let tx = 6, ty = 0, tth = Math.PI / 2;
+let ox = 6, oy = 0, oth = Math.PI / 2;
+let trueTrail = [], odomTrail = [], slamTrail = [];
+let activeBeams = [];
+let stepCount = 0;
+let lm0LastSeen = -1000;
+let closureFlash = 0;
+let closureRatio = null;
+
+function wrap(a) { return ((a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI; }
+function randn() {
+  let u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+function resize() {
+  const r = canvas.parentElement.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.max(300, Math.floor(r.width * dpr));
+  canvas.height = Math.max(300, Math.floor(r.height * dpr));
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener('resize', resize);
+
+function initStateForLandmarks() {
+  const nL = landmarks.length;
+  const dim = 3 + 2 * nL;
+  mu = new Array(dim).fill(0);
+  mu[0] = tx; mu[1] = ty; mu[2] = tth;
+  P = Array.from({ length: dim }, () => new Array(dim).fill(0));
+  P[0][0] = 1e-4; P[1][1] = 1e-4; P[2][2] = 1e-5;
+  seen = new Array(nL).fill(false);
+}
+
+function resetMission() {
+  landmarks = [];
+  for (let k = 0; k < 7; k++) {
+    const ang = (k * 2 * Math.PI) / 7;
+    const rad = k % 2 === 0 ? 7.6 : 4.4;
+    landmarks.push({ x: rad * Math.cos(ang), y: rad * Math.sin(ang) });
+  }
+  tx = 6.0; ty = 0.0; tth = Math.PI / 2;
+  ox = 6.0; oy = 0.0; oth = Math.PI / 2;
+  trueTrail = [{ x: tx, y: ty }];
+  odomTrail = [{ x: ox, y: oy }];
+  slamTrail = [{ x: tx, y: ty }];
+  activeBeams = [];
+  stepCount = 0;
+  lm0LastSeen = -1000;
+  closureFlash = 0;
+  closureRatio = null;
+  document.getElementById('banner').style.display = 'none';
+  initStateForLandmarks();
+}
+
+function togglePause() {
+  paused = !paused;
+  document.getElementById('btn-p').textContent = paused ? 'Resume' : 'Pause';
+}
+
+function stepSim() {
+  const dt = 0.1;
+  const vCmd = 1.65, wCmd = vCmd / 6.0;
+  const nScale = parseFloat(document.getElementById('sl-noise').value);
+  const sRange = parseFloat(document.getElementById('sl-rng').value);
+  const sigV = 0.14 * nScale, sigW = 0.065 * nScale;
+  const sigR = 0.08, sigB = 0.03;
+  const dim = mu.length;
+
+  // True motion
+  tx += vCmd * dt * Math.cos(tth);
+  ty += vCmd * dt * Math.sin(tth);
+  tth = wrap(tth + wCmd * dt);
+
+  const vM = vCmd + randn() * sigV;
+  const wM = wCmd + randn() * sigW;
+
+  ox += vM * dt * Math.cos(oth);
+  oy += vM * dt * Math.sin(oth);
+  oth = wrap(oth + wM * dt);
+
+  // EKF Predict
+  const th = mu[2], ct = Math.cos(th), st = Math.sin(th);
+  mu[0] += vM * dt * ct;
+  mu[1] += vM * dt * st;
+  mu[2] = wrap(mu[2] + wM * dt);
+
+  const Gr = [[1, 0, -vM * dt * st], [0, 1, vM * dt * ct], [0, 0, 1]];
+  const dv2 = (sigV * dt) ** 2, dw2 = (sigW * dt) ** 2;
+  const Rx = [[dv2 * ct * ct, dv2 * ct * st, 0], [dv2 * ct * st, dv2 * st * st, 0], [0, 0, dw2]];
+
+  // P_rr = Gr P_rr Gr^T + Rx
+  const tmp = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) for (let k = 0; k < 3; k++) tmp[i][j] += Gr[i][k] * P[k][j];
+  const nrr = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+    let s = Rx[i][j];
+    for (let k = 0; k < 3; k++) s += tmp[i][k] * Gr[j][k];
+    nrr[i][j] = s;
+  }
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) P[i][j] = nrr[i][j];
+  for (let j = 3; j < dim; j++) {
+    const r0 = Gr[0][0] * P[0][j] + Gr[0][1] * P[1][j] + Gr[0][2] * P[2][j];
+    const r1 = Gr[1][0] * P[0][j] + Gr[1][1] * P[1][j] + Gr[1][2] * P[2][j];
+    const r2 = P[2][j];
+    P[0][j] = P[j][0] = r0;
+    P[1][j] = P[j][1] = r1;
+    P[2][j] = P[j][2] = r2;
+  }
+
+  // Sensor Measurements
+  activeBeams = [];
+  for (let idx = 0; idx < landmarks.length; idx++) {
+    const lm = landmarks[idx];
+    const rT = Math.hypot(lm.x - tx, lm.y - ty);
+    if (rT > sRange) continue;
+    const bT = wrap(Math.atan2(lm.y - ty, lm.x - tx) - tth);
+    const zR = rT + randn() * sigR;
+    const zB = wrap(bT + randn() * sigB);
+    const ix = 3 + 2 * idx, iy = ix + 1;
+    activeBeams.push(idx);
+
+    if (!seen[idx]) {
+      const ang = mu[2] + zB, ca = Math.cos(ang), sa = Math.sin(ang);
+      mu[ix] = mu[0] + zR * ca;
+      mu[iy] = mu[1] + zR * sa;
+      const Gx = [[1, 0, -zR * sa], [0, 1, zR * ca]];
+      const Gz = [[ca, -zR * sa], [sa, zR * ca]];
+      // P_LL = Gx P_rr Gx^T + Gz Q Gz^T
+      for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) {
+        let s = Gz[a][0] * (sigR * sigR) * Gz[b][0] + Gz[a][1] * (sigB * sigB) * Gz[b][1];
+        for (let u = 0; u < 3; u++) for (let v = 0; v < 3; v++) s += Gx[a][u] * P[u][v] * Gx[b][v];
+        P[ix + a][ix + b] = s;
+      }
+      for (let col = 0; col < dim; col++) {
+        if (col >= 3 && !seen[Math.floor((col - 3) / 2)]) continue;
+        const v0 = Gx[0][0] * P[0][col] + Gx[0][1] * P[1][col] + Gx[0][2] * P[2][col];
+        const v1 = Gx[1][0] * P[0][col] + Gx[1][1] * P[1][col] + Gx[1][2] * P[2][col];
+        P[ix][col] = P[col][ix] = v0;
+        P[iy][col] = P[col][iy] = v1;
+      }
+      seen[idx] = true;
+      if (idx === 0) lm0LastSeen = stepCount;
+    } else {
+      const isClosure = (idx === 0 && stepCount - lm0LastSeen > 110);
+      const preTr = P[0][0] + P[1][1];
+      if (idx === 0) lm0LastSeen = stepCount;
+
+      const dx = mu[ix] - mu[0], dy = mu[iy] - mu[1];
+      const q = dx * dx + dy * dy, sq = Math.sqrt(q);
+      const inn0 = zR - sq, inn1 = wrap(zB - wrap(Math.atan2(dy, dx) - mu[2]));
+      const h0 = [[-dx / sq, 0], [-dy / sq, 1], [dx / sq, ix], [dy / sq, iy]];
+      const h1 = [[dy / q, 0], [-dx / q, 1], [-1, 2], [-dy / q, ix], [dx / q, iy]];
+
+      const HP0 = new Float64Array(dim), HP1 = new Float64Array(dim);
+      for (let c = 0; c < dim; c++) {
+        let s0 = 0, s1 = 0;
+        for (const [w, k] of h0) s0 += w * P[k][c];
+        for (const [w, k] of h1) s1 += w * P[k][c];
+        HP0[c] = s0; HP1[c] = s1;
+      }
+      let S00 = sigR * sigR, S01 = 0, S11 = sigB * sigB;
+      for (const [w, k] of h0) { S00 += w * HP0[k]; S01 += w * HP1[k]; }
+      for (const [w, k] of h1) { S11 += w * HP1[k]; }
+      const det = S00 * S11 - S01 * S01;
+      const i00 = S11 / det, i01 = -S01 / det, i11 = S00 / det;
+
+      const K0 = new Float64Array(dim), K1 = new Float64Array(dim);
+      for (let i = 0; i < dim; i++) {
+        K0[i] = HP0[i] * i00 + HP1[i] * i01;
+        K1[i] = HP0[i] * i01 + HP1[i] * i11;
+        mu[i] += K0[i] * inn0 + K1[i] * inn1;
+      }
+      mu[2] = wrap(mu[2]);
+      for (let i = 0; i < dim; i++) {
+        for (let j = i; j < dim; j++) {
+          const val = P[i][j] - (K0[i] * HP0[j] + K1[i] * HP1[j]);
+          P[i][j] = P[j][i] = val;
+        }
+      }
+      if (isClosure) {
+        const postTr = P[0][0] + P[1][1];
+        closureRatio = preTr / Math.max(postTr, 1e-9);
+        closureFlash = 140;
+        document.getElementById('banner').style.display = 'block';
+      }
+    }
+  }
+
+  stepCount++;
+  trueTrail.push({ x: tx, y: ty });
+  odomTrail.push({ x: ox, y: oy });
+  slamTrail.push({ x: mu[0], y: mu[1] });
+  if (trueTrail.length > 550) { trueTrail.shift(); odomTrail.shift(); slamTrail.shift(); }
+}
+
+function drawCovEllipse(cx, cy, cov00, cov01, cov11, scale, stroke, fill) {
+  const tr = cov00 + cov11;
+  const det = Math.max(0, cov00 * cov11 - cov01 * cov01);
+  const disc = Math.sqrt(Math.max(0, tr * tr * 0.25 - det));
+  const l1 = Math.max(1e-6, tr * 0.5 + disc);
+  const l2 = Math.max(1e-6, tr * 0.5 - disc);
+  const ang = 0.5 * Math.atan2(2 * cov01, cov00 - cov11);
+  // 2-sigma (chi2_2 = 5.991 -> sqrt ~ 2.447)
+  const rx = Math.sqrt(l1) * 2.447 * scale;
+  const ry = Math.sqrt(l2) * 2.447 * scale;
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-ang);
+  ctx.fillStyle = fill;
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+function getView() {
+  const w = canvas.clientWidth || 700, h = canvas.clientHeight || 550;
+  const scale = Math.min(w, h) / 21.0;
+  return { cx: w / 2, cy: h / 2, scale };
+}
+
+function render() {
+  const w = canvas.clientWidth || 700, h = canvas.clientHeight || 550;
+  ctx.clearRect(0, 0, w, h);
+  const v = getView();
+  const toS = (x, y) => ({ x: v.cx + x * v.scale, y: v.cy - y * v.scale });
+
+  // Range ring around true robot
+  const sRange = parseFloat(document.getElementById('sl-rng').value);
+  const rT = toS(tx, ty);
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.14)';
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath(); ctx.arc(rT.x, rT.y, sRange * v.scale, 0, Math.PI * 2); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Trails
+  function drawTrail(arr, col, width, dash = []) {
+    ctx.strokeStyle = col; ctx.lineWidth = width; ctx.setLineDash(dash);
+    ctx.beginPath();
+    arr.forEach((p, i) => { const s = toS(p.x, p.y); if (i === 0) ctx.moveTo(s.x, s.y); else ctx.lineTo(s.x, s.y); });
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+  drawTrail(trueTrail, 'rgba(248,250,252,0.55)', 1.5, [4, 4]);
+  drawTrail(odomTrail, 'rgba(251,113,133,0.75)', 1.7);
+  drawTrail(slamTrail, '#38bdf8', 2.2);
+
+  // Active LiDAR beams
+  const rEst = toS(mu[0], mu[1]);
+  for (const idx of activeBeams) {
+    const lm = toS(mu[3 + 2 * idx], mu[3 + 2 * idx + 1]);
+    ctx.strokeStyle = 'rgba(52, 211, 153, 0.45)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(rEst.x, rEst.y); ctx.lineTo(lm.x, lm.y); ctx.stroke();
+  }
+
+  // Landmarks: Gold star = true, Mint dot + 2-sigma ellipse = EKF estimate!
+  for (let i = 0; i < landmarks.length; i++) {
+    const tS = toS(landmarks[i].x, landmarks[i].y);
+    ctx.fillStyle = i === 0 ? '#fbbf24' : '#cbd5e1';
+    ctx.beginPath(); ctx.arc(tS.x, tS.y, i === 0 ? 5.2 : 3.8, 0, Math.PI * 2); ctx.fill();
+    if (i === 0) {
+      ctx.fillStyle = '#fde68a'; ctx.font = 'bold 11px system-ui';
+      ctx.fillText('L0 (Loop Anchor)', tS.x + 8, tS.y - 6);
+    }
+    if (seen[i]) {
+      const ix = 3 + 2 * i, iy = ix + 1;
+      const eS = toS(mu[ix], mu[iy]);
+      drawCovEllipse(eS.x, eS.y, P[ix][ix], P[ix][iy], P[iy][iy], v.scale, 'rgba(52,211,153,0.78)', 'rgba(52,211,153,0.12)');
+      ctx.fillStyle = '#34d399';
+      ctx.beginPath(); ctx.arc(eS.x, eS.y, 3.2, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  // Robot pose 2-sigma ellipse + marker
+  drawCovEllipse(rEst.x, rEst.y, P[0][0], P[0][1], P[1][1], v.scale, '#38bdf8', 'rgba(56,189,248,0.18)');
+  ctx.fillStyle = '#38bdf8';
+  ctx.beginPath(); ctx.arc(rEst.x, rEst.y, 5.5, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(rT.x, rT.y, 4.0, 0, Math.PI * 2); ctx.fill();
+
+  const odomErr = Math.hypot(ox - tx, oy - ty);
+  const slamErr = Math.hypot(mu[0] - tx, mu[1] - ty);
+  const poseSig = Math.sqrt(P[0][0] + P[1][1]);
+  const seenCnt = seen.filter(Boolean).length;
+  document.getElementById('metrics').innerHTML =
+    `<div>Mission Step     : <b>${stepCount}</b></div>` +
+    `<div>Mapped Landmarks : <b style="color:#34d399">${seenCnt} / ${landmarks.length}</b></div>` +
+    `<div>Odometry Error   : <b style="color:#fb7185">${odomErr.toFixed(3)} m</b></div>` +
+    `<div>EKF-SLAM Error   : <b style="color:#38bdf8">${slamErr.toFixed(3)} m</b></div>` +
+    `<div>Pose 1σ Radius   : <b>${poseSig.toFixed(3)} m</b></div>` +
+    `<div>Last Loop Snap   : <b style="color:#fbbf24">${closureRatio ? closureRatio.toFixed(2) + '× tighter!' : 'Pending lap 1...'}</b></div>`;
+
+  if (closureFlash > 0) {
+    closureFlash--;
+    if (closureFlash === 0) document.getElementById('banner').style.display = 'none';
+  }
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  const r = canvas.getBoundingClientRect();
+  const v = getView();
+  const wx = (e.clientX - r.left - v.cx) / v.scale;
+  const wy = (v.cy - (e.clientY - r.top)) / v.scale;
+  if (landmarks.length >= 16) return;
+  landmarks.push({ x: wx, y: wy });
+  seen.push(false);
+  mu.push(0, 0);
+  const newDim = mu.length;
+  for (const row of P) row.push(0, 0);
+  P.push(new Array(newDim).fill(0), new Array(newDim).fill(0));
+});
+
+let frame = 0;
+function tick() {
+  if (!paused && ++frame % 2 === 0) stepSim();
+  render();
+  requestAnimationFrame(tick);
+}
+
+resize();
+resetMission();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

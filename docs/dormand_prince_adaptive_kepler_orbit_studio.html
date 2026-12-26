@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 1,506 - Dormand-Prince RK45 Adaptive Kepler Orbit Studio</title>
+<style>
+  :root { --bg:#050814; --panel:#0d1528; --border:#233554; --cyan:#22d3ee; --gold:#fbbf24; --rose:#fb7185; --mint:#34d399; --text:#e2e8f0; --muted:#94a3b8; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:radial-gradient(circle at 25% 15%, #142240, var(--bg) 68%); color:var(--text); font-family:'Segoe UI',system-ui,sans-serif; padding:18px; min-height:100vh; }
+  .wrap { max-width:1160px; margin:0 auto; display:flex; flex-direction:column; gap:14px; }
+  header { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:16px 20px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; }
+  h1 { font-size:21px; color:var(--gold); }
+  .sub { font-size:13px; color:var(--muted); margin-top:3px; }
+  .grid { display:grid; grid-template-columns:1.4fr 1fr; gap:14px; }
+  @media (max-width:900px) { .grid { grid-template-columns:1fr; } }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px; display:flex; flex-direction:column; gap:10px; }
+  .card h2 { font-size:14px; color:var(--cyan); }
+  canvas { width:100%; border-radius:10px; background:#040710; border:1px solid #1e2d48; display:block; }
+  .controls { display:flex; flex-wrap:wrap; gap:14px; align-items:center; font-size:12px; color:var(--muted); }
+  input[type="range"] { accent-color:var(--gold); width:145px; }
+  .mono { font-family:ui-monospace,Consolas,monospace; font-size:12px; color:var(--mint); background:#060c18; border:1px solid #1e2d48; border-radius:8px; padding:10px; line-height:1.55; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Dormand-Prince RK45 Adaptive-Step Kepler Orbit vs. Fixed-Step RK4</h1>
+      <div class="sub">Act 1,506 | Slide Orbital Eccentricity e up to 0.90 to Watch RK45 Compress Steps Tightly Around Perihelion While Fixed-Step RK4 Spirals Away</div>
+    </div>
+    <div style="font-size:12px;color:var(--cyan);font-weight:700;">FSAL 7-Stage 5(4) Pair | Energy &amp; Runge-Lenz Conservation</div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Orbital Phase Plane (Cyan Dots = Adaptive RK45 Steps | Rose Dashed = Same-Work Fixed RK4)</h2>
+      <canvas id="orbCanvas" width="660" height="440"></canvas>
+      <div class="controls">
+        <label>Eccentricity e: <strong id="eLbl" style="color:var(--gold);">0.82</strong></label>
+        <input id="eSlider" type="range" min="10" max="90" value="82">
+        <label>Tolerance log10(tol): <strong id="tolLbl" style="color:var(--cyan);">1e-6</strong></label>
+        <input id="tolSlider" type="range" min="4" max="9" value="6">
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Step Size h(t) Compression Across 1 Full Orbit</h2>
+      <canvas id="hCanvas" width="440" height="220"></canvas>
+      <div class="mono" id="readout">Integrating Kepler orbit...</div>
+      <div style="font-size:12px;color:var(--muted);line-height:1.55;">
+        At high eccentricity (e = 0.85), gravitational acceleration surges by ((1+e)/(1-e))^2 = <strong>152x</strong> at perihelion! Dormand-Prince RK45 automatically shrinks h by 25x-50x right at closest approach and strides across aphelion, beating equal-cost fixed-step RK4 by orders of magnitude.
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function() {
+  const orbCanvas = document.getElementById('orbCanvas');
+  const octx = orbCanvas.getContext('2d');
+  const hCanvas = document.getElementById('hCanvas');
+  const hctx = hCanvas.getContext('2d');
+  const eSlider = document.getElementById('eSlider');
+  const tolSlider = document.getElementById('tolSlider');
+  const eLbl = document.getElementById('eLbl');
+  const tolLbl = document.getElementById('tolLbl');
+  const readout = document.getElementById('readout');
+
+  function rhs(y) {
+    const r2 = y[0] * y[0] + y[1] * y[1];
+    const inv = 1 / (r2 * Math.sqrt(r2));
+    return [y[2], y[3], -y[0] * inv, -y[1] * inv];
+  }
+  function add(a, b, s) { return [a[0]+s*b[0], a[1]+s*b[1], a[2]+s*b[2], a[3]+s*b[3]]; }
+
+  function solveRK45(e, tol) {
+    const T = 2 * Math.PI;
+    let y = [1 + e, 0, 0, Math.sqrt((1 - e) / (1 + e))];
+    let t = 0, h = 0.05;
+    let k1 = rhs(y);
+    const pts = [{ x: y[0], y: y[1], h: 0 }], hs = [];
+    let evals = 1;
+    while (t < T - 1e-12 && pts.length < 4000) {
+      if (t + h > T) h = T - t;
+      const k2 = rhs(add(y, k1, h / 5));
+      const y3 = [0,1,2,3].map(function(i){ return y[i] + h*(3/40*k1[i] + 9/40*k2[i]); });
+      const k3 = rhs(y3);
+      const y4 = [0,1,2,3].map(function(i){ return y[i] + h*(44/45*k1[i] - 56/15*k2[i] + 32/9*k3[i]); });
+      const k4 = rhs(y4);
+      const y5 = [0,1,2,3].map(function(i){ return y[i] + h*(19372/6561*k1[i] - 25360/2187*k2[i] + 64448/6561*k3[i] - 212/729*k4[i]); });
+      const k5 = rhs(y5);
+      const y6 = [0,1,2,3].map(function(i){ return y[i] + h*(9017/3168*k1[i] - 355/33*k2[i] + 46732/5247*k3[i] + 49/176*k4[i] - 5103/18656*k5[i]); });
+      const k6 = rhs(y6);
+      const yN = [0,1,2,3].map(function(i){ return y[i] + h*(35/384*k1[i] + 500/1113*k3[i] + 125/192*k4[i] - 2187/6784*k5[i] + 11/84*k6[i]); });
+      const k7 = rhs(yN);
+      evals += 6;
+      let err2 = 0;
+      for (let i = 0; i < 4; i++) {
+        const er = h * (71/57600*k1[i] - 71/16695*k3[i] + 71/1920*k4[i] - 17253/339200*k5[i] + 22/525*k6[i] - 1/40*k7[i]);
+        const sc = tol * 0.1 + tol * Math.max(Math.abs(y[i]), Math.abs(yN[i]));
+        err2 += (er / sc) * (er / sc);
+      }
+      const err = Math.sqrt(err2 / 4);
+      if (err <= 1) {
+        t += h; y = yN; k1 = k7;
+        pts.push({ x: y[0], y: y[1], h });
+        hs.push(h);
+        h *= Math.min(4, Math.max(0.25, 0.9 * Math.pow(Math.max(err, 1e-15), -0.2)));
+      } else {
+        h *= Math.max(0.1, Math.min(0.75, 0.9 * Math.pow(err, -0.2)));
+      }
+    }
+    return { pts, hs, yEnd: y, evals };
+  }
+
+  function solveFixedRK4(e, nSteps) {
+    const h = (2 * Math.PI) / Math.max(8, nSteps);
+    let y = [1 + e, 0, 0, Math.sqrt((1 - e) / (1 + e))];
+    const pts = [{ x: y[0], y: y[1] }];
+    for (let s = 0; s < nSteps; s++) {
+      const k1 = rhs(y);
+      const k2 = rhs(add(y, k1, 0.5 * h));
+      const k3 = rhs(add(y, k2, 0.5 * h));
+      const k4 = rhs(add(y, k3, h));
+      y = [0,1,2,3].map(function(i){ return y[i] + (h / 6) * (k1[i] + 2*k2[i] + 2*k3[i] + k4[i]); });
+      pts.push({ x: y[0], y: y[1] });
+    }
+    return { pts, yEnd: y };
+  }
+
+  function render() {
+    const e = Number(eSlider.value) / 100;
+    const pTol = Number(tolSlider.value);
+    const tol = Math.pow(10, -pTol);
+    eLbl.textContent = e.toFixed(2);
+    tolLbl.textContent = '1e-' + pTol;
+
+    const dp = solveRK45(e, tol);
+    const rk4 = solveFixedRK4(e, Math.floor(dp.evals / 4));
+
+    const W = orbCanvas.width, H = orbCanvas.height;
+    octx.clearRect(0, 0, W, H);
+    const scale = 175, ox = 215, oy = H / 2;
+    function tx(x) { return ox + x * scale; }
+    function ty(y) { return oy - y * scale; }
+
+    // Exact analytical ellipse reference
+    octx.strokeStyle = 'rgba(148,163,184,0.22)';
+    octx.lineWidth = 1.5;
+    octx.beginPath();
+    for (let k = 0; k <= 180; k++) {
+      const th = (k / 180) * 2 * Math.PI;
+      const r = (1 - e * e) / (1 - e * Math.cos(th));
+      const px = tx(r * Math.cos(th)), py = ty(r * Math.sin(th));
+      if (k === 0) octx.moveTo(px, py); else octx.lineTo(px, py);
+    }
+    octx.stroke();
+
+    // Fixed RK4 path (rose dashed)
+    octx.strokeStyle = '#fb7185';
+    octx.setLineDash([5, 4]);
+    octx.lineWidth = 1.8;
+    octx.beginPath();
+    rk4.pts.forEach(function(p, i) {
+      const px = tx(p.x), py = ty(p.y);
+      if (i === 0) octx.moveTo(px, py); else octx.lineTo(px, py);
+    });
+    octx.stroke();
+    octx.setLineDash([]);
+
+    // Adaptive RK45 curve + step dots
+    octx.strokeStyle = '#22d3ee';
+    octx.lineWidth = 2.2;
+    octx.beginPath();
+    dp.pts.forEach(function(p, i) {
+      const px = tx(p.x), py = ty(p.y);
+      if (i === 0) octx.moveTo(px, py); else octx.lineTo(px, py);
+    });
+    octx.stroke();
+    for (const p of dp.pts) {
+      octx.beginPath();
+      octx.arc(tx(p.x), ty(p.y), 2.8, 0, Math.PI * 2);
+      octx.fillStyle = '#34d399';
+      octx.fill();
+    }
+
+    // Central Star at focus (0, 0)
+    octx.beginPath();
+    octx.arc(tx(0), ty(0), 10, 0, Math.PI * 2);
+    octx.fillStyle = '#fbbf24';
+    octx.fill();
+
+    // Step size h(k) plot
+    hctx.clearRect(0, 0, hCanvas.width, hCanvas.height);
+    hctx.strokeStyle = '#334155';
+    hctx.strokeRect(36, 16, 388, 174);
+    const hMax = Math.max.apply(null, dp.hs), hMin = Math.min.apply(null, dp.hs);
+    hctx.strokeStyle = '#22d3ee';
+    hctx.lineWidth = 2.2;
+    hctx.beginPath();
+    dp.hs.forEach(function(hv, i) {
+      const x = 40 + (i / Math.max(1, dp.hs.length - 1)) * 380;
+      const y = 186 - (hv / Math.max(1e-9, hMax)) * 164;
+      if (i === 0) hctx.moveTo(x, y); else hctx.lineTo(x, y);
+    });
+    hctx.stroke();
+    hctx.fillStyle = '#94a3b8';
+    hctx.font = '11px monospace';
+    hctx.fillText('Adaptive Step h (dip = Perihelion!)', 46, 208);
+
+    const errDP = Math.hypot(dp.yEnd[0] - (1 + e), dp.yEnd[1]);
+    const errRK4 = Math.hypot(rk4.yEnd[0] - (1 + e), rk4.yEnd[1]);
+    readout.textContent =
+      'RK45 Steps: ' + dp.hs.length + ' (' + dp.evals + ' RHS evals) | h_max / h_min = ' + (hMax / Math.max(1e-9, hMin)).toFixed(1) + 'x\n' +
+      '1-Orbit Closure Err: RK45 = ' + errDP.toExponential(2) + ' vs Same-Work RK4 = ' + errRK4.toExponential(2) + '\n' +
+      'Perihelion Distance r_min = ' + (1 - e).toFixed(2) + ' | Aphelion r_max = ' + (1 + e).toFixed(2);
+  }
+
+  eSlider.addEventListener('input', render);
+  tolSlider.addEventListener('input', render);
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 875 — Eikonal Fast Marching &amp; Snell's Law Optical Studio</title>
+<style>
+  :root { --bg: #070b14; --panel: #0f172a; --border: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --cyan: #38bdf8; --gold: #fbbf24; --emerald: #34d399; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  header { text-align: center; max-width: 960px; }
+  h1 { font-size: 1.42rem; background: linear-gradient(90deg, #38bdf8, #34d399, #fbbf24); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin-top: 4px; }
+  .grid { display: grid; grid-template-columns: 480px 420px; gap: 16px; max-width: 920px; width: 100%; }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .card h2 { font-size: 0.9rem; color: var(--cyan); text-transform: uppercase; letter-spacing: 0.08em; }
+  canvas { width: 100%; background: #020617; border: 1px solid #1e293b; border-radius: 10px; display: block; cursor: crosshair; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { background: #1e293b; color: var(--text); border: 1px solid #334155; padding: 6px 11px; border-radius: 8px; cursor: pointer; font-size: 0.81rem; font-weight: 600; }
+  button:hover { border-color: var(--cyan); }
+  button.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+  .row { display: flex; align-items: center; gap: 10px; font-size: 0.83rem; color: var(--muted); }
+  .row input { flex: 1; accent-color: var(--gold); }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .stat { background: #020617; border: 1px solid #1e293b; border-radius: 9px; padding: 8px 10px; }
+  .stat .k { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; }
+  .stat .v { font-size: 0.98rem; font-weight: 700; font-family: Consolas, monospace; margin-top: 2px; }
+  .hint { font-size: 0.78rem; color: var(--muted); line-height: 1.48; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DCCCLXXV (875) — Sethian Fast Marching Eikonal Solver &amp; Snell's Law Optics</h1>
+  <div class="sub">Live |∇T(x,y)| = n(x,y) Wavefront Isochrones · Click to Move Receiver B · Shift-Click to Move Source A · Watch Light Obey Fermat's Principle!</div>
+</header>
+<div class="grid">
+  <div class="card">
+    <h2>Wavefront Arrival Time T(x, y) &amp; Fermat Ray</h2>
+    <canvas id="optCanvas" width="450" height="450"></canvas>
+    <div class="controls">
+      <button id="sc-snell" class="active">Snell Glass Slab</button>
+      <button id="sc-lens">Gradient Lens (GRIN)</button>
+      <button id="sc-maze">Geodesic U-Barrier</button>
+      <button id="sc-free">Free Space (FMM vs L₁)</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Optical &amp; Geodesic Telemetry</h2>
+    <div class="row">
+      <span>Refractive Index n₂ = <strong id="n2-val" style="color:#fbbf24">2.00</strong></span>
+      <input id="sl-n2" type="range" min="100" max="300" value="200">
+    </div>
+    <div class="stats">
+      <div class="stat"><div class="k">FMM Optical Time T(B)</div><div class="v" id="st-t" style="color:#34d399">—</div></div>
+      <div class="stat"><div class="k">Straight-Line Time</div><div class="v" id="st-ts" style="color:#fb7185">—</div></div>
+      <div class="stat"><div class="k">Measured sinθ₁/sinθ₂</div><div class="v" id="st-snell" style="color:#fbbf24">—</div></div>
+      <div class="stat"><div class="k">Exact Theory n₂/n₁</div><div class="v" id="st-th" style="color:#38bdf8">—</div></div>
+    </div>
+    <div class="hint">
+      <strong>Upwind Quadratic Godunov Stencil:</strong> Standard 4-neighbor Dijkstra traces square Manhattan wavefronts (<code>41.4%</code> error!). Sethian's Fast Marching solves <code>(T - T_x)² + (T - T_y)² = n²</code> inside a min-heap, generating circular wavefronts in free space and exact refracted Fermat rays bending toward the normal in denser optical media!
+    </div>
+    <div class="hint">
+      <strong>Controls:</strong><br>
+      • <strong>Click</strong> anywhere to relocate Receiver <strong>B</strong> (Emerald).<br>
+      • <strong>Shift + Click</strong> to relocate Source <strong>A</strong> (Gold).<br>
+      • Drag the <strong>n₂ slider</strong> in <em>Snell Glass Slab</em> or <em>GRIN Lens</em> mode to bend rays continuously!
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+  const N = 90;
+  const canvas = document.getElementById('optCanvas');
+  const ctx = canvas.getContext('2d');
+  let scene = 'snell';
+  let n2 = 2.0;
+  let src = [14, 15], dst = [76, 75];
+
+  function buildRefractive() {
+    const idx = new Float64Array(N * N);
+    for (let r = 0; r < N; r++) {
+      for (let c = 0; c < N; c++) {
+        let v = 1.0;
+        if (scene === 'snell') {
+          v = r >= 45 ? n2 : 1.0;
+        } else if (scene === 'lens') {
+          const d = Math.hypot(r - 45, c - 45) / 26;
+          v = d < 1.0 ? 1.0 + (n2 - 1.0) * (1 - d * d) : 1.0;
+        } else if (scene === 'maze') {
+          const wall1 = (r >= 24 && r <= 66 && c >= 40 && c <= 45);
+          const wall2 = (r >= 24 && r <= 29 && c >= 22 && c <= 45);
+          const wall3 = (r >= 61 && r <= 66 && c >= 22 && c <= 45);
+          v = (wall1 || wall2 || wall3) ? 0.0 : 1.0;
+        }
+        idx[r * N + c] = v;
+      }
+    }
+    return idx;
+  }
+
+  function solveFMM(nField) {
+    const INF = 1e15;
+    const T = new Float64Array(N * N).fill(INF);
+    const st = new Uint8Array(N * N);
+    const heap = [];
+    const push = (t, i) => {
+      heap.push([t, i]);
+      let k = heap.length - 1;
+      while (k > 0) {
+        const p = (k - 1) >> 1;
+        if (heap[p][0] <= heap[k][0]) break;
+        const tmp = heap[p]; heap[p] = heap[k]; heap[k] = tmp; k = p;
+      }
+    };
+    const pop = () => {
+      const top = heap[0], last = heap.pop();
+      if (heap.length) {
+        heap[0] = last;
+        let k = 0;
+        while (true) {
+          let l = 2 * k + 1, r = l + 1, m = k;
+          if (l < heap.length && heap[l][0] < heap[m][0]) m = l;
+          if (r < heap.length && heap[r][0] < heap[m][0]) m = r;
+          if (m === k) break;
+          const tmp = heap[m]; heap[m] = heap[k]; heap[k] = tmp; k = m;
+        }
+      }
+      return top;
+    };
+
+    const sIdx = src[0] * N + src[1];
+    T[sIdx] = 0; st[sIdx] = 1; push(0, sIdx);
+    const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+
+    const update = (r, c) => {
+      const nv = nField[r * N + c];
+      if (nv <= 0) return INF;
+      const tx = Math.min(c > 0 ? T[r * N + c - 1] : INF, c + 1 < N ? T[r * N + c + 1] : INF);
+      const ty = Math.min(r > 0 ? T[(r - 1) * N + c] : INF, r + 1 < N ? T[(r + 1) * N + c] : INF);
+      const a = tx < ty ? tx : ty, b = tx < ty ? ty : tx;
+      if (a >= INF * 0.5) return INF;
+      if (b >= INF * 0.5 || b - a >= nv) return a + nv;
+      return 0.5 * (a + b + Math.sqrt(Math.max(0, 2 * nv * nv - (a - b) * (a - b))));
+    };
+
+    while (heap.length) {
+      const [, u] = pop();
+      if (st[u] === 2) continue;
+      st[u] = 2;
+      const r = (u / N) | 0, c = u % N;
+      for (let d = 0; d < 4; d++) {
+        const nr = r + dirs[d][0], nc = c + dirs[d][1];
+        if (nr < 0 || nr >= N || nc < 0 || nc >= N) continue;
+        const v = nr * N + nc;
+        if (st[v] === 2 || nField[v] <= 0) continue;
+        const tn = update(nr, nc);
+        if (tn < T[v]) { T[v] = tn; st[v] = 1; push(tn, v); }
+      }
+    }
+    return T;
+  }
+
+  function traceRay(T) {
+    let y = dst[0], x = dst[1];
+    const pts = [[y, x]];
+    for (let it = 0; it < 1600; it++) {
+      if (Math.hypot(y - src[0], x - src[1]) < 0.8) { pts.push([src[0], src[1]]); break; }
+      const r = Math.max(1, Math.min(N - 2, Math.round(y)));
+      const c = Math.max(1, Math.min(N - 2, Math.round(x)));
+      const l = T[r * N + c - 1], ri = T[r * N + c + 1], u = T[(r - 1) * N + c], dn = T[(r + 1) * N + c], mid = T[r * N + c];
+      const dx = (ri < 1e9 && l < 1e9) ? 0.5 * (ri - l) : (ri < 1e9 ? ri - mid : mid - l);
+      const dy = (dn < 1e9 && u < 1e9) ? 0.5 * (dn - u) : (dn < 1e9 ? dn - mid : mid - u);
+      const g = Math.hypot(dx, dy);
+      if (g < 1e-9) break;
+      y = Math.max(0, Math.min(N - 1, y - 0.3 * dy / g));
+      x = Math.max(0, Math.min(N - 1, x - 0.3 * dx / g));
+      pts.push([y, x]);
+    }
+    return pts;
+  }
+
+  function render() {
+    const nField = buildRefractive();
+    const T = solveFMM(nField);
+    const ray = traceRay(T);
+    const cell = canvas.width / N;
+    const img = ctx.createImageData(canvas.width, canvas.height);
+
+    let tMax = 1;
+    for (let i = 0; i < N * N; i++) if (T[i] < 1e9 && T[i] > tMax) tMax = T[i];
+
+    for (let py = 0; py < canvas.height; py++) {
+      const r = Math.min(N - 1, Math.floor(py / cell));
+      for (let px = 0; px < canvas.width; px++) {
+        const c = Math.min(N - 1, Math.floor(px / cell));
+        const idx = r * N + c;
+        const p = (py * canvas.width + px) * 4;
+        if (nField[idx] <= 0) {
+          img.data[p] = 51; img.data[p + 1] = 65; img.data[p + 2] = 85; img.data[p + 3] = 255;
+        } else {
+          const tv = T[idx];
+          const u = Math.min(1, tv / tMax);
+          const wave = Math.abs((tv / 5.5) - Math.round(tv / 5.5)) < 0.08 ? 48 : 0;
+          const glass = nField[idx] > 1.02 ? 22 : 0;
+          img.data[p] = Math.min(255, Math.round(10 + 40 * (1 - u)) + wave);
+          img.data[p + 1] = Math.min(255, Math.round(22 + 95 * (1 - u)) + wave + glass);
+          img.data[p + 2] = Math.min(255, Math.round(48 + 145 * (1 - u * 0.7)) + wave + glass * 2);
+          img.data[p + 3] = 255;
+        }
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    if (scene === 'snell') {
+      ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(0, 45 * cell); ctx.lineTo(canvas.width, 45 * cell); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Straight reference line
+    ctx.strokeStyle = 'rgba(251,113,133,0.45)'; ctx.setLineDash([4, 4]); ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo((src[1] + 0.5) * cell, (src[0] + 0.5) * cell); ctx.lineTo((dst[1] + 0.5) * cell, (dst[0] + 0.5) * cell); ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Fermat Ray
+    ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 3;
+    ctx.beginPath();
+    ray.forEach(([ry, rx], i) => {
+      const px = (rx + 0.5) * cell, py = (ry + 0.5) * cell;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+
+    // Markers A and B
+    const dot = (pt, col, lbl) => {
+      const px = (pt[1] + 0.5) * cell, py = (pt[0] + 0.5) * cell;
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(px, py, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#020617'; ctx.font = 'bold 10px Consolas'; ctx.fillText(lbl, px - 3, py + 3.5);
+    };
+    dot(src, '#fbbf24', 'A');
+    dot(dst, '#34d399', 'B');
+
+    // Telemetry
+    const tFmm = T[dst[0] * N + dst[1]];
+    let tStr = 0;
+    const steps = 120;
+    const dist = Math.hypot(dst[0] - src[0], dst[1] - src[1]);
+    for (let k = 0; k < steps; k++) {
+      const f = (k + 0.5) / steps;
+      const rr = Math.round(src[0] + f * (dst[0] - src[0]));
+      const cc = Math.round(src[1] + f * (dst[1] - src[1]));
+      const nv = nField[rr * N + cc];
+      tStr += (nv > 0 ? nv : 999) * (dist / steps);
+    }
+    document.getElementById('st-t').textContent = tFmm < 1e9 ? tFmm.toFixed(2) : 'BLOCKED';
+    document.getElementById('st-ts').textContent = tStr < 5000 ? tStr.toFixed(2) : 'BLOCKED';
+
+    if (scene === 'snell' && ((src[0] < 45 && dst[0] > 45) || (src[0] > 45 && dst[0] < 45))) {
+      let xHit = null;
+      for (let i = 0; i < ray.length - 1; i++) {
+        const [y0, x0] = ray[i], [y1, x1] = ray[i + 1];
+        if ((y0 >= 45 && y1 <= 45) || (y0 <= 45 && y1 >= 45)) {
+          xHit = x0 + (45 - y0) / (y1 - y0 || 1) * (x1 - x0); break;
+        }
+      }
+      if (xHit !== null) {
+        const top = src[0] < 45 ? src : dst, bot = src[0] < 45 ? dst : src;
+        const s1 = Math.abs(xHit - top[1]) / Math.hypot(xHit - top[1], 45 - top[0]);
+        const s2 = Math.abs(bot[1] - xHit) / Math.hypot(bot[1] - xHit, bot[0] - 45);
+        document.getElementById('st-snell').textContent = s2 > 1e-4 ? (s1 / s2).toFixed(3) : '∞';
+        document.getElementById('st-th').textContent = n2.toFixed(3);
+      }
+    } else {
+      document.getElementById('st-snell').textContent = 'N/A';
+      document.getElementById('st-th').textContent = scene === 'free' ? '1.000' : n2.toFixed(2);
+    }
+  }
+
+  ['snell', 'lens', 'maze', 'free'].forEach(k => {
+    document.getElementById('sc-' + k).addEventListener('click', () => {
+      ['snell', 'lens', 'maze', 'free'].forEach(o => document.getElementById('sc-' + o).classList.remove('active'));
+      document.getElementById('sc-' + k).classList.add('active');
+      scene = k;
+      if (k === 'maze') { src = [45, 30]; dst = [45, 72]; }
+      else { src = [14, 15]; dst = [76, 75]; }
+      render();
+    });
+  });
+  document.getElementById('sl-n2').addEventListener('input', e => {
+    n2 = Number(e.target.value) / 100;
+    document.getElementById('n2-val').textContent = n2.toFixed(2);
+    render();
+  });
+  canvas.addEventListener('click', e => {
+    const r = canvas.getBoundingClientRect();
+    const c = Math.max(2, Math.min(N - 3, Math.floor((e.clientX - r.left) / r.width * N)));
+    const row = Math.max(2, Math.min(N - 3, Math.floor((e.clientY - r.top) / r.height * N)));
+    if (e.shiftKey) src = [row, c]; else dst = [row, c];
+    render();
+  });
+  render();
+})();
+</script>
+</body>
+</html>

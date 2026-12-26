@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,530: 2D Simplex LP Polytope &amp; Strong Duality Studio</title>
+<style>
+  :root {
+    --bg: #070c15; --panel: #10192a; --border: #1e2d48;
+    --text: #e2e8f0; --muted: #94a3b8;
+    --poly: #38bdf8; --opt: #34d399; --piv: #fbbf24; --iso: #f43f5e;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; padding: 18px; }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { font-size: 1.35rem; font-weight: 700; margin-bottom: 4px; color: #f8fafc; }
+  .sub { color: var(--muted); font-size: 0.88rem; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: 1fr 330px; gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  canvas { width: 100%; height: 490px; display: block; background: #050911; border-radius: 8px; border: 1px solid #162238; }
+  .ctrl { margin-bottom: 10px; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 0.8rem; color: var(--muted); margin-bottom: 3px; }
+  input[type=range] { width: 100%; accent-color: var(--poly); }
+  .stat { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid #17233a; font-size: 0.83rem; }
+  .stat:last-child { border-bottom: none; }
+  .badge { margin-top: 10px; padding: 8px 10px; border-radius: 6px; background: rgba(52,211,153,0.12); border: 1px solid rgba(52,211,153,0.35); color: #6ee7b7; font-size: 0.8rem; font-weight: 600; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act 1,530: 2D Simplex LP Polytope &amp; Strong Duality Studio</h1>
+  <div class="sub">Adjust profit vector (c1, c2) and resource limits (b1, b2, b3) to watch the Simplex pivot trail around the convex polytope and verify c^T x* == b^T y* live.</div>
+  <div class="grid">
+    <div class="card">
+      <canvas id="lp" width="740" height="490"></canvas>
+    </div>
+    <div class="card">
+      <div class="ctrl"><label><span>Objective c1 (x1 profit)</span><span id="c1Val">5.0</span></label><input id="c1" type="range" min="0.5" max="10" step="0.5" value="5.0" /></div>
+      <div class="ctrl"><label><span>Objective c2 (x2 profit)</span><span id="c2Val">4.0</span></label><input id="c2" type="range" min="0.5" max="10" step="0.5" value="4.0" /></div>
+      <div class="ctrl"><label><span>Constraint 1: x1 + 2 x2 &lt;= b1</span><span id="b1Val">14.0</span></label><input id="b1" type="range" min="6" max="20" step="0.5" value="14.0" /></div>
+      <div class="ctrl"><label><span>Constraint 2: 2 x1 + x2 &lt;= b2</span><span id="b2Val">15.0</span></label><input id="b2" type="range" min="6" max="20" step="0.5" value="15.0" /></div>
+      <div class="ctrl"><label><span>Constraint 3: x1 + x2 &lt;= b3</span><span id="b3Val">9.0</span></label><input id="b3" type="range" min="5" max="14" step="0.5" value="9.0" /></div>
+      <div class="stat"><span>Optimal Primal x*</span><strong id="xOut" style="color:var(--opt)">(0, 0)</strong></div>
+      <div class="stat"><span>Primal Value c^T x*</span><strong id="pObjOut" style="color:var(--opt)">0.00</strong></div>
+      <div class="stat"><span>Dual Shadow Prices y*</span><strong id="yOut" style="color:var(--piv)">(0, 0, 0)</strong></div>
+      <div class="stat"><span>Dual Value b^T y*</span><strong id="dObjOut" style="color:var(--piv)">0.00</strong></div>
+      <div class="stat"><span>Simplex Pivots</span><strong id="pivOut">0</strong></div>
+      <div class="badge" id="dualBox">Strong Duality Gap: 0.00e+0</div>
+    </div>
+  </div>
+</div>
+<script>
+const canvas = document.getElementById('lp');
+const ctx = canvas.getContext('2d');
+const A = [[1, 2], [2, 1], [1, 1]];
+
+function solveSimplex(b, c) {
+  const m = 3, n = 2;
+  const T = Array.from({length: m + 1}, () => new Array(n + m + 1).fill(0));
+  for (let i = 0; i < m; i++) {
+    T[i][0] = A[i][0]; T[i][1] = A[i][1];
+    T[i][n + i] = 1; T[i][n + m] = b[i];
+  }
+  T[m][0] = -c[0]; T[m][1] = -c[1];
+  const basis = [2, 3, 4];
+  const path = [[0, 0]];
+  let pivots = 0;
+
+  while (pivots < 20) {
+    let ent = -1, minRc = -1e-9;
+    for (let j = 0; j < n + m; j++) {
+      if (T[m][j] < minRc) { minRc = T[m][j]; ent = j; }
+    }
+    if (ent === -1) break;
+    let lev = -1, bestR = Infinity;
+    for (let i = 0; i < m; i++) {
+      if (T[i][ent] > 1e-9) {
+        const r = T[i][n + m] / T[i][ent];
+        if (r < bestR - 1e-11) { bestR = r; lev = i; }
+      }
+    }
+    if (lev === -1) break;
+    const piv = T[lev][ent];
+    for (let j = 0; j <= n + m; j++) T[lev][j] /= piv;
+    for (let i = 0; i <= m; i++) {
+      if (i !== lev) {
+        const f = T[i][ent];
+        for (let j = 0; j <= n + m; j++) T[i][j] -= f * T[lev][j];
+      }
+    }
+    basis[lev] = ent;
+    pivots++;
+    const x = [0, 0];
+    for (let i = 0; i < m; i++) if (basis[i] < 2) x[basis[i]] = T[i][n + m];
+    path.push(x);
+  }
+  const x = [0, 0];
+  for (let i = 0; i < m; i++) if (basis[i] < 2) x[basis[i]] = T[i][n + m];
+  const y = [T[m][2], T[m][3], T[m][4]];
+  return { x, y, obj: T[m][n + m], path, pivots };
+}
+
+function feasiblePoly(b) {
+  // Half-plane clip square [0, 12] x [0, 12] against A x <= b
+  let poly = [[0, 0], [12, 0], [12, 12], [0, 12]];
+  for (let i = 0; i < 3; i++) {
+    const a1 = A[i][0], a2 = A[i][1], rhs = b[i];
+    const next = [];
+    for (let k = 0; k < poly.length; k++) {
+      const p = poly[k], q = poly[(k + 1) % poly.length];
+      const dp = a1 * p[0] + a2 * p[1] - rhs;
+      const dq = a1 * q[0] + a2 * q[1] - rhs;
+      if (dp <= 1e-9) next.push(p);
+      if ((dp <= 1e-9) !== (dq <= 1e-9)) {
+        const t = dp / (dp - dq);
+        next.push([p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])]);
+      }
+    }
+    poly = next;
+  }
+  return poly;
+}
+
+function render() {
+  const c = [parseFloat(document.getElementById('c1').value), parseFloat(document.getElementById('c2').value)];
+  const b = [parseFloat(document.getElementById('b1').value), parseFloat(document.getElementById('b2').value), parseFloat(document.getElementById('b3').value)];
+  const sol = solveSimplex(b, c);
+  const poly = feasiblePoly(b);
+
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  const padL = 55, padB = 45, sc = 36;
+  const toPx = (x, y) => [padL + x * sc, H - padB - y * sc];
+
+  // Grid
+  ctx.strokeStyle = '#132036'; ctx.lineWidth = 1;
+  for (let g = 0; g <= 11; g++) {
+    const p1 = toPx(g, 0), p2 = toPx(g, 11);
+    ctx.beginPath(); ctx.moveTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.stroke();
+    const q1 = toPx(0, g), q2 = toPx(11, g);
+    ctx.beginPath(); ctx.moveTo(q1[0], q1[1]); ctx.lineTo(q2[0], q2[1]); ctx.stroke();
+  }
+  // Axes
+  ctx.strokeStyle = '#475569'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(padL, 20); ctx.lineTo(padL, H - padB); ctx.lineTo(W - 20, H - padB); ctx.stroke();
+
+  // Feasible polytope
+  if (poly.length >= 3) {
+    ctx.fillStyle = 'rgba(56,189,248,0.18)';
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    poly.forEach((pt, idx) => {
+      const p = toPx(pt[0], pt[1]);
+      if (idx === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]);
+    });
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+
+  // Constraint boundary lines
+  const cols = ['#60a5fa', '#a78bfa', '#34d399'];
+  for (let i = 0; i < 3; i++) {
+    const xInt = b[i] / A[i][0], yInt = b[i] / A[i][1];
+    const p1 = toPx(xInt, 0), p2 = toPx(0, yInt);
+    ctx.strokeStyle = cols[i];
+    ctx.lineWidth = sol.y[i] > 1e-6 ? 2.4 : 1.1;
+    ctx.setLineDash(sol.y[i] > 1e-6 ? [] : [5, 5]);
+    ctx.beginPath(); ctx.moveTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // Optimal iso-profit hyperplane c1 x1 + c2 x2 = obj
+  const pIso1 = toPx(sol.obj / c[0], 0);
+  const pIso2 = toPx(0, sol.obj / c[1]);
+  ctx.strokeStyle = '#f43f5e'; ctx.lineWidth = 2.2; ctx.setLineDash([7, 4]);
+  ctx.beginPath(); ctx.moveTo(pIso1[0], pIso1[1]); ctx.lineTo(pIso2[0], pIso2[1]); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Simplex pivot path
+  ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  sol.path.forEach((pt, idx) => {
+    const p = toPx(pt[0], pt[1]);
+    if (idx === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]);
+  });
+  ctx.stroke();
+  sol.path.forEach((pt, idx) => {
+    const p = toPx(pt[0], pt[1]);
+    ctx.fillStyle = idx === sol.path.length - 1 ? '#34d399' : '#fbbf24';
+    ctx.beginPath(); ctx.arc(p[0], p[1], idx === sol.path.length - 1 ? 7 : 4.5, 0, Math.PI * 2); ctx.fill();
+  });
+
+  const pObj = c[0] * sol.x[0] + c[1] * sol.x[1];
+  const dObj = b[0] * sol.y[0] + b[1] * sol.y[1] + b[2] * sol.y[2];
+  document.getElementById('xOut').textContent = '(' + sol.x[0].toFixed(2) + ', ' + sol.x[1].toFixed(2) + ')';
+  document.getElementById('pObjOut').textContent = pObj.toFixed(3);
+  document.getElementById('yOut').textContent = '(' + sol.y.map(v => v.toFixed(2)).join(', ') + ')';
+  document.getElementById('dObjOut').textContent = dObj.toFixed(3);
+  document.getElementById('pivOut').textContent = String(sol.pivots);
+  document.getElementById('dualBox').textContent = 'Strong Duality Gap |c^T x* - b^T y*| = ' + Math.abs(pObj - dObj).toExponential(2);
+}
+
+['c1', 'c2', 'b1', 'b2', 'b3'].forEach(id => {
+  const el = document.getElementById(id);
+  el.addEventListener('input', () => {
+    document.getElementById(id + 'Val').textContent = parseFloat(el.value).toFixed(1);
+    render();
+  });
+});
+render();
+</script>
+</body>
+</html>

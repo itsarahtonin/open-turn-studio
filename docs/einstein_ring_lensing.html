@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>General Relativity Gravitational Lensing &amp; Einstein Ring</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #38bdf8;
+    --gold: #f6ad55;
+    --canvas-bg: #03050a;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #0284c7;
+      --gold: #d97706;
+      --canvas-bg: #050811;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--gold); }
+  button.active {
+    background: color-mix(in srgb, var(--gold) 20%, transparent);
+    border-color: var(--gold);
+    color: var(--gold);
+  }
+  canvas {
+    width: 100%;
+    height: 274px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    cursor: grab;
+    touch-action: none;
+  }
+  canvas:active { cursor: grabbing; }
+  .controls {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr;
+    gap: 10px;
+    margin-top: 8px;
+    align-items: center;
+  }
+  .ctrl { font-size: 11px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; }
+  .ctrl-top { display: flex; justify-content: space-between; color: var(--text); font-weight: 600; }
+  input[type=range] { width: 100%; accent-color: var(--gold); }
+  .footer {
+    margin-top: 6px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">General Relativity Gravitational Lensing &amp; Einstein Ring</div>
+      <div class="sub">Drag the Black Hole lens across the golden background galaxy · perfect alignment blooms into a 360° Einstein Ring!</div>
+    </div>
+    <div class="btns">
+      <button id="btnSingle" class="active">Single Black Hole</button>
+      <button id="btnBinary">Binary Lens</button>
+      <button id="btnAlign">Snap Einstein Ring!</button>
+      <button id="btnGrid" class="active">Sky Grid</button>
+    </div>
+  </div>
+
+  <canvas id="cv" width="756" height="274" aria-label="Real-time gravitational lensing and Einstein ring raytracer"></canvas>
+
+  <div class="controls">
+    <div class="ctrl">
+      <div class="ctrl-top"><span>Einstein Radius (θ_E ∝ √Mass)</span><span id="vRe">42 px</span></div>
+      <input id="slRe" type="range" min="16" max="76" step="1" value="42">
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-top"><span>Lens–Galaxy Offset (β / θ_E)</span><span id="vBeta">0.00</span></div>
+      <div style="font-size:10.5px;color:var(--muted);">At β = 0: perfect ring! At β > 0: twin asymmetric arcs!</div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span>Exact Einstein lens equation: β = θ − (θ_E² / |θ|²)·θ · inner shadow = Schwarzschild photon sphere!</span>
+    <span class="badge" id="stats">Mode: Single Lens · Magnification μ = ∞ (Einstein Ring)</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const btnSingle = document.getElementById('btnSingle');
+  const btnBinary = document.getElementById('btnBinary');
+  const btnAlign = document.getElementById('btnAlign');
+  const btnGrid = document.getElementById('btnGrid');
+  const slRe = document.getElementById('slRe');
+  const vRe = document.getElementById('vRe');
+  const vBeta = document.getElementById('vBeta');
+  const stats = document.getElementById('stats');
+
+  // Render pixel-exact gravitational lensing on crisp 252x91 raytraced buffer (scaled smoothly to 756x274)
+  const RW = 252, RH = 91;
+  const off = document.createElement('canvas');
+  off.width = RW; off.height = RH;
+  const offCtx = off.getContext('2d');
+  const img = offCtx.createImageData(RW, RH);
+
+  const SRC_X = RW * 0.50, SRC_Y = RH * 0.50;
+  let lensX = RW * 0.42, lensY = RH * 0.47;
+  let rE = 15.0; // in RW pixels (15 * 3 = 45 display px)
+  let binary = false;
+  let showGrid = true;
+  let pointerActive = false;
+  let autoT = 0;
+  let visible = true;
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // Deterministic background starfield (45 crisp stars)
+  const stars = [];
+  let sSeed = 179;
+  const rand = () => { sSeed = (sSeed * 1664525 + 1013904223) >>> 0; return sSeed / 4294967296; };
+  for (let i = 0; i < 48; i++) {
+    stars.push({
+      x: 8 + rand() * (RW - 16),
+      y: 6 + rand() * (RH - 12),
+      r: 0.7 + rand() * 0.9,
+      c: i % 3 === 0 ? [150, 215, 255] : (i % 3 === 1 ? [255, 230, 175] : [225, 235, 255])
+    });
+  }
+
+  function sampleSky(sx, sy) {
+    let r = 4, g = 7, b = 14;
+
+    // Optional celestial coordinate grid (makes spacetime warping crystal clear!)
+    if (showGrid) {
+      const gx = Math.abs(((sx % 18) + 18) % 18 - 9);
+      const gy = Math.abs(((sy % 18) + 18) % 18 - 9);
+      if (gx > 8.55 || gy > 8.55) { r += 16; g += 28; b += 48; }
+    }
+
+    // Background Spiral Galaxy centered at (SRC_X, SRC_Y)
+    const dx = sx - SRC_X, dy = sy - SRC_Y;
+    const d2 = dx * dx + dy * dy;
+    if (d2 < 340) {
+      const d = Math.sqrt(d2);
+      const ang = Math.atan2(dy, dx);
+      // Warm golden bulge + twin cyan-violet spiral arms!
+      const bulge = Math.exp(-d2 * 0.042);
+      const armWave = 0.5 + 0.5 * Math.cos(2 * ang - d * 0.52);
+      const disk = Math.exp(-d * 0.14) * (0.28 + 0.72 * armWave * armWave);
+      r += 255 * bulge + 125 * disk;
+      g += 205 * bulge + 165 * disk;
+      b += 110 * bulge + 245 * disk;
+    }
+
+    // Distant second crimson-magenta nebula off to the right
+    const n2x = sx - RW * 0.74, n2y = sy - RH * 0.34;
+    const nd2 = n2x * n2x + n2y * n2y;
+    if (nd2 < 140) {
+      const e = Math.exp(-nd2 * 0.055);
+      r += 245 * e; g += 85 * e; b += 175 * e;
+    }
+
+    // Crisp background stars
+    for (let i = 0; i < stars.length; i++) {
+      const st = stars[i];
+      const sdx = sx - st.x, sdy = sy - st.y;
+      const sd2 = sdx * sdx + sdy * sdy;
+      if (sd2 < 3.6) {
+        const br = Math.exp(-sd2 * 1.45);
+        r += st.c[0] * br; g += st.c[1] * br; b += st.c[2] * br;
+      }
+    }
+    return [r, g, b];
+  }
+
+  function render() {
+    const d = img.data;
+    const re2 = rE * rE;
+    const lenses = binary
+      ? [
+          { x: lensX - 11, y: lensY - 4, m: re2 * 0.55, sh: rE * 0.25 },
+          { x: lensX + 11, y: lensY + 4, m: re2 * 0.55, sh: rE * 0.25 }
+        ]
+      : [{ x: lensX, y: lensY, m: re2, sh: rE * 0.32 }];
+
+    for (let y = 0; y < RH; y++) {
+      for (let x = 0; x < RW; x++) {
+        let sx = x, sy = y;
+        let inShadow = false;
+        let photonRing = 0;
+
+        for (let i = 0; i < lenses.length; i++) {
+          const L = lenses[i];
+          const dx = x - L.x, dy = y - L.y;
+          const dist2 = dx * dx + dy * dy;
+          if (dist2 < L.sh * L.sh) { inShadow = true; break; }
+          const dist = Math.sqrt(dist2);
+          if (Math.abs(dist - L.sh * 1.12) < 0.9) photonRing = Math.max(photonRing, 0.7);
+          const defl = L.m / (dist2 + 0.01);
+          sx -= dx * defl;
+          sy -= dy * defl;
+        }
+
+        const o = (y * RW + x) * 4;
+        if (inShadow) {
+          d[o] = 2; d[o + 1] = 2; d[o + 2] = 5; d[o + 3] = 255;
+        } else {
+          const rgb = sampleSky(sx, sy);
+          d[o] = Math.min(255, rgb[0] + photonRing * 255);
+          d[o + 1] = Math.min(255, rgb[1] + photonRing * 185);
+          d[o + 2] = Math.min(255, rgb[2] + photonRing * 95);
+          d[o + 3] = 255;
+        }
+      }
+    }
+
+    offCtx.putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(off, 0, 0, cv.width, cv.height);
+
+    // Subtle dashed Einstein radius guide circle
+    const scaleX = cv.width / RW, scaleY = cv.height / RH;
+    if (!binary) {
+      ctx.save();
+      ctx.setLineDash([4, 5]);
+      ctx.strokeStyle = 'rgba(246, 173, 85, 0.32)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.arc(lensX * scaleX, lensY * scaleY, rE * scaleX, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const betaNorm = Math.hypot(lensX - SRC_X, lensY - SRC_Y) / Math.max(1, rE);
+    vRe.textContent = `${Math.round(rE * 3)} px`;
+    vBeta.textContent = betaNorm.toFixed(2);
+    const mag = betaNorm < 0.04
+      ? '∞ (360° Einstein Ring!)'
+      : ((betaNorm * betaNorm + 2) / (betaNorm * Math.sqrt(betaNorm * betaNorm + 4))).toFixed(2) + '×';
+    stats.textContent = `Mode: ${binary ? 'Binary Lens' : 'Single Black Hole'} · Point-Source Magnification μ = ${mag}`;
+  }
+
+  function moveLens(e) {
+    const r = cv.getBoundingClientRect();
+    lensX = Math.max(8, Math.min(RW - 8, ((e.clientX - r.left) / r.width) * RW));
+    lensY = Math.max(6, Math.min(RH - 6, ((e.clientY - r.top) / r.height) * RH));
+    render();
+  }
+
+  cv.addEventListener('pointerdown', (e) => { pointerActive = true; moveLens(e); });
+  cv.addEventListener('pointermove', (e) => { if (e.buttons || pointerActive) { pointerActive = true; moveLens(e); } });
+  cv.addEventListener('pointerleave', () => { pointerActive = false; });
+
+  btnSingle.addEventListener('click', () => {
+    binary = false; btnSingle.classList.add('active'); btnBinary.classList.remove('active'); render();
+  });
+  btnBinary.addEventListener('click', () => {
+    binary = true; btnBinary.classList.add('active'); btnSingle.classList.remove('active'); render();
+  });
+  btnAlign.addEventListener('click', () => {
+    pointerActive = true;
+    lensX = SRC_X; lensY = SRC_Y;
+    render();
+  });
+  btnGrid.addEventListener('click', () => {
+    showGrid = !showGrid;
+    btnGrid.classList.toggle('active', showGrid);
+    render();
+  });
+  slRe.addEventListener('input', () => {
+    rE = parseFloat(slRe.value) / 3.0;
+    render();
+  });
+
+  function loop() {
+    if (visible && !pointerActive && !reducedMotion) {
+      autoT += 0.018;
+      // Gentle figure-8 pass right across the galaxy center so the Einstein Ring periodically blooms!
+      lensX = SRC_X + Math.sin(autoT) * 32;
+      lensY = SRC_Y + Math.sin(autoT * 2) * 10;
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; }).observe(cv);
+  }
+
+  render();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

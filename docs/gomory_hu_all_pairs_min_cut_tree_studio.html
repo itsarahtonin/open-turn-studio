@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,764 - Gomory-Hu All-Pairs Min-Cut Tree Studio</title>
+<style>
+  :root { --bg:#0d1018; --card:#151a26; --b:#273049; --ink:#edf2ff; --mut:#9aa8c7; --gold:#f6c453; --cyan:#4fd1ff; --eme:#4ee09c; --rose:#ff729f; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:'Segoe UI',system-ui,sans-serif; background:var(--bg); color:var(--ink); padding:20px; }
+  .wrap { max-width:1100px; margin:0 auto; }
+  h1 { margin:0 0 4px; color:var(--cyan); font-size:25px; }
+  .sub { color:var(--mut); font-size:14px; margin:0 0 14px; }
+  .bar { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px; }
+  button { background:#1d2436; color:var(--ink); border:1px solid var(--b); border-radius:8px; padding:7px 12px; font-weight:600; cursor:pointer; font-size:13px; }
+  button:hover, button.hi { background:var(--cyan); color:#0d1018; border-color:var(--cyan); }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  .card { background:var(--card); border:1px solid var(--b); border-radius:14px; padding:14px; }
+  canvas { width:100%; height:360px; background:#090c12; border:1px solid var(--b); border-radius:10px; display:block; cursor:pointer; }
+  .info { margin-top:12px; background:var(--card); border:1px solid var(--b); border-radius:12px; padding:12px 16px; font-family:Consolas,monospace; font-size:13px; color:#dce6ff; }
+  @media (max-width:860px) { .grid { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Gomory-Hu All-Pairs Minimum Cut Tree Studio</h1>
+  <p class="sub">Act 1,764: Click any TWO vertices (u, v) on either canvas! The N-1 edge Gomory-Hu Tree (right) encodes ALL C(N,2) = 28 exact min-cuts via its unique path bottleneck edge.</p>
+  <div class="bar">
+    <button class="hi" id="btnNew">Generate New 8-Node Weighted Graph</button>
+    <button id="btnBridge">Load Twin-Cluster Bridge Graph</button>
+  </div>
+  <div class="grid">
+    <div class="card">
+      <div style="font-weight:700;color:var(--gold);margin-bottom:8px;">Original Weighted Graph G (Pink = Exact Min-Cut Edges!)</div>
+      <canvas id="cvG" width="500" height="360"></canvas>
+    </div>
+    <div class="card">
+      <div style="font-weight:700;color:var(--eme);margin-bottom:8px;">Gomory-Hu Cut Tree T (Gold = u-v Path, Pink = Bottleneck!)</div>
+      <canvas id="cvT" width="500" height="360"></canvas>
+    </div>
+  </div>
+  <div class="info" id="info">Click two nodes to inspect their exact u-v min-cut!</div>
+</div>
+
+<script>
+const N = 8;
+let mat = [], ghEdges = [], sel = [0, 5];
+
+function posCircle(i) {
+  const ang = -Math.PI / 2 + (i * Math.PI * 2) / N;
+  return [250 + Math.cos(ang) * 145, 180 + Math.sin(ang) * 130];
+}
+
+function maxFlowCut(s, t) {
+  const cap = mat.map(r => [...r]);
+  let flow = 0;
+  while (true) {
+    const par = new Array(N).fill(-1); par[s] = s;
+    const q = [s];
+    while (q.length && par[t] === -1) {
+      const u = q.shift();
+      for (let v = 0; v < N; v++) if (par[v] === -1 && cap[u][v] > 0) { par[v] = u; q.push(v); }
+    }
+    if (par[t] === -1) break;
+    let bn = 1e9;
+    for (let v = t; v !== s; v = par[v]) bn = Math.min(bn, cap[par[v]][v]);
+    for (let v = t; v !== s; v = par[v]) { cap[par[v]][v] -= bn; cap[v][par[v]] += bn; }
+    flow += bn;
+  }
+  const vis = new Array(N).fill(false); vis[s] = true;
+  const q = [s];
+  while (q.length) {
+    const u = q.shift();
+    for (let v = 0; v < N; v++) if (!vis[v] && cap[u][v] > 0) { vis[v] = true; q.push(v); }
+  }
+  return { flow, vis };
+}
+
+function buildGH() {
+  const par = new Array(N).fill(0);
+  const wt = new Array(N).fill(0);
+  for (let i = 1; i < N; i++) {
+    const { flow, vis } = maxFlowCut(i, par[i]);
+    wt[i] = flow;
+    for (let j = i + 1; j < N; j++) if (vis[j] && par[j] === par[i]) par[j] = i;
+  }
+  ghEdges = [];
+  for (let i = 1; i < N; i++) ghEdges.push([i, par[i], wt[i]]);
+}
+
+function findTreePath(u, v) {
+  const adj = Array.from({ length: N }, () => []);
+  ghEdges.forEach(([a, b, w], idx) => { adj[a].push([b, w, idx]); adj[b].push([a, w, idx]); });
+  const par = new Array(N).fill(-1), pe = new Array(N).fill(-1);
+  par[u] = u;
+  const q = [u];
+  while (q.length && par[v] === -1) {
+    const x = q.shift();
+    for (const [y, w, idx] of adj[x]) if (par[y] === -1) { par[y] = x; pe[y] = idx; q.push(y); }
+  }
+  const pathIdx = [];
+  for (let x = v; x !== u; x = par[x]) pathIdx.push(pe[x]);
+  return pathIdx;
+}
+
+function cutPartitionFromTreeEdge(rmIdx) {
+  const adj = Array.from({ length: N }, () => []);
+  ghEdges.forEach(([a, b], idx) => { if (idx !== rmIdx) { adj[a].push(b); adj[b].push(a); } });
+  const side = new Array(N).fill(false); side[sel[0]] = true;
+  const q = [sel[0]];
+  while (q.length) {
+    const x = q.shift();
+    for (const y of adj[x]) if (!side[y]) { side[y] = true; q.push(y); }
+  }
+  return side;
+}
+
+function render() {
+  const [u, v] = sel;
+  const pathIdx = findTreePath(u, v);
+  let bnIdx = pathIdx[0];
+  pathIdx.forEach(idx => { if (ghEdges[idx][2] < ghEdges[bnIdx][2]) bnIdx = idx; });
+  const bnVal = ghEdges[bnIdx][2];
+  const side = cutPartitionFromTreeEdge(bnIdx);
+  const direct = maxFlowCut(u, v).flow;
+
+  // Draw Original Graph
+  const ctxG = document.getElementById('cvG').getContext('2d');
+  ctxG.clearRect(0, 0, 500, 360);
+  let cutSum = 0;
+  for (let i = 0; i < N; i++) {
+    for (let j = i + 1; j < N; j++) {
+      if (mat[i][j] <= 0) continue;
+      const [x1, y1] = posCircle(i), [x2, y2] = posCircle(j);
+      const crosses = side[i] !== side[j];
+      if (crosses) cutSum += mat[i][j];
+      ctxG.beginPath(); ctxG.moveTo(x1, y1); ctxG.lineTo(x2, y2);
+      ctxG.strokeStyle = crosses ? '#ff729f' : 'rgba(135,160,210,0.38)';
+      ctxG.lineWidth = crosses ? 3.5 : 1.8;
+      if (crosses) ctxG.setLineDash([6, 4]); else ctxG.setLineDash([]);
+      ctxG.stroke();
+      ctxG.setLineDash([]);
+      const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+      ctxG.fillStyle = '#090c12'; ctxG.fillRect(mx - 10, my - 8, 20, 15);
+      ctxG.fillStyle = crosses ? '#ff9ebc' : '#9aa8c7';
+      ctxG.font = 'bold 11px Consolas'; ctxG.textAlign = 'center'; ctxG.textBaseline = 'middle';
+      ctxG.fillText(String(mat[i][j]), mx, my);
+    }
+  }
+  drawNodes(ctxG, side);
+
+  // Draw Gomory-Hu Tree
+  const ctxT = document.getElementById('cvT').getContext('2d');
+  ctxT.clearRect(0, 0, 500, 360);
+  const pSet = new Set(pathIdx);
+  ghEdges.forEach(([a, b, w], idx) => {
+    const [x1, y1] = posCircle(a), [x2, y2] = posCircle(b);
+    const isBn = idx === bnIdx, onP = pSet.has(idx);
+    ctxT.beginPath(); ctxT.moveTo(x1, y1); ctxT.lineTo(x2, y2);
+    ctxT.strokeStyle = isBn ? '#ff729f' : (onP ? '#f6c453' : '#4ee09c');
+    ctxT.lineWidth = isBn ? 4.5 : (onP ? 3.5 : 2.2);
+    ctxT.stroke();
+    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+    ctxT.fillStyle = '#090c12'; ctxT.fillRect(mx - 12, my - 9, 24, 17);
+    ctxT.fillStyle = isBn ? '#ff9ebc' : (onP ? '#f6c453' : '#4ee09c');
+    ctxT.font = 'bold 12px Consolas'; ctxT.textAlign = 'center'; ctxT.textBaseline = 'middle';
+    ctxT.fillText(String(w), mx, my);
+  });
+  drawNodes(ctxT, side);
+
+  const sNodes = [], tNodes = [];
+  for (let i = 0; i < N; i++) (side[i] ? sNodes : tNodes).push('V' + i);
+  document.getElementById('info').innerHTML =
+    `Selected Pair: <b>(V${u}, V${v})</b> | Gomory-Hu Bottleneck = <b style="color:var(--gold);">${bnVal}</b> | Direct Max-Flow = <b style="color:var(--eme);">${direct}</b> | Cut-Edge Sum = <b>${cutSum}</b><br>` +
+    `Exact Min-Cut Bipartition: S = {${sNodes.join(', ')}} | T = {${tNodes.join(', ')}}`;
+}
+
+function drawNodes(ctx, side) {
+  for (let i = 0; i < N; i++) {
+    const [x, y] = posCircle(i);
+    const isSel = sel.includes(i);
+    ctx.beginPath(); ctx.arc(x, y, isSel ? 19 : 16, 0, Math.PI * 2);
+    ctx.fillStyle = side[i] ? '#4fd1ff' : '#26324d';
+    ctx.fill();
+    ctx.lineWidth = isSel ? 3.5 : 2;
+    ctx.strokeStyle = isSel ? '#f6c453' : '#090c12';
+    ctx.stroke();
+    ctx.fillStyle = side[i] ? '#0d1018' : '#edf2ff';
+    ctx.font = 'bold 12px Segoe UI'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('V' + i, x, y);
+  }
+}
+
+function onClick(e) {
+  const rect = e.target.getBoundingClientRect();
+  const mx = (e.clientX - rect.left) * (500 / rect.width);
+  const my = (e.clientY - rect.top) * (360 / rect.height);
+  for (let i = 0; i < N; i++) {
+    const [x, y] = posCircle(i);
+    if (Math.hypot(mx - x, my - y) <= 22) {
+      if (i !== sel[1]) sel = [sel[1], i];
+      render();
+      return;
+    }
+  }
+}
+document.getElementById('cvG').addEventListener('click', onClick);
+document.getElementById('cvT').addEventListener('click', onClick);
+
+function genRandom() {
+  mat = Array.from({ length: N }, () => new Array(N).fill(0));
+  for (let i = 1; i < N; i++) {
+    const p = Math.floor(Math.random() * i);
+    const w = 2 + Math.floor(Math.random() * 12);
+    mat[i][p] = mat[p][i] = w;
+  }
+  for (let i = 0; i < N; i++)
+    for (let j = i + 1; j < N; j++)
+      if (!mat[i][j] && Math.random() < 0.36) mat[i][j] = mat[j][i] = 1 + Math.floor(Math.random() * 11);
+  buildGH();
+  render();
+}
+function loadBridge() {
+  mat = Array.from({ length: N }, () => new Array(N).fill(0));
+  const add = (a, b, w) => { mat[a][b] = mat[b][a] = w; };
+  add(0,1,9); add(1,2,8); add(2,3,9); add(3,0,7); add(0,2,6);
+  add(4,5,10); add(5,6,9); add(6,7,8); add(7,4,9); add(4,6,7);
+  add(2,4,3); add(3,7,2);
+  sel = [0, 5];
+  buildGH();
+  render();
+}
+
+document.getElementById('btnNew').onclick = genRandom;
+document.getElementById('btnBridge').onclick = loadBridge;
+loadBridge();
+</script>
+</body>
+</html>

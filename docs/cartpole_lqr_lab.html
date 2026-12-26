@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CCCLXXXVIII — Interactive LQR Riccati Cart-Pole Stabilizer</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --panel: #0e1628;
+    --border: #1e2e4c;
+    --text: #e6eefc;
+    --muted: #8ea5ce;
+    --cyan: #38bdf8;
+    --gold: #f59e0b;
+    --coral: #fb7185;
+    --emerald: #34d399;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 18px;
+    background: radial-gradient(circle at 20% 0%, #122142 0%, var(--bg) 68%);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+    gap: 10px; margin-bottom: 14px;
+  }
+  h1 { margin: 0; font-size: 1.32rem; }
+  .badge {
+    font-size: 0.78rem; color: var(--emerald); background: rgba(52,211,153,0.13);
+    border: 1px solid rgba(52,211,153,0.38); padding: 3px 9px; border-radius: 999px;
+  }
+  .sub { color: var(--muted); font-size: 0.87rem; margin-top: 3px; }
+  .grid { display: grid; grid-template-columns: 1fr 300px; gap: 14px; align-items: start; }
+  @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px; box-shadow: 0 10px 28px rgba(0,0,0,0.35);
+  }
+  canvas#sim {
+    width: 100%; height: auto; aspect-ratio: 16 / 9;
+    display: block; border-radius: 8px; border: 1px solid #223557;
+    background: #050912; cursor: pointer;
+  }
+  canvas#scope {
+    width: 100%; height: auto; aspect-ratio: 16 / 4;
+    display: block; margin-top: 10px; border-radius: 8px; border: 1px solid #223557;
+    background: #050912;
+  }
+  .controls { display: flex; flex-direction: column; gap: 10px; }
+  .sec-title { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 4px; }
+  .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button {
+    background: #162441; color: var(--text); border: 1px solid #293e66;
+    border-radius: 7px; padding: 7px 8px; font-size: 0.8rem; cursor: pointer;
+  }
+  button:hover { border-color: var(--cyan); background: #1e3157; }
+  button.active { background: rgba(52,211,153,0.22); border-color: var(--emerald); font-weight: 600; }
+  button.danger { background: rgba(251,113,133,0.18); border-color: var(--coral); }
+  .slider-row { font-size: 0.8rem; }
+  .slider-head { display: flex; justify-content: space-between; color: var(--muted); }
+  .slider-head span:last-child { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: var(--emerald); margin-top: 3px; }
+  .gains {
+    background: #0a1020; border: 1px solid #1b2a47; border-radius: 8px; padding: 8px;
+    font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 0.78rem;
+  }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .st { background: #0a1020; border: 1px solid #1b2a47; border-radius: 7px; padding: 6px 8px; }
+  .st .k { font-size: 0.69rem; color: var(--muted); }
+  .st .v { font-size: 0.9rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .hint { font-size: 0.77rem; color: var(--muted); line-height: 1.45; border-top: 1px solid var(--border); padding-top: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>LQR Optimal Control &amp; Riccati Cart-Pole Stabilizer</h1>
+      <div class="sub">Real-time in-browser DARE Riccati solver + full nonlinear RK4 dynamics &mdash; click the track to command a new goal &amp; watch counter-steering!</div>
+    </div>
+    <span class="badge">Act CCCLXXXVIII (388)</span>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <canvas id="sim" width="760" height="428"></canvas>
+      <canvas id="scope" width="760" height="190"></canvas>
+      <div style="display:flex; justify-content:space-between; margin-top:7px; font-size:0.78rem; color:var(--muted);">
+        <span>Click track to move gold target flag <em>x<sub>ref</sub></em> &bull; Click bob to flick it!</span>
+        <span>Scope: <span style="color:var(--cyan)">&#9644; Angle &theta; (deg)</span> &bull; <span style="color:var(--gold)">&#9644; Cart Force u (N)</span></span>
+      </div>
+    </div>
+
+    <div class="card controls">
+      <div>
+        <div class="sec-title">Controller &amp; Disturbances</div>
+        <div class="btn-grid">
+          <button id="b-lqr" class="active">LQR: ON</button>
+          <button id="b-reset">Reset 20&deg; Lean</button>
+          <button id="b-whack-l" class="danger">&larr; Whack Pole</button>
+          <button id="b-whack-r" class="danger">Whack Pole &rarr;</button>
+          <button id="b-wind">Wind Gust: OFF</button>
+          <button id="b-step">Target Jump</button>
+        </div>
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>Actuator Cost R (Frugality)</span><span id="lbl-r">0.25</span></div>
+        <input id="sl-r" type="range" min="-2.0" max="1.3" step="0.05" value="-0.60" />
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>Angle Penalty Q<sub>&theta;</sub></span><span id="lbl-qt">15.0</span></div>
+        <input id="sl-qt" type="range" min="1" max="60" step="1" value="15" />
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>Position Penalty Q<sub>x</sub></span><span id="lbl-qx">2.0</span></div>
+        <input id="sl-qx" type="range" min="0.2" max="20" step="0.2" value="2.0" />
+      </div>
+
+      <div>
+        <div class="sec-title">Live Riccati Optimal Gain K*</div>
+        <div class="gains" id="k-box">K* = [...]</div>
+      </div>
+
+      <div class="stats">
+        <div class="st"><div class="k">Pole Angle &theta;</div><div class="v" id="st-th">0.0&deg;</div></div>
+        <div class="st"><div class="k">Motor Force u</div><div class="v" id="st-u" style="color:var(--gold)">0.0 N</div></div>
+        <div class="st"><div class="k">Cart x / x<sub>ref</sub></div><div class="v" id="st-x">0.00 m</div></div>
+        <div class="st"><div class="k">Status</div><div class="v" id="st-ok" style="color:var(--emerald)">LOCKED</div></div>
+      </div>
+
+      <div class="hint">
+        <strong>Non-Minimum-Phase Counter-Steer:</strong> Click far to the right on the track! Before moving right, the LQR cart first jerks <em>left</em> so the pole tips toward the goal, sprints right underneath it, then overshoots slightly to stand it straight up on the flag.
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const simC = document.getElementById('sim');
+  const ctx = simC.getContext('2d');
+  const scC = document.getElementById('scope');
+  const sctx = scC.getContext('2d');
+  const W = simC.width, H = simC.height;
+
+  // Physical Cart-Pole constants
+  const M = 1.0, m = 0.2, L = 0.5, g = 9.81, DT = 0.01;
+
+  // Linear algebra helpers for 4x4 DARE
+  function mm(A, B) {
+    const r = A.length, k = B.length, c = B[0].length;
+    const out = Array.from({ length: r }, () => new Array(c).fill(0));
+    for (let i = 0; i < r; i++) {
+      for (let j = 0; j < c; j++) {
+        let s = 0;
+        for (let t = 0; t < k; t++) s += A[i][t] * B[t][j];
+        out[i][j] = s;
+      }
+    }
+    return out;
+  }
+  function tr(A) {
+    return Array.from({ length: A[0].length }, (_, j) => Array.from({ length: A.length }, (_, i) => A[i][j]));
+  }
+
+  // Precompute exact ZOH Ad, Bd via 12-term matrix exponential
+  function buildDiscreteModel() {
+    const Ac = [
+      [0, 1, 0, 0],
+      [0, 0, -m * g / M, 0],
+      [0, 0, 0, 1],
+      [0, 0, (M + m) * g / (M * L), 0]
+    ];
+    const Bc = [[0], [1 / M], [0], [-1 / (M * L)]];
+    const aug = Array.from({ length: 5 }, (_, i) =>
+      Array.from({ length: 5 }, (_, j) => (i < 4 ? (j < 4 ? Ac[i][j] * DT : Bc[i][0] * DT) : 0))
+    );
+    let E = Array.from({ length: 5 }, (_, i) => Array.from({ length: 5 }, (_, j) => (i === j ? 1 : 0)));
+    let term = E.map(r => r.slice());
+    for (let k = 1; k <= 12; k++) {
+      term = mm(term, aug);
+      for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) {
+        term[i][j] /= k;
+        E[i][j] += term[i][j];
+      }
+    }
+    const Ad = E.slice(0, 4).map(r => r.slice(0, 4));
+    const Bd = E.slice(0, 4).map(r => [r[4]]);
+    return { Ad, Bd };
+  }
+
+  const { Ad, Bd } = buildDiscreteModel();
+  const AdT = tr(Ad), BdT = tr(Bd);
+
+  let qX = 2.0, qTh = 15.0, rVal = 0.25;
+  let K = [0, 0, 0, 0];
+
+  function solveDARE() {
+    const Q = [
+      [qX, 0, 0, 0],
+      [0, 0.5, 0, 0],
+      [0, 0, qTh, 0],
+      [0, 0, 0, 1.5]
+    ];
+    let P = Q.map(r => r.slice());
+    for (let it = 0; it < 2200; it++) {
+      const PA = mm(P, Ad);
+      const PB = mm(P, Bd);
+      const denom = rVal + mm(BdT, PB)[0][0];
+      const BTPA = mm(BdT, PA);
+      const ATPA = mm(AdT, PA);
+      const ATPB = tr(BTPA);
+      const gain = mm(ATPB, BTPA);
+      let maxDiff = 0;
+      const Pn = Array.from({ length: 4 }, (_, i) =>
+        Array.from({ length: 4 }, (_, j) => Q[i][j] + ATPA[i][j] - gain[i][j] / denom)
+      );
+      for (let i = 0; i < 4; i++) {
+        for (let j = i; j < 4; j++) {
+          const v = 0.5 * (Pn[i][j] + Pn[j][i]);
+          maxDiff = Math.max(maxDiff, Math.abs(v - P[i][j]));
+          Pn[i][j] = Pn[j][i] = v;
+        }
+      }
+      P = Pn;
+      if (maxDiff < 1e-11) break;
+    }
+    const PB = mm(P, Bd);
+    const denom = rVal + mm(BdT, PB)[0][0];
+    const BTPA = mm(BdT, mm(P, Ad))[0];
+    K = BTPA.map(v => v / denom);
+    document.getElementById('k-box').textContent =
+      `kx=${K[0].toFixed(2)}  kv=${K[1].toFixed(2)}  k\u03b8=${K[2].toFixed(2)}  k\u03c9=${K[3].toFixed(2)}`;
+  }
+
+  // Simulation state: [x, xdot, theta, thetadot]
+  let state = [0.0, 0.0, 20 * Math.PI / 180, 0.0];
+  let xRef = 0.0;
+  let lqrOn = true;
+  let windOn = false;
+  let lastU = 0.0;
+  let simTime = 0.0;
+  let whackFlash = 0;
+
+  const HIST = 260;
+  const histTh = [];
+  const histU = [];
+
+  function rhs(s, u, wind) {
+    const [, xd, th, thd] = s;
+    const sn = Math.sin(th), cs = Math.cos(th);
+    const denom = M + m * sn * sn;
+    const xdd = (u + m * sn * (L * thd * thd - g * cs)) / denom;
+    const thdd = ((M + m) * g * sn - cs * (u + m * L * thd * thd * sn)) / (L * denom) + wind;
+    return [xd, xdd, thd, thdd];
+  }
+
+  function stepRK4(u, wind) {
+    const k1 = rhs(state, u, wind);
+    const s2 = state.map((v, i) => v + 0.5 * DT * k1[i]);
+    const k2 = rhs(s2, u, wind);
+    const s3 = state.map((v, i) => v + 0.5 * DT * k2[i]);
+    const k3 = rhs(s3, u, wind);
+    const s4 = state.map((v, i) => v + DT * k3[i]);
+    const k4 = rhs(s4, u, wind);
+    for (let i = 0; i < 4; i++) {
+      state[i] += (DT / 6) * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]);
+    }
+    // Wrap theta into [-pi, pi]
+    while (state[2] > Math.PI) state[2] -= 2 * Math.PI;
+    while (state[2] < -Math.PI) state[2] += 2 * Math.PI;
+    // Soft track limits at +-2.2 m
+    if (state[0] > 2.2) { state[0] = 2.2; state[1] *= -0.4; }
+    if (state[0] < -2.2) { state[0] = -2.2; state[1] *= -0.4; }
+  }
+
+  function stepSim() {
+    const err = [state[0] - xRef, state[1], state[2], state[3]];
+    let u = 0;
+    if (lqrOn && Math.abs(state[2]) < 1.25) {
+      u = -(K[0] * err[0] + K[1] * err[1] + K[2] * err[2] + K[3] * err[3]);
+      u = Math.max(-45, Math.min(45, u));
+    }
+    const wind = windOn ? 2.4 * Math.sin(simTime * 2.1) + 1.4 * Math.sin(simTime * 5.3) : 0;
+    stepRK4(u, wind);
+    lastU = u;
+    simTime += DT;
+    if (whackFlash > 0) whackFlash--;
+
+    histTh.push((state[2] * 180) / Math.PI);
+    histU.push(u);
+    if (histTh.length > HIST) { histTh.shift(); histU.shift(); }
+  }
+
+  // Coordinate mapping: x in [-2.3, 2.3] -> canvas px
+  const PX_PER_M = 155;
+  const TRACK_Y = 300;
+  const xToPx = (x) => W * 0.5 + x * PX_PER_M;
+
+  function renderSim() {
+    ctx.fillStyle = '#050912';
+    ctx.fillRect(0, 0, W, H);
+
+    // Background grid ticks
+    ctx.strokeStyle = 'rgba(148,163,184,0.08)';
+    ctx.lineWidth = 1;
+    for (let xm = -2; xm <= 2; xm += 0.5) {
+      const gx = xToPx(xm);
+      ctx.beginPath(); ctx.moveTo(gx, 40); ctx.lineTo(gx, TRACK_Y + 45); ctx.stroke();
+    }
+
+    // Track rail
+    ctx.strokeStyle = '#334c7a';
+    ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(xToPx(-2.25), TRACK_Y + 18); ctx.lineTo(xToPx(2.25), TRACK_Y + 18); ctx.stroke();
+
+    // Target flag at xRef
+    const fx = xToPx(xRef);
+    ctx.strokeStyle = '#f59e0b';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(fx, TRACK_Y + 18); ctx.lineTo(fx, TRACK_Y - 36); ctx.stroke();
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath(); ctx.moveTo(fx, TRACK_Y - 36); ctx.lineTo(fx + 22, TRACK_Y - 28); ctx.lineTo(fx, TRACK_Y - 20); ctx.closePath(); ctx.fill();
+
+    // Cart body
+    const cx = xToPx(state[0]);
+    const cy = TRACK_Y;
+    const cartW = 74, cartH = 34;
+
+    // Force thruster arrow
+    if (Math.abs(lastU) > 0.3) {
+      const fLen = Math.max(-135, Math.min(135, lastU * 4.5));
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + fLen, cy);
+      ctx.stroke();
+      const sgn = fLen > 0 ? 1 : -1;
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.moveTo(cx + fLen, cy);
+      ctx.lineTo(cx + fLen - sgn * 10, cy - 6);
+      ctx.lineTo(cx + fLen - sgn * 10, cy + 6);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    ctx.fillStyle = '#1b3158';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2;
+    ctx.fillRect(cx - cartW / 2, cy - cartH / 2, cartW, cartH);
+    ctx.strokeRect(cx - cartW / 2, cy - cartH / 2, cartW, cartH);
+
+    // Wheels
+    ctx.fillStyle = '#94a3b8';
+    for (const wx of [cx - 22, cx + 22]) {
+      ctx.beginPath(); ctx.arc(wx, cy + 18, 8, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Pole & Bob
+    const polePx = L * PX_PER_M * 2.25;
+    const bx = cx + Math.sin(state[2]) * polePx;
+    const by = cy - Math.cos(state[2]) * polePx;
+
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(cx, cy - 4); ctx.lineTo(bx, by); ctx.stroke();
+
+    // Pivot
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath(); ctx.arc(cx, cy - 4, 5.5, 0, Math.PI * 2); ctx.fill();
+
+    // Bob
+    const fallen = Math.abs(state[2]) >= 1.25;
+    ctx.fillStyle = whackFlash > 0 ? '#fb7185' : (fallen ? '#fb7185' : '#34d399');
+    ctx.beginPath(); ctx.arc(bx, by, 13, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Wind streaks
+    if (windOn) {
+      ctx.strokeStyle = 'rgba(56,189,248,0.28)';
+      ctx.lineWidth = 1.4;
+      const wDir = Math.sin(simTime * 2.1);
+      for (let k = 0; k < 5; k++) {
+        const yw = 70 + k * 36;
+        const xw = ((simTime * 190 * (wDir >= 0 ? 1 : -1) + k * 140) % W + W) % W;
+        ctx.beginPath(); ctx.moveTo(xw, yw); ctx.lineTo(xw + 38 * Math.sign(wDir || 1), yw); ctx.stroke();
+      }
+    }
+
+    // Telemetry
+    const deg = (state[2] * 180) / Math.PI;
+    document.getElementById('st-th').textContent = deg.toFixed(1) + '\u00b0';
+    document.getElementById('st-u').textContent = lastU.toFixed(1) + ' N';
+    document.getElementById('st-x').textContent = `${state[0].toFixed(2)} / ${xRef.toFixed(2)}`;
+    const okEl = document.getElementById('st-ok');
+    if (!lqrOn) { okEl.textContent = 'FREE FALL'; okEl.style.color = '#fb7185'; }
+    else if (fallen) { okEl.textContent = 'TIPPED OVER'; okEl.style.color = '#fb7185'; }
+    else if (Math.abs(deg) < 1.0 && Math.abs(state[0] - xRef) < 0.04) { okEl.textContent = 'LOCKED'; okEl.style.color = '#34d399'; }
+    else { okEl.textContent = 'CATCHING'; okEl.style.color = '#f59e0b'; }
+  }
+
+  function renderScope() {
+    const sw = scC.width, sh = scC.height;
+    sctx.fillStyle = '#050912';
+    sctx.fillRect(0, 0, sw, sh);
+    const mid = sh * 0.5;
+    sctx.strokeStyle = 'rgba(148,163,184,0.18)';
+    sctx.beginPath(); sctx.moveTo(0, mid); sctx.lineTo(sw, mid); sctx.stroke();
+
+    if (histTh.length < 2) return;
+    // Angle trace (cyan, +-45 deg full scale)
+    sctx.beginPath();
+    for (let i = 0; i < histTh.length; i++) {
+      const x = (i / (HIST - 1)) * sw;
+      const y = mid - Math.max(-1, Math.min(1, histTh[i] / 40)) * (mid - 14);
+      if (i === 0) sctx.moveTo(x, y); else sctx.lineTo(x, y);
+    }
+    sctx.strokeStyle = '#38bdf8';
+    sctx.lineWidth = 2.0;
+    sctx.stroke();
+
+    // Force trace (gold, +-35 N full scale)
+    sctx.beginPath();
+    for (let i = 0; i < histU.length; i++) {
+      const x = (i / (HIST - 1)) * sw;
+      const y = mid - Math.max(-1, Math.min(1, histU[i] / 35)) * (mid - 14);
+      if (i === 0) sctx.moveTo(x, y); else sctx.lineTo(x, y);
+    }
+    sctx.strokeStyle = '#f59e0b';
+    sctx.lineWidth = 1.8;
+    sctx.stroke();
+
+    sctx.fillStyle = '#8ea5ce';
+    sctx.font = '11px system-ui';
+    sctx.fillText('+40\u00b0 / +35N', 8, 16);
+    sctx.fillText('-40\u00b0 / -35N', 8, sh - 6);
+  }
+
+  // Click track to move target flag, or click near bob to whack it
+  simC.addEventListener('pointerdown', (e) => {
+    const rect = simC.getBoundingClientRect();
+    const mx = ((e.clientX - rect.left) / rect.width) * W;
+    const my = ((e.clientY - rect.top) / rect.height) * H;
+    const cx = xToPx(state[0]);
+    const polePx = L * PX_PER_M * 2.25;
+    const bx = cx + Math.sin(state[2]) * polePx;
+    const by = TRACK_Y - Math.cos(state[2]) * polePx;
+    if (Math.hypot(mx - bx, my - by) < 38) {
+      state[3] += (mx < bx ? 2.4 : -2.4);
+      whackFlash = 14;
+    } else {
+      xRef = Math.max(-1.6, Math.min(1.6, (mx - W * 0.5) / PX_PER_M));
+    }
+  });
+
+  document.getElementById('b-lqr').addEventListener('click', (e) => {
+    lqrOn = !lqrOn;
+    e.target.textContent = lqrOn ? 'LQR: ON' : 'LQR: OFF';
+    e.target.classList.toggle('active', lqrOn);
+  });
+  document.getElementById('b-reset').addEventListener('click', () => {
+    state = [0.0, 0.0, 20 * Math.PI / 180, 0.0];
+    xRef = 0.0;
+  });
+  document.getElementById('b-whack-l').addEventListener('click', () => { state[3] -= 2.3; whackFlash = 14; });
+  document.getElementById('b-whack-r').addEventListener('click', () => { state[3] += 2.3; whackFlash = 14; });
+  document.getElementById('b-wind').addEventListener('click', (e) => {
+    windOn = !windOn;
+    e.target.textContent = windOn ? 'Wind Gust: ON' : 'Wind Gust: OFF';
+    e.target.classList.toggle('active', windOn);
+  });
+  document.getElementById('b-step').addEventListener('click', () => {
+    xRef = xRef > 0 ? -1.15 : 1.15;
+  });
+
+  document.getElementById('sl-r').addEventListener('input', (e) => {
+    rVal = Math.pow(10, parseFloat(e.target.value));
+    document.getElementById('lbl-r').textContent = rVal.toFixed(rVal < 0.1 ? 3 : 2);
+    solveDARE();
+  });
+  document.getElementById('sl-qt').addEventListener('input', (e) => {
+    qTh = parseFloat(e.target.value);
+    document.getElementById('lbl-qt').textContent = qTh.toFixed(1);
+    solveDARE();
+  });
+  document.getElementById('sl-qx').addEventListener('input', (e) => {
+    qX = parseFloat(e.target.value);
+    document.getElementById('lbl-qx').textContent = qX.toFixed(1);
+    solveDARE();
+  });
+
+  solveDARE();
+
+  function loop() {
+    stepSim();
+    stepSim();
+    renderSim();
+    renderScope();
+    requestAnimationFrame(loop);
+  }
+  loop();
+})();
+</script>
+</body>
+</html>

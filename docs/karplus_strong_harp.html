@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Karplus&ndash;Strong Plucked Harp &amp; Waveguide Lab — Act CCCXXVI</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #090d16; color: #e6edf3;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 12px;
+  }
+  header { text-align: center; max-width: 960px; }
+  h1 { font-size: 1.42rem; color: #f8fafc; }
+  .sub { font-size: 0.85rem; color: #94a3b8; margin-top: 3px; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: center;
+    background: #111827; border: 1px solid #24324a; border-radius: 10px; padding: 10px 14px;
+    max-width: 960px; width: 100%;
+  }
+  button, select {
+    background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
+    border-radius: 6px; padding: 6px 12px; font-size: 0.82rem; cursor: pointer;
+  }
+  button:hover, select:hover { background: #293852; border-color: #fbbf24; }
+  button.primary { background: #d97706; border-color: #f59e0b; color: #fff; font-weight: 600; }
+  button.primary:hover { background: #b45309; }
+  label { font-size: 0.8rem; color: #cbd5e1; display: flex; align-items: center; gap: 6px; }
+  input[type=range] { accent-color: #fbbf24; width: 110px; }
+  canvas {
+    background: #0d1321; border: 1px solid #23314d; border-radius: 10px;
+    max-width: 960px; width: 100%; display: block; cursor: crosshair; touch-action: none;
+  }
+  .note { font-size: 0.78rem; color: #94a3b8; text-align: center; max-width: 960px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Karplus&ndash;Strong Plucked Harp &amp; Acoustic Waveguide Lab</h1>
+  <div class="sub">Act CCCXXVI &middot; Pure physical modeling: fill a delay ring with white noise and feed back <code>0.5&middot;(y[n-L]+y[n-L-1])</code> &mdash; sweep cursor across the strings to strum!</div>
+</header>
+
+<div class="controls">
+  <select id="selScale">
+    <option value="pent">C Major Pentatonic (Warm Harp)</option>
+    <option value="lydian">F Lydian Dream</option>
+    <option value="hira">Japanese Hirajoshi</option>
+    <option value="minor">D Natural Minor</option>
+  </select>
+  <button id="btnArp" class="primary">Strum Arpeggio</button>
+  <button id="btnChord">Pluck Chord</button>
+  <label>Sustain <input type="range" id="rngDecay" min="0.980" max="0.999" step="0.001" value="0.995"><span id="lblDecay">0.995</span></label>
+  <label>Brightness <input type="range" id="rngBright" min="0.10" max="0.90" step="0.05" value="0.50"><span id="lblBright">0.50</span></label>
+  <label>Mode
+    <select id="selMode">
+      <option value="harp">Plucked Harp (Smooth)</option>
+      <option value="drum">Karplus-Strong Drum (50% Sign Flip)</option>
+    </select>
+  </label>
+</div>
+
+<canvas id="cv" width="960" height="500"></canvas>
+<div class="note">Silent until clicked or strummed &middot; Drag across the 12 harp strings (or press keys 1&ndash;9, 0, -, =) to synthesize real-time Karplus&ndash;Strong audio &amp; watch white noise crystallize into harmonic standing waves.</div>
+
+<script>
+const SCALES = {
+  pent:   { names: ['C3','D3','E3','G3','A3','C4','D4','E4','G4','A4','C5','D5'], midi: [48,50,52,55,57,60,62,64,67,69,72,74] },
+  lydian: { names: ['F3','G3','A3','B3','C4','D4','E4','F4','G4','A4','B4','C5'], midi: [53,55,57,59,60,62,64,65,67,69,71,72] },
+  hira:   { names: ['C3','D3','Eb3','G3','Ab3','C4','D4','Eb4','G4','Ab4','C5','D5'], midi: [48,50,51,55,56,60,62,63,67,68,72,74] },
+  minor:  { names: ['D3','E3','F3','G3','A3','Bb3','C4','D4','E4','F4','G4','A4'], midi: [50,52,53,55,57,58,60,62,64,65,67,69] }
+};
+
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+let audioCtx = null;
+let analyser = null;
+let scaleKey = 'pent';
+let decay = 0.995;
+let bright = 0.50;
+let synthMode = 'harp';
+let lastPluckIdx = -1;
+let lastWaveSnap = new Float32Array(256);
+
+const STRINGS = Array.from({ length: 12 }, (_, i) => ({
+  idx: i,
+  energy: 0,
+  phase: 0,
+  freq: 220,
+  pluckPos: 0.5
+}));
+
+function midiToFreq(m) { return 440 * Math.pow(2, (m - 69) / 12); }
+
+function ensureAudio() {
+  if (!audioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new AC();
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 1024;
+    analyser.connect(audioCtx.destination);
+  }
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+}
+
+function synthesizeKarplusStrong(freq, pluckPos) {
+  ensureAudio();
+  const sr = audioCtx.sampleRate;
+  const durSec = synthMode === 'drum' ? 1.1 : 2.6;
+  const totalSamples = Math.floor(sr * durSec);
+  const L = Math.max(16, Math.round(sr / freq));
+  const buf = new Float32Array(L);
+
+  // Fill delay line with zero-mean white noise, shaped by pick-position comb filter
+  let mean = 0;
+  for (let i = 0; i < L; i++) {
+    buf[i] = Math.random() * 2 - 1;
+    mean += buf[i];
+  }
+  mean /= L;
+  for (let i = 0; i < L; i++) buf[i] -= mean;
+
+  // Pick-position comb notch (removes harmonics with node at pluck point!)
+  const pickDelay = Math.max(1, Math.min(L - 1, Math.round(pluckPos * L * 0.5)));
+  const shaped = new Float32Array(L);
+  for (let i = 0; i < L; i++) {
+    shaped[i] = buf[i] - 0.65 * buf[(i + L - pickDelay) % L];
+  }
+  let maxA = 1e-6;
+  for (let i = 0; i < L; i++) maxA = Math.max(maxA, Math.abs(shaped[i]));
+  for (let i = 0; i < L; i++) buf[i] = (shaped[i] / maxA) * 0.65;
+
+  const audioBuf = audioCtx.createBuffer(1, totalSamples, sr);
+  const out = audioBuf.getChannelData(0);
+  const w0 = bright;
+  const w1 = 1 - bright;
+
+  let ptr = 0;
+  let prev = buf[L - 1];
+  for (let n = 0; n < totalSamples; n++) {
+    const cur = buf[ptr];
+    out[n] = cur;
+    let filt = decay * (w0 * cur + w1 * prev);
+    if (synthMode === 'drum' && Math.random() < 0.48) filt = -filt;
+    prev = cur;
+    buf[ptr] = filt;
+    ptr++;
+    if (ptr === L) ptr = 0;
+  }
+
+  // Save early crystallized waveform snapshot for display
+  const snapStart = Math.min(totalSamples - 256, L * 4);
+  for (let i = 0; i < 256; i++) lastWaveSnap[i] = out[snapStart + i];
+
+  const src = audioCtx.createBufferSource();
+  src.buffer = audioBuf;
+  const gain = audioCtx.createGain();
+  gain.gain.setValueAtTime(0.32, audioCtx.currentTime);
+  gain.gain.exponentialRampToValueAtTime(0.0005, audioCtx.currentTime + durSec);
+  src.connect(gain);
+  gain.connect(analyser);
+  src.start();
+}
+
+function pluckString(idx, pluckPos = 0.5) {
+  const sc = SCALES[scaleKey];
+  const f = midiToFreq(sc.midi[idx]);
+  STRINGS[idx].freq = f;
+  STRINGS[idx].energy = 1.0;
+  STRINGS[idx].phase = 0;
+  STRINGS[idx].pluckPos = pluckPos;
+  lastPluckIdx = idx;
+  synthesizeKarplusStrong(f, pluckPos);
+}
+
+function stringX(idx) {
+  return 76 + idx * 74;
+}
+
+// Mouse / Pointer strumming across harp strings
+let dragging = false;
+let prevHoverIdx = -1;
+
+function handlePointer(e, isClick) {
+  const rect = cv.getBoundingClientRect();
+  const mx = (e.clientX - rect.left) * (cv.width / rect.width);
+  const my = (e.clientY - rect.top) * (cv.height / rect.height);
+  if (my < 24 || my > 318) { prevHoverIdx = -1; return; }
+  const pluckPos = Math.max(0.08, Math.min(0.92, (my - 36) / 270));
+  let nearest = -1, bestD = 26;
+  for (let i = 0; i < 12; i++) {
+    const d = Math.abs(mx - stringX(i));
+    if (d < bestD) { bestD = d; nearest = i; }
+  }
+  if (nearest !== -1 && (isClick || nearest !== prevHoverIdx)) {
+    pluckString(nearest, pluckPos);
+    prevHoverIdx = nearest;
+  }
+}
+
+cv.addEventListener('pointerdown', (e) => { dragging = true; prevHoverIdx = -1; handlePointer(e, true); });
+cv.addEventListener('pointermove', (e) => { if (dragging) handlePointer(e, false); });
+window.addEventListener('pointerup', () => { dragging = false; prevHoverIdx = -1; });
+
+const KEYMAP = ['1','2','3','4','5','6','7','8','9','0','-','='];
+window.addEventListener('keydown', (e) => {
+  const idx = KEYMAP.indexOf(e.key);
+  if (idx !== -1) pluckString(idx, 0.42);
+});
+
+const freqData = new Uint8Array(512);
+const timeData = new Uint8Array(1024);
+
+function draw() {
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  const sc = SCALES[scaleKey];
+
+  // Harp Frame Box (Top 330px)
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(16, 14, W - 32, 316);
+  ctx.strokeStyle = '#1e293b';
+  ctx.strokeRect(16, 14, W - 32, 316);
+
+  // Curved harp neck bridge
+  ctx.beginPath();
+  ctx.moveTo(46, 48);
+  ctx.quadraticCurveTo(W * 0.48, 22, W - 46, 94);
+  ctx.strokeStyle = '#b45309';
+  ctx.lineWidth = 7;
+  ctx.stroke();
+
+  // Bottom soundboard rail
+  ctx.beginPath();
+  ctx.moveTo(46, 302);
+  ctx.lineTo(W - 46, 302);
+  ctx.strokeStyle = '#92400e';
+  ctx.lineWidth = 7;
+  ctx.stroke();
+
+  // Draw 12 vibrating strings
+  for (let i = 0; i < 12; i++) {
+    const st = STRINGS[i];
+    const x = stringX(i);
+    const t = i / 11;
+    // Quadratic curve height on harp neck
+    const yTop = (1 - t) * (1 - t) * 48 + 2 * (1 - t) * t * 22 + t * t * 94;
+    const yBot = 302;
+    const len = yBot - yTop;
+
+    st.phase += 0.35 + i * 0.04;
+    st.energy *= 0.968;
+    const amp = st.energy * 14;
+
+    const hue = 36 + i * 16;
+    ctx.beginPath();
+    for (let s = 0; s <= 32; s++) {
+      const u = s / 32;
+      const disp = amp * Math.sin(Math.PI * u) * Math.sin(st.phase)
+                 + amp * 0.32 * Math.sin(2 * Math.PI * u) * Math.cos(st.phase * 1.9);
+      const px = x + disp;
+      const py = yTop + u * len;
+      if (s === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.strokeStyle = st.energy > 0.03 ? `hsl(${hue}, 95%, ${62 + st.energy * 26}%)` : '#64748b';
+    ctx.lineWidth = 1.6 + (11 - i) * 0.14 + st.energy * 1.4;
+    ctx.stroke();
+
+    // Glowing peg + note label
+    ctx.fillStyle = st.energy > 0.05 ? `hsl(${hue}, 95%, 68%)` : '#94a3b8';
+    ctx.beginPath(); ctx.arc(x, yTop, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.font = '600 11px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(sc.names[i], x, yBot + 18);
+  }
+  ctx.textAlign = 'left';
+
+  // Bottom Left: Real-Time Audio Waveform / Waveguide Delay-Line Snapshot
+  const by = 344, bh = 142;
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(16, by, 456, bh);
+  ctx.strokeStyle = '#1e293b';
+  ctx.strokeRect(16, by, 456, bh);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = '600 11px system-ui';
+  const noteLabel = lastPluckIdx >= 0 ? ` (${sc.names[lastPluckIdx]} = ${STRINGS[lastPluckIdx].freq.toFixed(1)} Hz)` : '';
+  ctx.fillText('Live Waveguide Oscilloscope' + noteLabel, 28, by + 20);
+
+  if (analyser) {
+    analyser.getByteTimeDomainData(timeData);
+    ctx.beginPath();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.8;
+    for (let i = 0; i < 432; i++) {
+      const idx = Math.floor((i / 432) * timeData.length);
+      const v = (timeData[idx] - 128) / 128;
+      const sx = 28 + i;
+      const sy = by + 82 + v * 48;
+      if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+    }
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = '#64748b';
+    ctx.font = '12px system-ui';
+    ctx.fillText('Click or drag across strings above to excite the waveguide!', 72, by + 84);
+  }
+
+  // Bottom Right: Live FFT Harmonic Spectrum (Watch high harmonics melt first!)
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(486, by, 458, bh);
+  ctx.strokeStyle = '#1e293b';
+  ctx.strokeRect(486, by, 458, bh);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = '600 11px system-ui';
+  ctx.fillText('Live FFT Harmonic Decay (2-Tap Low-Pass Melts High Partials First)', 498, by + 20);
+
+  if (analyser) {
+    analyser.getByteFrequencyData(freqData);
+    const bars = 96;
+    const bw = 434 / bars;
+    for (let i = 0; i < bars; i++) {
+      const mag = freqData[i] / 255;
+      const h = mag * 98;
+      ctx.fillStyle = `hsl(${38 + (i / bars) * 165}, 88%, 58%)`;
+      ctx.fillRect(498 + i * bw, by + bh - 12 - h, Math.max(2, bw - 1), h);
+    }
+  }
+
+  requestAnimationFrame(draw);
+}
+
+document.getElementById('selScale').onchange = (e) => { scaleKey = e.target.value; };
+document.getElementById('selMode').onchange = (e) => { synthMode = e.target.value; };
+document.getElementById('rngDecay').oninput = (e) => {
+  decay = parseFloat(e.target.value);
+  document.getElementById('lblDecay').textContent = decay.toFixed(3);
+};
+document.getElementById('rngBright').oninput = (e) => {
+  bright = parseFloat(e.target.value);
+  document.getElementById('lblBright').textContent = bright.toFixed(2);
+};
+document.getElementById('btnArp').onclick = () => {
+  for (let i = 0; i < 12; i++) {
+    setTimeout(() => pluckString(i, 0.35 + 0.03 * i), i * 85);
+  }
+};
+document.getElementById('btnChord').onclick = () => {
+  [0, 2, 4, 5, 7, 9].forEach((idx, k) => setTimeout(() => pluckString(idx, 0.45), k * 28));
+};
+
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

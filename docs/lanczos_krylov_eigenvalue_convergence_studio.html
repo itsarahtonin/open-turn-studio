@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,790 - Lanczos Krylov Subspace & Ritz Eigenvalue Studio</title>
+<style>
+  :root { --bg:#0d1018; --card:#151a26; --b:#273049; --ink:#edf2ff; --mut:#9aa8c7; --gold:#f6c453; --cyan:#4fd1ff; --eme:#4ee09c; --rose:#ff729f; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:'Segoe UI',system-ui,sans-serif; background:var(--bg); color:var(--ink); padding:20px; }
+  .wrap { max-width:1020px; margin:0 auto; }
+  h1 { margin:0 0 4px; color:var(--cyan); font-size:25px; }
+  .sub { color:var(--mut); font-size:14px; margin:0 0 14px; }
+  .bar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; background:var(--card); border:1px solid var(--b); border-radius:12px; padding:12px 16px; margin-bottom:14px; }
+  button { background:#1d2436; color:var(--ink); border:1px solid var(--b); border-radius:8px; padding:7px 12px; font-weight:600; cursor:pointer; font-size:13px; }
+  button:hover, button.hi { background:var(--cyan); color:#0d1018; border-color:var(--cyan); }
+  canvas { width:100%; height:360px; background:#090c12; border:1px solid var(--b); border-radius:12px; display:block; }
+  .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-top:12px; }
+  .stat { background:var(--card); border:1px solid var(--b); border-radius:10px; padding:10px; text-align:center; }
+  .stat b { display:block; font-size:18px; color:var(--gold); font-family:Consolas,monospace; }
+  .stat span { font-size:11.5px; color:var(--mut); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Lanczos Krylov Subspace &amp; Ritz Eigenvalue Convergence Studio</h1>
+  <p class="sub">Act 1,790: Watch a tiny m-dimensional Krylov projection lock onto the extremal eigenvalues of an N = 60 vibrating lattice (blue = exact spectrum, gold = Lanczos Ritz values)!</p>
+  <div class="bar">
+    <label style="font-size:13.5px;">Krylov Steps m = <strong id="mLbl" style="color:var(--gold);">12</strong> / 28</label>
+    <input type="range" id="mSlider" min="1" max="28" value="12" style="flex:1;">
+    <button class="hi" id="btnAnim">Animate m = 1 -> 28</button>
+    <button id="btnSeed">New Random Start Vector</button>
+  </div>
+  <canvas id="cv" width="980" height="360"></canvas>
+  <div class="stats">
+    <div class="stat"><b id="stMin">0</b><span>|Ritz_min - lam_1|</span></div>
+    <div class="stat"><b id="stMax">0</b><span>|Ritz_max - lam_60|</span></div>
+    <div class="stat"><b id="stWork">20%</b><span>Subspace Size m/N</span></div>
+    <div class="stat"><b id="stDigits">0</b><span>Converged Digits</span></div>
+  </div>
+</div>
+
+<script>
+const N = 60, MAX_M = 28;
+const EXACT = Array.from({ length: N }, (_, i) => 2 - 2 * Math.cos(((i + 1) * Math.PI) / (N + 1)));
+let RITZ_HIST = [], timer = null;
+
+function matvec(v) {
+  const o = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    let s = 2 * v[i];
+    if (i > 0) s -= v[i - 1];
+    if (i + 1 < N) s -= v[i + 1];
+    o[i] = s;
+  }
+  return o;
+}
+function dot(a, b) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; }
+
+function jacobiEigs(T) {
+  const m = T.length;
+  const A = T.map(r => Float64Array.from(r));
+  for (let it = 0; it < 40 * m * m; it++) {
+    let p = 0, q = 1, mx = 0;
+    for (let i = 0; i < m; i++)
+      for (let j = i + 1; j < m; j++)
+        if (Math.abs(A[i][j]) > mx) { mx = Math.abs(A[i][j]); p = i; q = j; }
+    if (mx < 1e-13) break;
+    const tau = (A[q][q] - A[p][p]) / (2 * A[p][q]);
+    const t = tau >= 0 ? 1 / (tau + Math.hypot(1, tau)) : -1 / (-tau + Math.hypot(1, tau));
+    const c = 1 / Math.hypot(1, t), s = t * c;
+    const app = A[p][p], aqq = A[q][q], apq = A[p][q];
+    A[p][p] = app - t * apq; A[q][q] = aqq + t * apq; A[p][q] = A[q][p] = 0;
+    for (let k = 0; k < m; k++) {
+      if (k !== p && k !== q) {
+        const akp = A[k][p], akq = A[k][q];
+        A[k][p] = A[p][k] = c * akp - s * akq;
+        A[k][q] = A[q][k] = s * akp + c * akq;
+      }
+    }
+  }
+  return Array.from({ length: m }, (_, i) => A[i][i]).sort((a, b) => a - b);
+}
+
+function runLanczos() {
+  const q0 = new Float64Array(N);
+  for (let i = 0; i < N; i++) q0[i] = Math.random() - 0.5;
+  const n0 = Math.sqrt(dot(q0, q0));
+  for (let i = 0; i < N; i++) q0[i] /= n0;
+
+  const Q = [q0], alphas = [], betas = [];
+  RITZ_HIST = [];
+  for (let j = 0; j < MAX_M; j++) {
+    const w = matvec(Q[j]);
+    if (j > 0) { const bm = betas[j - 1], qm = Q[j - 1]; for (let i = 0; i < N; i++) w[i] -= bm * qm[i]; }
+    const a = dot(Q[j], w); alphas.push(a);
+    const qj = Q[j]; for (let i = 0; i < N; i++) w[i] -= a * qj[i];
+    for (let pass = 0; pass < 2; pass++) {
+      for (const prev of Q) {
+        const c = dot(prev, w);
+        for (let i = 0; i < N; i++) w[i] -= c * prev[i];
+      }
+    }
+    const b = Math.sqrt(dot(w, w)); betas.push(b);
+    const nxt = new Float64Array(N);
+    if (b > 1e-14) for (let i = 0; i < N; i++) nxt[i] = w[i] / b;
+    Q.push(nxt);
+
+    const k = j + 1;
+    const T = Array.from({ length: k }, () => new Array(k).fill(0));
+    for (let i = 0; i < k; i++) {
+      T[i][i] = alphas[i];
+      if (i + 1 < k) T[i][i + 1] = T[i + 1][i] = betas[i];
+    }
+    RITZ_HIST.push(jacobiEigs(T));
+  }
+}
+
+function render(m) {
+  document.getElementById('mLbl').textContent = m;
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, cv.width, cv.height);
+
+  // Top panel: Eigenvalue spectrum [0..4] (exact ticks vs Ritz dots)
+  const padL = 55, padR = 30, W = 980 - padL - padR;
+  const xOf = lam => padL + (lam / 4.0) * W;
+
+  ctx.fillStyle = '#9aa8c7'; ctx.font = 'bold 12px Segoe UI'; ctx.textAlign = 'left';
+  ctx.fillText('1. Exact N=60 Spectrum (cyan ticks) vs. Lanczos Ritz Estimates (gold diamonds) across [0, 4]', padL, 26);
+
+  ctx.strokeStyle = '#273049'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(padL, 84); ctx.lineTo(padL + W, 84); ctx.stroke();
+
+  EXACT.forEach(lam => {
+    const x = xOf(lam);
+    ctx.strokeStyle = 'rgba(79,209,255,0.65)'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(x, 66); ctx.lineTo(x, 102); ctx.stroke();
+  });
+
+  const cur = RITZ_HIST[m - 1];
+  cur.forEach(r => {
+    const x = xOf(r);
+    ctx.fillStyle = '#f6c453';
+    ctx.beginPath(); ctx.moveTo(x, 73); ctx.lineTo(x + 6, 84); ctx.lineTo(x, 95); ctx.lineTo(x - 6, 84); ctx.closePath(); ctx.fill();
+  });
+
+  // Bottom panel: Log10 convergence curve of min & max extremal errors for k = 1..28!
+  const yTop = 148, yBot = 326;
+  ctx.fillStyle = '#9aa8c7'; ctx.fillText('2. Log10 Error of Extremal Ritz Eigenvalues (Green = lambda_min, Pink = lambda_max)', padL, yTop - 12);
+  ctx.strokeStyle = '#273049'; ctx.lineWidth = 1.4;
+  ctx.strokeRect(padL, yTop, W, yBot - yTop);
+
+  for (let d = 0; d <= 14; d += 2) {
+    const y = yTop + (d / 14) * (yBot - yTop);
+    ctx.strokeStyle = 'rgba(39,48,73,0.45)';
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + W, y); ctx.stroke();
+    ctx.fillStyle = '#7b8bb0'; ctx.font = '10.5px Consolas'; ctx.textAlign = 'right';
+    ctx.fillText(`1e-${d}`, padL - 6, y + 3);
+  }
+
+  const drawCurve = (getter, col) => {
+    ctx.strokeStyle = col; ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    for (let k = 0; k < m; k++) {
+      const err = Math.max(1e-14, getter(RITZ_HIST[k]));
+      const x = padL + (k / (MAX_M - 1)) * W;
+      const y = yTop + (Math.min(14, -Math.log10(err)) / 14) * (yBot - yTop);
+      if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  };
+  drawCurve(r => Math.abs(r[0] - EXACT[0]), '#4ee09c');
+  drawCurve(r => Math.abs(r[r.length - 1] - EXACT[N - 1]), '#ff729f');
+
+  const eMin = Math.abs(cur[0] - EXACT[0]);
+  const eMax = Math.abs(cur[cur.length - 1] - EXACT[N - 1]);
+  document.getElementById('stMin').textContent = eMin.toExponential(1);
+  document.getElementById('stMax').textContent = eMax.toExponential(1);
+  document.getElementById('stWork').textContent = `${Math.round((m / N) * 100)}%`;
+  document.getElementById('stDigits').textContent = Math.max(0, -Math.log10(Math.max(1e-15, Math.max(eMin, eMax)))).toFixed(1);
+}
+
+const sl = document.getElementById('mSlider');
+sl.oninput = () => render(+sl.value);
+document.getElementById('btnSeed').onclick = () => { runLanczos(); render(+sl.value); };
+document.getElementById('btnAnim').onclick = () => {
+  if (timer) { clearInterval(timer); timer = null; return; }
+  sl.value = 1; render(1);
+  timer = setInterval(() => {
+    const v = +sl.value;
+    if (v >= MAX_M) { clearInterval(timer); timer = null; return; }
+    sl.value = v + 1; render(v + 1);
+  }, 180);
+};
+
+runLanczos();
+render(12);
+</script>
+</body>
+</html>

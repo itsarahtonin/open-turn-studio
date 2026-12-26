@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act MXLI (1,041) — 2D Vortex Merger &amp; Biot–Savart Fluid Studio</title>
+<style>
+  :root {
+    --bg: #070b12;
+    --panel: #131b2b;
+    --border: #283652;
+    --ink: #eef4ff;
+    --muted: #93a4c3;
+    --gold: #f5bf4f;
+    --cyan: #48d6ce;
+    --rose: #ff6b8b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at top, #152138 0%, var(--bg) 72%);
+    color: var(--ink);
+    padding: 20px;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 1.5rem; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 0.9rem; margin-bottom: 16px; }
+  .grid { display: grid; grid-template-columns: minmax(340px, 600px) 1fr; gap: 18px; align-items: start; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.38);
+  }
+  canvas {
+    width: 100%;
+    aspect-ratio: 1;
+    background: #05080f;
+    border-radius: 10px;
+    border: 1px solid #2b3a56;
+    cursor: crosshair;
+    display: block;
+  }
+  .controls { display: grid; gap: 12px; }
+  label { display: flex; justify-content: space-between; font-size: 0.86rem; color: var(--muted); margin-bottom: 4px; }
+  label strong { color: var(--ink); }
+  input[type="range"] { width: 100%; accent-color: var(--gold); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  button, select {
+    background: #1d283d;
+    color: var(--ink);
+    border: 1px solid #394d72;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 0.86rem;
+    cursor: pointer;
+  }
+  button.primary { background: var(--gold); color: #111622; font-weight: 700; border-color: var(--gold); }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 12px; }
+  .stat { background: #0d1320; border: 1px solid #24314a; border-radius: 10px; padding: 10px; }
+  .stat .k { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .stat .v { font-size: 1rem; font-weight: 700; color: var(--cyan); margin-top: 2px; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act MXLI (1,041) — 2D Vortex Merger &amp; Biot–Savart Fluid Studio</h1>
+  <div class="sub">Incompressible 2D vortex blobs advecting 1,800 passive dye tracers &bull; Click to drop a CCW (+) vortex (Shift-click for CW &minus; vortex)!</div>
+
+  <div class="grid">
+    <div class="card">
+      <canvas id="vCanvas" width="560" height="560"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="controls">
+        <div class="row">
+          <select id="sceneSel">
+            <option value="merger" selected>Co-Rotating Twin Vortex Merger</option>
+            <option value="dipole">Counter-Rotating Leapfrog Dipole</option>
+            <option value="quad">Four-Vortex Kelvin Ring</option>
+          </select>
+          <button id="toggleBtn" class="primary">Pause</button>
+          <button id="resetBtn">Reset Fluid</button>
+        </div>
+        <div>
+          <label><span>Core Radius &delta; (desingularization)</span><strong id="coreVal">0.16</strong></label>
+          <input id="coreSlider" type="range" min="0.06" max="0.35" step="0.02" value="0.16" />
+        </div>
+        <div>
+          <label><span>Flow Speed</span><strong id="spdVal">1.0&times;</strong></label>
+          <input id="spdSlider" type="range" min="0.2" max="2.5" step="0.1" value="1.0" />
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><div class="k">Total Circulation &Gamma;</div><div class="v" id="gamStat">0.00</div></div>
+        <div class="stat"><div class="k">Vortex Blobs</div><div class="v" id="vStat">0</div></div>
+        <div class="stat"><div class="k">Passive Dye Tracers</div><div class="v" id="pStat">1,800</div></div>
+        <div class="stat"><div class="k">Hamiltonian H</div><div class="v" id="hStat">0.000</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById("vCanvas");
+const ctx = canvas.getContext("2d");
+const sceneSel = document.getElementById("sceneSel");
+const coreSlider = document.getElementById("coreSlider");
+const spdSlider = document.getElementById("spdSlider");
+
+let vortices = [];
+let tracers = [];
+let running = true;
+
+function spawnCloud(cx, cy, radius, count, color) {
+  for (let i = 0; i < count; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = radius * Math.sqrt(Math.random());
+    tracers.push({ x: cx + r * Math.cos(a), y: cy + r * Math.sin(a), color });
+  }
+}
+
+function loadScene() {
+  vortices = [];
+  tracers = [];
+  const kind = sceneSel.value;
+  if (kind === "merger") {
+    // Two co-rotating vortex clusters that spiral and braid filaments together
+    for (let k = 0; k < 5; k++) {
+      const a = (k / 5) * Math.PI * 2;
+      vortices.push({ x: -0.52 + 0.11 * Math.cos(a), y: 0.11 * Math.sin(a), g: 0.45 });
+      vortices.push({ x: 0.52 + 0.11 * Math.cos(a), y: 0.11 * Math.sin(a), g: 0.45 });
+    }
+    spawnCloud(-0.52, 0, 0.34, 900, "#48d6ce");
+    spawnCloud(0.52, 0, 0.34, 900, "#f5bf4f");
+  } else if (kind === "dipole") {
+    vortices.push({ x: -0.9, y: 0.38, g: 1.8 }, { x: -0.9, y: -0.38, g: -1.8 });
+    vortices.push({ x: -0.35, y: 0.22, g: 1.4 }, { x: -0.35, y: -0.22, g: -1.4 });
+    spawnCloud(-0.9, 0.38, 0.25, 450, "#48d6ce");
+    spawnCloud(-0.9, -0.38, 0.25, 450, "#ff6b8b");
+    spawnCloud(-0.35, 0.22, 0.20, 450, "#f5bf4f");
+    spawnCloud(-0.35, -0.22, 0.20, 450, "#a855f7");
+  } else {
+    for (let k = 0; k < 4; k++) {
+      const a = (k / 4) * Math.PI * 2;
+      const cx = 0.65 * Math.cos(a), cy = 0.65 * Math.sin(a);
+      vortices.push({ x: cx, y: cy, g: k % 2 === 0 ? 1.5 : 1.5 });
+      spawnCloud(cx, cy, 0.28, 450, ["#f5bf4f", "#48d6ce", "#ff6b8b", "#84cc16"][k]);
+    }
+  }
+  updateStats();
+}
+
+function velAt(x, y, core2, skipIdx = -1) {
+  let vx = 0, vy = 0;
+  for (let i = 0; i < vortices.length; i++) {
+    if (i === skipIdx) continue;
+    const dx = x - vortices[i].x, dy = y - vortices[i].y;
+    const denom = 2 * Math.PI * (dx * dx + dy * dy + core2);
+    vx -= (vortices[i].g * dy) / denom;
+    vy += (vortices[i].g * dx) / denom;
+  }
+  return [vx, vy];
+}
+
+function stepFluid(dt, core2) {
+  // Midpoint (RK2) step for vortices
+  const k1v = vortices.map((v, i) => velAt(v.x, v.y, core2, i));
+  const midV = vortices.map((v, i) => ({ x: v.x + 0.5 * dt * k1v[i][0], y: v.y + 0.5 * dt * k1v[i][1], g: v.g }));
+  const orig = vortices;
+  vortices = midV;
+  const k2v = vortices.map((v, i) => velAt(v.x, v.y, core2, i));
+  vortices = orig;
+  for (let i = 0; i < vortices.length; i++) {
+    vortices[i].x += dt * k2v[i][0];
+    vortices[i].y += dt * k2v[i][1];
+    // Soft wrap for dipole flight
+    if (vortices[i].x > 2.2) vortices[i].x -= 4.4;
+    if (vortices[i].x < -2.2) vortices[i].x += 4.4;
+  }
+  for (const p of tracers) {
+    const [vx1, vy1] = velAt(p.x, p.y, core2);
+    const [vx2, vy2] = velAt(p.x + 0.5 * dt * vx1, p.y + 0.5 * dt * vy1, core2);
+    p.x += dt * vx2;
+    p.y += dt * vy2;
+    if (p.x > 2.2) p.x -= 4.4;
+    if (p.x < -2.2) p.x += 4.4;
+  }
+}
+
+function updateStats() {
+  const gam = vortices.reduce((s, v) => s + v.g, 0);
+  let H = 0;
+  for (let i = 0; i < vortices.length; i++) {
+    for (let j = i + 1; j < vortices.length; j++) {
+      const r = Math.hypot(vortices[i].x - vortices[j].x, vortices[i].y - vortices[j].y) + 1e-4;
+      H -= (vortices[i].g * vortices[j].g * Math.log(r)) / (2 * Math.PI);
+    }
+  }
+  document.getElementById("gamStat").textContent = gam.toFixed(2);
+  document.getElementById("vStat").textContent = String(vortices.length);
+  document.getElementById("pStat").textContent = tracers.length.toLocaleString();
+  document.getElementById("hStat").textContent = H.toFixed(3);
+}
+
+function render() {
+  const w = canvas.width, h = canvas.height;
+  ctx.fillStyle = "rgba(5, 8, 15, 0.38)";
+  ctx.fillRect(0, 0, w, h);
+  const toPx = (x, y) => [w / 2 + (x / 2.2) * (w / 2), h / 2 - (y / 2.2) * (h / 2)];
+
+  for (const p of tracers) {
+    const [px, py] = toPx(p.x, p.y);
+    ctx.fillStyle = p.color;
+    ctx.fillRect(px - 1, py - 1, 2.2, 2.2);
+  }
+  for (const v of vortices) {
+    const [px, py] = toPx(v.x, v.y);
+    ctx.fillStyle = v.g > 0 ? "#ffffff" : "#ff6b8b";
+    ctx.beginPath();
+    ctx.arc(px, py, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function tick() {
+  const core = Number(coreSlider.value);
+  const spd = Number(spdSlider.value);
+  if (running) {
+    stepFluid(0.032 * spd, core * core);
+    updateStats();
+  }
+  render();
+  requestAnimationFrame(tick);
+}
+
+canvas.addEventListener("click", (ev) => {
+  const rect = canvas.getBoundingClientRect();
+  const x = ((ev.clientX - rect.left) / rect.width) * 4.4 - 2.2;
+  const y = 2.2 - ((ev.clientY - rect.top) / rect.height) * 4.4;
+  const g = ev.shiftKey ? -1.4 : 1.4;
+  vortices.push({ x, y, g });
+  spawnCloud(x, y, 0.18, 120, g > 0 ? "#48d6ce" : "#ff6b8b");
+  updateStats();
+});
+sceneSel.addEventListener("change", () => { ctx.clearRect(0, 0, canvas.width, canvas.height); loadScene(); });
+coreSlider.addEventListener("input", () => { document.getElementById("coreVal").textContent = Number(coreSlider.value).toFixed(2); });
+spdSlider.addEventListener("input", () => { document.getElementById("spdVal").textContent = Number(spdSlider.value).toFixed(1) + "x"; });
+document.getElementById("toggleBtn").addEventListener("click", (e) => {
+  running = !running;
+  e.target.textContent = running ? "Pause" : "Resume";
+});
+document.getElementById("resetBtn").addEventListener("click", () => { ctx.clearRect(0, 0, canvas.width, canvas.height); loadScene(); });
+
+loadScene();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

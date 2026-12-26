@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DCCXXIV (724) — Sparse Cholesky Spy-Plot &amp; Nested Dissection Lab</title>
+<style>
+  :root {
+    --bg: #090e1a;
+    --panel: #111a2e;
+    --border: #253659;
+    --text: #e6eefc;
+    --muted: #8ea1c8;
+    --orig: #38bdf8;
+    --fill: #f97316;
+    --ok: #34d399;
+    --gold: #facc15;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 18px;
+    background: radial-gradient(circle at 20% 0%, #152445 0%, #090e1a 65%);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, sans-serif;
+  }
+  .wrap { max-width: 1140px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    gap: 10px; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--border);
+  }
+  h1 { margin: 0; font-size: 1.32rem; }
+  .sub { font-size: 0.83rem; color: var(--muted); margin-top: 3px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button {
+    background: #1a2847; color: var(--text); border: 1px solid #354c7c;
+    padding: 7px 12px; border-radius: 8px; font-size: 0.82rem; font-weight: 600; cursor: pointer;
+  }
+  button:hover { border-color: var(--orig); background: #22345c; }
+  button.active { background: linear-gradient(135deg, #0284c7, #2563eb); border-color: #93c5fd; }
+
+  .stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 10px; margin-bottom: 14px;
+  }
+  .scard {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px;
+  }
+  .slabel { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .sval { font-size: 1.25rem; font-weight: 800; margin-top: 2px; }
+
+  .grid { display: grid; grid-template-columns: 1fr 1.15fr; gap: 14px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .panel {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px;
+  }
+  .ptitle {
+    font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted);
+    margin: 0 0 8px 0; display: flex; justify-content: space-between; align-items: center;
+  }
+  canvas { width: 100%; display: block; border-radius: 8px; background: #060a14; border: 1px solid #1d2c4a; }
+  .ctrl-row {
+    margin-top: 10px; display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
+    font-size: 0.82rem; color: var(--muted);
+  }
+  .legend { display: flex; gap: 12px; font-size: 0.78rem; }
+  .sw { display: inline-flex; align-items: center; gap: 5px; }
+  .sw i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  .note { margin-top: 10px; font-size: 0.8rem; color: var(--muted); line-height: 1.5; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act DCCXXIV (724) &mdash; Sparse Cholesky Spy-Plot &amp; Nested Dissection Lab</h1>
+      <div class="sub">Exact symbolic Cholesky fill-in on a 2D k&times;k Poisson Laplacian: Natural Row-Major vs. RCM vs. Minimum Degree vs. Alan George Nested Dissection</div>
+    </div>
+    <div class="controls" id="methodBtns">
+      <button data-m="natural">Natural Row-Major</button>
+      <button data-m="rcm">Reverse Cuthill&ndash;McKee</button>
+      <button data-m="mindeg">Minimum Degree</button>
+      <button data-m="nd" class="active">Nested Dissection (1973)</button>
+    </div>
+  </header>
+
+  <div class="stats">
+    <div class="scard"><div class="slabel">Matrix Size (n = k&sup2;)</div><div class="sval" id="stN">&mdash;</div></div>
+    <div class="scard"><div class="slabel">Nonzeros nnz(L) / Fill Ratio</div><div class="sval" id="stNnz" style="color:#f97316">&mdash;</div></div>
+    <div class="scard"><div class="slabel">Exact Cholesky FLOPs</div><div class="sval" id="stFlops" style="color:#38bdf8">&mdash;</div></div>
+    <div class="scard"><div class="slabel">FLOP Speedup vs. Natural</div><div class="sval" id="stGain" style="color:#34d399">&mdash;</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="panel">
+      <div class="ptitle">
+        <span>2D Grid Elimination Order (Dark &rarr; Bright = Eliminated Last)</span>
+        <span id="gridLbl">15&times;15</span>
+      </div>
+      <canvas id="gridCanvas" width="460" height="460"></canvas>
+      <div class="ctrl-row">
+        <label>Grid k:
+          <select id="kSelect" style="background:#0c1426;color:#e6eefc;border:1px solid #354c7c;border-radius:6px;padding:3px 7px;">
+            <option value="7">7&times;7 (n = 49)</option>
+            <option value="11">11&times;11 (n = 121)</option>
+            <option value="15" selected>15&times;15 (n = 225)</option>
+            <option value="19">19&times;19 (n = 361)</option>
+          </select>
+        </label>
+        <label>Scrub Elimination Step: <input type="range" id="stepSlider" min="0" max="225" value="225" style="accent-color:#38bdf8;"> <span id="stepVal">225 / 225</span></label>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="ptitle">
+        <span>Symbolic Factor L Spy-Plot (P A P<sup>T</sup> = L L<sup>T</sup>)</span>
+        <div class="legend">
+          <span class="sw"><i style="background:#38bdf8"></i>Original A</span>
+          <span class="sw"><i style="background:#f97316"></i>Fill-In L\A</span>
+        </div>
+      </div>
+      <canvas id="spyCanvas" width="520" height="460"></canvas>
+      <div class="note" id="explainNote"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  let currentMethod = 'nd';
+  let currentK = 15;
+  let cache = null;
+
+  function buildGridAdj(k) {
+    const n = k * k;
+    const adj = Array.from({ length: n }, () => []);
+    for (let r = 0; r < k; r++) {
+      for (let c = 0; c < k; c++) {
+        const u = r * k + c;
+        for (const [dr, dc] of [[-1,0],[1,0],[0,-1],[0,1]]) {
+          const nr = r + dr, nc = c + dc;
+          if (nr >= 0 && nr < k && nc >= 0 && nc < k) adj[u].push(nr * k + nc);
+        }
+      }
+    }
+    return adj;
+  }
+
+  function orderNatural(k) {
+    return Array.from({ length: k * k }, (_, i) => i);
+  }
+
+  function orderRCM(adj) {
+    const n = adj.length;
+    const deg = adj.map(a => a.length);
+    const nbrs = adj.map(a => a.slice().sort((x, y) => deg[x] - deg[y]));
+    function bfs(start) {
+      const d = new Int32Array(n).fill(-1);
+      d[start] = 0;
+      const q = [start];
+      let head = 0, maxD = 0, last = [start];
+      while (head < q.length) {
+        const u = q[head++];
+        if (d[u] > maxD) { maxD = d[u]; last = [u]; }
+        else if (d[u] === maxD) last.push(u);
+        for (const v of nbrs[u]) if (d[v] === -1) { d[v] = d[u] + 1; q.push(v); }
+      }
+      return { maxD, last };
+    }
+    let cur = 0;
+    for (let i = 1; i < n; i++) if (deg[i] < deg[cur]) cur = i;
+    let res = bfs(cur);
+    while (true) {
+      let nxt = res.last[0];
+      for (const u of res.last) if (deg[u] < deg[nxt]) nxt = u;
+      const res2 = bfs(nxt);
+      if (res2.maxD > res.maxD) { res = res2; cur = nxt; } else break;
+    }
+    const vis = new Uint8Array(n);
+    const q = [cur]; vis[cur] = 1;
+    const out = [];
+    let head = 0;
+    while (head < q.length) {
+      const u = q[head++];
+      out.push(u);
+      for (const v of nbrs[u]) if (!vis[v]) { vis[v] = 1; q.push(v); }
+    }
+    out.reverse();
+    return out;
+  }
+
+  function orderMinDeg(adj) {
+    const n = adj.length;
+    const g = adj.map(a => new Set(a));
+    const alive = new Uint8Array(n).fill(1);
+    const out = [];
+    for (let step = 0; step < n; step++) {
+      let bestU = -1, bestD = 1e9;
+      for (let u = 0; u < n; u++) if (alive[u] && g[u].size < bestD) { bestD = g[u].size; bestU = u; }
+      out.push(bestU);
+      alive[bestU] = 0;
+      const ns = Array.from(g[bestU]);
+      for (let i = 0; i < ns.length; i++) {
+        const u = ns[i];
+        g[u].delete(bestU);
+        for (let j = i + 1; j < ns.length; j++) {
+          const v = ns[j];
+          g[u].add(v); g[v].add(u);
+        }
+      }
+      g[bestU].clear();
+    }
+    return out;
+  }
+
+  function orderND(k) {
+    const out = [];
+    function dissect(r0, r1, c0, c1) {
+      const h = r1 - r0, w = c1 - c0;
+      if (h <= 0 || w <= 0) return;
+      if (h * w <= 4) {
+        for (let r = r0; r < r1; r++) for (let c = c0; c < c1; c++) out.push(r * k + c);
+        return;
+      }
+      if (h >= w) {
+        const rm = (r0 + r1) >> 1;
+        dissect(r0, rm, c0, c1);
+        dissect(rm + 1, r1, c0, c1);
+        for (let c = c0; c < c1; c++) out.push(rm * k + c);
+      } else {
+        const cm = (c0 + c1) >> 1;
+        dissect(r0, r1, c0, cm);
+        dissect(r0, r1, cm + 1, c1);
+        for (let r = r0; r < r1; r++) out.push(r * k + cm);
+      }
+    }
+    dissect(0, k, 0, k);
+    return out;
+  }
+
+  function symbolicCholesky(adj, perm) {
+    const n = perm.length;
+    const inv = new Int32Array(n);
+    for (let i = 0; i < n; i++) inv[perm[i]] = i;
+
+    const origLower = Array.from({ length: n }, () => new Set());
+    const cols = Array.from({ length: n }, () => new Set());
+    let nnzA = 0;
+    for (let u = 0; u < n; u++) {
+      const iu = inv[u];
+      origLower[iu].add(iu);
+      cols[iu].add(iu);
+      nnzA++;
+      for (const v of adj[u]) {
+        const iv = inv[v];
+        if (iu > iv) {
+          origLower[iv].add(iu);
+          cols[iv].add(iu);
+          nnzA++;
+        }
+      }
+    }
+
+    let nnzL = 0, flops = 0;
+    const Lcols = [];
+    for (let j = 0; j < n; j++) {
+      const rows = Array.from(cols[j]).filter(i => i > j).sort((a, b) => a - b);
+      Lcols.push(rows);
+      nnzL += 1 + rows.length;
+      const m = rows.length;
+      flops += 1 + m + m * (m + 1);
+      // Symbolic fill propagation: connect first lower neighbor to remaining neighbors (elimination tree propagation!)
+      if (m > 0) {
+        const first = rows[0];
+        const cFirst = cols[first];
+        for (let a = 1; a < m; a++) cFirst.add(rows[a]);
+      }
+    }
+    return { origLower, Lcols, nnzA, nnzL, flops, inv };
+  }
+
+  function recompute() {
+    const k = currentK;
+    const adj = buildGridAdj(k);
+    const natRes = symbolicCholesky(adj, orderNatural(k));
+    const perm = currentMethod === 'natural' ? orderNatural(k)
+               : currentMethod === 'rcm' ? orderRCM(adj)
+               : currentMethod === 'mindeg' ? orderMinDeg(adj)
+               : orderND(k);
+    const res = symbolicCholesky(adj, perm);
+    cache = { k, n: k * k, perm, res, natFlops: natRes.flops, natNnz: natRes.nnzL };
+
+    const sl = document.getElementById('stepSlider');
+    sl.max = String(k * k);
+    sl.value = String(k * k);
+    document.getElementById('stepVal').textContent = `${k * k} / ${k * k}`;
+    document.getElementById('gridLbl').textContent = `${k}×${k}`;
+
+    document.getElementById('stN').textContent = `${k * k}  (nnz A = ${res.nnzA})`;
+    document.getElementById('stNnz').textContent = `${res.nnzL.toLocaleString()}  (${(res.nnzL / res.nnzA).toFixed(2)}× A)`;
+    document.getElementById('stFlops').textContent = res.flops.toLocaleString();
+    document.getElementById('stGain').textContent = `${(natRes.flops / res.flops).toFixed(2)}× faster`;
+
+    const notes = {
+      natural: '<strong>Natural Row-Major:</strong> Eliminating row-by-row creates a solid dense band of width <code>k</code> across the entire matrix, forcing <code>O(k³)</code> nonzeros and <code>O(k⁴)</code> FLOPs.',
+      rcm: '<strong>Reverse Cuthill–McKee (RCM):</strong> Diagonal BFS wavefronts shrink the profile near the corners, trimming FLOPs modestly, though the central diagonal still widens to <code>O(k)</code>.',
+      mindeg: '<strong>Minimum Degree:</strong> Greedily eliminates the vertex with fewest current neighbors, automatically carving out low-fill local islands before merging bridges.',
+      nd: '<strong>Alan George Nested Dissection (1973):</strong> Recursively splits the 2D grid with cross-shaped planar separators eliminated <em>LAST</em> (bright yellow crosses on left). Independent quadrants NEVER create fill-in between each other, achieving provably optimal <code>O(k² log k)</code> nonzeros and <code>O(k³)</code> FLOPs!'
+    };
+    document.getElementById('explainNote').innerHTML = notes[currentMethod];
+    draw();
+  }
+
+  function heatColor(t) {
+    // Deep indigo -> teal -> emerald -> bright gold
+    const r = Math.round(20 + 235 * Math.pow(t, 1.5));
+    const g = Math.round(35 + 195 * Math.sin(Math.min(1, t) * Math.PI * 0.85));
+    const b = Math.round(145 * (1 - Math.pow(t, 0.9)) + 30);
+    return `rgb(${r},${g},${b})`;
+  }
+
+  function draw() {
+    if (!cache) return;
+    const { k, n, perm, res } = cache;
+    const maxStep = parseInt(document.getElementById('stepSlider').value, 10);
+
+    // 1. 2D Grid elimination order heatmap
+    const gc = document.getElementById('gridCanvas');
+    const gctx = gc.getContext('2d');
+    const gw = gc.width, gh = gc.height;
+    gctx.clearRect(0, 0, gw, gh);
+    const pad = 16;
+    const cell = (Math.min(gw, gh) - 2 * pad) / k;
+    for (let r = 0; r < k; r++) {
+      for (let c = 0; c < k; c++) {
+        const u = r * k + c;
+        const ord = res.inv[u];
+        const x = pad + c * cell, y = pad + r * cell;
+        if (ord < maxStep) {
+          gctx.fillStyle = heatColor(ord / Math.max(1, n - 1));
+        } else {
+          gctx.fillStyle = '#0e1628';
+        }
+        gctx.fillRect(x + 1, y + 1, cell - 2, cell - 2);
+        if (k <= 15) {
+          gctx.fillStyle = ord / n > 0.62 ? '#0b1120' : '#dbeafe';
+          gctx.font = `${Math.max(8, Math.floor(cell * 0.31))}px Consolas, monospace`;
+          gctx.textAlign = 'center';
+          gctx.textBaseline = 'middle';
+          gctx.fillText(String(ord), x + cell / 2, y + cell / 2);
+        }
+      }
+    }
+
+    // 2. Symbolic L spy-plot
+    const sc = document.getElementById('spyCanvas');
+    const sctx = sc.getContext('2d');
+    const sw = sc.width, sh = sc.height;
+    sctx.clearRect(0, 0, sw, sh);
+    const spad = 14;
+    const size = Math.min(sw, sh) - 2 * spad;
+    const ox = (sw - size) / 2, oy = (sh - size) / 2;
+    const px = size / n;
+
+    // Frame & diagonal
+    sctx.strokeStyle = '#1e2f52';
+    sctx.strokeRect(ox, oy, size, size);
+    sctx.beginPath();
+    sctx.moveTo(ox, oy); sctx.lineTo(ox + size, oy + size);
+    sctx.stroke();
+
+    const dotSz = Math.max(1.4, px * 0.92);
+    for (let j = 0; j < maxStep; j++) {
+      const orig = res.origLower[j];
+      // Diagonal entry
+      sctx.fillStyle = '#38bdf8';
+      sctx.fillRect(ox + j * px, oy + j * px, dotSz, dotSz);
+      const rows = res.Lcols[j];
+      for (let idx = 0; idx < rows.length; idx++) {
+        const i = rows[idx];
+        sctx.fillStyle = orig.has(i) ? '#38bdf8' : '#f97316';
+        sctx.fillRect(ox + j * px, oy + i * px, dotSz, dotSz);
+      }
+    }
+  }
+
+  document.querySelectorAll('#methodBtns button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#methodBtns button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      currentMethod = btn.dataset.m;
+      recompute();
+    });
+  });
+  document.getElementById('kSelect').addEventListener('change', e => {
+    currentK = parseInt(e.target.value, 10);
+    recompute();
+  });
+  document.getElementById('stepSlider').addEventListener('input', e => {
+    document.getElementById('stepVal').textContent = `${e.target.value} / ${cache.n}`;
+    draw();
+  });
+
+  recompute();
+})();
+</script>
+</body>
+</html>

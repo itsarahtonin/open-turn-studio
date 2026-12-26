@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Act 1,924 - Berlekamp-Massey Minimal LFSR Synthesizer Studio</title>
+<style>
+:root{--bg:#070c12;--panel:#0f1722;--border:#25354a;--gold:#eab95c;--cyan:#38bdf8;--emerald:#4ade80;--rose:#fb7185;--text:#eef4fa;--muted:#94a3b8;}
+*{box-sizing:border-box;}
+body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:radial-gradient(circle at top,#132234,var(--bg) 68%);color:var(--text);padding:18px;}
+.wrap{max-width:1020px;margin:0 auto;}
+h1{margin:0 0 4px;font-family:Georgia,serif;color:#fff4dc;font-size:25px;}
+.sub{color:var(--muted);font-size:13px;margin:0 0 12px;}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:15px;}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px;}
+input[type=text]{flex:1;min-width:260px;background:#091019;color:#fef3c7;border:1px solid var(--border);border-radius:8px;padding:9px 12px;font-family:Consolas,monospace;font-size:14px;letter-spacing:0.12em;}
+button{background:#18273a;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px 12px;font-size:12.5px;font-weight:700;cursor:pointer;}
+button:hover{border-color:var(--gold);}
+button.primary{background:linear-gradient(135deg,#0284c7,#d97706);border-color:var(--gold);color:#070c12;}
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:12px;}
+.kpi{background:#142030;border:1px solid var(--border);border-radius:10px;padding:10px;text-align:center;}
+.kpi .l{font-size:10.5px;text-transform:uppercase;color:var(--muted);}
+.kpi .v{font-size:18px;font-weight:800;color:var(--gold);margin-top:2px;}
+canvas{width:100%;height:auto;display:block;border-radius:10px;background:#08101a;border:1px solid #1e2e42;}
+.pred{margin-top:12px;background:#09111b;border:1px solid var(--border);border-radius:9px;padding:10px 12px;font-family:Consolas,monospace;font-size:13px;word-break:break-all;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Berlekamp-Massey Minimal LFSR Synthesizer (GF(2))</h1>
+  <p class="sub">Enter any binary stream (or pick a maximal-length m-sequence preset): watch Berlekamp-Massey discover the exact minimal Linear Feedback Shift Register C(x), plot its linear complexity staircase L(n), and extrapolate the next 32 future bits!</p>
+  <div class="card">
+    <div class="row">
+      <input type="text" id="bitsIn" value="10000100101100111110001101110101" oninput="solve()">
+      <button onclick="preset('m5')">Deg-5 m-Seq (Period 31)</button>
+      <button onclick="preset('m7')">Deg-7 m-Seq (Period 127)</button>
+      <button onclick="preset('alt')">Periodic 11010</button>
+      <button onclick="preset('rand')">Random 32 Bits</button>
+    </div>
+    <div class="kpis">
+      <div class="kpi"><div class="l">Linear Complexity L</div><div class="v" id="kL">-</div></div>
+      <div class="kpi"><div class="l">Connection Polynomial C(x)</div><div class="v" id="kPoly" style="font-size:15px;">-</div></div>
+      <div class="kpi"><div class="l">Zero-Error Fit</div><div class="v" id="kFit" style="color:var(--emerald);">-</div></div>
+    </div>
+    <canvas id="cv" width="960" height="330"></canvas>
+    <div class="pred" id="predBox"></div>
+  </div>
+</div>
+<script>
+function bmGF2(seq){
+  let C=[1], B=[1], L=0, m=1;
+  const profile = [];
+  for(let n=0; n<seq.length; n++){
+    let d = seq[n];
+    for(let i=1; i<=L; i++) d ^= (C[i] & seq[n-i]);
+    if(d === 0){ m++; }
+    else {
+      const T = C.slice();
+      while(C.length < B.length + m) C.push(0);
+      for(let i=0; i<B.length; i++) C[i+m] ^= B[i];
+      if(2*L <= n){ L = n + 1 - L; B = T; m = 1; }
+      else m++;
+    }
+    profile.push(L);
+  }
+  return {L, C:C.slice(0, L+1), profile};
+}
+
+function genMSeq(deg, taps, len){
+  const s = Array(deg).fill(0); s[0]=1;
+  while(s.length < len){
+    let b = 0;
+    for(const t of taps) b ^= s[s.length - t];
+    s.push(b);
+  }
+  return s.join('');
+}
+
+function preset(kind){
+  const el = document.getElementById('bitsIn');
+  if(kind==='m5') el.value = genMSeq(5, [2,5], 32);
+  else if(kind==='m7') el.value = genMSeq(7, [1,7], 36);
+  else if(kind==='alt') el.value = '11010'.repeat(6);
+  else { let s=''; for(let i=0;i<32;i++) s += (Math.random()<0.5?'0':'1'); el.value = s; }
+  solve();
+}
+
+function solve(){
+  const raw = document.getElementById('bitsIn').value.replace(/[^01]/g,'');
+  const seq = raw.split('').map(c=>c==='1'?1:0);
+  if(seq.length < 2) return;
+  const {L, C, profile} = bmGF2(seq);
+  const terms = ['1'];
+  for(let i=1;i<C.length;i++) if(C[i]) terms.push(i===1 ? 'x' : 'x^'+i);
+  document.getElementById('kL').textContent = L + ' registers';
+  document.getElementById('kPoly').textContent = terms.join(' + ');
+
+  // Verify exact reconstruction + predict next 32 bits!
+  const sim = seq.slice(0, L);
+  for(let n=L; n<seq.length + 32; n++){
+    let nxt = 0;
+    for(let i=1;i<=L;i++) nxt ^= (C[i] & sim[n-i]);
+    sim.push(nxt);
+  }
+  let errs = 0;
+  for(let i=0;i<seq.length;i++) if(sim[i]!==seq[i]) errs++;
+  document.getElementById('kFit').textContent = errs===0 ? (seq.length+'/'+seq.length+' EXACT') : ('ERR '+errs);
+  document.getElementById('predBox').innerHTML =
+    '<span style="color:#94a3b8;">Input ('+seq.length+' bits): </span><span style="color:#38bdf8;">'+seq.join('')+'</span><br>' +
+    '<span style="color:#94a3b8;">Predicted (+32 bits): </span><span style="color:#4ade80;">'+sim.slice(seq.length).join('')+'</span>';
+
+  // Draw linear complexity staircase + LFSR tap schematic
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  ctx.clearRect(0,0,cv.width,cv.height);
+  // Left half: L(n) staircase vs n/2 random diagonal
+  const ox=48, oy=285, gw=420, gh=235;
+  ctx.strokeStyle='#334155'; ctx.lineWidth=1.5;
+  ctx.beginPath(); ctx.moveTo(ox, oy-gh); ctx.lineTo(ox, oy); ctx.lineTo(ox+gw, oy); ctx.stroke();
+  const maxL = Math.max(L+2, Math.ceil(seq.length/2)+1);
+  // n/2 reference line
+  ctx.strokeStyle='rgba(251,113,133,0.45)'; ctx.setLineDash([5,4]);
+  ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox+gw, oy - (seq.length/2/maxL)*gh); ctx.stroke(); ctx.setLineDash([]);
+  // Staircase
+  ctx.strokeStyle='#eab95c'; ctx.lineWidth=2.8; ctx.beginPath();
+  profile.forEach((lv,i)=>{
+    const x = ox + ((i+1)/seq.length)*gw;
+    const y = oy - (lv/maxL)*gh;
+    if(i===0){ ctx.moveTo(ox, oy); ctx.lineTo(x, oy); ctx.lineTo(x, y); }
+    else { ctx.lineTo(x, oy - (profile[i-1]/maxL)*gh); ctx.lineTo(x, y); }
+  });
+  ctx.stroke();
+  ctx.fillStyle='#cbd5e1'; ctx.font='12px sans-serif';
+  ctx.fillText('Linear Complexity Profile L(n) vs n/2 (Random)', ox+8, 32);
+
+  // Right half: LFSR Register & XOR Tap Diagram
+  const rx = 515, ry = 155;
+  ctx.fillStyle='#cbd5e1'; ctx.fillText('Synthesized Minimal LFSR (L = '+L+')', rx, 32);
+  const showL = Math.min(L, 12);
+  const bw = Math.min(34, Math.floor(390 / Math.max(1, showL)));
+  for(let i=0;i<showL;i++){
+    const x = rx + i*(bw+4);
+    const tapped = C[i+1] === 1;
+    ctx.fillStyle = tapped ? '#1e3a5f' : '#111c2b';
+    ctx.strokeStyle = tapped ? '#38bdf8' : '#334155';
+    ctx.lineWidth = tapped ? 2 : 1;
+    ctx.fillRect(x, ry, bw, 34); ctx.strokeRect(x, ry, bw, 34);
+    ctx.fillStyle = tapped ? '#fef08a' : '#94a3b8';
+    ctx.font='bold 11px monospace'; ctx.textAlign='center';
+    ctx.fillText('D'+(i+1), x+bw/2, ry+21);
+    if(tapped){
+      ctx.strokeStyle='#4ade80'; ctx.lineWidth=2;
+      ctx.beginPath(); ctx.moveTo(x+bw/2, ry); ctx.lineTo(x+bw/2, ry-46); ctx.stroke();
+      ctx.beginPath(); ctx.arc(x+bw/2, ry-46, 5, 0, Math.PI*2); ctx.fillStyle='#4ade80'; ctx.fill();
+    }
+  }
+  ctx.textAlign='left';
+  if(showL > 0){
+    ctx.strokeStyle='#4ade80'; ctx.lineWidth=2;
+    ctx.beginPath(); ctx.moveTo(rx-12, ry+17); ctx.lineTo(rx-12, ry-46); ctx.lineTo(rx+(showL-1)*(bw+4)+bw/2, ry-46); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(rx-12, ry+17); ctx.lineTo(rx, ry+17); ctx.stroke();
+  }
+  if(L > 12){ ctx.fillStyle='#94a3b8'; ctx.font='11px sans-serif'; ctx.fillText('(showing first 12 of '+L+' stages)', rx, ry+58); }
+}
+solve();
+</script>
+</body>
+</html>

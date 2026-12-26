@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,634 | Symplectic Gauss-Legendre IRK4 vs. Explicit RK4 Pendulum Studio</title>
+<style>
+  :root { --bg:#080c15; --panel:#11192b; --border:#243554; --ink:#e8f1ff; --muted:#8fa4c8; --cyan:#38bdf8; --rose:#fb7185; --mint:#34d399; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--ink); display:flex; flex-direction:column; min-height:100vh; }
+  header { padding:14px 22px; background:var(--panel); border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+  h1 { margin:0; font-size:18px; color:#7dd3fc; }
+  .sub { font-size:12px; color:var(--muted); }
+  main { display:grid; grid-template-columns:1fr 310px; gap:16px; padding:16px; flex:1; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px; }
+  #phase { width:100%; height:340px; display:block; border-radius:8px; background:#050811; border:1px solid var(--border); }
+  #drift { width:100%; height:150px; display:block; border-radius:8px; background:#050811; border:1px solid var(--border); margin-top:12px; }
+  label { display:block; font-size:12px; color:var(--muted); margin-top:10px; }
+  input[type=range] { width:100%; accent-color:var(--cyan); }
+  .kpi { background:#0b1222; border:1px solid var(--border); border-radius:8px; padding:10px; margin-top:10px; }
+  .kpi .k { font-size:11px; color:var(--muted); }
+  .kpi .v { font-size:17px; font-weight:700; margin-top:2px; }
+  .btn-row { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
+  button { background:#1e2c4a; color:var(--ink); border:1px solid #355084; border-radius:8px; padding:7px 11px; font-size:12px; cursor:pointer; }
+  button:hover { background:#2a3e68; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act 1,634 | Symplectic Gauss-Legendre IRK4 vs. Explicit RK4 Nonlinear Pendulum Studio</h1>
+    <div class="sub">Cyan = Implicit Symplectic GL-IRK4 (Zero Secular Energy Drift!) | Rose = Explicit RK4 (Energy Decay / Spiral!)</div>
+  </div>
+  <div class="sub">Century XVII Interactive Studio</div>
+</header>
+<main>
+  <div class="card">
+    <canvas id="phase" width="820" height="340"></canvas>
+    <canvas id="drift" width="820" height="150"></canvas>
+  </div>
+  <div class="card">
+    <div class="kpi"><div class="k">Symplectic GL-IRK4 Energy Drift |dH|</div><div class="v" id="dGl" style="color:#38bdf8;">0.00e+00</div></div>
+    <div class="kpi"><div class="k">Explicit RK4 Energy Drift |dH|</div><div class="v" id="dRk" style="color:#fb7185;">0.00e+00</div></div>
+    <div class="kpi"><div class="k">Elapsed Steps / Time</div><div class="v" id="tOut" style="color:#34d399;">0</div></div>
+
+    <label>Release Angle theta_0 (rad): <b id="thVal">2.70</b></label>
+    <input id="th0" type="range" min="0.50" max="3.05" step="0.05" value="2.70">
+
+    <label>Time Step h (larger exposes RK4 drift!): <b id="hVal">0.35</b></label>
+    <input id="stepH" type="range" min="0.10" max="0.60" step="0.05" value="0.35">
+
+    <div class="btn-row">
+      <button id="btnReset">Restart Swings</button>
+      <button id="btnPause">Pause / Play</button>
+    </div>
+    <p class="sub" style="margin-top:14px;line-height:1.5;">
+      Both methods are 4th-order O(h^4), yet Explicit RK4 leaks Hamiltonian energy monotonically into a shrinking spiral while Gauss-Legendre IRK4 satisfies B*A + A^T*B - b*b^T = 0 and stays locked on the exact energy manifold forever!
+    </p>
+  </div>
+</main>
+<script>
+const pCv = document.getElementById('phase'), pCtx = pCv.getContext('2d');
+const dCv = document.getElementById('drift'), dCtx = dCv.getContext('2d');
+const thEl = document.getElementById('th0'), hEl = document.getElementById('stepH');
+const thVal = document.getElementById('thVal'), hVal = document.getElementById('hVal');
+const dGlEl = document.getElementById('dGl'), dRkEl = document.getElementById('dRk'), tOut = document.getElementById('tOut');
+
+const S3 = Math.sqrt(3);
+const A00 = 0.25, A01 = 0.25 - S3 / 6, A10 = 0.25 + S3 / 6, A11 = 0.25;
+
+let yGL = [2.7, 0], yRK = [2.7, 0], H0 = 0, steps = 0, running = true;
+let trGL = [], trRK = [], errGL = [], errRK = [];
+
+function H(y) { return 0.5 * y[1] * y[1] - Math.cos(y[0]); }
+function f(y) { return [y[1], -Math.sin(y[0])]; }
+
+function stepGL(y, h) {
+  let k1 = f(y), k2 = [k1[0], k1[1]];
+  for (let it = 0; it < 14; it++) {
+    const y1 = [y[0] + h * (A00 * k1[0] + A01 * k2[0]), y[1] + h * (A00 * k1[1] + A01 * k2[1])];
+    const y2 = [y[0] + h * (A10 * k1[0] + A11 * k2[0]), y[1] + h * (A10 * k1[1] + A11 * k2[1])];
+    k1 = f(y1); k2 = f(y2);
+  }
+  return [y[0] + 0.5 * h * (k1[0] + k2[0]), y[1] + 0.5 * h * (k1[1] + k2[1])];
+}
+
+function stepRK(y, h) {
+  const k1 = f(y);
+  const k2 = f([y[0] + 0.5 * h * k1[0], y[1] + 0.5 * h * k1[1]]);
+  const k3 = f([y[0] + 0.5 * h * k2[0], y[1] + 0.5 * h * k2[1]]);
+  const k4 = f([y[0] + h * k3[0], y[1] + h * k3[1]]);
+  return [
+    y[0] + (h / 6) * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]),
+    y[1] + (h / 6) * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1])
+  ];
+}
+
+function reset() {
+  const th = parseFloat(thEl.value);
+  thVal.textContent = th.toFixed(2);
+  hVal.textContent = parseFloat(hEl.value).toFixed(2);
+  yGL = [th, 0]; yRK = [th, 0];
+  H0 = H(yGL); steps = 0;
+  trGL = [yGL.slice()]; trRK = [yRK.slice()];
+  errGL = [0]; errRK = [0];
+}
+
+function draw() {
+  const h = parseFloat(hEl.value);
+  if (running) {
+    for (let s = 0; s < 3; s++) {
+      yGL = stepGL(yGL, h);
+      yRK = stepRK(yRK, h);
+      steps++;
+      trGL.push(yGL.slice()); trRK.push(yRK.slice());
+      errGL.push(Math.abs(H(yGL) - H0));
+      errRK.push(Math.abs(H(yRK) - H0));
+      if (trGL.length > 500) { trGL.shift(); trRK.shift(); errGL.shift(); errRK.shift(); }
+    }
+  }
+  const eg = errGL[errGL.length - 1], er = errRK[errRK.length - 1];
+  dGlEl.textContent = eg.toExponential(2);
+  dRkEl.textContent = er.toExponential(2);
+  tOut.textContent = steps + ' steps (t=' + (steps * h).toFixed(1) + 's)';
+
+  // Phase space (theta, omega)
+  pCtx.clearRect(0, 0, pCv.width, pCv.height);
+  const toP = (th, om) => [pCv.width / 2 + (th / 3.3) * (pCv.width * 0.44), pCv.height / 2 - (om / 2.3) * (pCv.height * 0.44)];
+  pCtx.strokeStyle = '#19253f'; pCtx.lineWidth = 1;
+  pCtx.beginPath(); pCtx.moveTo(0, pCv.height / 2); pCtx.lineTo(pCv.width, pCv.height / 2);
+  pCtx.moveTo(pCv.width / 2, 0); pCtx.lineTo(pCv.width / 2, pCv.height); pCtx.stroke();
+
+  function strokeTr(arr, col, w) {
+    pCtx.strokeStyle = col; pCtx.lineWidth = w;
+    pCtx.beginPath();
+    for (let i = 0; i < arr.length; i++) {
+      const [px, py] = toP(arr[i][0], arr[i][1]);
+      if (i === 0) pCtx.moveTo(px, py); else pCtx.lineTo(px, py);
+    }
+    pCtx.stroke();
+  }
+  strokeTr(trRK, 'rgba(251,113,133,0.85)', 2.0);
+  strokeTr(trGL, '#38bdf8', 2.4);
+  const [gx, gy] = toP(yGL[0], yGL[1]), [rx, ry] = toP(yRK[0], yRK[1]);
+  pCtx.fillStyle = '#fb7185'; pCtx.beginPath(); pCtx.arc(rx, ry, 5, 0, Math.PI * 2); pCtx.fill();
+  pCtx.fillStyle = '#38bdf8'; pCtx.beginPath(); pCtx.arc(gx, gy, 5.5, 0, Math.PI * 2); pCtx.fill();
+  pCtx.fillStyle = '#8fa4c8'; pCtx.font = '12px system-ui';
+  pCtx.fillText('Phase Space (theta, omega): Symplectic GL-IRK4 stays on exact closed orbit; Explicit RK4 spirals inward', 14, 22);
+
+  // Energy drift chart
+  dCtx.clearRect(0, 0, dCv.width, dCv.height);
+  const maxE = Math.max(1e-5, ...errRK, ...errGL) * 1.1;
+  function plotErr(arr, col) {
+    dCtx.strokeStyle = col; dCtx.lineWidth = 2.2;
+    dCtx.beginPath();
+    for (let i = 0; i < arr.length; i++) {
+      const px = 14 + (i / Math.max(1, arr.length - 1)) * (dCv.width - 28);
+      const py = (dCv.height - 14) - (arr[i] / maxE) * (dCv.height - 38);
+      if (i === 0) dCtx.moveTo(px, py); else dCtx.lineTo(px, py);
+    }
+    dCtx.stroke();
+  }
+  plotErr(errRK, '#fb7185');
+  plotErr(errGL, '#38bdf8');
+  dCtx.fillStyle = '#8fa4c8'; dCtx.font = '11px system-ui';
+  dCtx.fillText('Hamiltonian Energy Drift |H(t) - H(0)| (Linear Scale, max=' + maxE.toExponential(1) + ')', 14, 18);
+
+  requestAnimationFrame(draw);
+}
+
+document.getElementById('btnReset').onclick = reset;
+document.getElementById('btnPause').onclick = () => { running = !running; };
+[thEl, hEl].forEach(el => el.addEventListener('input', reset));
+reset();
+draw();
+</script>
+</body>
+</html>

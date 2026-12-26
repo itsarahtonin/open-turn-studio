@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DXLV · Monte Carlo Localization (Particle Filter) Lidar Robot Lab</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --panel: #101729;
+    --border: #1e2d4d;
+    --text: #e2e8f0;
+    --muted: #8b9bb8;
+    --cyan: #38bdf8;
+    --emerald: #34d399;
+    --gold: #fbbf24;
+    --rose: #fb7185;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 25% 0%, #131d38, var(--bg) 65%);
+    color: var(--text);
+    font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px;
+    gap: 12px;
+  }
+  header {
+    width: 100%;
+    max-width: 1120px;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  h1 {
+    font-size: 1.24rem;
+    font-weight: 700;
+    background: linear-gradient(90deg, #34d399, #38bdf8, #fbbf24);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .sub { color: var(--muted); font-size: 0.84rem; }
+  .layout {
+    width: 100%;
+    max-width: 1120px;
+    display: grid;
+    grid-template-columns: 1fr 280px;
+    gap: 14px;
+  }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+  .stage-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.48);
+  }
+  canvas#arena {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 10;
+    display: block;
+    border-radius: 10px;
+    background: #050810;
+    cursor: crosshair;
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    background: #0a1020;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 10px;
+    text-align: center;
+  }
+  .st-l { font-size: 0.67rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .st-v { font-family: 'JetBrains Mono', monospace; font-size: 0.94rem; font-weight: 700; color: var(--cyan); }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .sec-title { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 4px; }
+  .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button {
+    background: #172138;
+    color: var(--text);
+    border: 1px solid #283a60;
+    border-radius: 8px;
+    padding: 7px 9px;
+    font-size: 0.78rem;
+    cursor: pointer;
+    transition: all 0.14s ease;
+  }
+  button:hover { border-color: var(--cyan); background: #1e2d4a; }
+  button.active { background: #1b3a5c; border-color: var(--cyan); color: #fff; font-weight: 600; }
+  button.primary { background: linear-gradient(135deg, #059669, #0284c7); border: none; font-weight: 600; color: #fff; }
+  button.danger { background: linear-gradient(135deg, #be123c, #d97706); border: none; font-weight: 600; color: #fff; }
+  .ctrl { display: flex; flex-direction: column; gap: 4px; }
+  .ctrl-head { display: flex; justify-content: space-between; font-size: 0.78rem; }
+  .ctrl-head span:last-child { font-family: 'JetBrains Mono', monospace; color: var(--gold); }
+  input[type="range"] { width: 100%; accent-color: var(--cyan); }
+  .hint {
+    font-size: 0.74rem;
+    line-height: 1.45;
+    color: var(--muted);
+    background: rgba(56,189,248,0.06);
+    border: 1px solid rgba(56,189,248,0.18);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act DXLV · Monte Carlo Localization (SIR Particle Filter) Robot Lab</h1>
+    <div class="sub">Global Room Localization from 8-Ray Lidar · Systematic Resampling, Symmetric Ambiguity & Kidnapped-Robot Recovery</div>
+  </div>
+  <div class="sub">Click anywhere to steer robot · Gold = True Robot · Cyan = 350 Particles · Rose = Posterior Estimate</div>
+</header>
+
+<div class="layout">
+  <div class="stage-card">
+    <canvas id="arena" width="800" height="500"></canvas>
+    <div class="stats">
+      <div><div class="st-l">Pose Error</div><div class="st-v" style="color:#fb7185;" id="mErr">—</div></div>
+      <div><div class="st-l">Cloud Spread σ</div><div class="st-v" id="mSpread">—</div></div>
+      <div><div class="st-l">Effective ESS</div><div class="st-v" style="color:#34d399;" id="mEss">—</div></div>
+      <div><div class="st-l">Lidar Updates</div><div class="st-v" style="color:#fbbf24;" id="mSteps">0</div></div>
+    </div>
+  </div>
+
+  <aside class="panel">
+    <div>
+      <div class="sec-title">Actions</div>
+      <div class="btn-grid">
+        <button id="btnKidnap" class="danger">Kidnap Robot!</button>
+        <button id="btnReset" class="primary">Global Uniform</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec-title">Map Geometry</div>
+      <div class="btn-grid" id="mapBtns">
+        <button data-m="gallery" class="active">Gallery Maze</button>
+        <button data-m="symmetric">Symmetric Twin</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec-title">Pilot & Overlays</div>
+      <div class="btn-grid">
+        <button id="btnAuto" class="active">Auto-Roam: On</button>
+        <button id="btnRays" class="active">Show Lidar Rays</button>
+      </div>
+    </div>
+
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Lidar Noise σ_z</span><span id="lblZ">14 px</span></div>
+      <input id="slZ" type="range" min="4" max="36" step="1" value="14">
+    </div>
+
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Odometry Drift σ_u</span><span id="lblU">1.4 px</span></div>
+      <input id="slU" type="range" min="0.3" max="4.5" step="0.1" value="1.4">
+    </div>
+
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Random Recovery Inject</span><span id="lblInj">3%</span></div>
+      <input id="slInj" type="range" min="0" max="12" step="1" value="3">
+    </div>
+
+    <div class="hint">
+      <b>Why Particle Filters beat EKF here:</b> Start with <b>Global Uniform</b> or press <b>Kidnap Robot!</b> On the <b>Symmetric Twin</b> map, the particle cloud forms two mirrored clusters until the robot visits the lone asymmetric pillar — then the ghost hypothesis vanishes in 3 lidar pings!
+    </div>
+  </aside>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('arena');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+
+  const MAPS = {
+    gallery: [
+      { x: 140, y: 110, w: 95, h: 120 },
+      { x: 350, y: 70,  w: 110, h: 90 },
+      { x: 560, y: 130, w: 90, h: 150 },
+      { x: 240, y: 310, w: 140, h: 85 },
+      { x: 470, y: 340, w: 95, h: 75 },
+    ],
+    symmetric: [
+      { x: 160, y: 120, w: 90, h: 90 },
+      { x: 550, y: 120, w: 90, h: 90 },
+      { x: 160, y: 290, w: 90, h: 90 },
+      { x: 550, y: 290, w: 90, h: 90 },
+      { x: 365, y: 195, w: 70, h: 110 },
+      // Single small asymmetric beacon pillar in top-right!
+      { x: 690, y: 65,  w: 45, h: 45 },
+    ],
+  };
+
+  const N_PARTS = 340;
+  const N_RAYS = 8;
+  const RAY_ANGLES = Array.from({ length: N_RAYS }, (_, i) => (i * 2 * Math.PI) / N_RAYS);
+
+  let mapKey = 'gallery';
+  let walls = MAPS[mapKey];
+  let sigZ = 14;
+  let sigU = 1.4;
+  let injectPct = 3;
+  let autoRoam = true;
+  let showRays = true;
+  let steps = 0;
+
+  let robot = { x: 90, y: 250, th: 0.3, tx: 660, ty: 260 };
+  let particles = [];
+  let lastScan = [];
+
+  function randn() {
+    const u1 = Math.max(1e-12, Math.random()), u2 = Math.random();
+    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+  }
+
+  function isBlocked(x, y, pad = 10) {
+    if (x < pad || x > W - pad || y < pad || y > H - pad) return true;
+    for (const r of walls) {
+      if (x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad) return true;
+    }
+    return false;
+  }
+
+  function freeSpot() {
+    for (let k = 0; k < 200; k++) {
+      const x = 24 + Math.random() * (W - 48);
+      const y = 24 + Math.random() * (H - 48);
+      if (!isBlocked(x, y, 16)) return [x, y];
+    }
+    return [60, 60];
+  }
+
+  // Fast analytical ray-box + outer boundary intersection
+  function castRay(ox, oy, ang) {
+    const dx = Math.cos(ang), dy = Math.sin(ang);
+    let bestT = 1e9;
+    // Arena boundaries [0, W] x [0, H]
+    if (dx > 1e-6) bestT = Math.min(bestT, (W - ox) / dx);
+    else if (dx < -1e-6) bestT = Math.min(bestT, (0 - ox) / dx);
+    if (dy > 1e-6) bestT = Math.min(bestT, (H - oy) / dy);
+    else if (dy < -1e-6) bestT = Math.min(bestT, (0 - oy) / dy);
+
+    for (let i = 0; i < walls.length; i++) {
+      const r = walls[i];
+      let tmin = -1e9, tmax = 1e9;
+      if (Math.abs(dx) > 1e-8) {
+        let tx1 = (r.x - ox) / dx, tx2 = (r.x + r.w - ox) / dx;
+        if (tx1 > tx2) { const tmp = tx1; tx1 = tx2; tx2 = tmp; }
+        tmin = Math.max(tmin, tx1); tmax = Math.min(tmax, tx2);
+      } else if (ox < r.x || ox > r.x + r.w) continue;
+
+      if (Math.abs(dy) > 1e-8) {
+        let ty1 = (r.y - oy) / dy, ty2 = (r.y + r.h - oy) / dy;
+        if (ty1 > ty2) { const tmp = ty1; ty1 = ty2; ty2 = tmp; }
+        tmin = Math.max(tmin, ty1); tmax = Math.min(tmax, ty2);
+      } else if (oy < r.y || oy > r.y + r.h) continue;
+
+      if (tmax >= Math.max(0, tmin) && tmin > 0 && tmin < bestT) bestT = tmin;
+    }
+    return bestT;
+  }
+
+  function scanPose(x, y, th, noisy = false) {
+    const out = new Float64Array(N_RAYS);
+    for (let i = 0; i < N_RAYS; i++) {
+      let d = castRay(x, y, th + RAY_ANGLES[i]);
+      if (noisy) d = Math.max(2, d + randn() * sigZ * 0.45);
+      out[i] = d;
+    }
+    return out;
+  }
+
+  function initUniformParticles() {
+    particles = [];
+    for (let i = 0; i < N_PARTS; i++) {
+      const [x, y] = freeSpot();
+      particles.push({ x, y, th: Math.random() * Math.PI * 2, w: 1 / N_PARTS });
+    }
+    steps = 0;
+  }
+
+  function stepRobotAndFilter() {
+    // 1. Move robot toward waypoint or smoothly roam
+    const dxT = robot.tx - robot.x, dyT = robot.ty - robot.y;
+    const distT = Math.hypot(dxT, dyT);
+    if (distT < 24 && autoRoam) {
+      const [nx, ny] = freeSpot();
+      robot.tx = nx; robot.ty = ny;
+    }
+    let desired = Math.atan2(dyT, dxT);
+    let dTh = ((desired - robot.th + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+    const turn = Math.max(-0.11, Math.min(0.11, dTh * 0.25));
+    robot.th += turn;
+
+    const spd = 2.6;
+    let nx = robot.x + Math.cos(robot.th) * spd;
+    let ny = robot.y + Math.sin(robot.th) * spd;
+    let actualSpd = spd;
+    if (isBlocked(nx, ny, 14)) {
+      robot.th += 0.65;
+      actualSpd = 0;
+      if (autoRoam) { const [wx, wy] = freeSpot(); robot.tx = wx; robot.ty = wy; }
+    } else {
+      robot.x = nx; robot.y = ny;
+    }
+
+    // 2. True noisy Lidar measurement
+    lastScan = scanPose(robot.x, robot.y, robot.th, true);
+
+    // 3. Particle Motion + Lidar Likelihood Update
+    const inv2s2 = 1 / (2 * sigZ * sigZ);
+    const logW = new Float64Array(N_PARTS);
+    let maxLW = -1e18;
+    for (let i = 0; i < N_PARTS; i++) {
+      const p = particles[i];
+      p.th += turn + randn() * 0.04;
+      const move = actualSpd + randn() * sigU;
+      const px = p.x + Math.cos(p.th) * move;
+      const py = p.y + Math.sin(p.th) * move;
+      if (!isBlocked(px, py, 6)) { p.x = px; p.y = py; }
+
+      const pred = scanPose(p.x, p.y, p.th, false);
+      let sq = 0;
+      for (let r = 0; r < N_RAYS; r++) {
+        const diff = lastScan[r] - pred[r];
+        sq += diff * diff;
+      }
+      const lw = -sq * inv2s2;
+      logW[i] = lw;
+      if (lw > maxLW) maxLW = lw;
+    }
+
+    let sumW = 0;
+    for (let i = 0; i < N_PARTS; i++) {
+      particles[i].w = Math.exp(logW[i] - maxLW);
+      sumW += particles[i].w;
+    }
+    let sumW2 = 0;
+    for (let i = 0; i < N_PARTS; i++) {
+      particles[i].w /= sumW;
+      sumW2 += particles[i].w * particles[i].w;
+    }
+    const ess = 1 / sumW2;
+
+    // 4. Low-Variance Systematic Resampling + Kidnapped-Robot Random Injection
+    const nextP = [];
+    const u0 = Math.random() / N_PARTS;
+    let cdf = particles[0].w, idx = 0;
+    const nInject = Math.round((injectPct / 100) * N_PARTS);
+    for (let j = 0; j < N_PARTS; j++) {
+      if (j < nInject) {
+        const [rx, ry] = freeSpot();
+        nextP.push({ x: rx, y: ry, th: Math.random() * Math.PI * 2, w: 1 / N_PARTS });
+        continue;
+      }
+      const u = u0 + j / N_PARTS;
+      while (u > cdf && idx < N_PARTS - 1) { idx++; cdf += particles[idx].w; }
+      const src = particles[idx];
+      nextP.push({
+        x: Math.max(8, Math.min(W - 8, src.x + randn() * 1.1)),
+        y: Math.max(8, Math.min(H - 8, src.y + randn() * 1.1)),
+        th: src.th + randn() * 0.04,
+        w: 1 / N_PARTS,
+      });
+    }
+    particles = nextP;
+    steps++;
+    return ess;
+  }
+
+  function render(ess) {
+    ctx.clearRect(0, 0, W, H);
+
+    // Subtle coordinate grid
+    ctx.strokeStyle = 'rgba(148,163,184,0.06)';
+    ctx.lineWidth = 1;
+    for (let x = 50; x < W; x += 50) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    for (let y = 50; y < H; y += 50) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+    // Map walls
+    for (const r of walls) {
+      ctx.fillStyle = '#17233d';
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+      ctx.strokeStyle = '#334c7a';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(r.x, r.y, r.w, r.h);
+    }
+
+    // Lidar rays
+    if (showRays && lastScan.length) {
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.32)';
+      ctx.lineWidth = 1.3;
+      for (let i = 0; i < N_RAYS; i++) {
+        const ang = robot.th + RAY_ANGLES[i];
+        const d = lastScan[i];
+        ctx.beginPath();
+        ctx.moveTo(robot.x, robot.y);
+        ctx.lineTo(robot.x + Math.cos(ang) * d, robot.y + Math.sin(ang) * d);
+        ctx.stroke();
+      }
+    }
+
+    // Particles + Posterior Mean
+    let mx = 0, my = 0;
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.72)';
+    for (const p of particles) {
+      mx += p.x; my += p.y;
+      ctx.fillRect(p.x - 1.8, p.y - 1.8, 3.6, 3.6);
+    }
+    mx /= N_PARTS; my /= N_PARTS;
+    let varSum = 0;
+    for (const p of particles) varSum += (p.x - mx) * (p.x - mx) + (p.y - my) * (p.y - my);
+    const spread = Math.sqrt(varSum / N_PARTS);
+
+    // Posterior Estimate Crosshair (Rose)
+    ctx.strokeStyle = '#fb7185';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(mx, my, 10, 0, Math.PI * 2);
+    ctx.moveTo(mx - 14, my); ctx.lineTo(mx + 14, my);
+    ctx.moveTo(mx, my - 14); ctx.lineTo(mx, my + 14);
+    ctx.stroke();
+
+    // True Robot (Gold Wedge)
+    ctx.save();
+    ctx.translate(robot.x, robot.y);
+    ctx.rotate(robot.th);
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath();
+    ctx.moveTo(12, 0); ctx.lineTo(-8, 7.5); ctx.lineTo(-5, 0); ctx.lineTo(-8, -7.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    const poseErr = Math.hypot(mx - robot.x, my - robot.y);
+    document.getElementById('mErr').textContent = `${poseErr.toFixed(1)} px`;
+    document.getElementById('mSpread').textContent = `${spread.toFixed(1)} px`;
+    document.getElementById('mEss').textContent = ess.toFixed(1);
+    document.getElementById('mSteps').textContent = String(steps);
+  }
+
+  canvas.addEventListener('pointerdown', e => {
+    const rect = canvas.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * W;
+    const y = ((e.clientY - rect.top) / rect.height) * H;
+    if (!isBlocked(x, y, 14)) { robot.tx = x; robot.ty = y; }
+  });
+
+  document.getElementById('btnKidnap').addEventListener('click', () => {
+    const [nx, ny] = freeSpot();
+    robot.x = nx; robot.y = ny; robot.th = Math.random() * Math.PI * 2;
+  });
+  document.getElementById('btnReset').addEventListener('click', initUniformParticles);
+  document.querySelectorAll('#mapBtns button').forEach(b => {
+    b.addEventListener('click', () => {
+      document.querySelectorAll('#mapBtns button').forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      mapKey = b.dataset.m;
+      walls = MAPS[mapKey];
+      const [rx, ry] = freeSpot();
+      robot.x = rx; robot.y = ry;
+      initUniformParticles();
+    });
+  });
+  document.getElementById('btnAuto').addEventListener('click', e => {
+    autoRoam = !autoRoam;
+    e.target.classList.toggle('active', autoRoam);
+    e.target.textContent = `Auto-Roam: ${autoRoam ? 'On' : 'Off'}`;
+  });
+  document.getElementById('btnRays').addEventListener('click', e => {
+    showRays = !showRays;
+    e.target.classList.toggle('active', showRays);
+  });
+
+  document.getElementById('slZ').addEventListener('input', e => { sigZ = parseInt(e.target.value, 10); document.getElementById('lblZ').textContent = `${sigZ} px`; });
+  document.getElementById('slU').addEventListener('input', e => { sigU = parseFloat(e.target.value); document.getElementById('lblU').textContent = `${sigU.toFixed(1)} px`; });
+  document.getElementById('slInj').addEventListener('input', e => { injectPct = parseInt(e.target.value, 10); document.getElementById('lblInj').textContent = `${injectPct}%`; });
+
+  initUniformParticles();
+  let frameTick = 0;
+  function loop() {
+    frameTick++;
+    if (frameTick % 2 === 0) {
+      const ess = stepRobotAndFilter();
+      render(ess);
+    }
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

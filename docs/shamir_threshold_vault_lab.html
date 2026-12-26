@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 868 — Shamir (k, n) Threshold Vault &amp; Feldman VSS Studio</title>
+<style>
+  :root { --bg: #070b14; --panel: #0f172a; --border: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --gold: #fbbf24; --cyan: #38bdf8; --ok: #34d399; --bad: #fb7185; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  header { text-align: center; max-width: 960px; }
+  h1 { font-size: 1.42rem; background: linear-gradient(90deg, #fbbf24, #34d399, #38bdf8); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin-top: 4px; }
+  .grid { display: grid; grid-template-columns: 440px 460px; gap: 16px; max-width: 920px; width: 100%; }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .card h2 { font-size: 0.9rem; color: var(--gold); text-transform: uppercase; letter-spacing: 0.08em; }
+  canvas { width: 100%; background: #020617; border: 1px solid #1e293b; border-radius: 10px; display: block; }
+  .row { display: flex; align-items: center; gap: 10px; font-size: 0.84rem; color: var(--muted); flex-wrap: wrap; }
+  .row input[type=range] { flex: 1; accent-color: var(--gold); }
+  button { background: #1e293b; color: var(--text); border: 1px solid #334155; padding: 6px 11px; border-radius: 8px; cursor: pointer; font-size: 0.81rem; font-weight: 600; }
+  button:hover { border-color: var(--gold); }
+  .shares { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .sh { background: #020617; border: 1.5px solid #334155; border-radius: 10px; padding: 8px; cursor: pointer; transition: 0.15s; font-family: Consolas, monospace; font-size: 0.78rem; }
+  .sh.sel { border-color: var(--ok); background: rgba(52,211,153,0.10); }
+  .sh.bad { border-color: var(--bad); background: rgba(251,113,133,0.12); }
+  .sh .top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+  .badge { font-size: 0.68rem; padding: 1px 6px; border-radius: 6px; font-weight: 700; }
+  .b-ok { background: rgba(52,211,153,0.2); color: var(--ok); }
+  .b-bad { background: rgba(251,113,133,0.25); color: var(--bad); }
+  .vault { background: #020617; border: 1px solid #1e293b; border-radius: 10px; padding: 11px; font-family: Consolas, monospace; font-size: 0.86rem; line-height: 1.55; }
+  .hint { font-size: 0.78rem; color: var(--muted); line-height: 1.45; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DCCCLXVIII (868) — Shamir (k, n) Secret Sharing &amp; Feldman VSS Vault</h1>
+  <div class="sub">Exact GF(257) Lagrange Interpolation · Feldman Commitment Verification · Click Shares to Select Quorum · Shift-Click to Forge/Tamper a Share!</div>
+</header>
+<div class="grid">
+  <div class="card">
+    <h2>Vault Dealer &amp; Shareholder Keys (p = 257)</h2>
+    <div class="row">
+      <span>Secret S = <strong id="sec-val" style="color:#fbbf24">173</strong></span>
+      <input id="sl-sec" type="range" min="0" max="256" value="173">
+      <span>k = <strong id="k-val" style="color:#38bdf8">3</strong></span>
+      <input id="sl-k" type="range" min="2" max="5" value="3" style="max-width:90px">
+      <button id="btn-deal">Re-Deal</button>
+    </div>
+    <div class="shares" id="share-grid"></div>
+    <div class="vault" id="vault-box"></div>
+    <div class="hint">
+      <strong>Feldman VSS Commitment Check:</strong> Dealer publishes public group elements <code>C_j = g^{a_j} mod 5147</code> (Wait: exact prime <code>P_vss = 1543</code> with order-257 subgroup!). Each share <code>(x, y)</code> is audited locally via <code>g^y ≡ ∏ C_j^{x^j}</code>—catching forged shares instantaneously without revealing <code>S</code>!
+    </div>
+  </div>
+  <div class="card">
+    <h2>Polynomial f(x) mod 257 &amp; Zero-Leakage Ambiguity</h2>
+    <canvas id="polyCanvas" width="430" height="330"></canvas>
+    <div class="hint" id="plot-caption"></div>
+  </div>
+</div>
+<script>
+(() => {
+  const Q = 257;
+  // Exact prime P_VSS = 6 * 257 + 1 = 1543 (prime!), order-257 subgroup generator g = 2^6 mod 1543 = 64!
+  const P_VSS = 1543;
+  const G_VSS = 64; // 64^257 mod 1543 === 1
+
+  function modPow(base, exp, mod) {
+    let r = 1, b = ((base % mod) + mod) % mod, e = exp;
+    while (e > 0) {
+      if (e & 1) r = (r * b) % mod;
+      b = (b * b) % mod;
+      e >>= 1;
+    }
+    return r;
+  }
+  const modInv = (a, m) => modPow(a, m - 2, m);
+
+  let secret = 173, k = 3, n = 6;
+  let coeffs = [], commits = [], shares = [];
+
+  function evalPoly(cs, x) {
+    let acc = 0;
+    for (let i = cs.length - 1; i >= 0; i--) acc = (acc * x + cs[i]) % Q;
+    return acc;
+  }
+
+  function lagrangeZero(pts) {
+    let tot = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const [xi, yi] = pts[i];
+      let num = 1, den = 1;
+      for (let j = 0; j < pts.length; j++) {
+        if (i === j) continue;
+        const xj = pts[j][0];
+        num = (num * ((Q - xj) % Q)) % Q;
+        den = (den * (((xi - xj) % Q + Q) % Q)) % Q;
+      }
+      tot = (tot + yi * num % Q * modInv(den, Q)) % Q;
+    }
+    return tot;
+  }
+
+  function verifyFeldman(x, y) {
+    const lhs = modPow(G_VSS, y, P_VSS);
+    let rhs = 1, xp = 1;
+    for (let j = 0; j < commits.length; j++) {
+      rhs = (rhs * modPow(commits[j], xp, P_VSS)) % P_VSS;
+      xp = (xp * x) % Q;
+    }
+    return lhs === rhs;
+  }
+
+  function deal() {
+    coeffs = [secret];
+    for (let j = 1; j < k; j++) coeffs.push(1 + Math.floor(Math.random() * (Q - 1)));
+    commits = coeffs.map(a => modPow(G_VSS, a, P_VSS));
+    shares = [];
+    for (let x = 1; x <= n; x++) {
+      const y = evalPoly(coeffs, x);
+      shares.push({ x, y, trueY: y, selected: x <= k, forged: false });
+    }
+    render();
+  }
+
+  function render() {
+    const grid = document.getElementById('share-grid');
+    grid.innerHTML = '';
+    shares.forEach((sh) => {
+      const ok = verifyFeldman(sh.x, sh.y);
+      const div = document.createElement('div');
+      div.className = 'sh' + (sh.selected ? ' sel' : '') + (!ok ? ' bad' : '');
+      div.innerHTML = `<div class="top"><strong>Share #${sh.x}</strong><span class="badge ${ok ? 'b-ok' : 'b-bad'}">${ok ? 'VSS OK' : 'FORGED!'}</span></div><div>x=${sh.x}, y=${sh.y}</div><div style="color:#64748b;font-size:0.7rem">${sh.selected ? 'IN QUORUM' : 'click to add'}</div>`;
+      div.addEventListener('click', ev => {
+        if (ev.shiftKey) {
+          sh.forged = !sh.forged;
+          sh.y = sh.forged ? (sh.trueY + 37) % Q : sh.trueY;
+        } else {
+          sh.selected = !sh.selected;
+        }
+        render();
+      });
+      grid.appendChild(div);
+    });
+
+    const chosen = shares.filter(s => s.selected);
+    const anyBad = chosen.some(s => !verifyFeldman(s.x, s.y));
+    const box = document.getElementById('vault-box');
+    if (chosen.length < k) {
+      box.innerHTML = `<span style="color:#fbbf24">LOCKED (${chosen.length}/${k} shares)</span><br>Information-theoretic secrecy: ALL <strong>257</strong> secrets 0..256 remain equally possible (<strong>0.000 bits</strong> leaked)!`;
+    } else {
+      const rec = lagrangeZero(chosen.slice(0, k).map(s => [s.x, s.y]));
+      if (anyBad) {
+        box.innerHTML = `<span style="color:#fb7185">FELDMAN VSS ALERT: Forged share detected!</span><br>Blind Lagrange yields corrupted S' = <strong>${rec}</strong> (true S = ${secret}). Shift-click forged share to heal!`;
+      } else {
+        box.innerHTML = `<span style="color:#34d399">VAULT UNLOCKED (${chosen.length}/${k} verified shares)</span><br>Exact Lagrange f(0) mod 257 = <strong style="color:#fbbf24;font-size:1.05rem">${rec}</strong> (matches S = ${secret}!)`;
+      }
+    }
+    drawPlot(chosen, anyBad);
+  }
+
+  const canvas = document.getElementById('polyCanvas');
+  const ctx = canvas.getContext('2d');
+
+  function drawPlot(chosen, anyBad) {
+    const W = canvas.width, H = canvas.height;
+    ctx.fillStyle = '#020617'; ctx.fillRect(0, 0, W, H);
+    const padL = 38, padR = 16, padT = 18, padB = 28;
+    const toX = x => padL + (x / (n + 0.4)) * (W - padL - padR);
+    const toY = y => H - padB - (y / (Q - 1)) * (H - padT - padB);
+
+    // Grid
+    ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 1;
+    for (let x = 0; x <= n; x++) {
+      ctx.beginPath(); ctx.moveTo(toX(x), padT); ctx.lineTo(toX(x), H - padB); ctx.stroke();
+      ctx.fillStyle = '#64748b'; ctx.font = '11px Consolas'; ctx.fillText(x === 0 ? 'x=0' : String(x), toX(x) - 8, H - 9);
+    }
+    ctx.strokeStyle = 'rgba(251,191,36,0.35)'; ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(toX(0), padT); ctx.lineTo(toX(0), H - padB); ctx.stroke();
+    ctx.setLineDash([]);
+
+    // If k-1 shares chosen, plot 9 distinct valid candidate polynomials passing through those k-1 shares hitting DIFFERENT secrets!
+    const cap = document.getElementById('plot-caption');
+    if (chosen.length === k - 1 && !anyBad) {
+      const pts = chosen.map(s => [s.x, s.y]);
+      const sampleSecrets = [12, 44, 78, 115, secret, 152, 188, 219, 245];
+      sampleSecrets.forEach((sc) => {
+        const aug = [[0, sc], ...pts];
+        ctx.strokeStyle = sc === secret ? 'rgba(251,191,36,0.85)' : 'rgba(56,189,248,0.28)';
+        ctx.lineWidth = sc === secret ? 2.2 : 1.2;
+        ctx.beginPath();
+        for (let xi = 0; xi <= n; xi++) {
+          // Evaluate unique degree-(k-1) poly through aug at integer xi
+          let yv = 0;
+          for (let i = 0; i < aug.length; i++) {
+            const [ax, ay] = aug[i];
+            let num = 1, den = 1;
+            for (let j = 0; j < aug.length; j++) {
+              if (i === j) continue;
+              num = (num * (((xi - aug[j][0]) % Q + Q) % Q)) % Q;
+              den = (den * (((ax - aug[j][0]) % Q + Q) % Q)) % Q;
+            }
+            yv = (yv + ay * num % Q * modInv(den, Q)) % Q;
+          }
+          const px = toX(xi), py = toY(yv);
+          if (xi === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+        ctx.fillStyle = sc === secret ? '#fbbf24' : '#38bdf8';
+        ctx.beginPath(); ctx.arc(toX(0), toY(sc), sc === secret ? 5 : 3, 0, Math.PI * 2); ctx.fill();
+      });
+      cap.textContent = `Showing 9 of 257 distinct degree-${k - 1} polynomials passing through your ${k - 1} shares — EVERY secret y∈[0..256] on x=0 has an exact matching curve!`;
+    } else {
+      // Draw true polynomial lattice points
+      ctx.strokeStyle = 'rgba(52,211,153,0.75)'; ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let x = 0; x <= n; x++) {
+        const px = toX(x), py = toY(evalPoly(coeffs, x));
+        if (x === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath(); ctx.arc(toX(0), toY(secret), 6, 0, Math.PI * 2); ctx.fill();
+      cap.textContent = chosen.length >= k
+        ? `Quorum reached (${chosen.length} ≥ ${k}): polynomial over GF(257) is uniquely pinned to S = ${secret}. Deselect down to ${k - 1} shares to see the zero-leakage fan!`
+        : `Select ${k - 1} shares to visualize the zero-leakage fan of valid curves, or ${k} shares to uniquely reconstruct S = ${secret}!`;
+    }
+
+    // Draw share points
+    shares.forEach(sh => {
+      const ok = verifyFeldman(sh.x, sh.y);
+      ctx.fillStyle = !ok ? '#fb7185' : (sh.selected ? '#34d399' : '#64748b');
+      ctx.beginPath(); ctx.arc(toX(sh.x), toY(sh.y), sh.selected ? 6 : 4.5, 0, Math.PI * 2); ctx.fill();
+    });
+  }
+
+  document.getElementById('sl-sec').addEventListener('input', e => {
+    secret = Number(e.target.value); document.getElementById('sec-val').textContent = secret; deal();
+  });
+  document.getElementById('sl-k').addEventListener('input', e => {
+    k = Number(e.target.value); document.getElementById('k-val').textContent = k; deal();
+  });
+  document.getElementById('btn-deal').addEventListener('click', deal);
+  deal();
+})();
+</script>
+</body>
+</html>

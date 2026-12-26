@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Open Turn Dish — Emergent Particle Life</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .dish-stage {
+      content-visibility: auto;
+      contain-intrinsic-size: auto none auto 300px;
+    }
+    .dish-canvas {
+      touch-action: none;
+      cursor: crosshair;
+      display: block;
+      width: 100%;
+      height: 300px;
+    }
+    .specimen-btn {
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+    .matrix-cell {
+      transition: background-color 120ms ease;
+    }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0 select-none">
+  <div class="py-1.5 space-y-2">
+    <!-- Top bar: specimen selector & simulation controls -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
+      <div class="flex flex-wrap items-center gap-1" role="tablist" aria-label="Verified emergent specimens">
+        <button data-spec="0" role="tab" aria-selected="true" class="specimen-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">
+          Gliders
+        </button>
+        <button data-spec="1" role="tab" aria-selected="false" class="specimen-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">
+          Pinwheels
+        </button>
+        <button data-spec="2" role="tab" aria-selected="false" class="specimen-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">
+          Ribbons
+        </button>
+        <button data-spec="3" role="tab" aria-selected="false" class="specimen-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">
+          Coral Reef
+        </button>
+      </div>
+
+      <div class="flex items-center gap-1.5 text-xs">
+        <button id="btn-toggle" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)]">
+          Pause
+        </button>
+        <button id="btn-reseed" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]" title="Scatter fresh particles">
+          Reseed
+        </button>
+        <button id="btn-mutate" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]" title="Perturb the 4x4 interaction matrix slightly">
+          Mutate
+        </button>
+        <button id="btn-matrix" type="button" aria-expanded="false" class="px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--card)]" title="Inspect or nudge the 4x4 force matrix">
+          Matrix
+        </button>
+      </div>
+    </div>
+
+    <!-- Canvas dish stage -->
+    <div id="dish-stage" class="dish-stage relative rounded-md overflow-hidden border border-[var(--card-border)]">
+      <canvas id="dish" class="dish-canvas" aria-label="Interactive Particle Life dish. Press and hold to draw particles into a glass pipette, drag to relocate them, and release."></canvas>
+
+      <!-- Subtle pipette hint pill -->
+      <div id="pipette-pill" class="pointer-events-none absolute top-2 left-2 px-2 py-0.5 rounded text-xs font-mono tabular-nums border border-[var(--card-border)] bg-[var(--card)]/85 text-[var(--muted-foreground)] backdrop-blur-sm">
+        Hold &amp; drag: glass pipette
+      </div>
+
+      <!-- Optional compact 4x4 matrix overlay (click cells to nudge rules live) -->
+      <div id="matrix-panel" hidden class="absolute top-2 right-2 p-2 rounded border border-[var(--border)] bg-[var(--card)]/95 backdrop-blur-sm shadow-sm">
+        <div class="flex items-center justify-between gap-3 mb-1.5 text-xs">
+          <span class="font-medium text-[var(--foreground)]">Force Matrix <span class="text-[var(--muted-foreground)] font-normal">(click to nudge)</span></span>
+          <button id="btn-reset-matrix" type="button" class="text-xs text-[var(--link)] hover:underline">Reset</button>
+        </div>
+        <div id="matrix-grid" class="grid grid-cols-5 gap-1 items-center text-xs font-mono tabular-nums"></div>
+      </div>
+    </div>
+
+    <!-- Bottom naturalist caption & species legend -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-xs">
+      <div class="min-w-0 flex-1">
+        <span id="spec-title" class="font-medium text-[var(--foreground)]">Arrowhead Gliders</span>
+        <span id="spec-latin" class="italic text-[var(--muted-foreground)] ml-1">Velox sagittaria</span>
+        <span id="mutated-tag" hidden class="ml-1.5 px-1.5 py-0.5 rounded bg-[var(--card)] border border-[var(--card-border)] text-[var(--muted-foreground)] font-mono">mutated</span>
+        <p id="spec-note" class="text-[var(--muted-foreground)] truncate mt-0.5"></p>
+      </div>
+      <div class="flex items-center gap-2 shrink-0 text-[var(--muted-foreground)] font-mono tabular-nums" aria-label="Four species pigments">
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full inline-block" style="background:#F5B951"></span>0</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full inline-block" style="background:#52D1DC"></span>1</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full inline-block" style="background:#F26B5B"></span>2</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full inline-block" style="background:#B892FF"></span>3</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      // Exact verified physics constants from specimens.json
+      const PHYSICS = {
+        rMax: 0.14,
+        beta: 0.30,
+        dt: 0.02,
+        friction: 0.72,
+        forceScale: 0.45,
+        densityPerUnitArea: 280
+      };
+
+      const COLORS_DARK = ['#F5B951', '#52D1DC', '#F26B5B', '#B892FF'];
+      const COLORS_LIGHT = ['#C98212', '#0D8F9C', '#D64538', '#7C52D9'];
+
+      const SPECIMENS = [
+        {
+          name: 'Arrowhead Gliders',
+          latin: 'Velox sagittaria',
+          note: 'Species 2 chases 1 & 3 from behind while 0 & 3 flee it—non-reciprocal thrust launches aligned flocks.',
+          matrix: [
+            [ 0.87,  0.46, -0.92, -0.02],
+            [ 0.48,  0.81, -0.23,  0.17],
+            [ 0.04,  0.67,  0.49,  0.85],
+            [ 0.71,  0.90, -0.74,  0.74]
+          ]
+        },
+        {
+          name: 'Chiral Pinwheels',
+          latin: 'Turbina chiralis',
+          note: 'Species 0 anchors compact hubs while a rock-paper-scissors ring (1, 2, 3) spins a tri-color corona.',
+          matrix: [
+            [ 0.57,  1.00,  0.85,  0.91],
+            [ 0.95,  0.78,  0.63, -0.72],
+            [ 0.87, -0.91,  0.50,  0.86],
+            [ 0.87,  0.72, -1.00,  0.24]
+          ]
+        },
+        {
+          name: 'Quad-Layer Ribbons',
+          latin: 'Membrana stratificata',
+          note: 'Mutual repulsion between 0 & 2 bridged by 1 and backed by 3 forms undulating four-layer sheets.',
+          matrix: [
+            [ 0.89,  0.68, -0.96, -0.93],
+            [ 0.76,  0.50,  0.77, -0.17],
+            [-0.64,  0.77,  0.39,  0.44],
+            [ 1.00, -0.92,  0.88,  0.31]
+          ]
+        },
+        {
+          name: 'Braided Coral Reef',
+          latin: 'Symbionta corallina',
+          note: 'All-negative self-bonds forbid pure clumps; cross-species attraction weaves turbulent porous coral.',
+          matrix: [
+            [-0.55,  0.95,  0.85, -0.80],
+            [ 0.85, -0.60, -0.48,  0.80],
+            [-0.16,  0.84, -0.70,  1.00],
+            [ 0.90, -0.52,  0.80, -0.70]
+          ]
+        }
+      ];
+
+      const canvas = document.getElementById('dish');
+      const stage = document.getElementById('dish-stage');
+      const ctx = canvas.getContext('2d');
+      const pill = document.getElementById('pipette-pill');
+      const specTitle = document.getElementById('spec-title');
+      const specLatin = document.getElementById('spec-latin');
+      const specNote = document.getElementById('spec-note');
+      const mutatedTag = document.getElementById('mutated-tag');
+      const btnToggle = document.getElementById('btn-toggle');
+      const btnReseed = document.getElementById('btn-reseed');
+      const btnMutate = document.getElementById('btn-mutate');
+      const btnMatrix = document.getElementById('btn-matrix');
+      const btnResetMatrix = document.getElementById('btn-reset-matrix');
+      const matrixPanel = document.getElementById('matrix-panel');
+      const matrixGrid = document.getElementById('matrix-grid');
+      const specButtons = Array.from(document.querySelectorAll('.specimen-btn'));
+
+      const reducedMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+      let width = 640;
+      let height = 300;
+      let dpr = 1;
+      let worldW = 2.0;
+      const worldH = 1.0;
+
+      let currentSpecIdx = 0;
+      let matrix = cloneMatrix(SPECIMENS[0].matrix);
+      let isMutated = false;
+
+      let N = 480;
+      let px = new Float64Array(N);
+      let py = new Float64Array(N);
+      let vx = new Float64Array(N);
+      let vy = new Float64Array(N);
+      let sp = new Uint8Array(N);
+      let inPipette = new Uint8Array(N);
+
+      // Spatial hash grid for O(N) neighbor lookup
+      let gridCols = 14;
+      let gridRows = 7;
+      let cellHead = new Int32Array(gridCols * gridRows);
+      let nextInCell = new Int32Array(N);
+
+      // Drawn-glass transfer pipette state
+      const pipette = {
+        active: false,
+        x: 0.5,
+        y: 0.5,
+        prevX: 0.5,
+        prevY: 0.5,
+        vx: 0,
+        vy: 0,
+        radius: 0.088,
+        count: 0,
+        pointerId: null
+      };
+
+      let userPaused = reducedMotionQuery.matches;
+      let offscreenPaused = false;
+      let rafId = null;
+      let isLightTheme = false;
+
+      function cloneMatrix(m) {
+        return m.map(row => row.slice());
+      }
+
+      function detectLightTheme() {
+        if (document.documentElement.classList.contains('light')) return true;
+        if (document.documentElement.classList.contains('dark')) return false;
+        const bg = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+        const match = bg.match(/\d+/g);
+        if (match && match.length >= 3) {
+          const lum = 0.2126 * (+match[0]) + 0.7152 * (+match[1]) + 0.0722 * (+match[2]);
+          return lum > 140;
+        }
+        return window.matchMedia('(prefers-color-scheme: light)').matches;
+      }
+
+      function palette() {
+        return isLightTheme ? COLORS_LIGHT : COLORS_DARK;
+      }
+
+      function syncTheme(clearHard = false) {
+        isLightTheme = detectLightTheme();
+        if (clearHard) {
+          fillBackdrop(1.0);
+          drawParticlesAndChrome();
+        }
+        renderMatrixGrid();
+      }
+
+      function resizeCanvas() {
+        const rect = stage.getBoundingClientRect();
+        width = Math.max(280, Math.floor(rect.width || 640));
+        height = 300;
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        const newWorldW = Math.max(1.2, width / height);
+        const areaChanged = Math.abs(newWorldW - worldW) > 0.15;
+        worldW = newWorldW;
+
+        gridCols = Math.max(4, Math.floor(worldW / PHYSICS.rMax));
+        gridRows = Math.max(4, Math.floor(worldH / PHYSICS.rMax));
+        cellHead = new Int32Array(gridCols * gridRows);
+
+        if (areaChanged) {
+          seedParticles(true);
+        } else {
+          fillBackdrop(1.0);
+          drawParticlesAndChrome();
+        }
+      }
+
+      function seedParticles(prewarm = true) {
+        const targetN = Math.max(280, Math.min(560, Math.round((PHYSICS.densityPerUnitArea * worldW * worldH) / 4) * 4));
+        N = targetN;
+        px = new Float64Array(N);
+        py = new Float64Array(N);
+        vx = new Float64Array(N);
+        vy = new Float64Array(N);
+        sp = new Uint8Array(N);
+        inPipette = new Uint8Array(N);
+        nextInCell = new Int32Array(N);
+        pipette.active = false;
+        pipette.count = 0;
+
+        for (let i = 0; i < N; i++) {
+          px[i] = Math.random() * worldW;
+          py[i] = Math.random() * worldH;
+          vx[i] = 0;
+          vy[i] = 0;
+          sp[i] = i & 3;
+        }
+
+        if (prewarm) {
+          const steps = reducedMotionQuery.matches ? 140 : 85;
+          for (let s = 0; s < steps; s++) stepPhysics();
+        }
+        fillBackdrop(1.0);
+        drawParticlesAndChrome();
+      }
+
+      function wrapDelta(d, size) {
+        if (d > size * 0.5) return d - size;
+        if (d < -size * 0.5) return d + size;
+        return d;
+      }
+
+      function stepPhysics() {
+        const rMax = PHYSICS.rMax;
+        const rMaxSq = rMax * rMax;
+        const beta = PHYSICS.beta;
+        const invBeta = 1.0 / beta;
+        const invOneMinusBeta = 1.0 / (1.0 - beta);
+        const dt = PHYSICS.dt;
+        const friction = PHYSICS.friction;
+        const fScale = PHYSICS.forceScale * dt;
+
+        // Build spatial hash
+        cellHead.fill(-1);
+        const invCellW = gridCols / worldW;
+        const invCellH = gridRows / worldH;
+
+        for (let i = 0; i < N; i++) {
+          let cx = Math.floor(px[i] * invCellW);
+          let cy = Math.floor(py[i] * invCellH);
+          if (cx >= gridCols) cx = gridCols - 1;
+          if (cy >= gridRows) cy = gridRows - 1;
+          if (cx < 0) cx = 0;
+          if (cy < 0) cy = 0;
+          const idx = cy * gridCols + cx;
+          nextInCell[i] = cellHead[idx];
+          cellHead[idx] = i;
+        }
+
+        // Compute accelerations and update velocities
+        for (let i = 0; i < N; i++) {
+          const xi = px[i];
+          const yi = py[i];
+          const si = sp[i];
+          const row = matrix[si];
+          const piHeld = inPipette[i];
+
+          let fx = 0;
+          let fy = 0;
+
+          let cx = Math.floor(xi * invCellW);
+          let cy = Math.floor(yi * invCellH);
+          if (cx >= gridCols) cx = gridCols - 1;
+          if (cy >= gridRows) cy = gridRows - 1;
+
+          for (let oy = -1; oy <= 1; oy++) {
+            let ny = cy + oy;
+            if (ny < 0) ny += gridRows;
+            else if (ny >= gridRows) ny -= gridRows;
+            const rowOffset = ny * gridCols;
+
+            for (let ox = -1; ox <= 1; ox++) {
+              let nx = cx + ox;
+              if (nx < 0) nx += gridCols;
+              else if (nx >= gridCols) nx -= gridCols;
+
+              let j = cellHead[rowOffset + nx];
+              while (j !== -1) {
+                if (j !== i && inPipette[j] === piHeld) {
+                  const dx = wrapDelta(px[j] - xi, worldW);
+                  const dy = wrapDelta(py[j] - yi, worldH);
+                  const rSq = dx * dx + dy * dy;
+                  if (rSq > 1e-10 && rSq < rMaxSq) {
+                    const r = Math.sqrt(rSq);
+                    const q = r / rMax;
+                    let f;
+                    if (q < beta) {
+                      f = q * invBeta - 1.0;
+                    } else {
+                      f = row[sp[j]] * (1.0 - Math.abs(2.0 * q - 1.0 - beta) * invOneMinusBeta);
+                    }
+                    const invR = f / r;
+                    fx += dx * invR;
+                    fy += dy * invR;
+                  }
+                }
+                j = nextInCell[j];
+              }
+            }
+          }
+
+          vx[i] = vx[i] * friction + fx * fScale;
+          vy[i] = vy[i] * friction + fy * fScale;
+        }
+
+        // Pipette capture & glass-meniscus confinement
+        if (pipette.active) {
+          const capR = pipette.radius;
+          const capRSq = capR * capR;
+          let count = 0;
+
+          for (let i = 0; i < N; i++) {
+            const dx = wrapDelta(px[i] - pipette.x, worldW);
+            const dy = wrapDelta(py[i] - pipette.y, worldH);
+            const rSq = dx * dx + dy * dy;
+
+            if (!inPipette[i] && rSq < capRSq * 0.92) {
+              inPipette[i] = 1;
+            }
+
+            if (inPipette[i]) {
+              count++;
+              // Carry with pipette motion
+              px[i] += pipette.vx;
+              py[i] += pipette.vy;
+
+              // Soft glass meniscus wall keeps them tumbling inside the droplet
+              const ndx = wrapDelta(px[i] - pipette.x, worldW);
+              const ndy = wrapDelta(py[i] - pipette.y, worldH);
+              const nr = Math.sqrt(ndx * ndx + ndy * ndy);
+              const innerWall = capR * 0.78;
+              if (nr > innerWall && nr > 1e-6) {
+                const pull = (nr - innerWall) * 14.0 * dt;
+                vx[i] -= (ndx / nr) * pull;
+                vy[i] -= (ndy / nr) * pull;
+                // Clamp strictly inside the glass rim
+                if (nr > capR * 0.94) {
+                  const clamp = (capR * 0.94) / nr;
+                  px[i] = pipette.x + ndx * clamp;
+                  py[i] = pipette.y + ndy * clamp;
+                }
+              }
+            }
+          }
+          pipette.count = count;
+          pipette.vx *= 0.2;
+          pipette.vy *= 0.2;
+        }
+
+        // Advance positions on torus
+        for (let i = 0; i < N; i++) {
+          let nx = px[i] + vx[i] * dt;
+          let ny = py[i] + vy[i] * dt;
+          px[i] = ((nx % worldW) + worldW) % worldW;
+          py[i] = ((ny % worldH) + worldH) % worldH;
+        }
+      }
+
+      function fillBackdrop(alpha) {
+        ctx.fillStyle = isLightTheme
+          ? `rgba(246, 244, 238, ${alpha})`
+          : `rgba(11, 16, 28, ${alpha})`;
+        ctx.fillRect(0, 0, width, height);
+      }
+
+      function drawCompassHairlines() {
+        ctx.save();
+        ctx.strokeStyle = isLightTheme
+          ? 'rgba(138, 112, 68, 0.11)'
+          : 'rgba(205, 176, 118, 0.08)';
+        ctx.lineWidth = 1;
+
+        const cx = width * 0.5;
+        const cy = height * 0.5;
+        const r1 = height * 0.28;
+        const r2 = height * 0.44;
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, r1, 0, Math.PI * 2);
+        ctx.moveTo(cx + r2, cy);
+        ctx.arc(cx, cy, r2, 0, Math.PI * 2);
+        ctx.moveTo(0, cy);
+        ctx.lineTo(width, cy);
+        ctx.moveTo(cx, 0);
+        ctx.lineTo(cx, height);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawParticlesAndChrome() {
+        drawCompassHairlines();
+
+        const cols = palette();
+        const scale = height;
+
+        // Draw free particles first, then slightly lifted pipette particles
+        for (let pass = 0; pass < 2; pass++) {
+          for (let i = 0; i < N; i++) {
+            if (inPipette[i] !== pass) continue;
+            const x = px[i] * scale;
+            const y = py[i] * scale;
+            const col = cols[sp[i]];
+
+            if (!isLightTheme) {
+              ctx.globalAlpha = pass ? 0.32 : 0.16;
+              ctx.fillStyle = col;
+              ctx.beginPath();
+              ctx.arc(x, y, pass ? 6.2 : 5.0, 0, Math.PI * 2);
+              ctx.fill();
+            }
+
+            ctx.globalAlpha = pass ? 1.0 : 0.92;
+            ctx.fillStyle = col;
+            ctx.beginPath();
+            ctx.arc(x, y, pass ? 3.0 : 2.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+        ctx.globalAlpha = 1.0;
+
+        // Draw drawn-glass transfer pipette meniscus ring when held
+        if (pipette.active) {
+          const x = pipette.x * scale;
+          const y = pipette.y * scale;
+          const r = pipette.radius * scale;
+
+          ctx.save();
+          // Subtle tinted glass droplet fill
+          ctx.fillStyle = isLightTheme
+            ? 'rgba(255, 255, 255, 0.28)'
+            : 'rgba(180, 224, 245, 0.08)';
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Outer brass/glass rim
+          ctx.strokeStyle = isLightTheme
+            ? 'rgba(120, 92, 46, 0.65)'
+            : 'rgba(232, 206, 152, 0.72)';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.stroke();
+
+          // Specular meniscus highlight arc
+          ctx.strokeStyle = isLightTheme
+            ? 'rgba(255, 255, 255, 0.85)'
+            : 'rgba(220, 244, 255, 0.55)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.arc(x, y, r - 3.2, -Math.PI * 0.78, -Math.PI * 0.28);
+          ctx.stroke();
+
+          // Faint concentric reticle ticks
+          ctx.strokeStyle = isLightTheme
+            ? 'rgba(120, 92, 46, 0.35)'
+            : 'rgba(232, 206, 152, 0.35)';
+          ctx.lineWidth = 1;
+          for (let a = 0; a < 4; a++) {
+            const ang = (a * Math.PI) / 2;
+            ctx.beginPath();
+            ctx.moveTo(x + Math.cos(ang) * (r + 2), y + Math.sin(ang) * (r + 2));
+            ctx.lineTo(x + Math.cos(ang) * (r + 6), y + Math.sin(ang) * (r + 6));
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
+
+      function tick() {
+        if (userPaused || offscreenPaused) {
+          rafId = null;
+          return;
+        }
+        // Subtle trail fade (crisp in light mode, soft luminous trails in dark mode)
+        fillBackdrop(isLightTheme ? 0.36 : 0.24);
+        stepPhysics();
+        if (pipette.active) {
+          pill.textContent = `Pipette holding ${pipette.count} particles — drag & release`;
+        }
+        drawParticlesAndChrome();
+        rafId = requestAnimationFrame(tick);
+      }
+
+      function ensureLoop() {
+        if (!userPaused && !offscreenPaused && rafId === null) {
+          rafId = requestAnimationFrame(tick);
+        }
+      }
+
+      function stopLoop() {
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+      }
+
+      function updatePlayButton() {
+        btnToggle.textContent = userPaused ? 'Play' : 'Pause';
+      }
+
+      function renderMatrixGrid() {
+        const cols = palette();
+        matrixGrid.innerHTML = '';
+
+        // Top-left blank corner
+        const corner = document.createElement('div');
+        matrixGrid.appendChild(corner);
+
+        // Column headers
+        for (let j = 0; j < 4; j++) {
+          const hd = document.createElement('div');
+          hd.className = 'flex justify-center';
+          hd.innerHTML = `<span class="w-2.5 h-2.5 rounded-full" style="background:${cols[j]}"></span>`;
+          matrixGrid.appendChild(hd);
+        }
+
+        for (let i = 0; i < 4; i++) {
+          const rhd = document.createElement('div');
+          rhd.className = 'flex justify-center pr-0.5';
+          rhd.innerHTML = `<span class="w-2.5 h-2.5 rounded-full" style="background:${cols[i]}"></span>`;
+          matrixGrid.appendChild(rhd);
+
+          for (let j = 0; j < 4; j++) {
+            const val = matrix[i][j];
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'matrix-cell w-11 py-0.5 rounded text-center text-xs border border-[var(--card-border)]';
+            const intensity = Math.min(0.65, Math.abs(val) * 0.55);
+            btn.style.backgroundColor = val >= 0
+              ? `rgba(82, 209, 220, ${intensity})`
+              : `rgba(242, 107, 91, ${intensity})`;
+            btn.textContent = (val >= 0 ? '+' : '') + val.toFixed(2);
+            btn.title = `Species ${i} toward ${j}: ${val.toFixed(2)} (click to nudge)`;
+            btn.addEventListener('click', () => {
+              let next = Math.round((matrix[i][j] + 0.35) * 100) / 100;
+              if (next > 1.0) next = -1.0;
+              matrix[i][j] = next;
+              isMutated = true;
+              mutatedTag.hidden = false;
+              renderMatrixGrid();
+            });
+            matrixGrid.appendChild(btn);
+          }
+        }
+      }
+
+      function selectSpecimen(idx) {
+        currentSpecIdx = idx;
+        matrix = cloneMatrix(SPECIMENS[idx].matrix);
+        isMutated = false;
+        mutatedTag.hidden = true;
+
+        const spec = SPECIMENS[idx];
+        specTitle.textContent = spec.name;
+        specLatin.textContent = spec.latin;
+        specNote.textContent = spec.note;
+
+        specButtons.forEach((btn, i) => {
+          const active = i === idx;
+          btn.setAttribute('aria-selected', String(active));
+          if (active) {
+            btn.className = 'specimen-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium';
+          } else {
+            btn.className = 'specimen-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]';
+          }
+        });
+
+        renderMatrixGrid();
+        seedParticles(true);
+      }
+
+      // Pointer handlers for the drawn-glass transfer pipette
+      function canvasToWorld(e) {
+        const rect = canvas.getBoundingClientRect();
+        const x = ((e.clientX - rect.left) / rect.width) * worldW;
+        const y = ((e.clientY - rect.top) / rect.height) * worldH;
+        return {
+          x: ((x % worldW) + worldW) % worldW,
+          y: ((y % worldH) + worldH) % worldH
+        };
+      }
+
+      canvas.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 && e.pointerType === 'mouse') return;
+        const pos = canvasToWorld(e);
+        pipette.active = true;
+        pipette.pointerId = e.pointerId;
+        pipette.x = pos.x;
+        pipette.y = pos.y;
+        pipette.prevX = pos.x;
+        pipette.prevY = pos.y;
+        pipette.vx = 0;
+        pipette.vy = 0;
+        pipette.count = 0;
+        inPipette.fill(0);
+        try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+        pill.textContent = 'Pipette drawing… drag to transplant';
+        if (userPaused) {
+          stepPhysics();
+          fillBackdrop(0.5);
+          drawParticlesAndChrome();
+        }
+      });
+
+      canvas.addEventListener('pointermove', (e) => {
+        if (!pipette.active || e.pointerId !== pipette.pointerId) return;
+        const pos = canvasToWorld(e);
+        pipette.vx = wrapDelta(pos.x - pipette.x, worldW);
+        pipette.vy = wrapDelta(pos.y - pipette.y, worldH);
+        pipette.prevX = pipette.x;
+        pipette.prevY = pipette.y;
+        pipette.x = pos.x;
+        pipette.y = pos.y;
+        pill.textContent = `Pipette holding ${pipette.count} particles — release to dispense`;
+        if (userPaused) {
+          stepPhysics();
+          fillBackdrop(0.5);
+          drawParticlesAndChrome();
+        }
+      });
+
+      function releasePipette(e) {
+        if (!pipette.active) return;
+        if (e && pipette.pointerId !== null && e.pointerId !== pipette.pointerId) return;
+        const released = pipette.count;
+        // Impart a gentle release dispersion so transplanted clusters settle naturally
+        for (let i = 0; i < N; i++) {
+          if (inPipette[i]) {
+            vx[i] += pipette.vx * 2.5;
+            vy[i] += pipette.vy * 2.5;
+            inPipette[i] = 0;
+          }
+        }
+        pipette.active = false;
+        pipette.count = 0;
+        pipette.pointerId = null;
+        pill.textContent = released > 0
+          ? `Dispensed ${released} particles — hold & drag to scoop`
+          : 'Hold & drag: glass pipette';
+        if (userPaused) {
+          fillBackdrop(1.0);
+          drawParticlesAndChrome();
+        }
+      }
+
+      canvas.addEventListener('pointerup', releasePipette);
+      canvas.addEventListener('pointercancel', releasePipette);
+
+      // Controls
+      specButtons.forEach((btn, idx) => {
+        btn.addEventListener('click', () => selectSpecimen(idx));
+      });
+
+      btnToggle.addEventListener('click', () => {
+        userPaused = !userPaused;
+        updatePlayButton();
+        if (userPaused) stopLoop();
+        else ensureLoop();
+      });
+
+      btnReseed.addEventListener('click', () => seedParticles(true));
+
+      btnMutate.addEventListener('click', () => {
+        for (let i = 0; i < 4; i++) {
+          for (let j = 0; j < 4; j++) {
+            const delta = (Math.random() - 0.5) * 0.36;
+            matrix[i][j] = Math.max(-1, Math.min(1, Math.round((matrix[i][j] + delta) * 100) / 100));
+          }
+        }
+        isMutated = true;
+        mutatedTag.hidden = false;
+        renderMatrixGrid();
+      });
+
+      btnMatrix.addEventListener('click', () => {
+        const opening = matrixPanel.hidden;
+        matrixPanel.hidden = !opening;
+        btnMatrix.setAttribute('aria-expanded', String(opening));
+      });
+
+      btnResetMatrix.addEventListener('click', () => {
+        matrix = cloneMatrix(SPECIMENS[currentSpecIdx].matrix);
+        isMutated = false;
+        mutatedTag.hidden = true;
+        renderMatrixGrid();
+      });
+
+      // Efficient background processing: pause when skipped off-screen
+      if ('contentVisibility' in document.documentElement.style) {
+        stage.addEventListener('contentvisibilityautostatechange', (event) => {
+          offscreenPaused = Boolean(event.skipped);
+          if (offscreenPaused) stopLoop();
+          else ensureLoop();
+        });
+      } else if ('IntersectionObserver' in window) {
+        const io = new IntersectionObserver((entries) => {
+          entries.forEach((entry) => {
+            offscreenPaused = !entry.isIntersecting;
+            if (offscreenPaused) stopLoop();
+            else ensureLoop();
+          });
+        }, { rootMargin: '160px' });
+        io.observe(stage);
+      }
+
+      window.addEventListener('themechange', () => syncTheme(true));
+      window.addEventListener('resize', resizeCanvas);
+
+      // Boot
+      syncTheme(false);
+      updatePlayButton();
+      resizeCanvas();
+      selectSpecimen(0);
+      ensureLoop();
+    })();
+  </script>
+</body>
+</html>

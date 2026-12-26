@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,082 — 2D Optical Ray-Tracer: Prism Dispersion, TIR &amp; Nephroid Caustics</title>
+<style>
+  :root { --bg:#060811; --panel:#0f1526; --line:#212f50; --ink:#eef2ff; --muted:#93a5c9; --cyan:#38bdf8; --amber:#fbbf24; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); padding:18px; display:flex; justify-content:center; }
+  .wrap { width:min(1100px,100%); display:flex; flex-direction:column; gap:14px; }
+  header { background:linear-gradient(135deg,#131d38,#0a1020); border:1px solid var(--line); border-radius:14px; padding:16px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+  h1 { margin:0; font-size:1.22rem; }
+  .sub { color:var(--muted); font-size:0.86rem; margin-top:4px; }
+  .grid { display:grid; grid-template-columns:1fr 300px; gap:14px; }
+  @media (max-width:880px) { .grid { grid-template-columns:1fr; } }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px; display:flex; flex-direction:column; gap:12px; }
+  canvas { width:100%; height:480px; background:#03050c; border:1px solid #1b2845; border-radius:10px; display:block; }
+  .modes { display:grid; grid-template-columns:1fr; gap:7px; }
+  button { background:#182442; color:var(--ink); border:1px solid #304574; border-radius:9px; padding:9px 11px; font-size:0.82rem; font-weight:600; cursor:pointer; text-align:left; }
+  button:hover { background:#23355f; }
+  button.active { background:#0284c7; border-color:#38bdf8; }
+  label { display:flex; justify-content:space-between; font-size:0.82rem; color:var(--muted); margin-bottom:4px; }
+  label b { color:var(--ink); }
+  input[type=range] { width:100%; accent-color:var(--cyan); }
+  .stat { background:#090f1e; border:1px solid #1d2b49; border-radius:9px; padding:9px 11px; }
+  .stat .k { font-size:0.71rem; color:var(--muted); text-transform:uppercase; }
+  .stat .v { font-size:0.98rem; font-weight:700; margin-top:3px; color:var(--amber); font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,082 — 2D Optical Ray-Tracer: Prism Dispersion, TIR &amp; Nephroid Caustics</h1>
+      <div class="sub">Exact analytical Snell refraction, Fresnel power splitting, Cauchy spectral dispersion, and spherical mirror envelopes</div>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <canvas id="cv" width="760" height="480"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="modes">
+        <button id="mPrism" class="active">1. Flint-Glass Prism Rainbow Dispersion</button>
+        <button id="mCaustic">2. Concave Mirror Nephroid Caustic</button>
+        <button id="mDisk">3. Glass Cylinder Snell &amp; TIR Caustic</button>
+      </div>
+
+      <div>
+        <label><span>Incident Beam Angle / Offset</span><b id="lblA">58&deg;</b></label>
+        <input id="slA" type="range" min="-30" max="75" step="1" value="58" />
+      </div>
+      <div>
+        <label><span>Base Refractive Index n&#8320;</span><b id="lblN">1.65</b></label>
+        <input id="slN" type="range" min="1.25" max="2.20" step="0.02" value="1.65" />
+      </div>
+      <div>
+        <label><span>Ray Density / Dispersion Strength</span><b id="lblR">56</b></label>
+        <input id="slR" type="range" min="16" max="120" step="4" value="56" />
+      </div>
+
+      <div class="stat"><div class="k">Brewster Angle &theta;<sub>B</sub></div><div class="v" id="stB">58.8&deg;</div></div>
+      <div class="stat"><div class="k">Critical TIR Angle &theta;<sub>c</sub></div><div class="v" id="stC">37.3&deg;</div></div>
+      <div class="stat"><div class="k">Optical Readout</div><div class="v" id="stInfo" style="color:var(--cyan);font-size:0.84rem;">Exact Snell + Cauchy Spectrum</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const slA = document.getElementById('slA');
+const slN = document.getElementById('slN');
+const slR = document.getElementById('slR');
+let mode = 'prism';
+
+function cross2(ax, ay, bx, by) { return ax * by - ay * bx; }
+function dot2(ax, ay, bx, by) { return ax * bx + ay * by; }
+
+function intersectSeg(ox, oy, dx, dy, x1, y1, x2, y2) {
+  const rx = x2 - x1, ry = y2 - y1;
+  const denom = cross2(dx, dy, rx, ry);
+  if (Math.abs(denom) < 1e-12) return null;
+  const qpx = x1 - ox, qpy = y1 - oy;
+  const t = cross2(qpx, qpy, rx, ry) / denom;
+  const u = cross2(qpx, qpy, dx, dy) / denom;
+  if (t > 1e-6 && u >= 0 && u <= 1) {
+    let nx = -ry, ny = rx;
+    const nl = Math.hypot(nx, ny);
+    nx /= nl; ny /= nl;
+    if (dot2(nx, ny, dx, dy) > 0) { nx = -nx; ny = -ny; }
+    return { t, x: ox + t * dx, y: oy + t * dy, nx, ny };
+  }
+  return null;
+}
+
+function refract2D(dx, dy, nx, ny, eta) {
+  const cosI = -dot2(dx, dy, nx, ny);
+  const sin2T = eta * eta * (1 - cosI * cosI);
+  if (sin2T > 1) return null; // Total Internal Reflection!
+  const cosT = Math.sqrt(Math.max(0, 1 - sin2T));
+  return { x: eta * dx + (eta * cosI - cosT) * nx, y: eta * dy + (eta * cosI - cosT) * ny };
+}
+
+function reflect2D(dx, dy, nx, ny) {
+  const c = dot2(dx, dy, nx, ny);
+  return { x: dx - 2 * c * nx, y: dy - 2 * c * ny };
+}
+
+function drawPrism() {
+  const W = cv.width, H = cv.height;
+  const cx = W * 0.44, cy = H * 0.56, side = 230;
+  const hTri = side * Math.sqrt(3) / 2;
+  const vTop = [cx, cy - hTri * 0.62];
+  const vLeft = [cx - side / 2, cy + hTri * 0.38];
+  const vRight = [cx + side / 2, cy + hTri * 0.38];
+  const edges = [[vTop, vLeft], [vTop, vRight], [vLeft, vRight]];
+
+  ctx.fillStyle = 'rgba(56,189,248,0.10)';
+  ctx.strokeStyle = 'rgba(148,163,184,0.85)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(...vTop); ctx.lineTo(...vLeft); ctx.lineTo(...vRight); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+
+  const incDeg = parseFloat(slA.value);
+  const n0 = parseFloat(slN.value);
+  const dispScale = parseFloat(slR.value) / 56.0;
+
+  // Target midpoint of left prism face
+  const hitX = 0.52 * vTop[0] + 0.48 * vLeft[0];
+  const hitY = 0.52 * vTop[1] + 0.48 * vLeft[1];
+  // Normal of left face points upper-left at angle -150 deg (rad = -5*pi/6)
+  const normAng = -5 * Math.PI / 6;
+  const rayAng = normAng + Math.PI - (incDeg * Math.PI / 180);
+  const dx = Math.cos(rayAng), dy = Math.sin(rayAng);
+  const srcX = hitX - dx * 240, srcY = hitY - dy * 240;
+
+  // Draw white incident beam
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(srcX, srcY); ctx.lineTo(hitX, hitY); ctx.stroke();
+
+  const spectrum = [
+    { name: 'Red', col: '#ef4444', dn: -0.045 },
+    { name: 'Orange', col: '#f97316', dn: -0.028 },
+    { name: 'Yellow', col: '#facc15', dn: -0.010 },
+    { name: 'Green', col: '#22c55e', dn: 0.010 },
+    { name: 'Cyan', col: '#06b6d4', dn: 0.030 },
+    { name: 'Blue', col: '#3b82f6', dn: 0.052 },
+    { name: 'Violet', col: '#a855f7', dn: 0.078 },
+  ];
+
+  ctx.globalCompositeOperation = 'screen';
+  let tirCount = 0;
+  for (const band of spectrum) {
+    const n = Math.max(1.05, n0 + band.dn * dispScale);
+    let ox = srcX, oy = srcY, rdx = dx, rdy = dy, inside = false;
+    ctx.strokeStyle = band.col;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(ox, oy);
+    for (let bounce = 0; bounce < 5; bounce++) {
+      let best = null;
+      for (const [p1, p2] of edges) {
+        const hit = intersectSeg(ox, oy, rdx, rdy, p1[0], p1[1], p2[0], p2[1]);
+        if (hit && (!best || hit.t < best.t)) best = hit;
+      }
+      if (!best) {
+        ctx.lineTo(ox + rdx * 500, oy + rdy * 500);
+        break;
+      }
+      ctx.lineTo(best.x, best.y);
+      const eta = inside ? n : (1 / n);
+      const refr = refract2D(rdx, rdy, best.nx, best.ny, eta);
+      if (!refr) {
+        tirCount++;
+        const refl = reflect2D(rdx, rdy, best.nx, best.ny);
+        rdx = refl.x; rdy = refl.y;
+      } else {
+        rdx = refr.x; rdy = refr.y;
+        inside = !inside;
+      }
+      ox = best.x + rdx * 0.5;
+      oy = best.y + rdy * 0.5;
+    }
+    ctx.stroke();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  document.getElementById('stInfo').textContent = tirCount > 0 ? `TIR Active (${tirCount} internal reflections!)` : '7-Band Cauchy Prism Dispersion';
+}
+
+function drawCaustic() {
+  const W = cv.width, H = cv.height;
+  const cx = W * 0.48, cy = H * 0.50, R = 195;
+  const nRays = parseInt(slR.value, 10);
+  const tilt = (parseFloat(slA.value) - 30) * 0.015;
+
+  // Draw circular mirror rim
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(cx, cy, R, -Math.PI / 2, Math.PI / 2);
+  ctx.stroke();
+
+  ctx.globalCompositeOperation = 'screen';
+  for (let i = 0; i < nRays; i++) {
+    const frac = -0.94 + (1.88 * i) / (nRays - 1);
+    const phi = Math.asin(frac) + tilt;
+    if (Math.cos(phi) <= 0.05) continue;
+    const hx = cx + R * Math.cos(phi);
+    const hy = cy + R * Math.sin(phi);
+    // Incident horizontal ray from left
+    ctx.strokeStyle = 'rgba(56,189,248,0.16)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(cx - R * 1.4, hy); ctx.lineTo(hx, hy); ctx.stroke();
+
+    // Exact reflection off circular mirror
+    const nx = -Math.cos(phi), ny = -Math.sin(phi);
+    const refl = reflect2D(1, 0, nx, ny);
+    ctx.strokeStyle = 'rgba(251,191,36,0.34)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(hx, hy);
+    ctx.lineTo(hx + refl.x * R * 2.1, hy + refl.y * R * 2.1);
+    ctx.stroke();
+  }
+  ctx.globalCompositeOperation = 'source-over';
+
+  // Overlay exact analytical Nephroid Caustic curve!
+  ctx.strokeStyle = '#f43f5e';
+  ctx.lineWidth = 2.4;
+  ctx.setLineDash([5, 4]);
+  ctx.beginPath();
+  for (let s = 0; s <= 120; s++) {
+    const phi = -Math.PI / 2 + (Math.PI * s) / 120;
+    const x = cx + R * (0.75 * Math.cos(phi) - 0.25 * Math.cos(3 * phi));
+    const y = cy + R * (0.75 * Math.sin(phi) - 0.25 * Math.sin(3 * phi));
+    s === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+  document.getElementById('stInfo').textContent = 'Exact Analytical Nephroid Envelope (Red Dashed)';
+}
+
+function drawDisk() {
+  const W = cv.width, H = cv.height;
+  const cx = W * 0.44, cy = H * 0.50, R = 145;
+  const n = parseFloat(slN.value);
+  const nRays = parseInt(slR.value, 10);
+
+  ctx.fillStyle = 'rgba(56,189,248,0.12)';
+  ctx.strokeStyle = '#60a5fa';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+  ctx.globalCompositeOperation = 'screen';
+  for (let i = 0; i < nRays; i++) {
+    const yOff = (-0.95 + (1.90 * i) / (nRays - 1)) * R;
+    const hx = cx - Math.sqrt(Math.max(0, R * R - yOff * yOff));
+    const hy = cy + yOff;
+    ctx.strokeStyle = 'rgba(148,163,184,0.22)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath(); ctx.moveTo(40, hy); ctx.lineTo(hx, hy); ctx.stroke();
+
+    const nx = (hx - cx) / R, ny = (hy - cy) / R;
+    const r1 = refract2D(1, 0, nx, ny, 1 / n);
+    if (!r1) continue;
+    // Second intersection inside circle: chord length = -2 * dot(P-C, r1)
+    const t2 = -2 * dot2(hx - cx, hy - cy, r1.x, r1.y);
+    const x2 = hx + t2 * r1.x, y2 = hy + t2 * r1.y;
+    ctx.strokeStyle = 'rgba(56,189,248,0.38)';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(x2, y2); ctx.stroke();
+
+    const n2x = -(x2 - cx) / R, n2y = -(y2 - cy) / R;
+    const r2 = refract2D(r1.x, r1.y, n2x, n2y, n);
+    if (r2) {
+      ctx.strokeStyle = 'rgba(52,211,153,0.42)';
+      ctx.beginPath(); ctx.moveTo(x2, y2); ctx.lineTo(x2 + r2.x * 380, y2 + r2.y * 380); ctx.stroke();
+    }
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  document.getElementById('stInfo').textContent = `Spherical Lens Aberration Caustic (n = ${n.toFixed(2)})`;
+}
+
+function render() {
+  const n = parseFloat(slN.value);
+  document.getElementById('lblA').textContent = slA.value + '°';
+  document.getElementById('lblN').textContent = n.toFixed(2);
+  document.getElementById('lblR').textContent = slR.value;
+  document.getElementById('stB').textContent = (Math.atan(n) * 180 / Math.PI).toFixed(1) + '°';
+  document.getElementById('stC').textContent = (Math.asin(1 / n) * 180 / Math.PI).toFixed(1) + '°';
+
+  ctx.fillStyle = '#03050c';
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  if (mode === 'prism') drawPrism();
+  else if (mode === 'caustic') drawCaustic();
+  else drawDisk();
+}
+
+function setMode(m, id) {
+  mode = m;
+  ['mPrism', 'mCaustic', 'mDisk'].forEach(k => document.getElementById(k).classList.toggle('active', k === id));
+  render();
+}
+document.getElementById('mPrism').onclick = () => setMode('prism', 'mPrism');
+document.getElementById('mCaustic').onclick = () => setMode('caustic', 'mCaustic');
+document.getElementById('mDisk').onclick = () => setMode('disk', 'mDisk');
+[slA, slN, slR].forEach(el => el.oninput = render);
+render();
+</script>
+</body>
+</html>

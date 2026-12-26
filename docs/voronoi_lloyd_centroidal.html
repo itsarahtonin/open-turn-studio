@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act CDLXXXI (481) — Centroidal Voronoi Tessellation (Lloyd Relaxation) &amp; Delaunay Studio</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --panel: #101728;
+    --border: #233252;
+    --text: #e6eefc;
+    --muted: #8ea1c4;
+    --cyan: #38bdf8;
+    --emerald: #34d399;
+    --gold: #fbbf24;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+  }
+  header {
+    padding: 10px 18px;
+    background: linear-gradient(90deg, #0d1424, #142038);
+    border-bottom: 1px solid var(--border);
+  }
+  header h1 { font-size: 16px; font-weight: 600; }
+  header h1 span { color: var(--cyan); }
+  .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .main { display: flex; flex: 1; min-height: 0; }
+  .stage {
+    flex: 1;
+    position: relative;
+    padding: 12px;
+    display: flex;
+    min-height: 0;
+  }
+  canvas#cv {
+    width: 100%;
+    height: 100%;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    cursor: crosshair;
+    background: #060a13;
+  }
+  .badge {
+    position: absolute;
+    left: 24px;
+    bottom: 24px;
+    background: rgba(9, 13, 24, 0.86);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 7px 11px;
+    font-size: 12px;
+    color: var(--muted);
+    pointer-events: none;
+  }
+  .badge strong { color: var(--text); }
+  aside {
+    width: 300px;
+    background: var(--panel);
+    border-left: 1px solid var(--border);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow-y: auto;
+  }
+  .sec {
+    background: rgba(7, 11, 20, 0.72);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 9px 11px;
+  }
+  .sec h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.85px; color: var(--cyan); margin-bottom: 7px; }
+  .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button {
+    background: #17233b;
+    color: var(--text);
+    border: 1px solid #2b3d63;
+    border-radius: 7px;
+    padding: 6px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: 0.14s;
+  }
+  button:hover { background: #1f3052; border-color: var(--cyan); }
+  button.active { background: #15536e; border-color: var(--cyan); font-weight: 600; color: #fff; }
+  button.primary { background: #0f6e54; border-color: var(--emerald); font-weight: 600; }
+  .ctrl { margin-bottom: 7px; }
+  .ctrl:last-child { margin-bottom: 0; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+  .ctrl label span { color: var(--text); font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: var(--cyan); }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .st { background: #0a101e; border: 1px solid #1d2b47; border-radius: 6px; padding: 6px 8px; }
+  .st .k { font-size: 10px; color: var(--muted); text-transform: uppercase; }
+  .st .v { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .v.g { color: var(--emerald); }
+  .v.c { color: var(--cyan); }
+  .v.gold { color: var(--gold); }
+  #cvEnergy { width: 100%; height: 68px; display: block; border-radius: 6px; background: #080d18; border: 1px solid #1c2842; }
+  .hint { font-size: 11px; color: var(--muted); line-height: 1.44; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act CDLXXXI (481) &mdash; <span>Lloyd's Centroidal Voronoi Tessellation &amp; Delaunay Studio</span></h1>
+  <div class="sub">Exact polygon clipping (half-plane intersection) + real-time Lloyd centroid relaxation &middot; Watch chaotic random points self-organize into hexagonal blue-noise crystals!</div>
+</header>
+
+<div class="main">
+  <div class="stage">
+    <canvas id="cv"></canvas>
+    <div class="badge">
+      <strong>Click</strong> empty space to add a site &middot; <strong>Drag</strong> any seed dot live &middot; Press <strong>Relax</strong> to watch hexagonal crystallization!
+    </div>
+  </div>
+
+  <aside>
+    <div class="sec">
+      <h2>Lloyd Relaxation</h2>
+      <div class="btn-grid">
+        <button id="btnRelax" class="primary">Start Relaxing</button>
+        <button id="btnStep">Step +1</button>
+      </div>
+      <div class="btn-grid" style="margin-top:6px;">
+        <button id="btnUniform">Random Uniform</button>
+        <button id="btnCluster">Clumped Cluster</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <h2>Parameters &amp; Layers</h2>
+      <div class="ctrl">
+        <label>Site Count N <span id="lblN">48</span></label>
+        <input id="slN" type="range" min="10" max="110" step="2" value="48">
+      </div>
+      <div class="ctrl">
+        <label>Relaxation Speed <span id="lblSpd">0.35</span></label>
+        <input id="slSpd" type="range" min="0.08" max="1.0" step="0.02" value="0.35">
+      </div>
+      <div class="btn-grid" style="margin-top:6px;">
+        <button id="btnDelaunay" class="active">Delaunay Dual: ON</button>
+        <button id="btnCentroids" class="active">Centroids: ON</button>
+      </div>
+      <div class="btn-grid" style="margin-top:6px;">
+        <button id="btnColorMode" class="active">Color: Sides</button>
+        <button id="btnNonUnif">Density: Uniform</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <h2>CVT Telemetry</h2>
+      <div class="stats">
+        <div class="st"><div class="k">Iterations</div><div class="v c" id="stIter">0</div></div>
+        <div class="st"><div class="k">Hexagons (6-gon)</div><div class="v g" id="stHex">0%</div></div>
+        <div class="st"><div class="k">Quant. Energy</div><div class="v gold" id="stEnergy">—</div></div>
+        <div class="st"><div class="k">Area Std/Mean</div><div class="v" id="stCv">—</div></div>
+      </div>
+      <div style="margin-top:8px;">
+        <canvas id="cvEnergy"></canvas>
+      </div>
+    </div>
+
+    <div class="sec">
+      <h2>Gersho's Conjecture</h2>
+      <div class="hint">
+        &bull; Moving each site <strong>x<sub>i</sub></strong> toward its Voronoi cell centroid <strong>c<sub>i</sub></strong> monotonically decreases the quantization energy <strong>E = &sum;&int;||x&minus;x<sub>i</sub>||&sup2;dx</strong>.<br>
+        &bull; Colored by polygon side count: <span style="color:#34d399;font-weight:600">Emerald = 6-gon (Hexagon)</span>, <span style="color:#38bdf8">Cyan = 5-gon</span>, <span style="color:#fbbf24">Gold = 7-gon</span>. Watch hexagons dominate!
+      </div>
+    </div>
+  </aside>
+</div>
+
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const cvE = document.getElementById('cvEnergy');
+const ctxE = cvE.getContext('2d');
+
+const state = {
+  N: 48,
+  speed: 0.35,
+  relaxing: false,
+  showDelaunay: true,
+  showCentroids: true,
+  colorBySides: true,
+  radialDensity: false,
+  sites: [],
+  cells: [],
+  iter: 0,
+  energyHist: [],
+  dragIdx: -1,
+};
+
+let W = 800, H = 600, dpr = 1;
+
+function resize() {
+  const rect = cv.getBoundingClientRect();
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = Math.max(260, rect.width);
+  H = Math.max(240, rect.height);
+  cv.width = Math.round(W * dpr);
+  cv.height = Math.round(H * dpr);
+  if (state.sites.length === 0) initSites('cluster');
+  else { recomputeVoronoi(); render(); }
+}
+
+function initSites(mode) {
+  state.sites = [];
+  state.iter = 0;
+  state.energyHist = [];
+  const pad = 28;
+  for (let i = 0; i < state.N; i++) {
+    let x, y;
+    if (mode === 'cluster') {
+      // Strongly clumped Gaussian cloud in center -> dramatic blooming relaxation!
+      const a = Math.random() * Math.PI * 2;
+      const r = Math.sqrt(Math.random()) * Math.min(W, H) * 0.24;
+      x = W * 0.5 + r * Math.cos(a);
+      y = H * 0.5 + r * Math.sin(a);
+    } else {
+      x = pad + Math.random() * (W - 2 * pad);
+      y = pad + Math.random() * (H - 2 * pad);
+    }
+    state.sites.push({ x, y, hue: (i / state.N) * 320 });
+  }
+  recomputeVoronoi();
+  render();
+}
+
+// Clip convex polygon against half-plane: dot(p - mid, dir) <= 0
+function clipPolyHalfPlane(poly, mx, my, dx, dy) {
+  if (poly.length === 0) return [];
+  const out = [];
+  const n = poly.length;
+  for (let i = 0; i < n; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % n];
+    const da = (a.x - mx) * dx + (a.y - my) * dy;
+    const db = (b.x - mx) * dx + (b.y - my) * dy;
+    const inA = da <= 1e-7;
+    const inB = db <= 1e-7;
+    if (inA && inB) {
+      out.push(b);
+    } else if (inA && !inB) {
+      const t = da / (da - db);
+      out.push({ x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) });
+    } else if (!inA && inB) {
+      const t = da / (da - db);
+      out.push({ x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) });
+      out.push(b);
+    }
+  }
+  return out;
+}
+
+function polyCentroidAndArea(poly, sx, sy) {
+  let A2 = 0, cx = 0, cy = 0;
+  const n = poly.length;
+  for (let i = 0; i < n; i++) {
+    const p0 = poly[i], p1 = poly[(i + 1) % n];
+    const cross = p0.x * p1.y - p1.x * p0.y;
+    A2 += cross;
+    cx += (p0.x + p1.x) * cross;
+    cy += (p0.y + p1.y) * cross;
+  }
+  const area = Math.abs(A2) * 0.5;
+  if (area < 1e-6) return { area: 0, cx: sx, cy: sy, energy: 0 };
+  const cX = cx / (3 * A2);
+  const cY = cy / (3 * A2);
+
+  // Exact second moment (quantization energy int ||x - s||^2 dx) via triangle decomposition
+  let energy = 0;
+  for (let i = 0; i < n; i++) {
+    const p0 = poly[i], p1 = poly[(i + 1) % n];
+    const triA = Math.abs((p0.x - cX) * (p1.y - cY) - (p1.x - cX) * (p0.y - cY)) * 0.5;
+    const m0x = (cX + p0.x) * 0.5 - sx, m0y = (cY + p0.y) * 0.5 - sy;
+    const m1x = (p0.x + p1.x) * 0.5 - sx, m1y = (p0.y + p1.y) * 0.5 - sy;
+    const m2x = (p1.x + cX) * 0.5 - sx, m2y = (p1.y + cY) * 0.5 - sy;
+    energy += triA * ((m0x * m0x + m0y * m0y) + (m1x * m1x + m1y * m1y) + (m2x * m2x + m2y * m2y)) / 3;
+  }
+  return { area, cx: cX, cy: cY, energy };
+}
+
+function recomputeVoronoi() {
+  const N = state.sites.length;
+  const box = [
+    { x: 0, y: 0 },
+    { x: W, y: 0 },
+    { x: W, y: H },
+    { x: 0, y: H },
+  ];
+  const cells = [];
+  let totalEnergy = 0;
+  let hexCount = 0;
+  const areas = [];
+  const delaunayEdges = [];
+
+  for (let i = 0; i < N; i++) {
+    const si = state.sites[i];
+    // Order other sites by distance for faster early clipping
+    const order = [];
+    for (let j = 0; j < N; j++) {
+      if (j === i) continue;
+      const dx = state.sites[j].x - si.x;
+      const dy = state.sites[j].y - si.y;
+      order.push({ j, d2: dx * dx + dy * dy, dx, dy });
+    }
+    order.sort((a, b) => a.d2 - b.d2);
+
+    let poly = box;
+    for (let k = 0; k < order.length; k++) {
+      const o = order[k];
+      // Bounding radius quick skip
+      let maxR2 = 0;
+      for (const p of poly) {
+        const rx = p.x - si.x, ry = p.y - si.y;
+        const r2 = rx * rx + ry * ry;
+        if (r2 > maxR2) maxR2 = r2;
+      }
+      if (o.d2 > 4.02 * maxR2) break;
+      const mx = 0.5 * (si.x + state.sites[o.j].x);
+      const my = 0.5 * (si.y + state.sites[o.j].y);
+      poly = clipPolyHalfPlane(poly, mx, my, o.dx, o.dy);
+      if (poly.length < 3) break;
+    }
+
+    // Identify true Voronoi neighbors (Delaunay dual edges!) via shared midpoint test
+    const neighbors = [];
+    for (let k = 0; k < order.length; k++) {
+      const o = order[k];
+      if (o.j < i) continue;
+      const mx = 0.5 * (si.x + state.sites[o.j].x);
+      const my = 0.5 * (si.y + state.sites[o.j].y);
+      const len = Math.sqrt(o.d2) || 1;
+      const nx = o.dx / len, ny = o.dy / len;
+      // Check if any polygon edge lies on this bisector
+      let onEdge = 0;
+      for (const p of poly) {
+        if (Math.abs((p.x - mx) * nx + (p.y - my) * ny) < 0.7) onEdge++;
+      }
+      if (onEdge >= 2) delaunayEdges.push([i, o.j]);
+    }
+
+    const props = polyCentroidAndArea(poly, si.x, si.y);
+    // Optional radial density weighting (pulls centroids gently toward center for graded mesh!)
+    let targetX = props.cx, targetY = props.cy;
+    if (state.radialDensity) {
+      const dx = W * 0.5 - targetX, dy = H * 0.5 - targetY;
+      const dist = Math.hypot(dx, dy) / Math.max(W, H);
+      const pull = 0.14 * Math.exp(-2.5 * dist);
+      targetX += dx * pull;
+      targetY += dy * pull;
+    }
+    const sides = poly.length;
+    if (sides === 6) hexCount++;
+    areas.push(props.area);
+    totalEnergy += props.energy;
+    cells.push({ poly, cx: targetX, cy: targetY, sides, area: props.area });
+  }
+
+  state.cells = cells;
+  state.delaunayEdges = delaunayEdges;
+
+  // Normalize energy by (W*H)^2 / N for scale-invariant readout
+  const normE = (totalEnergy * N) / Math.pow(W * H, 2);
+  if (state.energyHist.length === 0 || state.iter > 0) {
+    state.energyHist.push(normE);
+    if (state.energyHist.length > 200) state.energyHist.shift();
+  }
+  const meanA = areas.reduce((a, b) => a + b, 0) / Math.max(1, areas.length);
+  const varA = areas.reduce((a, b) => a + (b - meanA) * (b - meanA), 0) / Math.max(1, areas.length);
+  const cvA = Math.sqrt(varA) / (meanA || 1);
+
+  document.getElementById('stIter').textContent = String(state.iter);
+  document.getElementById('stHex').textContent = Math.round(100 * hexCount / Math.max(1, N)) + '%';
+  document.getElementById('stEnergy').textContent = (normE * 100).toFixed(3);
+  document.getElementById('stCv').textContent = (cvA * 100).toFixed(1) + '%';
+}
+
+function stepLloyd() {
+  const alpha = state.speed;
+  for (let i = 0; i < state.sites.length; i++) {
+    if (i === state.dragIdx) continue;
+    const c = state.cells[i];
+    if (!c) continue;
+    state.sites[i].x += alpha * (c.cx - state.sites[i].x);
+    state.sites[i].y += alpha * (c.cy - state.sites[i].y);
+    state.sites[i].x = Math.max(4, Math.min(W - 4, state.sites[i].x));
+    state.sites[i].y = Math.max(4, Math.min(H - 4, state.sites[i].y));
+  }
+  state.iter++;
+  recomputeVoronoi();
+}
+
+function cellFill(sides, hue) {
+  if (!state.colorBySides) {
+    return `hsla(${hue}, 62%, 44%, 0.34)`;
+  }
+  if (sides === 6) return 'rgba(52, 211, 153, 0.24)';  // Emerald hexagon!
+  if (sides === 5) return 'rgba(56, 189, 248, 0.22)';  // Cyan pentagon
+  if (sides === 7) return 'rgba(251, 191, 36, 0.22)';  // Gold heptagon
+  if (sides <= 4) return 'rgba(251, 113, 133, 0.24)';  // Rose quad/tri
+  return 'rgba(167, 139, 250, 0.24)';                  // Violet 8+
+}
+
+function render() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+
+  // Draw Voronoi polygons
+  for (let i = 0; i < state.cells.length; i++) {
+    const c = state.cells[i];
+    if (c.poly.length < 3) continue;
+    ctx.beginPath();
+    c.poly.forEach((p, idx) => idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y));
+    ctx.closePath();
+    ctx.fillStyle = cellFill(c.sides, state.sites[i].hue);
+    ctx.fill();
+    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = 'rgba(148, 197, 255, 0.48)';
+    ctx.stroke();
+  }
+
+  // Optional Delaunay dual triangulation
+  if (state.showDelaunay && state.delaunayEdges) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.26)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    for (const [i, j] of state.delaunayEdges) {
+      ctx.moveTo(state.sites[i].x, state.sites[i].y);
+      ctx.lineTo(state.sites[j].x, state.sites[j].y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Draw displacement vectors, centroids, and sites
+  for (let i = 0; i < state.sites.length; i++) {
+    const s = state.sites[i];
+    const c = state.cells[i];
+    if (state.showCentroids && c) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(s.x, s.y);
+      ctx.lineTo(c.cx, c.cy);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(52, 211, 153, 0.85)';
+      ctx.beginPath();
+      ctx.arc(c.cx, c.cy, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = i === state.dragIdx ? '#fde047' : '#f8fafc';
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, i === state.dragIdx ? 5.2 : 3.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  drawEnergyChart();
+}
+
+function drawEnergyChart() {
+  const rect = cvE.getBoundingClientRect();
+  const ew = Math.max(100, rect.width), eh = Math.max(40, rect.height);
+  if (cvE.width !== Math.round(ew * dpr) || cvE.height !== Math.round(eh * dpr)) {
+    cvE.width = Math.round(ew * dpr);
+    cvE.height = Math.round(eh * dpr);
+  }
+  ctxE.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctxE.clearRect(0, 0, ew, eh);
+  const h = state.energyHist;
+  if (h.length < 2) return;
+  const maxE = Math.max(...h), minE = Math.min(...h) * 0.92;
+  const span = Math.max(1e-6, maxE - minE);
+  ctxE.strokeStyle = '#fbbf24';
+  ctxE.lineWidth = 2;
+  ctxE.beginPath();
+  for (let i = 0; i < h.length; i++) {
+    const x = 6 + (i / (h.length - 1)) * (ew - 12);
+    const y = (eh - 8) - ((h[i] - minE) / span) * (eh - 18);
+    i === 0 ? ctxE.moveTo(x, y) : ctxE.lineTo(x, y);
+  }
+  ctxE.stroke();
+  ctxE.fillStyle = '#8ea1c4';
+  ctxE.font = '10px system-ui';
+  ctxE.fillText('Lloyd Quantization Energy E(t)', 7, 12);
+}
+
+// Mouse interaction
+function mpos(ev) {
+  const r = cv.getBoundingClientRect();
+  return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+}
+cv.addEventListener('mousedown', ev => {
+  const p = mpos(ev);
+  let best = -1, bestD = 16;
+  for (let i = 0; i < state.sites.length; i++) {
+    const d = Math.hypot(state.sites[i].x - p.x, state.sites[i].y - p.y);
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  if (best >= 0) {
+    state.dragIdx = best;
+  } else {
+    state.sites.push({ x: p.x, y: p.y, hue: (state.sites.length * 47) % 360 });
+    state.N = state.sites.length;
+    document.getElementById('lblN').textContent = String(state.N);
+    recomputeVoronoi();
+    render();
+  }
+});
+window.addEventListener('mousemove', ev => {
+  if (state.dragIdx < 0) return;
+  const p = mpos(ev);
+  state.sites[state.dragIdx].x = Math.max(4, Math.min(W - 4, p.x));
+  state.sites[state.dragIdx].y = Math.max(4, Math.min(H - 4, p.y));
+  recomputeVoronoi();
+  render();
+});
+window.addEventListener('mouseup', () => { state.dragIdx = -1; });
+
+document.getElementById('btnRelax').addEventListener('click', e => {
+  state.relaxing = !state.relaxing;
+  e.target.textContent = state.relaxing ? 'Pause Relaxing' : 'Start Relaxing';
+  e.target.classList.toggle('primary', !state.relaxing);
+  e.target.classList.toggle('active', state.relaxing);
+});
+document.getElementById('btnStep').addEventListener('click', () => { stepLloyd(); render(); });
+document.getElementById('btnUniform').addEventListener('click', () => initSites('uniform'));
+document.getElementById('btnCluster').addEventListener('click', () => initSites('cluster'));
+document.getElementById('slN').addEventListener('input', e => {
+  state.N = parseInt(e.target.value, 10);
+  document.getElementById('lblN').textContent = String(state.N);
+  initSites('cluster');
+});
+document.getElementById('slSpd').addEventListener('input', e => {
+  state.speed = parseFloat(e.target.value);
+  document.getElementById('lblSpd').textContent = state.speed.toFixed(2);
+});
+document.getElementById('btnDelaunay').addEventListener('click', e => {
+  state.showDelaunay = !state.showDelaunay;
+  e.target.classList.toggle('active', state.showDelaunay);
+  e.target.textContent = 'Delaunay Dual: ' + (state.showDelaunay ? 'ON' : 'OFF');
+  render();
+});
+document.getElementById('btnCentroids').addEventListener('click', e => {
+  state.showCentroids = !state.showCentroids;
+  e.target.classList.toggle('active', state.showCentroids);
+  e.target.textContent = 'Centroids: ' + (state.showCentroids ? 'ON' : 'OFF');
+  render();
+});
+document.getElementById('btnColorMode').addEventListener('click', e => {
+  state.colorBySides = !state.colorBySides;
+  e.target.textContent = 'Color: ' + (state.colorBySides ? 'Sides' : 'Rainbow');
+  render();
+});
+document.getElementById('btnNonUnif').addEventListener('click', e => {
+  state.radialDensity = !state.radialDensity;
+  e.target.classList.toggle('active', state.radialDensity);
+  e.target.textContent = 'Density: ' + (state.radialDensity ? 'Radial' : 'Uniform');
+  recomputeVoronoi();
+  render();
+});
+
+window.addEventListener('resize', resize);
+resize();
+
+function loop() {
+  if (state.relaxing) {
+    stepLloyd();
+    render();
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

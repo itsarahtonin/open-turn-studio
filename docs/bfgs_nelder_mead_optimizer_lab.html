@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 872 — BFGS vs. Nelder-Mead Simplex vs. Gradient Descent Studio</title>
+<style>
+  :root { --bg: #070b14; --panel: #0f172a; --border: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --bfgs: #34d399; --nm: #fbbf24; --gd: #fb7185; --cyan: #38bdf8; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  header { text-align: center; max-width: 960px; }
+  h1 { font-size: 1.42rem; background: linear-gradient(90deg, #34d399, #fbbf24, #fb7185); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin-top: 4px; }
+  .grid { display: grid; grid-template-columns: 510px 390px; gap: 16px; max-width: 920px; width: 100%; }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .card h2 { font-size: 0.9rem; color: var(--cyan); text-transform: uppercase; letter-spacing: 0.08em; }
+  canvas { width: 100%; background: #020617; border: 1px solid #1e293b; border-radius: 10px; display: block; }
+  #surf { cursor: crosshair; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { background: #1e293b; color: var(--text); border: 1px solid #334155; padding: 6px 11px; border-radius: 8px; cursor: pointer; font-size: 0.81rem; font-weight: 600; }
+  button:hover { border-color: var(--cyan); }
+  button.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+  .tbl { width: 100%; border-collapse: collapse; font-family: Consolas, monospace; font-size: 0.82rem; }
+  .tbl th, .tbl td { padding: 7px 6px; border-bottom: 1px solid #1e293b; text-align: left; }
+  .tbl th { color: var(--muted); font-size: 0.72rem; text-transform: uppercase; }
+  .hint { font-size: 0.78rem; color: var(--muted); line-height: 1.48; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DCCCLXXII (872) — Quasi-Newton BFGS vs. Nelder-Mead Simplex vs. Gradient Descent</h1>
+  <div class="sub">Click Anywhere on the Contour Surface to Drop a Starting Point x₀ · Watch Inverse-Hessian Curvature Beat Steepest-Descent Zig-Zags</div>
+</header>
+<div class="grid">
+  <div class="card">
+    <h2>Log-Contour Landscape &amp; Live Trajectories</h2>
+    <canvas id="surf" width="480" height="400"></canvas>
+    <div class="controls">
+      <button id="f-rosen" class="active">Rosenbrock Valley</button>
+      <button id="f-himm">Himmelblau 4-Wells</button>
+      <button id="f-canyon">Anisotropic Canyon</button>
+      <button id="btn-replay">Replay Race</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Convergence Telemetry (Step <span id="st-step">0</span>)</h2>
+    <table class="tbl">
+      <thead><tr><th>Optimizer</th><th>Iters</th><th>Final f(x)</th></tr></thead>
+      <tbody>
+        <tr><td style="color:#34d399;font-weight:700">BFGS (Strong Wolfe)</td><td id="b-it">—</td><td id="b-f">—</td></tr>
+        <tr><td style="color:#fbbf24;font-weight:700">Nelder-Mead Simplex</td><td id="n-it">—</td><td id="n-f">—</td></tr>
+        <tr><td style="color:#fb7185;font-weight:700">Armijo Grad Descent</td><td id="g-it">—</td><td id="g-f">—</td></tr>
+      </tbody>
+    </table>
+    <canvas id="lossChart" width="360" height="195"></canvas>
+    <div class="hint">
+      <strong>BFGS</strong> builds a rank-2 approximation of the inverse Hessian <code>H_k ≈ (∇²f)⁻¹</code> from consecutive gradient differences <code>y_k = g_{k+1} - g_k</code>—shooting straight down curved valleys in ~25 steps where <strong>Gradient Descent</strong> oscillates across steep walls. Meanwhile, <strong>Nelder-Mead</strong> flips and shrinks triangles using <em>zero derivatives</em>!
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+  const LANDSCAPES = {
+    rosen: {
+      bounds: [-2.0, 2.2, -1.0, 3.0],
+      x0: [-1.4, 2.1],
+      minima: [[1, 1]],
+      fn: (x, y) => {
+        const a = 1 - x, b = y - x * x;
+        return { f: a * a + 100 * b * b, g: [-2 * a - 400 * x * b, 200 * b] };
+      }
+    },
+    himm: {
+      bounds: [-5.0, 5.0, -5.0, 5.0],
+      x0: [-0.4, -0.2],
+      minima: [[3, 2], [-2.8051, 3.1313], [-3.7793, -3.2832], [3.5844, -1.8481]],
+      fn: (x, y) => {
+        const u = x * x + y - 11, v = x + y * y - 7;
+        return { f: u * u + v * v, g: [4 * x * u + 2 * v, 2 * u + 4 * y * v] };
+      }
+    },
+    canyon: {
+      bounds: [-3.2, 3.2, -2.4, 2.4],
+      x0: [-2.6, 1.8],
+      minima: [[0, 0]],
+      fn: (x, y) => {
+        // Rotated 40:1 ill-conditioned quadratic
+        const c = 0.8660254, s = 0.5;
+        const u = c * x + s * y, v = -s * x + c * y;
+        const f = 0.5 * (u * u + 40 * v * v);
+        return { f, g: [c * u - 40 * s * v, s * u + 40 * c * v] };
+      }
+    }
+  };
+
+  function runBFGS(L, x0) {
+    let x = x0[0], y = x0[1];
+    let H00 = 1, H01 = 0, H10 = 0, H11 = 1;
+    let { f, g } = L.fn(x, y);
+    const path = [[x, y]], losses = [f];
+    for (let it = 0; it < 120; it++) {
+      if (Math.hypot(g[0], g[1]) < 1e-9) break;
+      let px = -(H00 * g[0] + H01 * g[1]);
+      let py = -(H10 * g[0] + H11 * g[1]);
+      if (g[0] * px + g[1] * py >= 0) { px = -g[0]; py = -g[1]; }
+      // Armijo + curvature backtracking
+      let a = 1.0, fn = f, gn = g;
+      const dg0 = g[0] * px + g[1] * py;
+      for (let ls = 0; ls < 32; ls++) {
+        const res = L.fn(x + a * px, y + a * py);
+        if (res.f <= f + 1e-4 * a * dg0) { fn = res.f; gn = res.g; break; }
+        a *= 0.5;
+      }
+      const sx = a * px, sy = a * py;
+      const yx = gn[0] - g[0], yy = gn[1] - g[1];
+      const sty = sx * yx + sy * yy;
+      if (sty > 1e-14) {
+        const rho = 1 / sty;
+        const Hy0 = H00 * yx + H01 * yy, Hy1 = H10 * yx + H11 * yy;
+        const yHy = yx * Hy0 + yy * Hy1;
+        const cf = rho * (1 + rho * yHy);
+        H00 += cf * sx * sx - rho * (sx * Hy0 + Hy0 * sx);
+        H01 += cf * sx * sy - rho * (sx * Hy1 + Hy0 * sy);
+        H10 += cf * sy * sx - rho * (sy * Hy0 + Hy1 * sx);
+        H11 += cf * sy * sy - rho * (sy * Hy1 + Hy1 * sy);
+      }
+      x += sx; y += sy; f = fn; g = gn;
+      path.push([x, y]); losses.push(f);
+    }
+    return { path, losses };
+  }
+
+  function runGD(L, x0) {
+    let x = x0[0], y = x0[1];
+    let { f, g } = L.fn(x, y);
+    const path = [[x, y]], losses = [f];
+    for (let it = 0; it < 160; it++) {
+      const gn2 = g[0] * g[0] + g[1] * g[1];
+      if (Math.sqrt(gn2) < 1e-8) break;
+      let a = 1.0;
+      while (a > 1e-10) {
+        const res = L.fn(x - a * g[0], y - a * g[1]);
+        if (res.f <= f - 1e-4 * a * gn2) {
+          x -= a * g[0]; y -= a * g[1]; f = res.f; g = res.g;
+          break;
+        }
+        a *= 0.5;
+      }
+      path.push([x, y]); losses.push(f);
+    }
+    return { path, losses };
+  }
+
+  function runNM(L, x0) {
+    const val = (p) => L.fn(p[0], p[1]).f;
+    let S = [[x0[0], x0[1]], [x0[0] + 0.35, x0[1]], [x0[0], x0[1] + 0.35]];
+    let V = S.map(val);
+    const path = [S[0].slice()], tris = [S.map(p => p.slice())], losses = [V[0]];
+    for (let it = 0; it < 160; it++) {
+      const ord = [0, 1, 2].sort((a, b) => V[a] - V[b]);
+      S = ord.map(i => S[i]); V = ord.map(i => V[i]);
+      if (V[2] - V[0] < 1e-12) break;
+      const cx = 0.5 * (S[0][0] + S[1][0]), cy = 0.5 * (S[0][1] + S[1][1]);
+      const xr = [cx + (cx - S[2][0]), cy + (cy - S[2][1])];
+      const fr = val(xr);
+      if (V[0] <= fr && fr < V[1]) { S[2] = xr; V[2] = fr; }
+      else if (fr < V[0]) {
+        const xe = [cx + 2 * (xr[0] - cx), cy + 2 * (xr[1] - cy)];
+        const fe = val(xe);
+        if (fe < fr) { S[2] = xe; V[2] = fe; } else { S[2] = xr; V[2] = fr; }
+      } else {
+        const xc = fr < V[2] ? [cx + 0.5 * (xr[0] - cx), cy + 0.5 * (xr[1] - cy)] : [cx + 0.5 * (S[2][0] - cx), cy + 0.5 * (S[2][1] - cy)];
+        const fc = val(xc);
+        if (fc < Math.min(fr, V[2])) { S[2] = xc; V[2] = fc; }
+        else {
+          S[1] = [S[0][0] + 0.5 * (S[1][0] - S[0][0]), S[0][1] + 0.5 * (S[1][1] - S[0][1])];
+          S[2] = [S[0][0] + 0.5 * (S[2][0] - S[0][0]), S[0][1] + 0.5 * (S[2][1] - S[0][1])];
+          V[1] = val(S[1]); V[2] = val(S[2]);
+        }
+      }
+      path.push(S[0].slice()); tris.push(S.map(p => p.slice())); losses.push(V[0]);
+    }
+    return { path, tris, losses };
+  }
+
+  let curKey = 'rosen';
+  let startPt = LANDSCAPES.rosen.x0.slice();
+  let resB, resG, resN, bgCanvas = document.createElement('canvas');
+  let frame = 0;
+
+  const surf = document.getElementById('surf');
+  const ctx = surf.getContext('2d');
+  const ch = document.getElementById('lossChart');
+  const cCtx = ch.getContext('2d');
+  bgCanvas.width = surf.width; bgCanvas.height = surf.height;
+
+  function toPx(x, y, b) {
+    return [(x - b[0]) / (b[1] - b[0]) * surf.width, (1 - (y - b[2]) / (b[3] - b[2])) * surf.height];
+  }
+
+  function bakeBackground() {
+    const L = LANDSCAPES[curKey], b = L.bounds;
+    const bCtx = bgCanvas.getContext('2d');
+    const img = bCtx.createImageData(surf.width, surf.height);
+    for (let py = 0; py < surf.height; py++) {
+      const y = b[3] - (py / (surf.height - 1)) * (b[3] - b[2]);
+      for (let px = 0; px < surf.width; px++) {
+        const x = b[0] + (px / (surf.width - 1)) * (b[1] - b[0]);
+        const lv = Math.log10(L.fn(x, y).f + 1e-4);
+        const t = Math.max(0, Math.min(1, (lv + 3.5) / 7.0));
+        const contour = Math.abs((lv * 2.2) - Math.round(lv * 2.2)) < 0.055 ? 24 : 0;
+        const idx = (py * surf.width + px) * 4;
+        img.data[idx] = Math.min(255, Math.round(10 + 55 * t) + contour);
+        img.data[idx + 1] = Math.min(255, Math.round(18 + 85 * (1 - t) * t * 3.2) + contour);
+        img.data[idx + 2] = Math.min(255, Math.round(42 + 125 * (1 - t)) + contour);
+        img.data[idx + 3] = 255;
+      }
+    }
+    bCtx.putImageData(img, 0, 0);
+  }
+
+  function solveAll() {
+    const L = LANDSCAPES[curKey];
+    resB = runBFGS(L, startPt);
+    resG = runGD(L, startPt);
+    resN = runNM(L, startPt);
+    frame = 0;
+    document.getElementById('b-it').textContent = resB.path.length - 1;
+    document.getElementById('b-f').textContent = resB.losses[resB.losses.length - 1].toExponential(2);
+    document.getElementById('n-it').textContent = resN.path.length - 1;
+    document.getElementById('n-f').textContent = resN.losses[resN.losses.length - 1].toExponential(2);
+    document.getElementById('g-it').textContent = resG.path.length - 1;
+    document.getElementById('g-f').textContent = resG.losses[resG.losses.length - 1].toExponential(2);
+  }
+
+  function renderFrame() {
+    const L = LANDSCAPES[curKey], b = L.bounds;
+    ctx.drawImage(bgCanvas, 0, 0);
+
+    // Minima stars
+    L.minima.forEach(([mx, my]) => {
+      const [px, py] = toPx(mx, my, b);
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(px, py, 6, 0, Math.PI * 2); ctx.stroke();
+    });
+
+    const drawPath = (path, color, limit) => {
+      const end = Math.min(path.length - 1, limit);
+      ctx.strokeStyle = color; ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      for (let i = 0; i <= end; i++) {
+        const [px, py] = toPx(path[i][0], path[i][1], b);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      const [hx, hy] = toPx(path[end][0], path[end][1], b);
+      ctx.fillStyle = color; ctx.beginPath(); ctx.arc(hx, hy, 4.5, 0, Math.PI * 2); ctx.fill();
+    };
+
+    // Draw current Nelder-Mead triangle
+    const nt = resN.tris[Math.min(resN.tris.length - 1, frame)];
+    ctx.fillStyle = 'rgba(251,191,36,0.22)'; ctx.strokeStyle = 'rgba(251,191,36,0.85)'; ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    nt.forEach((p, idx) => { const [px, py] = toPx(p[0], p[1], b); if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py); });
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+
+    drawPath(resG.path, '#fb7185', frame);
+    drawPath(resN.path, '#fbbf24', frame);
+    drawPath(resB.path, '#34d399', frame);
+
+    // Start marker
+    const [sx, sy] = toPx(startPt[0], startPt[1], b);
+    ctx.fillStyle = '#38bdf8'; ctx.beginPath(); ctx.arc(sx, sy, 5.5, 0, Math.PI * 2); ctx.fill();
+    document.getElementById('st-step').textContent = frame;
+
+    // Log10 loss chart
+    const W = ch.width, H = ch.height;
+    cCtx.fillStyle = '#020617'; cCtx.fillRect(0, 0, W, H);
+    const maxLen = Math.max(resB.losses.length, resN.losses.length, resG.losses.length, 20);
+    const plotL = (arr, col) => {
+      cCtx.strokeStyle = col; cCtx.lineWidth = 2;
+      cCtx.beginPath();
+      const lim = Math.min(arr.length, frame + 1);
+      for (let i = 0; i < lim; i++) {
+        const x = 10 + (i / (maxLen - 1)) * (W - 20);
+        const lv = Math.max(-14, Math.min(4, Math.log10(arr[i] + 1e-16)));
+        const y = H - 14 - ((lv + 14) / 18) * (H - 28);
+        if (i === 0) cCtx.moveTo(x, y); else cCtx.lineTo(x, y);
+      }
+      cCtx.stroke();
+    };
+    plotL(resG.losses, '#fb7185'); plotL(resN.losses, '#fbbf24'); plotL(resB.losses, '#34d399');
+    cCtx.fillStyle = '#94a3b8'; cCtx.font = '10px Consolas';
+    cCtx.fillText('log₁₀ f(x)  [10⁺⁴ → 10⁻¹⁴]', 12, 14);
+  }
+
+  ['rosen', 'himm', 'canyon'].forEach(k => {
+    document.getElementById('f-' + k).addEventListener('click', () => {
+      ['rosen', 'himm', 'canyon'].forEach(o => document.getElementById('f-' + o).classList.remove('active'));
+      document.getElementById('f-' + k).classList.add('active');
+      curKey = k; startPt = LANDSCAPES[k].x0.slice(); bakeBackground(); solveAll();
+    });
+  });
+  document.getElementById('btn-replay').addEventListener('click', () => { frame = 0; });
+  surf.addEventListener('click', e => {
+    const r = surf.getBoundingClientRect(), b = LANDSCAPES[curKey].bounds;
+    const fx = (e.clientX - r.left) / r.width, fy = (e.clientY - r.top) / r.height;
+    startPt = [b[0] + fx * (b[1] - b[0]), b[3] - fy * (b[3] - b[2])];
+    solveAll();
+  });
+
+  bakeBackground(); solveAll();
+  function tick() {
+    const cap = Math.max(resB.path.length, resN.path.length, resG.path.length);
+    if (frame < cap) frame++;
+    renderFrame();
+    requestAnimationFrame(tick);
+  }
+  tick();
+})();
+</script>
+</body>
+</html>

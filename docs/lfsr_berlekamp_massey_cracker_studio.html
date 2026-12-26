@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act MXLVI (1,046) — Berlekamp–Massey LFSR Cryptanalysis Studio</title>
+<style>
+  :root {
+    --bg: #0b1019;
+    --panel: #141c2c;
+    --border: #2a3752;
+    --ink: #eef4ff;
+    --muted: #93a4c3;
+    --gold: #f5bf4f;
+    --cyan: #48d6ce;
+    --rose: #ff6b8b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at top, #17233a 0%, var(--bg) 72%);
+    color: var(--ink);
+    padding: 20px;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 1.5rem; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 0.9rem; margin-bottom: 16px; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+    margin-bottom: 16px;
+  }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  .tap {
+    padding: 6px 11px;
+    border-radius: 8px;
+    border: 1px solid #384c70;
+    background: #1b2538;
+    color: var(--ink);
+    font-family: ui-monospace, Consolas, monospace;
+    cursor: pointer;
+    font-size: 0.85rem;
+  }
+  .tap.on { background: var(--gold); color: #111622; font-weight: 700; border-color: var(--gold); }
+  button.primary { background: var(--cyan); color: #0c1320; font-weight: 700; border: none; border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+  canvas { width: 100%; height: 220px; background: #080d16; border-radius: 10px; border: 1px solid #2b3a56; display: block; }
+  .bits {
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 0.84rem;
+    background: #090e17;
+    border: 1px solid #283652;
+    border-radius: 10px;
+    padding: 10px;
+    word-break: break-all;
+    line-height: 1.6;
+    margin-top: 10px;
+  }
+  .obs { color: var(--gold); font-weight: 700; }
+  .pred { color: var(--cyan); }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+  @media (max-width: 720px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stat { background: #0d1320; border: 1px solid #24314a; border-radius: 10px; padding: 10px; }
+  .stat .k { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .stat .v { font-size: 0.98rem; font-weight: 700; color: var(--cyan); margin-top: 2px; font-family: ui-monospace, Consolas, monospace; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act MXLVI (1,046) — Berlekamp–Massey LFSR Cryptanalysis Studio</h1>
+  <div class="sub">Toggle feedback taps D<sup>k</sup> over F<sub>2</sub> &bull; Watch Berlekamp–Massey crack the hidden polynomial from ONLY 2L observed bits!</div>
+
+  <div class="card">
+    <div style="font-size:0.82rem;color:#93a4c3;margin-bottom:8px;">Hidden LFSR Feedback Taps (click to toggle D<sup>1</sup>..D<sup>10</sup>):</div>
+    <div class="row" id="tapBar"></div>
+    <div class="row">
+      <button class="primary" id="presetMax">10-Bit Max-Period (1,023)</button>
+      <button class="tap" id="preset8">8-Bit Primitive (255)</button>
+      <button class="tap" id="randBtn">Random Secret Taps</button>
+    </div>
+
+    <canvas id="lcCanvas" width="960" height="220"></canvas>
+
+    <div class="stats">
+      <div class="stat"><div class="k">True Polynomial</div><div class="v" id="truePoly"></div></div>
+      <div class="stat"><div class="k">Cracked by BM</div><div class="v" id="crackedPoly"></div></div>
+      <div class="stat"><div class="k">Bits Needed (2L)</div><div class="v" id="needStat">0</div></div>
+      <div class="stat"><div class="k">Future Match</div><div class="v" id="matchStat">100%</div></div>
+    </div>
+
+    <div class="bits" id="bitsBox"></div>
+  </div>
+</div>
+
+<script>
+const MAX_DEG = 10;
+let taps = [0, 0, 1, 0, 0, 0, 0, 0, 0, 1]; // D^3 + D^10 -> primitive deg 10 (period 1,023)!
+const canvas = document.getElementById("lcCanvas");
+const ctx = canvas.getContext("2d");
+
+function polyStr(c) {
+  const terms = ["1"];
+  for (let i = 1; i < c.length; i++) if (c[i]) terms.push(`D^${i}`);
+  return terms.join("+");
+}
+
+function genLFSR(poly, total) {
+  const L = poly.length - 1;
+  const out = [];
+  for (let i = 0; i < L; i++) out.push((i === 0 || i === 2 || i === 5) ? 1 : 0);
+  if (!out.some((x) => x)) out[0] = 1;
+  for (let n = L; n < total; n++) {
+    let v = 0;
+    for (let j = 1; j <= L; j++) v ^= poly[j] & out[n - j];
+    out.push(v);
+  }
+  return out;
+}
+
+function berlekampMasseyF2(seq) {
+  let C = [1], B = [1], L = 0, m = 1;
+  const profile = [];
+  for (let n = 0; n < seq.length; n++) {
+    let d = seq[n];
+    for (let i = 1; i <= L; i++) d ^= C[i] & seq[n - i];
+    if (d === 0) {
+      m++;
+    } else {
+      const T = C.slice();
+      while (C.length < B.length + m) C.push(0);
+      for (let i = 0; i < B.length; i++) C[i + m] ^= B[i];
+      if (2 * L <= n) {
+        L = n + 1 - L;
+        B = T;
+        m = 1;
+      } else {
+        m++;
+      }
+    }
+    profile.push(L);
+  }
+  return { poly: C.slice(0, L + 1), L, profile };
+}
+
+function renderTapBar() {
+  const bar = document.getElementById("tapBar");
+  bar.innerHTML = "";
+  for (let k = 1; k <= MAX_DEG; k++) {
+    const btn = document.createElement("button");
+    btn.className = "tap" + (taps[k - 1] ? " on" : "");
+    btn.textContent = `D^${k}`;
+    btn.addEventListener("click", () => {
+      taps[k - 1] ^= 1;
+      if (!taps.some((x) => x)) taps[MAX_DEG - 1] = 1;
+      update();
+    });
+    bar.appendChild(btn);
+  }
+}
+
+function update() {
+  renderTapBar();
+  let deg = MAX_DEG;
+  while (deg > 1 && taps[deg - 1] === 0) deg--;
+  const truePoly = [1, ...taps.slice(0, deg)];
+  const stream = genLFSR(truePoly, 160);
+  const obsLen = 2 * deg;
+  const obs = stream.slice(0, obsLen);
+  const res = berlekampMasseyF2(obs);
+  const Lhat = res.L;
+  const pred = stream.slice(0, Lhat);
+  for (let n = Lhat; n < stream.length; n++) {
+    let v = 0;
+    for (let j = 1; j <= Lhat; j++) v ^= res.poly[j] & pred[n - j];
+    pred.push(v);
+  }
+  let ok = 0;
+  for (let i = obsLen; i < stream.length; i++) if (pred[i] === stream[i]) ok++;
+  const futureTotal = stream.length - obsLen;
+
+  document.getElementById("truePoly").textContent = polyStr(truePoly);
+  document.getElementById("crackedPoly").textContent = polyStr(res.poly);
+  document.getElementById("needStat").textContent = `${obsLen} bits (L=${Lhat})`;
+  document.getElementById("matchStat").textContent = `${ok}/${futureTotal} (${((100 * ok) / futureTotal).toFixed(0)}%)`;
+
+  document.getElementById("bitsBox").innerHTML =
+    `<span class="obs">[Observed ${obsLen}b]: ${obs.join("")}</span> ` +
+    `<span class="pred">[Predicted ${futureTotal}b]: ${pred.slice(obsLen).join("")}</span>`;
+
+  // Plot linear complexity jump profile L(n)
+  const fullProf = berlekampMasseyF2(stream.slice(0, 48)).profile;
+  const w = canvas.width, h = canvas.height, pad = 38;
+  ctx.clearRect(0, 0, w, h);
+  ctx.strokeStyle = "#1e2a42";
+  ctx.lineWidth = 1;
+  for (let yv = 0; yv <= MAX_DEG; yv += 2) {
+    const py = h - pad - (yv / (MAX_DEG + 1)) * (h - 2 * pad);
+    ctx.beginPath(); ctx.moveTo(pad, py); ctx.lineTo(w - 20, py); ctx.stroke();
+    ctx.fillStyle = "#8396b8";
+    ctx.font = "11px Consolas, monospace";
+    ctx.fillText(String(yv), 12, py + 4);
+  }
+  // 2L lock vertical marker
+  const xLock = pad + ((obsLen - 1) / (fullProf.length - 1)) * (w - pad - 24);
+  ctx.strokeStyle = "rgba(255, 107, 139, 0.7)";
+  ctx.setLineDash([5, 4]);
+  ctx.beginPath(); ctx.moveTo(xLock, pad - 8); ctx.lineTo(xLock, h - pad); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = "#ff6b8b";
+  ctx.fillText(`2L=${obsLen} LOCK!`, xLock + 6, pad + 6);
+
+  ctx.strokeStyle = "#48d6ce";
+  ctx.lineWidth = 2.8;
+  ctx.beginPath();
+  fullProf.forEach((lv, i) => {
+    const px = pad + (i / (fullProf.length - 1)) * (w - pad - 24);
+    const py = h - pad - (lv / (MAX_DEG + 1)) * (h - 2 * pad);
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  });
+  ctx.stroke();
+  ctx.fillStyle = "#93a4c3";
+  ctx.fillText("Berlekamp-Massey Linear Complexity Profile L(n) vs Observed Bits n", pad, 20);
+}
+
+document.getElementById("presetMax").addEventListener("click", () => {
+  taps = [0, 0, 1, 0, 0, 0, 0, 0, 0, 1];
+  update();
+});
+document.getElementById("preset8").addEventListener("click", () => {
+  taps = [0, 0, 0, 1, 1, 1, 0, 1, 0, 0];
+  update();
+});
+document.getElementById("randBtn").addEventListener("click", () => {
+  taps = Array.from({ length: MAX_DEG }, (_, i) => (i === MAX_DEG - 1 ? 1 : Math.random() < 0.4 ? 1 : 0));
+  update();
+});
+update();
+</script>
+</body>
+</html>

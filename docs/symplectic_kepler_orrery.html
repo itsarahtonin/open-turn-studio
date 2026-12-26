@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act DCXXIV (624) — Symplectic Yoshida-4 vs. RK4 Kepler Orbit Drift Lab</title>
+<style>
+  :root {
+    --bg: #080c16;
+    --panel: #111829;
+    --border: #23304d;
+    --text: #e6eefc;
+    --muted: #8fa3c4;
+    --euler: #fb7185;
+    --rk4: #fbbf24;
+    --verlet: #38bdf8;
+    --yosh: #34d399;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+  }
+  header {
+    padding: 13px 20px;
+    background: #0e1423;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  header h1 { margin: 0; font-size: 1.12rem; }
+  header span { color: var(--muted); font-size: 0.84rem; }
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    padding: 10px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    font-size: 0.82rem;
+  }
+  button {
+    background: #1b2842;
+    color: var(--text);
+    border: 1px solid #30456e;
+    border-radius: 7px;
+    padding: 7px 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { background: #26385b; }
+  .ctrl { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+  input[type=range] { width: 100px; accent-color: var(--verlet); }
+  main {
+    display: grid;
+    grid-template-columns: 1.2fr 1fr;
+    gap: 12px;
+    padding: 12px;
+    flex: 1;
+  }
+  @media (max-width: 920px) { main { grid-template-columns: 1fr; } }
+  .card {
+    background: #070b14;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    min-height: 460px;
+  }
+  .head {
+    padding: 8px 12px;
+    background: #101727;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  canvas { display: block; width: 100%; flex: 1; }
+  .legend {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 10px;
+    padding: 0 12px 12px;
+  }
+  .pill {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 11px;
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 0.78rem;
+  }
+  .pill .name { font-family: system-ui, sans-serif; font-weight: 700; font-size: 0.84rem; margin-bottom: 4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DCXXIV (624) — Symplectic Yoshida-4 vs. RK4 Long-Horizon Kepler Observatory</h1>
+  <span>High-eccentricity comet • Watch non-symplectic RK4 bleed energy while Yoshida-4 stays locked to the exact shadow Hamiltonian</span>
+</header>
+
+<div class="bar">
+  <button onclick="resetSim()">Reset Race</button>
+  <button onclick="togglePause()" id="btn-p">Pause</button>
+  <div class="ctrl">
+    <span>Eccentricity e</span>
+    <input type="range" id="sl-e" min="0.2" max="0.82" step="0.02" value="0.72" oninput="resetSim()" />
+    <span id="val-e">0.72</span>
+  </div>
+  <div class="ctrl">
+    <span>Step Δt</span>
+    <input type="range" id="sl-dt" min="0.010" max="0.055" step="0.005" value="0.030" oninput="resetSim()" />
+    <span id="val-dt">0.030</span>
+  </div>
+  <div class="ctrl">
+    <span>Sim Speed</span>
+    <input type="range" id="sl-spd" min="1" max="16" value="5" />
+  </div>
+  <label class="ctrl"><input type="checkbox" id="chk-euler" checked /> Euler</label>
+  <label class="ctrl"><input type="checkbox" id="chk-rk4" checked /> RK4</label>
+  <label class="ctrl"><input type="checkbox" id="chk-verlet" checked /> Verlet</label>
+  <label class="ctrl"><input type="checkbox" id="chk-yosh" checked /> Yoshida-4</label>
+</div>
+
+<main>
+  <div class="card">
+    <div class="head">
+      <b>2D Orbital Plane (Sun at gold focus; dashed white = exact analytical Kepler ellipse)</b>
+      <span id="lbl-orb">Orbits: 0.0</span>
+    </div>
+    <canvas id="c-orb"></canvas>
+  </div>
+  <div class="card">
+    <div class="head">
+      <b>Log₁₀ Hamiltonian Energy Drift |E(t) − E₀| vs. Time</b>
+      <span>Symplectic = flat bounded oscillation • RK4 = secular climb</span>
+    </div>
+    <canvas id="c-eng"></canvas>
+  </div>
+</main>
+
+<div class="legend">
+  <div class="pill" style="border-top:3px solid var(--euler)"><div class="name" style="color:var(--euler)">Forward Euler (1st)</div><div id="m-euler">—</div></div>
+  <div class="pill" style="border-top:3px solid var(--rk4)"><div class="name" style="color:var(--rk4)">Classic RK4 (4th)</div><div id="m-rk4">—</div></div>
+  <div class="pill" style="border-top:3px solid var(--verlet)"><div class="name" style="color:var(--verlet)">Störmer–Verlet (Symp 2nd)</div><div id="m-verlet">—</div></div>
+  <div class="pill" style="border-top:3px solid var(--yosh)"><div class="name" style="color:var(--yosh)">Yoshida-4 (Symp 4th)</div><div id="m-yosh">—</div></div>
+</div>
+
+<script>
+const cOrb = document.getElementById('c-orb'), ctxO = cOrb.getContext('2d');
+const cEng = document.getElementById('c-eng'), ctxE = cEng.getContext('2d');
+
+const CBRT2 = Math.cbrt(2);
+const W1 = 1 / (2 - CBRT2), W0 = -CBRT2 / (2 - CBRT2);
+const YC = [0.5 * W1, 0.5 * (W0 + W1), 0.5 * (W0 + W1), 0.5 * W1];
+const YD = [W1, W0, W1];
+
+let paused = false;
+let ecc = 0.72, dt = 0.030, simTime = 0, E0 = -0.5, L0 = 1;
+let bodies = {};
+
+function resize() {
+  for (const [c, ctx] of [[cOrb, ctxO], [cEng, ctxE]]) {
+    const r = c.parentElement.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    c.width = Math.max(260, Math.floor(r.width * dpr));
+    c.height = Math.max(240, Math.floor((r.height - 34) * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+}
+window.addEventListener('resize', resize);
+
+function accel(x, y) {
+  const r2 = x * x + y * y;
+  const inv = 1 / (r2 * Math.sqrt(r2));
+  return [-x * inv, -y * inv];
+}
+function energy(b) { return 0.5 * (b.vx * b.vx + b.vy * b.vy) - 1 / Math.hypot(b.x, b.y); }
+function angMom(b) { return b.x * b.vy - b.y * b.vx; }
+
+function stepEuler(b, h) {
+  const [ax, ay] = accel(b.x, b.y);
+  b.x += h * b.vx; b.y += h * b.vy;
+  b.vx += h * ax; b.vy += h * ay;
+}
+function stepVerlet(b, h) {
+  b.x += 0.5 * h * b.vx; b.y += 0.5 * h * b.vy;
+  const [ax, ay] = accel(b.x, b.y);
+  b.vx += h * ax; b.vy += h * ay;
+  b.x += 0.5 * h * b.vx; b.y += 0.5 * h * b.vy;
+}
+function stepYoshida4(b, h) {
+  for (let i = 0; i < 3; i++) {
+    b.x += YC[i] * h * b.vx; b.y += YC[i] * h * b.vy;
+    const [ax, ay] = accel(b.x, b.y);
+    b.vx += YD[i] * h * ax; b.vy += YD[i] * h * ay;
+  }
+  b.x += YC[3] * h * b.vx; b.y += YC[3] * h * b.vy;
+}
+function stepRK4(b, h) {
+  const [ax1, ay1] = accel(b.x, b.y);
+  const k1x = b.vx, k1y = b.vy, k1vx = ax1, k1vy = ay1;
+  const x2 = b.x + 0.5 * h * k1x, y2 = b.y + 0.5 * h * k1y;
+  const vx2 = b.vx + 0.5 * h * k1vx, vy2 = b.vy + 0.5 * h * k1vy;
+  const [ax2, ay2] = accel(x2, y2);
+  const x3 = b.x + 0.5 * h * vx2, y3 = b.y + 0.5 * h * vy2;
+  const vx3 = b.vx + 0.5 * h * ax2, vy3 = b.vy + 0.5 * h * ay2;
+  const [ax3, ay3] = accel(x3, y3);
+  const x4 = b.x + h * vx3, y4 = b.y + h * vy3;
+  const vx4 = b.vx + h * ax3, vy4 = b.vy + h * ay3;
+  const [ax4, ay4] = accel(x4, y4);
+  const h6 = h / 6;
+  b.x += h6 * (k1x + 2 * vx2 + 2 * vx3 + vx4);
+  b.y += h6 * (k1y + 2 * vy2 + 2 * vy3 + vy4);
+  b.vx += h6 * (k1vx + 2 * ax2 + 2 * ax3 + ax4);
+  b.vy += h6 * (k1vy + 2 * ay2 + 2 * ay3 + ay4);
+}
+
+function makeBody(color, fn) {
+  const x0 = 1 + ecc, vy0 = Math.sqrt((1 - ecc) / (1 + ecc));
+  return { x: x0, y: 0, vx: 0, vy: vy0, color, fn, trail: [{ x: x0, y: 0 }], dEHist: [], dead: false };
+}
+
+function resetSim() {
+  ecc = parseFloat(document.getElementById('sl-e').value);
+  dt = parseFloat(document.getElementById('sl-dt').value);
+  document.getElementById('val-e').textContent = ecc.toFixed(2);
+  document.getElementById('val-dt').textContent = dt.toFixed(3);
+  simTime = 0;
+  E0 = -0.5;
+  L0 = Math.sqrt(1 - ecc * ecc);
+  bodies = {
+    euler: makeBody('#fb7185', stepEuler),
+    rk4: makeBody('#fbbf24', stepRK4),
+    verlet: makeBody('#38bdf8', stepVerlet),
+    yosh: makeBody('#34d399', stepYoshida4),
+  };
+}
+
+function togglePause() {
+  paused = !paused;
+  document.getElementById('btn-p').textContent = paused ? 'Resume' : 'Pause';
+}
+
+function drawOrbit() {
+  const w = cOrb.clientWidth || 560, h = cOrb.clientHeight || 420;
+  ctxO.clearRect(0, 0, w, h);
+  const scale = Math.min(w, h) / 4.2;
+  const cx = w * 0.42, cy = h * 0.5;
+  const toS = (x, y) => ({ x: cx + x * scale, y: cy - y * scale });
+
+  // Exact analytical ellipse (a=1, b=sqrt(1-e^2), center at (+e, 0) since aphelion is at 1+e, Sun at 0)
+  const bSemi = Math.sqrt(1 - ecc * ecc);
+  const cEll = toS(ecc, 0);
+  ctxO.strokeStyle = 'rgba(226,232,240,0.28)';
+  ctxO.setLineDash([5, 5]);
+  ctxO.lineWidth = 1.4;
+  ctxO.beginPath();
+  ctxO.ellipse(cEll.x, cEll.y, scale, bSemi * scale, 0, 0, Math.PI * 2);
+  ctxO.stroke();
+  ctxO.setLineDash([]);
+
+  // Sun
+  const sun = toS(0, 0);
+  const grad = ctxO.createRadialGradient(sun.x, sun.y, 2, sun.x, sun.y, 18);
+  grad.addColorStop(0, '#fef08a');
+  grad.addColorStop(0.5, '#f59e0b');
+  grad.addColorStop(1, 'rgba(245,158,11,0)');
+  ctxO.fillStyle = grad;
+  ctxO.beginPath(); ctxO.arc(sun.x, sun.y, 18, 0, Math.PI * 2); ctxO.fill();
+
+  for (const key of ['euler', 'verlet', 'rk4', 'yosh']) {
+    if (!document.getElementById('chk-' + key).checked) continue;
+    const b = bodies[key];
+    ctxO.strokeStyle = b.color;
+    ctxO.lineWidth = key === 'yosh' ? 2.0 : 1.4;
+    ctxO.globalAlpha = key === 'euler' ? 0.65 : 0.85;
+    ctxO.beginPath();
+    for (let i = 0; i < b.trail.length; i++) {
+      const p = toS(b.trail[i].x, b.trail[i].y);
+      if (i === 0) ctxO.moveTo(p.x, p.y); else ctxO.lineTo(p.x, p.y);
+    }
+    ctxO.stroke();
+    ctxO.globalAlpha = 1;
+    if (!b.dead) {
+      const head = toS(b.x, b.y);
+      ctxO.fillStyle = b.color;
+      ctxO.beginPath(); ctxO.arc(head.x, head.y, 4.8, 0, Math.PI * 2); ctxO.fill();
+    }
+  }
+}
+
+function drawEnergy() {
+  const w = cEng.clientWidth || 440, h = cEng.clientHeight || 420;
+  ctxE.clearRect(0, 0, w, h);
+  const padL = 44, padR = 14, padT = 18, padB = 28;
+  const pw = w - padL - padR, ph = h - padT - padB;
+  ctxE.fillStyle = '#0a101e';
+  ctxE.fillRect(padL, padT, pw, ph);
+  ctxE.strokeStyle = '#243252';
+  ctxE.strokeRect(padL, padT, pw, ph);
+
+  const minLog = -10, maxLog = 0.5;
+  ctxE.font = '11px ui-monospace, Consolas, monospace';
+  for (let p = -10; p <= 0; p += 2) {
+    const y = padT + (1 - (p - minLog) / (maxLog - minLog)) * ph;
+    ctxE.strokeStyle = 'rgba(148,163,184,0.14)';
+    ctxE.beginPath(); ctxE.moveTo(padL, y); ctxE.lineTo(padL + pw, y); ctxE.stroke();
+    ctxE.fillStyle = '#8fa3c4';
+    ctxE.fillText(`1e${p}`, 4, y + 4);
+  }
+
+  for (const key of ['euler', 'verlet', 'rk4', 'yosh']) {
+    if (!document.getElementById('chk-' + key).checked) continue;
+    const b = bodies[key];
+    const hist = b.dEHist;
+    if (hist.length < 2) continue;
+    ctxE.strokeStyle = b.color;
+    ctxE.lineWidth = 1.9;
+    ctxE.beginPath();
+    for (let i = 0; i < hist.length; i++) {
+      const x = padL + (i / Math.max(1, hist.length - 1)) * pw;
+      const lg = Math.max(minLog, Math.min(maxLog, Math.log10(Math.max(1e-12, hist[i]))));
+      const y = padT + (1 - (lg - minLog) / (maxLog - minLog)) * ph;
+      if (i === 0) ctxE.moveTo(x, y); else ctxE.lineTo(x, y);
+    }
+    ctxE.stroke();
+  }
+}
+
+let frameCount = 0;
+function loop() {
+  if (!paused) {
+    const stepsPerFrame = parseInt(document.getElementById('sl-spd').value, 10);
+    for (let s = 0; s < stepsPerFrame; s++) {
+      simTime += dt;
+      for (const key of ['euler', 'rk4', 'verlet', 'yosh']) {
+        const b = bodies[key];
+        if (b.dead) continue;
+        b.fn(b, dt);
+        const r = Math.hypot(b.x, b.y);
+        if (!isFinite(r) || r > 8 || r < 0.04) { b.dead = true; continue; }
+        b.trail.push({ x: b.x, y: b.y });
+        if (b.trail.length > 420) b.trail.shift();
+      }
+      frameCount++;
+      if (frameCount % 3 === 0) {
+        for (const key of ['euler', 'rk4', 'verlet', 'yosh']) {
+          const b = bodies[key];
+          if (!b.dead) {
+            b.dEHist.push(Math.abs(energy(b) - E0));
+            if (b.dEHist.length > 360) b.dEHist.shift();
+          }
+        }
+      }
+    }
+  }
+
+  drawOrbit();
+  drawEnergy();
+  document.getElementById('lbl-orb').textContent = `Orbits: ${(simTime / (2 * Math.PI)).toFixed(2)}`;
+  for (const key of ['euler', 'rk4', 'verlet', 'yosh']) {
+    const b = bodies[key];
+    const el = document.getElementById('m-' + key);
+    if (b.dead) {
+      el.textContent = 'ESCAPED / CRASHED!';
+    } else {
+      const dE = Math.abs(energy(b) - E0);
+      const dL = Math.abs(angMom(b) - L0);
+      el.textContent = `|ΔE|=${dE.toExponential(1)} |ΔL|=${dL.toExponential(1)}`;
+    }
+  }
+  requestAnimationFrame(loop);
+}
+
+resize();
+resetSim();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

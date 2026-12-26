@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>2D Truss Bridge Structural Stress Simulator — Act CCCLXVI</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #080d17; color: #e6edf3;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 12px;
+  }
+  header { text-align: center; max-width: 960px; }
+  h1 { font-size: 1.42rem; color: #f8fafc; }
+  .sub { font-size: 0.84rem; color: #94a3b8; margin-top: 3px; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center;
+    background: #111827; border: 1px solid #24324a; border-radius: 10px; padding: 10px 14px;
+    max-width: 960px; width: 100%;
+  }
+  button, select {
+    background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
+    border-radius: 6px; padding: 6px 12px; font-size: 0.82rem; cursor: pointer;
+  }
+  button:hover, select:hover { background: #293852; border-color: #38bdf8; }
+  button.primary { background: #059669; border-color: #10b981; color: #fff; font-weight: 600; }
+  label { font-size: 0.8rem; color: #cbd5e1; display: flex; align-items: center; gap: 6px; }
+  input[type=range] { accent-color: #fbbf24; width: 100px; }
+  .stats {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+    max-width: 960px; width: 100%;
+  }
+  .card {
+    background: #111827; border: 1px solid #1f2937; border-radius: 8px;
+    padding: 8px 10px; text-align: center;
+  }
+  .card .k { font-size: 0.71rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.04em; }
+  .card .v { font-size: 1.0rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  canvas {
+    background: linear-gradient(180deg, #0b1324 0%, #0f1c33 68%, #0a2239 100%);
+    border: 1px solid #23314d; border-radius: 10px;
+    max-width: 960px; width: 100%; display: block; cursor: pointer;
+  }
+  .note { font-size: 0.78rem; color: #94a3b8; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>2D Structural Truss Bridge &amp; Live Convoy Stress Lab</h1>
+  <div class="sub">Act CCCLXVI &middot; Click any strut to cut it &amp; watch forces redistribute! Cyan = Tension (pulling), Coral = Compression (pushing), Flash = Fracture!</div>
+</header>
+
+<div class="controls">
+  <select id="selBridge">
+    <option value="warren">Warren Triangulated Truss (Ultra-Rigid)</option>
+    <option value="arch">Parabolic Arch-Supported Span</option>
+    <option value="susp">Twin-Tower Suspension Bridge</option>
+    <option value="flat">Unbraced Square-Frame Span (Watch it Buckle!)</option>
+  </select>
+  <label>Truck Load <strong id="lblLoad" style="color:#fbbf24">1.0×</strong>
+    <input type="range" id="rngLoad" min="0.4" max="2.6" step="0.2" value="1.0">
+  </label>
+  <button id="btnTruck" class="primary">Drive Truck Across</button>
+  <button id="btnReset">Rebuild Bridge</button>
+</div>
+
+<div class="stats">
+  <div class="card"><div class="k">Bridge Status</div><div class="v" id="stStatus" style="color:#34d399">INTACT</div></div>
+  <div class="card"><div class="k">Peak Beam Strain</div><div class="v" id="stPeak" style="color:#fbbf24">0%</div></div>
+  <div class="card"><div class="k">Intact Beams</div><div class="v" id="stBeams" style="color:#38bdf8">-</div></div>
+  <div class="card"><div class="k">Max Deck Sag</div><div class="v" id="stSag">0.0 px</div></div>
+</div>
+
+<canvas id="cv" width="960" height="450"></canvas>
+<div class="note">Click near any beam to snip it mid-test &middot; Notice how triangulated trusses turn bending moments into pure axial compression (top chord) and tension (bottom chord)!</div>
+
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+const DECK_Y = 275;
+const SPAN_X0 = 130, SPAN_X1 = 830;
+
+let bridgeKind = 'warren';
+let truckLoad = 1.0;
+let nodes = [];   // {x, y, ox, oy, pin, isDeck}
+let beams = [];   // {a, b, rest, maxStrain, broken, strain, isCable}
+let truck = { active: false, x: 70, y: DECK_Y - 14, vx: 1.9, fallen: false };
+let peakEver = 0;
+
+function addNode(x, y, pin = false, isDeck = false) {
+  nodes.push({ x, y, ox: x, oy: y, pin, isDeck });
+  return nodes.length - 1;
+}
+function addBeam(a, b, maxStrain = 0.105, isCable = false) {
+  const rest = Math.hypot(nodes[a].x - nodes[b].x, nodes[a].y - nodes[b].y);
+  beams.push({ a, b, rest, maxStrain, broken: false, strain: 0, isCable });
+}
+
+function buildBridge() {
+  nodes = []; beams = []; peakEver = 0;
+  truck = { active: false, x: 70, y: DECK_Y - 14, vx: 1.9, fallen: false };
+  const N = 8; // 8 deck segments = 9 deck joints
+  const dx = (SPAN_X1 - SPAN_X0) / N;
+  const deck = [];
+  for (let i = 0; i <= N; i++) {
+    deck.push(addNode(SPAN_X0 + i * dx, DECK_Y, i === 0 || i === N, true));
+  }
+  for (let i = 0; i < N; i++) addBeam(deck[i], deck[i + 1], 0.11);
+
+  if (bridgeKind === 'warren') {
+    const top = [];
+    for (let i = 0; i < N; i++) {
+      top.push(addNode(SPAN_X0 + (i + 0.5) * dx, DECK_Y - 78, false, false));
+    }
+    for (let i = 0; i < N - 1; i++) addBeam(top[i], top[i + 1], 0.11);
+    for (let i = 0; i < N; i++) {
+      addBeam(deck[i], top[i], 0.11);
+      addBeam(deck[i + 1], top[i], 0.11);
+    }
+  } else if (bridgeKind === 'arch') {
+    // Under-deck parabolic arch anchored into canyon cliff walls!
+    const arch = [];
+    for (let i = 0; i <= N; i++) {
+      const t = (i / N) * 2 - 1; // -1 .. 1
+      const ay = DECK_Y + 95 * (t * t) + 18;
+      arch.push(addNode(SPAN_X0 + i * dx, ay, i === 0 || i === N, false));
+    }
+    for (let i = 0; i < N; i++) addBeam(arch[i], arch[i + 1], 0.12);
+    for (let i = 1; i < N; i++) addBeam(deck[i], arch[i], 0.11);
+    for (let i = 0; i < N; i++) {
+      if (i < N / 2) addBeam(deck[i + 1], arch[i], 0.11);
+      else addBeam(deck[i], arch[i + 1], 0.11);
+    }
+  } else if (bridgeKind === 'susp') {
+    // Twin towers at i=2 and i=6 + catenary cable + vertical hangers!
+    const tL = addNode(SPAN_X0 + 2 * dx, DECK_Y - 125, false, false);
+    const tR = addNode(SPAN_X0 + 6 * dx, DECK_Y - 125, false, false);
+    const ancL = addNode(SPAN_X0 - 45, DECK_Y + 12, true, false);
+    const ancR = addNode(SPAN_X1 + 45, DECK_Y + 12, true, false);
+    const baseL = addNode(SPAN_X0 + 2 * dx, DECK_Y + 85, true, false);
+    const baseR = addNode(SPAN_X0 + 6 * dx, DECK_Y + 85, true, false);
+    // Rigid tower legs + diagonals
+    addBeam(baseL, deck[2], 0.14); addBeam(deck[2], tL, 0.14);
+    addBeam(baseR, deck[6], 0.14); addBeam(deck[6], tR, 0.14);
+    addBeam(baseL, deck[1], 0.14); addBeam(baseL, deck[3], 0.14);
+    addBeam(baseR, deck[5], 0.14); addBeam(baseR, deck[7], 0.14);
+    // Cable mid-points
+    const c1 = addNode(SPAN_X0 + 1 * dx, DECK_Y - 58, false, false);
+    const c3 = addNode(SPAN_X0 + 3 * dx, DECK_Y - 82, false, false);
+    const c4 = addNode(SPAN_X0 + 4 * dx, DECK_Y - 64, false, false);
+    const c5 = addNode(SPAN_X0 + 5 * dx, DECK_Y - 82, false, false);
+    const c7 = addNode(SPAN_X0 + 7 * dx, DECK_Y - 58, false, false);
+    addBeam(ancL, c1, 0.15, true); addBeam(c1, tL, 0.15, true);
+    addBeam(tL, c3, 0.15, true); addBeam(c3, c4, 0.15, true); addBeam(c4, c5, 0.15, true); addBeam(c5, tR, 0.15, true);
+    addBeam(tR, c7, 0.15, true); addBeam(c7, ancR, 0.15, true);
+    // Vertical suspenders
+    addBeam(c1, deck[1], 0.13, true);
+    addBeam(c3, deck[3], 0.13, true);
+    addBeam(c4, deck[4], 0.13, true);
+    addBeam(c5, deck[5], 0.13, true);
+    addBeam(c7, deck[7], 0.13, true);
+  } else {
+    // Unbraced rectangular frame (missing diagonal shear triangles -> collapses under load!)
+    const top = [];
+    for (let i = 0; i <= N; i++) {
+      top.push(addNode(SPAN_X0 + i * dx, DECK_Y - 68, i === 0 || i === N, false));
+    }
+    for (let i = 0; i < N; i++) addBeam(top[i], top[i + 1], 0.085);
+    for (let i = 1; i < N; i++) addBeam(deck[i], top[i], 0.085);
+  }
+}
+
+function stepPhysics() {
+  const grav = 0.065;
+  const damp = 0.991;
+  const substeps = 10;
+
+  // Compute truck wheel downward load distributed onto nearest deck nodes
+  let truckWeight = new Float32Array(nodes.length);
+  if (truck.active && !truck.fallen) {
+    truck.x += truck.vx;
+    if (truck.x > SPAN_X1 + 75) truck.active = false;
+    // Find surrounding deck nodes
+    let bestY = DECK_Y;
+    let supported = false;
+    for (let i = 0; i < 8; i++) {
+      const a = nodes[i], b = nodes[i + 1];
+      if (truck.x >= a.x - 10 && truck.x <= b.x + 10) {
+        // Check if deck beam connecting i and i+1 is intact!
+        if (!beams[i].broken) {
+          const t = Math.max(0, Math.min(1, (truck.x - a.x) / Math.max(1, b.x - a.x)));
+          bestY = a.y * (1 - t) + b.y * t;
+          const loadF = 0.42 * truckLoad;
+          truckWeight[i] += loadF * (1 - t);
+          truckWeight[i + 1] += loadF * t;
+          supported = true;
+        }
+      }
+    }
+    if (truck.x < SPAN_X0 || truck.x > SPAN_X1) {
+      truck.y = DECK_Y - 14;
+    } else if (supported) {
+      truck.y = bestY - 14;
+    } else {
+      truck.fallen = true;
+    }
+  } else if (truck.fallen) {
+    truck.y += 4.5;
+    if (truck.y > H + 40) truck.active = false;
+  }
+
+  for (let sub = 0; sub < substeps; sub++) {
+    // Verlet integration
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (n.pin) continue;
+      const vx = (n.x - n.ox) * damp;
+      const vy = (n.y - n.oy) * damp;
+      n.ox = n.x; n.oy = n.y;
+      n.x += vx;
+      n.y += vy + (grav + truckWeight[i]) / substeps;
+    }
+
+    // Distance constraint relaxation + axial strain evaluation
+    for (const bm of beams) {
+      if (bm.broken) continue;
+      const A = nodes[bm.a], B = nodes[bm.b];
+      const dx = B.x - A.x, dy = B.y - A.y;
+      const dist = Math.hypot(dx, dy) || 1e-6;
+      const strain = (dist - bm.rest) / bm.rest;
+      bm.strain = strain;
+      // Cables only resist tension (dist > rest), not compression!
+      if (bm.isCable && dist < bm.rest) continue;
+
+      if (Math.abs(strain) > bm.maxStrain) {
+        bm.broken = true;
+        continue;
+      }
+      const corr = (dist - bm.rest) / dist;
+      const stiff = bm.isCable ? 0.65 : 0.85;
+      const ox = dx * corr * stiff;
+      const oy = dy * corr * stiff;
+      if (!A.pin && !B.pin) {
+        A.x += ox * 0.5; A.y += oy * 0.5;
+        B.x -= ox * 0.5; B.y -= oy * 0.5;
+      } else if (!A.pin) {
+        A.x += ox; A.y += oy;
+      } else if (!B.pin) {
+        B.x -= ox; B.y -= oy;
+      }
+    }
+  }
+}
+
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+
+  // River water below canyon
+  ctx.fillStyle = '#0a2a47';
+  ctx.fillRect(0, 388, W, H - 388);
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(0, 388); ctx.lineTo(W, 388); ctx.stroke();
+
+  // Canyon cliff abutments
+  ctx.fillStyle = '#1e293b';
+  ctx.fillRect(0, DECK_Y, SPAN_X0 + 4, H - DECK_Y);
+  ctx.fillRect(SPAN_X1 - 4, DECK_Y, W - SPAN_X1 + 4, H - DECK_Y);
+  ctx.strokeStyle = '#475569';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(-2, DECK_Y, SPAN_X0 + 6, H - DECK_Y + 4);
+  ctx.strokeRect(SPAN_X1 - 4, DECK_Y, W - SPAN_X1 + 8, H - DECK_Y + 4);
+
+  // Draw beams colored by axial tension (cyan) vs compression (coral)!
+  let intact = 0, broken = 0, maxSt = 0;
+  for (const bm of beams) {
+    if (bm.broken) { broken++; continue; }
+    intact++;
+    const ratio = Math.min(1, Math.abs(bm.strain) / bm.maxStrain);
+    if (ratio > maxSt) maxSt = ratio;
+    const A = nodes[bm.a], B = nodes[bm.b];
+    ctx.beginPath();
+    ctx.moveTo(A.x, A.y);
+    ctx.lineTo(B.x, B.y);
+    if (bm.strain >= 0) {
+      // Tension -> vibrant cyan
+      ctx.strokeStyle = `rgb(${Math.round(140 - 90*ratio)}, ${Math.round(170 + 75*ratio)}, ${Math.round(190 + 65*ratio)})`;
+    } else {
+      // Compression -> fiery coral/amber
+      ctx.strokeStyle = `rgb(${Math.round(160 + 95*ratio)}, ${Math.round(150 - 85*ratio)}, ${Math.round(155 - 95*ratio)})`;
+    }
+    ctx.lineWidth = bm.isCable ? 2.6 : (4.2 + ratio * 2.2);
+    ctx.stroke();
+  }
+  if (maxSt > peakEver) peakEver = maxSt;
+
+  // Draw pinned & free steel joints
+  for (const n of nodes) {
+    ctx.beginPath();
+    ctx.arc(n.x, n.y, n.pin ? 6.5 : 4.2, 0, Math.PI * 2);
+    ctx.fillStyle = n.pin ? '#fbbf24' : '#e2e8f0';
+    ctx.fill();
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+
+  // Draw rolling convoy truck!
+  if (truck.active) {
+    ctx.save();
+    ctx.translate(truck.x, truck.y);
+    ctx.fillStyle = '#f59e0b';
+    ctx.fillRect(-26, -18, 42, 18);
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(16, -14, 14, 14);
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath(); ctx.arc(-16, 4, 6, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(18, 4, 6, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(-16, 4, 6, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(18, 4, 6, 0, Math.PI * 2); ctx.stroke();
+    ctx.restore();
+  }
+
+  // Compute max deck sag
+  let maxSag = 0;
+  for (let i = 0; i < 9; i++) maxSag = Math.max(maxSag, nodes[i].y - DECK_Y);
+
+  const stEl = document.getElementById('stStatus');
+  if (broken > 0) {
+    stEl.textContent = `COLLAPSE (${broken} SNAPPED!)`;
+    stEl.style.color = '#f87171';
+  } else {
+    stEl.textContent = 'INTACT';
+    stEl.style.color = '#34d399';
+  }
+  document.getElementById('stPeak').textContent = Math.round(peakEver * 100) + '%';
+  document.getElementById('stBeams').textContent = `${intact} / ${beams.length}`;
+  document.getElementById('stSag').textContent = maxSag.toFixed(1) + ' px';
+}
+
+// Click near any beam to snip it!
+cv.addEventListener('click', (e) => {
+  const rect = cv.getBoundingClientRect();
+  const mx = (e.clientX - rect.left) * (W / rect.width);
+  const my = (e.clientY - rect.top) * (H / rect.height);
+  let best = null, bestD = 14;
+  for (const bm of beams) {
+    if (bm.broken) continue;
+    const A = nodes[bm.a], B = nodes[bm.b];
+    const vx = B.x - A.x, vy = B.y - A.y;
+    const l2 = vx * vx + vy * vy || 1;
+    const t = Math.max(0, Math.min(1, ((mx - A.x) * vx + (my - A.y) * vy) / l2));
+    const d = Math.hypot(mx - (A.x + t * vx), my - (A.y + t * vy));
+    if (d < bestD) { bestD = d; best = bm; }
+  }
+  if (best) best.broken = true;
+});
+
+document.getElementById('selBridge').onchange = (e) => { bridgeKind = e.target.value; buildBridge(); };
+document.getElementById('rngLoad').oninput = (e) => {
+  truckLoad = parseFloat(e.target.value);
+  document.getElementById('lblLoad').textContent = truckLoad.toFixed(1) + '×';
+};
+document.getElementById('btnTruck').onclick = () => {
+  truck = { active: true, x: 70, y: DECK_Y - 14, vx: 1.85, fallen: false };
+};
+document.getElementById('btnReset').onclick = buildBridge;
+
+buildBridge();
+function loop() { stepPhysics(); draw(); requestAnimationFrame(loop); }
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

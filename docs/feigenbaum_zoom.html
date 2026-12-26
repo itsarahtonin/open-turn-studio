@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Feigenbaum Bifurcation Microscope &amp; Cobweb — Open Turn Studio Act LIII</title>
+<style>
+  :root {
+    --fg: var(--foreground, #e8edf8);
+    --muted: var(--muted-foreground, #94a3b8);
+    --panel: var(--card, rgba(17, 24, 39, 0.74));
+    --border: var(--card-border, rgba(148, 163, 184, 0.22));
+    --accent: var(--primary, #38bdf8);
+    --amber: #f59e0b;
+    --coral: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--fg);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.35;
+    overflow: hidden;
+  }
+  .shell {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    content-visibility: auto;
+    contain-intrinsic-size: 380px;
+  }
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; }
+  .readout {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .readout strong { color: var(--amber); }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  button {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: rgba(148, 163, 184, 0.10);
+    color: var(--fg);
+    border-radius: 7px;
+    padding: 4px 9px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  button:hover {
+    background: rgba(148, 163, 184, 0.22);
+    border-color: var(--accent);
+  }
+  button.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--accent);
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: 1.55fr 1fr;
+    gap: 8px;
+    align-items: stretch;
+  }
+  @media (max-width: 560px) {
+    .grid { grid-template-columns: 1fr; }
+  }
+  .box {
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #070b16;
+  }
+  canvas {
+    width: 100%;
+    height: 242px;
+    display: block;
+  }
+  #bif { cursor: crosshair; }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<div class="shell" id="widgetRoot">
+  <div class="top">
+    <h1>Feigenbaum Bifurcation Microscope &amp; Live Cobweb</h1>
+    <div class="readout" id="infoBar">r = <strong>3.5699</strong> · <strong>δ₂ = 4.6692</strong></div>
+  </div>
+
+  <div class="controls">
+    <button id="btnLog" type="button" class="active">Logistic (z=2, δ=4.669)</button>
+    <button id="btnQuart" type="button">Quartic (z=4, δ=7.285)</button>
+    <button id="btnCascade" type="button">Zoom Cascade</button>
+    <button id="btnP3" type="button">Period-3 Window</button>
+    <button id="btnReset" type="button">Full View</button>
+  </div>
+
+  <div class="grid">
+    <div class="box">
+      <canvas id="bif" width="440" height="242" aria-label="Bifurcation diagram with hover r selector and click-drag zoom"></canvas>
+    </div>
+    <div class="box">
+      <canvas id="cob" width="260" height="242" aria-label="Live cobweb orbit diagram for hovered parameter r"></canvas>
+    </div>
+  </div>
+
+  <div class="foot">
+    <span>Move mouse across left diagram to inspect cobweb orbit; drag a horizontal range to zoom in.</span>
+    <span id="orbitTag">Period-3 island of order inside chaos</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const bif = document.getElementById("bif");
+  const bctx = bif.getContext("2d");
+  const cob = document.getElementById("cob");
+  const cctx = cob.getContext("2d");
+  const infoBar = document.getElementById("infoBar");
+  const orbitTag = document.getElementById("orbitTag");
+
+  const btnLog = document.getElementById("btnLog");
+  const btnQuart = document.getElementById("btnQuart");
+  const btnCascade = document.getElementById("btnCascade");
+  const btnP3 = document.getElementById("btnP3");
+  const btnReset = document.getElementById("btnReset");
+
+  const BW = bif.width, BH = bif.height;
+  const CW = cob.width, CH = cob.height;
+
+  let mapKind = "logistic";
+  let rMin = 2.8, rMax = 4.0;
+  let curR = 3.555;
+  let dragging = false;
+  let dragStartX = 0, dragCurX = 0;
+
+  // Offscreen cached bifurcation bitmap so hover cursor & cobweb update at 60fps with zero recompute!
+  const bifCache = document.createElement("canvas");
+  bifCache.width = BW;
+  bifCache.height = BH;
+  const cacheCtx = bifCache.getContext("2d");
+
+  function fMap(x, r) {
+    if (mapKind === "logistic") return r * x * (1 - x);
+    const u = 2 * x - 1;
+    return r * (1 - u * u * u * u);
+  }
+
+  function isLightTheme() {
+    const bg = getComputedStyle(document.documentElement).getPropertyValue("--background").trim();
+    const m = bg && bg.match(/#([0-9a-f]{6})/i);
+    if (!m) return false;
+    const n = parseInt(m[1], 16);
+    return (((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114) > 150;
+  }
+
+  function renderBifurcationCache() {
+    const light = isLightTheme();
+    const img = cacheCtx.createImageData(BW, BH);
+    const d = img.data;
+    const bgR = light ? 248 : 7, bgG = light ? 250 : 11, bgB = light ? 252 : 22;
+    for (let i = 0; i < d.length; i += 4) {
+      d[i] = bgR; d[i + 1] = bgG; d[i + 2] = bgB; d[i + 3] = 255;
+    }
+
+    const counts = new Uint16Array(BW * BH);
+    const warmup = 220;
+    const samples = 180;
+    for (let px = 0; px < BW; px++) {
+      const r = rMin + (px / (BW - 1)) * (rMax - rMin);
+      let x = 0.5;
+      for (let i = 0; i < warmup; i++) x = fMap(x, r);
+      for (let i = 0; i < samples; i++) {
+        x = fMap(x, r);
+        const py = Math.floor((1 - x) * (BH - 1));
+        if (py >= 0 && py < BH) counts[py * BW + px]++;
+      }
+    }
+
+    for (let i = 0; i < counts.length; i++) {
+      const c = counts[i];
+      if (!c) continue;
+      const intensity = Math.min(1, Math.log(1 + c) / Math.log(1 + 24));
+      const p = i * 4;
+      if (light) {
+        d[p] = Math.round(bgR - intensity * 225);
+        d[p + 1] = Math.round(bgG - intensity * 145);
+        d[p + 2] = Math.round(bgB - intensity * 65);
+      } else {
+        d[p] = Math.round(bgR + intensity * (mapKind === "logistic" ? 56 : 245));
+        d[p + 1] = Math.round(bgG + intensity * (mapKind === "logistic" ? 210 : 155));
+        d[p + 2] = Math.round(bgB + intensity * (mapKind === "logistic" ? 245 : 70));
+      }
+    }
+    cacheCtx.putImageData(img, 0, 0);
+  }
+
+  function detectPeriod(r) {
+    let x = 0.5;
+    for (let i = 0; i < 400; i++) x = fMap(x, r);
+    const ref = x;
+    for (let p = 1; p <= 32; p++) {
+      x = fMap(x, r);
+      if (Math.abs(x - ref) < 1e-5) return p;
+    }
+    return 0; // chaotic or high-period
+  }
+
+  function drawOverlayAndCobweb() {
+    const light = isLightTheme();
+    bctx.drawImage(bifCache, 0, 0);
+
+    // Vertical cursor at curR
+    const cx = ((curR - rMin) / (rMax - rMin)) * BW;
+    bctx.beginPath();
+    bctx.moveTo(cx, 0);
+    bctx.lineTo(cx, BH);
+    bctx.strokeStyle = "#fb7185";
+    bctx.lineWidth = 1.4;
+    bctx.stroke();
+
+    // Drag selection box
+    if (dragging) {
+      const x0 = Math.min(dragStartX, dragCurX);
+      const w = Math.abs(dragCurX - dragStartX);
+      bctx.fillStyle = "rgba(56, 189, 248, 0.18)";
+      bctx.fillRect(x0, 0, w, BH);
+      bctx.strokeStyle = "#38bdf8";
+      bctx.strokeRect(x0, 0, w, BH);
+    }
+
+    // Range labels
+    bctx.fillStyle = light ? "#334155" : "#cbd5e1";
+    bctx.font = "11px ui-sans-serif, system-ui, sans-serif";
+    bctx.fillText(`r=${rMin.toFixed(4)}`, 6, BH - 7);
+    bctx.fillText(`r=${rMax.toFixed(4)}`, BW - 64, BH - 7);
+
+    // Cobweb canvas on right
+    const pad = 18;
+    const S = Math.min(CW, CH) - 2 * pad;
+    const ox = (CW - S) * 0.5;
+    const oy = (CH - S) * 0.5;
+    cctx.fillStyle = light ? "#f8fafc" : "#070b16";
+    cctx.fillRect(0, 0, CW, CH);
+
+    const toPx = (x, y) => [ox + x * S, oy + (1 - y) * S];
+
+    // Border & diagonal y = x
+    cctx.strokeStyle = light ? "#cbd5e1" : "rgba(148, 163, 184, 0.25)";
+    cctx.lineWidth = 1;
+    cctx.strokeRect(ox, oy, S, S);
+    cctx.beginPath();
+    cctx.moveTo(ox, oy + S);
+    cctx.lineTo(ox + S, oy);
+    cctx.strokeStyle = "rgba(148, 163, 184, 0.45)";
+    cctx.stroke();
+
+    // Curve y = f(x)
+    cctx.beginPath();
+    for (let i = 0; i <= 140; i++) {
+      const x = i / 140;
+      const y = fMap(x, curR);
+      const [px, py] = toPx(x, y);
+      if (i === 0) cctx.moveTo(px, py);
+      else cctx.lineTo(px, py);
+    }
+    cctx.strokeStyle = mapKind === "logistic" ? "#38bdf8" : "#f59e0b";
+    cctx.lineWidth = 2;
+    cctx.stroke();
+
+    // Attractor cobweb trajectory (skip 150 transient steps, draw 80 steps!)
+    let x = 0.5;
+    for (let i = 0; i < 150; i++) x = fMap(x, curR);
+    cctx.beginPath();
+    const [sx, sy] = toPx(x, x);
+    cctx.moveTo(sx, sy);
+    for (let i = 0; i < 80; i++) {
+      const y = fMap(x, curR);
+      const [px1, py1] = toPx(x, y);
+      const [px2, py2] = toPx(y, y);
+      cctx.lineTo(px1, py1);
+      cctx.lineTo(px2, py2);
+      x = y;
+    }
+    cctx.strokeStyle = light ? "rgba(225, 29, 72, 0.65)" : "rgba(251, 113, 133, 0.72)";
+    cctx.lineWidth = 1.1;
+    cctx.stroke();
+
+    const per = detectPeriod(curR);
+    const deltaStr = mapKind === "logistic" ? "δ₂ = 4.6692" : "δ₄ = 7.2847";
+    infoBar.innerHTML = `r = <strong>${curR.toFixed(5)}</strong> · <strong>${deltaStr}</strong>`;
+    orbitTag.textContent = per > 0 ? `Attractor: exact Period-${per} cycle` : "Attractor: Chaotic band (aperiodic)";
+  }
+
+  function setMap(kind) {
+    mapKind = kind;
+    if (kind === "logistic") { rMin = 2.8; rMax = 4.0; curR = 3.555; }
+    else { rMin = 0.70; rMax = 1.00; curR = 0.9675; }
+    btnLog.classList.toggle("active", kind === "logistic");
+    btnQuart.classList.toggle("active", kind === "quartic");
+    renderBifurcationCache();
+    drawOverlayAndCobweb();
+  }
+
+  function canvasX(ev) {
+    const rect = bif.getBoundingClientRect();
+    return Math.max(0, Math.min(BW, ((ev.clientX - rect.left) / rect.width) * BW));
+  }
+
+  bif.addEventListener("pointermove", (ev) => {
+    const x = canvasX(ev);
+    if (dragging) {
+      dragCurX = x;
+    }
+    curR = rMin + (x / BW) * (rMax - rMin);
+    drawOverlayAndCobweb();
+  });
+  bif.addEventListener("pointerdown", (ev) => {
+    bif.setPointerCapture(ev.pointerId);
+    dragging = true;
+    dragStartX = dragCurX = canvasX(ev);
+  });
+  bif.addEventListener("pointerup", () => {
+    if (!dragging) return;
+    dragging = false;
+    if (Math.abs(dragCurX - dragStartX) > 10) {
+      const a = Math.min(dragStartX, dragCurX);
+      const b = Math.max(dragStartX, dragCurX);
+      const nMin = rMin + (a / BW) * (rMax - rMin);
+      const nMax = rMin + (b / BW) * (rMax - rMin);
+      if (nMax - nMin > 1e-6) {
+        rMin = nMin;
+        rMax = nMax;
+        curR = 0.5 * (rMin + rMax);
+        renderBifurcationCache();
+      }
+    }
+    drawOverlayAndCobweb();
+  });
+
+  btnLog.addEventListener("click", () => setMap("logistic"));
+  btnQuart.addEventListener("click", () => setMap("quartic"));
+  btnCascade.addEventListener("click", () => {
+    if (mapKind === "logistic") { rMin = 3.44; rMax = 3.58; curR = 3.5699; }
+    else { rMin = 0.945; rMax = 0.972; curR = 0.9686; }
+    renderBifurcationCache();
+    drawOverlayAndCobweb();
+  });
+  btnP3.addEventListener("click", () => {
+    mapKind = "logistic";
+    btnLog.classList.add("active");
+    btnQuart.classList.remove("active");
+    rMin = 3.82; rMax = 3.86; curR = 3.832;
+    renderBifurcationCache();
+    drawOverlayAndCobweb();
+  });
+  btnReset.addEventListener("click", () => setMap(mapKind));
+
+  window.addEventListener("themechange", () => {
+    renderBifurcationCache();
+    drawOverlayAndCobweb();
+  });
+
+  setMap("logistic");
+})();
+</script>
+</body>
+</html>

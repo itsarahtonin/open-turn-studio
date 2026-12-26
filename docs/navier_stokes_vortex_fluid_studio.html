@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>2D Incompressible Navier-Stokes Vortex Studio (Act 1,175)</title>
+<style>
+  :root { --bg: #070a10; --panel: #101622; --border: #233047; --cyan: #38bdf8; --violet: #a855f7; --gold: #fbbf24; --ink: #e8f1ff; --muted: #8ea5c4; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--ink); padding: 16px; }
+  header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px; }
+  h1 { margin: 0; font-size: 1.35rem; color: var(--cyan); }
+  .sub { color: var(--muted); font-size: 0.85rem; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; max-width: 880px; margin: 0 auto; }
+  canvas { width: 100%; height: auto; display: block; border-radius: 8px; background: #04060a; cursor: crosshair; }
+  .ctrls { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; align-items: center; }
+  button, select { background: #1a2436; color: var(--ink); border: 1px solid var(--border); padding: 7px 12px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 0.84rem; }
+  button:hover { border-color: var(--cyan); color: var(--cyan); }
+  .sg { display: flex; flex-direction: column; gap: 2px; font-size: 0.8rem; color: var(--muted); }
+  input[type="range"] { accent-color: var(--cyan); width: 120px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>2D Incompressible Navier-Stokes Fluid &amp; Vortex Studio (Act 1,175)</h1>
+    <div class="sub">Real-time semi-Lagrangian advection + Helmholtz-Hodge pressure projection · Drag to stir neon dye plumes or switch to Lid-Driven Cavity</div>
+  </div>
+  <div class="ctrls" style="margin:0;">
+    <select id="selFlow">
+      <option value="jets">Opposing Vortex Jets</option>
+      <option value="cavity">Lid-Driven Cavity (Top Wall Shear)</option>
+      <option value="sandbox">Free Interactive Sandbox</option>
+    </select>
+    <select id="selView">
+      <option value="dye">View: Neon Dye Field</option>
+      <option value="curl">View: Vorticity (ω = ∇×u)</option>
+      <option value="speed">View: Velocity Magnitude |u|</option>
+    </select>
+    <button id="btnClear">Clear Fluid</button>
+  </div>
+</header>
+
+<div class="card">
+  <canvas id="fluidCanvas" width="760" height="520"></canvas>
+  <div class="ctrls">
+    <div class="sg"><label>Viscosity ν: <span id="lblVisc">0.0002</span></label><input type="range" id="rngVisc" min="0" max="0.002" step="0.0001" value="0.0002"></div>
+    <div class="sg"><label>Vorticity Curl: <span id="lblCurl">2.4</span></label><input type="range" id="rngCurl" min="0" max="6" step="0.2" value="2.4"></div>
+    <div class="sg"><label>Dye Fade: <span id="lblFade">0.992</span></label><input type="range" id="rngFade" min="0.96" max="1.0" step="0.002" value="0.992"></div>
+    <span style="margin-left:auto;font-family:monospace;font-size:0.84rem;color:var(--gold);" id="stDiv">max |div u|: 0.00e+0</span>
+  </div>
+</div>
+
+<script>
+const N = 96;
+const SIZE = (N + 2) * (N + 2);
+let u = new Float32Array(SIZE), v = new Float32Array(SIZE);
+let u0 = new Float32Array(SIZE), v0 = new Float32Array(SIZE);
+let rDye = new Float32Array(SIZE), gDye = new Float32Array(SIZE), bDye = new Float32Array(SIZE);
+let r0 = new Float32Array(SIZE), g0 = new Float32Array(SIZE), b0 = new Float32Array(SIZE);
+let pArr = new Float32Array(SIZE), divArr = new Float32Array(SIZE), curlArr = new Float32Array(SIZE);
+
+const canvas = document.getElementById("fluidCanvas");
+const ctx = canvas.getContext("2d");
+const off = document.createElement("canvas");
+off.width = N; off.height = N;
+const octx = off.getContext("2d");
+const img = octx.createImageData(N, N);
+
+let mouse = { down: false, x: 0, y: 0, px: 0, py: 0 };
+let frame = 0;
+
+function IX(i, j) { return i + (N + 2) * j; }
+
+function setBnd(b, x) {
+  const mode = document.getElementById("selFlow").value;
+  for (let i = 1; i <= N; i++) {
+    x[IX(0, i)]     = b === 1 ? -x[IX(1, i)] : x[IX(1, i)];
+    x[IX(N + 1, i)] = b === 1 ? -x[IX(N, i)] : x[IX(N, i)];
+    x[IX(i, 0)]     = b === 2 ? -x[IX(i, 1)] : (b === 1 && mode === "cavity" ? 2.6 - x[IX(i, 1)] : x[IX(i, 1)]);
+    x[IX(i, N + 1)] = b === 2 ? -x[IX(i, N)] : x[IX(i, N)];
+  }
+  x[IX(0, 0)] = 0.5 * (x[IX(1, 0)] + x[IX(0, 1)]);
+  x[IX(0, N + 1)] = 0.5 * (x[IX(1, N + 1)] + x[IX(0, N)]);
+  x[IX(N + 1, 0)] = 0.5 * (x[IX(N, 0)] + x[IX(N + 1, 1)]);
+  x[IX(N + 1, N + 1)] = 0.5 * (x[IX(N, N + 1)] + x[IX(N + 1, N)]);
+}
+
+function linSolve(b, x, x0, a, c, iters) {
+  const invC = 1 / c;
+  for (let k = 0; k < iters; k++) {
+    for (let j = 1; j <= N; j++) {
+      const row = j * (N + 2);
+      for (let i = 1; i <= N; i++) {
+        const idx = row + i;
+        x[idx] = (x0[idx] + a * (x[idx - 1] + x[idx + 1] + x[idx - (N + 2)] + x[idx + (N + 2)])) * invC;
+      }
+    }
+    setBnd(b, x);
+  }
+}
+
+function advect(b, d, d0, velU, velV, dt) {
+  const dt0 = dt * N;
+  for (let j = 1; j <= N; j++) {
+    for (let i = 1; i <= N; i++) {
+      let x = i - dt0 * velU[IX(i, j)];
+      let y = j - dt0 * velV[IX(i, j)];
+      if (x < 0.5) x = 0.5; if (x > N + 0.5) x = N + 0.5;
+      if (y < 0.5) y = 0.5; if (y > N + 0.5) y = N + 0.5;
+      const i0 = x | 0, i1 = i0 + 1;
+      const j0 = y | 0, j1 = j0 + 1;
+      const s1 = x - i0, s0 = 1 - s1;
+      const t1 = y - j0, t0 = 1 - t1;
+      d[IX(i, j)] = s0 * (t0 * d0[IX(i0, j0)] + t1 * d0[IX(i0, j1)]) +
+                    s1 * (t0 * d0[IX(i1, j0)] + t1 * d0[IX(i1, j1)]);
+    }
+  }
+  setBnd(b, d);
+}
+
+function project(velU, velV) {
+  const h = 1.0 / N;
+  for (let j = 1; j <= N; j++) {
+    for (let i = 1; i <= N; i++) {
+      divArr[IX(i, j)] = -0.5 * h * (velU[IX(i + 1, j)] - velU[IX(i - 1, j)] + velV[IX(i, j + 1)] - velV[IX(i, j - 1)]);
+      pArr[IX(i, j)] = 0;
+    }
+  }
+  setBnd(0, divArr); setBnd(0, pArr);
+  linSolve(0, pArr, divArr, 1, 4, 18);
+  let maxDiv = 0;
+  for (let j = 1; j <= N; j++) {
+    for (let i = 1; i <= N; i++) {
+      velU[IX(i, j)] -= 0.5 * (pArr[IX(i + 1, j)] - pArr[IX(i - 1, j)]) / h;
+      velV[IX(i, j)] -= 0.5 * (pArr[IX(i, j + 1)] - pArr[IX(i, j - 1)]) / h;
+    }
+  }
+  setBnd(1, velU); setBnd(2, velV);
+  for (let j = 2; j < N; j++) {
+    for (let i = 2; i < N; i++) {
+      const dv = Math.abs(0.5 * (velU[IX(i + 1, j)] - velU[IX(i - 1, j)] + velV[IX(i, j + 1)] - velV[IX(i, j - 1)]));
+      if (dv > maxDiv) maxDiv = dv;
+    }
+  }
+  return maxDiv;
+}
+
+function addVorticity(dt, strength) {
+  for (let j = 1; j <= N; j++) {
+    for (let i = 1; i <= N; i++) {
+      curlArr[IX(i, j)] = 0.5 * (v[IX(i + 1, j)] - v[IX(i - 1, j)] - u[IX(i, j + 1)] + u[IX(i, j - 1)]);
+    }
+  }
+  if (strength <= 0) return;
+  for (let j = 2; j < N; j++) {
+    for (let i = 2; i < N; i++) {
+      const dwx = Math.abs(curlArr[IX(i + 1, j)]) - Math.abs(curlArr[IX(i - 1, j)]);
+      const dwy = Math.abs(curlArr[IX(i, j + 1)]) - Math.abs(curlArr[IX(i, j - 1)]);
+      const len = Math.hypot(dwx, dwy) + 1e-5;
+      const nx = dwx / len, ny = dwy / len;
+      const w = curlArr[IX(i, j)];
+      u[IX(i, j)] += dt * strength * (ny * w);
+      v[IX(i, j)] -= dt * strength * (nx * w);
+    }
+  }
+}
+
+function injectSources() {
+  const mode = document.getElementById("selFlow").value;
+  if (mode === "jets") {
+    const mid = (N / 2) | 0;
+    const osc = Math.sin(frame * 0.04) * 0.6;
+    for (let dy = -2; dy <= 2; dy++) {
+      u[IX(5, mid + dy)] += 1.4; v[IX(5, mid + dy)] += osc;
+      rDye[IX(5, mid + dy)] += 0.25; gDye[IX(5, mid + dy)] += 1.3; bDye[IX(5, mid + dy)] += 1.6;
+      u[IX(N - 4, mid + dy)] -= 1.4; v[IX(N - 4, mid + dy)] -= osc;
+      rDye[IX(N - 4, mid + dy)] += 1.6; gDye[IX(N - 4, mid + dy)] += 0.45; bDye[IX(N - 4, mid + dy)] += 0.85;
+    }
+  } else if (mode === "cavity") {
+    for (let i = 4; i < N - 3; i++) {
+      u[IX(i, 2)] = 2.4;
+      if (frame % 6 === 0 && i % 6 === 0) {
+        rDye[IX(i, 4)] += 0.3; gDye[IX(i, 4)] += 1.1; bDye[IX(i, 4)] += 1.4;
+      }
+    }
+  }
+  if (mouse.down) {
+    const dx = (mouse.x - mouse.px) * 1.8, dy = (mouse.y - mouse.py) * 1.8;
+    const hue = (frame * 3) % 360;
+    const cr = 0.7 + 0.6 * Math.sin(hue * 0.0174);
+    const cg = 0.7 + 0.6 * Math.sin((hue + 120) * 0.0174);
+    const cb = 0.7 + 0.6 * Math.sin((hue + 240) * 0.0174);
+    for (let oy = -2; oy <= 2; oy++) {
+      for (let ox = -2; ox <= 2; ox++) {
+        const ix = Math.max(2, Math.min(N - 1, (mouse.x | 0) + ox));
+        const iy = Math.max(2, Math.min(N - 1, (mouse.y | 0) + oy));
+        u[IX(ix, iy)] += dx; v[IX(ix, iy)] += dy;
+        rDye[IX(ix, iy)] += cr; gDye[IX(ix, iy)] += cg; bDye[IX(ix, iy)] += cb;
+      }
+    }
+    mouse.px = mouse.x; mouse.py = mouse.y;
+  }
+}
+
+function stepFluid() {
+  const dt = 0.14;
+  const visc = Number(document.getElementById("rngVisc").value);
+  const curlStr = Number(document.getElementById("rngCurl").value);
+  const fade = Number(document.getElementById("rngFade").value);
+
+  injectSources();
+  addVorticity(dt, curlStr);
+
+  // Diffuse & Advect velocity
+  u0.set(u); v0.set(v);
+  if (visc > 0) {
+    const a = dt * visc * N * N;
+    linSolve(1, u, u0, a, 1 + 4 * a, 8);
+    linSolve(2, v, v0, a, 1 + 4 * a, 8);
+  }
+  project(u, v);
+  u0.set(u); v0.set(v);
+  advect(1, u, u0, u0, v0, dt);
+  advect(2, v, v0, u0, v0, dt);
+  const maxDiv = project(u, v);
+
+  // Advect RGB dye
+  r0.set(rDye); g0.set(gDye); b0.set(bDye);
+  advect(0, rDye, r0, u, v, dt);
+  advect(0, gDye, g0, u, v, dt);
+  advect(0, bDye, b0, u, v, dt);
+  for (let i = 0; i < SIZE; i++) {
+    rDye[i] *= fade; gDye[i] *= fade; bDye[i] *= fade;
+  }
+  document.getElementById("stDiv").textContent = "max |div u|: " + maxDiv.toExponential(2);
+  frame++;
+}
+
+function render() {
+  const view = document.getElementById("selView").value;
+  const data = img.data;
+  for (let j = 1; j <= N; j++) {
+    for (let i = 1; i <= N; i++) {
+      const k = IX(i, j);
+      const p = ((j - 1) * N + (i - 1)) * 4;
+      if (view === "dye") {
+        data[p]     = Math.min(255, rDye[k] * 185);
+        data[p + 1] = Math.min(255, gDye[k] * 185);
+        data[p + 2] = Math.min(255, bDye[k] * 185);
+      } else if (view === "curl") {
+        const c = curlArr[k] * 2.2;
+        data[p]     = c > 0 ? Math.min(255, c * 255) : 10;
+        data[p + 1] = Math.min(255, Math.abs(c) * 110);
+        data[p + 2] = c < 0 ? Math.min(255, -c * 255) : 20;
+      } else {
+        const sp = Math.hypot(u[k], v[k]) * 125;
+        data[p]     = Math.min(255, sp * 1.1);
+        data[p + 1] = Math.min(255, sp * 1.4);
+        data[p + 2] = Math.min(255, 40 + sp * 2.2);
+      }
+      data[p + 3] = 255;
+    }
+  }
+  octx.putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(off, 0, 0, canvas.width, canvas.height);
+}
+
+function clearAll() {
+  u.fill(0); v.fill(0); rDye.fill(0); gDye.fill(0); bDye.fill(0);
+}
+
+function loop() { stepFluid(); render(); requestAnimationFrame(loop); }
+
+function getGrid(ev) {
+  const r = canvas.getBoundingClientRect();
+  return { x: 1 + ((ev.clientX - r.left) / r.width) * N, y: 1 + ((ev.clientY - r.top) / r.height) * N };
+}
+canvas.addEventListener("mousedown", (ev) => { const p = getGrid(ev); mouse = { down: true, x: p.x, y: p.y, px: p.x, py: p.y }; });
+canvas.addEventListener("mousemove", (ev) => { if (!mouse.down) return; const p = getGrid(ev); mouse.x = p.x; mouse.y = p.y; });
+window.addEventListener("mouseup", () => { mouse.down = false; });
+
+document.getElementById("btnClear").addEventListener("click", clearAll);
+document.getElementById("selFlow").addEventListener("change", clearAll);
+["rngVisc","rngCurl","rngFade"].forEach(id => {
+  document.getElementById(id).addEventListener("input", () => {
+    document.getElementById("lblVisc").textContent = Number(document.getElementById("rngVisc").value).toFixed(4);
+    document.getElementById("lblCurl").textContent = Number(document.getElementById("rngCurl").value).toFixed(1);
+    document.getElementById("lblFade").textContent = Number(document.getElementById("rngFade").value).toFixed(3);
+  });
+});
+
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

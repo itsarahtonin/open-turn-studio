@@ -1,0 +1,616 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act DVIII (508) — Hopfield Associative Memory &amp; Lyapunov Energy Denoiser</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --panel: #101728;
+    --border: #233354;
+    --text: #e6eefc;
+    --muted: #8ea1c4;
+    --cyan: #38bdf8;
+    --gold: #fbbf24;
+    --emerald: #34d399;
+    --rose: #fb7185;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+  }
+  header {
+    padding: 10px 18px;
+    background: linear-gradient(90deg, #0b1121, #131f38);
+    border-bottom: 1px solid var(--border);
+  }
+  header h1 { font-size: 16px; font-weight: 600; }
+  header h1 span { color: var(--gold); }
+  .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .main { display: flex; flex: 1; min-height: 0; }
+  .stage {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 14px;
+    gap: 12px;
+    background: radial-gradient(circle at 50% 42%, #0e182e 0%, #050811 85%);
+    min-height: 0;
+  }
+  .grid-row {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+  }
+  canvas#cvNet {
+    width: 348px;
+    height: 348px;
+    border-radius: 12px;
+    border: 2px solid var(--border);
+    cursor: crosshair;
+    box-shadow: 0 18px 45px rgba(0, 0, 0, 0.6);
+  }
+  .bank {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+  }
+  .mem-tile {
+    background: #0c1425;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px;
+    text-align: center;
+    cursor: pointer;
+    transition: 0.14s;
+  }
+  .mem-tile:hover { border-color: var(--cyan); transform: translateY(-2px); }
+  .mem-tile.matched { border-color: var(--emerald); box-shadow: 0 0 12px rgba(52, 211, 153, 0.35); }
+  .mem-tile canvas { display: block; margin: 0 auto 4px; border-radius: 4px; }
+  .mem-tile .lbl { font-size: 10.5px; color: var(--muted); }
+  .mem-tile .ov { font-size: 11px; font-weight: 700; color: var(--gold); font-variant-numeric: tabular-nums; }
+  canvas#cvEnergy {
+    width: min(100%, 560px);
+    height: 82px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: #080d18;
+  }
+  aside {
+    width: 295px;
+    background: var(--panel);
+    border-left: 1px solid var(--border);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow-y: auto;
+  }
+  .sec {
+    background: rgba(7, 11, 20, 0.72);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 9px 11px;
+  }
+  .sec h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.85px; color: var(--cyan); margin-bottom: 7px; }
+  .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button {
+    background: #17233b;
+    color: var(--text);
+    border: 1px solid #2b3d63;
+    border-radius: 7px;
+    padding: 6px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: 0.14s;
+  }
+  button:hover { background: #1f3052; border-color: var(--cyan); }
+  button.active { background: #15536e; border-color: var(--cyan); font-weight: 600; color: #fff; }
+  button.primary { background: #0f6e54; border-color: var(--emerald); font-weight: 600; }
+  button.gold { background: #784808; border-color: var(--gold); color: #fef3c7; font-weight: 600; }
+  .ctrl { margin-bottom: 7px; }
+  .ctrl:last-child { margin-bottom: 0; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+  .ctrl label span { color: var(--text); font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: var(--gold); }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .st { background: #0a101e; border: 1px solid #1d2b47; border-radius: 6px; padding: 6px 8px; }
+  .st .k { font-size: 10px; color: var(--muted); text-transform: uppercase; }
+  .st .v { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .v.gold { color: var(--gold); }
+  .v.g { color: var(--emerald); }
+  .v.c { color: var(--cyan); }
+  .hint { font-size: 11px; color: var(--muted); line-height: 1.44; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DVIII (508) &mdash; <span>12&times;12 Hopfield Associative Memory &amp; Lyapunov Energy Denoiser</span></h1>
+  <div class="sub">144-neuron recurrent attractor network &middot; Click any stored icon on the right, blast it with noise or scribble with the mouse, then hit Recall to watch E(s) plunge downhill!</div>
+</header>
+
+<div class="main">
+  <div class="stage">
+    <div class="grid-row">
+      <canvas id="cvNet" width="348" height="348"></canvas>
+      <div>
+        <div style="font-size:11px; color:var(--cyan); text-transform:uppercase; letter-spacing:0.8px; margin-bottom:6px;">Stored Memories (Click to Load)</div>
+        <div class="bank" id="memBank"></div>
+      </div>
+    </div>
+    <canvas id="cvEnergy" width="560" height="82"></canvas>
+  </div>
+
+  <aside>
+    <div class="sec">
+      <h2>Learning Rule</h2>
+      <div class="btn-grid">
+        <button id="btnPinv" class="active">Pseudoinverse</button>
+        <button id="btnHebb">Hebbian</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <h2>Memory Recall &amp; Noise</h2>
+      <div class="ctrl">
+        <label>Corruption Noise <span id="lblNoise">30%</span></label>
+        <input id="slNoise" type="range" min="5" max="50" step="5" value="30">
+      </div>
+      <div class="btn-grid" style="margin-top:6px;">
+        <button id="btnCorrupt" class="gold">Blast Noise!</button>
+        <button id="btnRecall" class="primary">Recall Memory</button>
+      </div>
+      <div class="btn-grid" style="margin-top:6px;">
+        <button id="btnHalf">Erase Bottom Half</button>
+        <button id="btnRandom">Pure Static</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <h2>Attractor Telemetry</h2>
+      <div class="stats">
+        <div class="st"><div class="k">Energy E(s)</div><div class="v gold" id="stE">0.0</div></div>
+        <div class="st"><div class="k">Best Match</div><div class="v g" id="stBest">&mdash;</div></div>
+        <div class="st"><div class="k">Spin Flips</div><div class="v c" id="stFlips">0</div></div>
+        <div class="st"><div class="k">Load &alpha; = P/N</div><div class="v" id="stAlpha">0.042</div></div>
+      </div>
+    </div>
+
+    <div class="sec">
+      <h2>Try This Experiment!</h2>
+      <div class="hint">
+        &bull; Click <strong>Heart</strong> or <strong>Pi</strong>, click <strong>Blast Noise! (30%)</strong> or <strong>Erase Bottom Half</strong>, then hit <strong>Recall Memory</strong>!<br>
+        &bull; Switch to <strong>Hebbian</strong> vs. <strong>Pseudoinverse</strong>: correlated icons interfere under Hebbian learning (creating spooky chimera attractors), while Pseudoinverse orthogonalizes all 6 basins cleanly!<br>
+        &bull; <strong>Left-drag</strong> to draw bright (+1) neurons, <strong>Right-drag</strong> to erase (&minus;1).
+      </div>
+    </div>
+  </aside>
+</div>
+
+<script>
+const S = 12;
+const N = S * S; // 144 neurons
+
+const MEMORIES = [
+  {
+    name: 'Pi (π)',
+    art: [
+      '............',
+      '.##########.',
+      '.##########.',
+      '...##..##...',
+      '...##..##...',
+      '...##..##...',
+      '...##..##...',
+      '...##..##...',
+      '..##...##...',
+      '..##...###..',
+      '.##.....##..',
+      '............',
+    ],
+  },
+  {
+    name: 'Heart',
+    art: [
+      '............',
+      '..###..###..',
+      '.####..####.',
+      '.##########.',
+      '.##########.',
+      '.##########.',
+      '..########..',
+      '...######...',
+      '....####....',
+      '.....##.....',
+      '............',
+      '............',
+    ],
+  },
+  {
+    name: 'Star',
+    art: [
+      '.....##.....',
+      '.....##.....',
+      '....####....',
+      '############',
+      '.##########.',
+      '..########..',
+      '...######...',
+      '..########..',
+      '..###..###..',
+      '.##......##.',
+      '............',
+      '............',
+    ],
+  },
+  {
+    name: 'Smile',
+    art: [
+      '...######...',
+      '..########..',
+      '.##......##.',
+      '##..#..#..##',
+      '##..#..#..##',
+      '##........##',
+      '##.#....#.##',
+      '##..####..##',
+      '.##......##.',
+      '..########..',
+      '...######...',
+      '............',
+    ],
+  },
+  {
+    name: 'Rocket',
+    art: [
+      '.....##.....',
+      '....####....',
+      '...######...',
+      '...##..##...',
+      '...######...',
+      '...######...',
+      '..########..',
+      '.##########.',
+      '.##.####.##.',
+      '....#..#....',
+      '...#....#...',
+      '............',
+    ],
+  },
+  {
+    name: 'Crown',
+    art: [
+      '............',
+      '............',
+      '.#...##...#.',
+      '.##.####.##.',
+      '.##########.',
+      '.##########.',
+      '.##.####.##.',
+      '.##########.',
+      '.##########.',
+      '.##########.',
+      '............',
+      '............',
+    ],
+  },
+];
+
+const PATS = MEMORIES.map(m => {
+  const arr = new Int8Array(N);
+  for (let r = 0; r < S; r++) {
+    for (let c = 0; c < S; c++) {
+      arr[r * S + c] = m.art[r][c] === '#' ? 1 : -1;
+    }
+  }
+  return arr;
+});
+
+const state = {
+  rule: 'pinv', // 'pinv' | 'hebb'
+  noisePct: 30,
+  spins: new Int8Array(N),
+  W: new Float64Array(N * N),
+  recalling: false,
+  flips: 0,
+  eHist: [],
+  flash: new Float32Array(N),
+  drawVal: 0,
+};
+
+function invertMatrix(M) {
+  const n = M.length;
+  const A = M.map((row, i) => row.concat(Array.from({ length: n }, (_, j) => (i === j ? 1 : 0))));
+  for (let col = 0; col < n; col++) {
+    let piv = col;
+    for (let r = col + 1; r < n; r++) if (Math.abs(A[r][col]) > Math.abs(A[piv][col])) piv = r;
+    [A[col], A[piv]] = [A[piv], A[col]];
+    const d = A[col][col];
+    for (let k = 0; k < 2 * n; k++) A[col][k] /= d;
+    for (let r = 0; r < n; r++) {
+      if (r !== col && Math.abs(A[r][col]) > 1e-15) {
+        const f = A[r][col];
+        for (let k = 0; k < 2 * n; k++) A[r][k] -= f * A[col][k];
+      }
+    }
+  }
+  return A.map(row => row.slice(n));
+}
+
+function buildWeights() {
+  const P = PATS.length;
+  state.W.fill(0);
+  if (state.rule === 'hebb') {
+    for (let i = 0; i < N; i++) {
+      for (let j = i + 1; j < N; j++) {
+        let s = 0;
+        for (let m = 0; m < P; m++) s += PATS[m][i] * PATS[m][j];
+        const v = s / N;
+        state.W[i * N + j] = v;
+        state.W[j * N + i] = v;
+      }
+    }
+  } else {
+    // Pseudoinverse projection W = (1/N) Xi (Xi^T Xi / N)^-1 Xi^T
+    const C = Array.from({ length: P }, (_, a) =>
+      Array.from({ length: P }, (_, b) => {
+        let s = 0;
+        for (let i = 0; i < N; i++) s += PATS[a][i] * PATS[b][i];
+        return s / N;
+      })
+    );
+    const Cinv = invertMatrix(C);
+    const B = Array.from({ length: P }, (_, a) => {
+      const row = new Float64Array(N);
+      for (let j = 0; j < N; j++) {
+        let s = 0;
+        for (let b = 0; b < P; b++) s += Cinv[a][b] * PATS[b][j];
+        row[j] = s;
+      }
+      return row;
+    });
+    for (let i = 0; i < N; i++) {
+      for (let j = i + 1; j < N; j++) {
+        let s = 0;
+        for (let a = 0; a < P; a++) s += PATS[a][i] * B[a][j];
+        const v = s / N;
+        state.W[i * N + j] = v;
+        state.W[j * N + i] = v;
+      }
+    }
+  }
+  document.getElementById('stAlpha').textContent = (P / N).toFixed(3);
+}
+
+function computeEnergy() {
+  let e = 0;
+  for (let i = 0; i < N; i++) {
+    const si = state.spins[i];
+    const rowOff = i * N;
+    for (let j = i + 1; j < N; j++) {
+      e -= si * state.W[rowOff + j] * state.spins[j];
+    }
+  }
+  return e;
+}
+
+function recallChunk(steps = 12) {
+  let changedAny = false;
+  for (let k = 0; k < steps; k++) {
+    // Pick random neuron and update asynchronously
+    const i = (Math.random() * N) | 0;
+    let h = 0;
+    const rowOff = i * N;
+    for (let j = 0; j < N; j++) h += state.W[rowOff + j] * state.spins[j];
+    const ns = h >= 0 ? 1 : -1;
+    if (ns !== state.spins[i]) {
+      state.spins[i] = ns;
+      state.flash[i] = 1.0;
+      state.flips++;
+      changedAny = true;
+      state.eHist.push(computeEnergy());
+    }
+  }
+  // Check exact fixed-point convergence across all 144 neurons
+  if (!changedAny) {
+    let stable = true;
+    for (let i = 0; i < N; i++) {
+      let h = 0;
+      const rowOff = i * N;
+      for (let j = 0; j < N; j++) h += state.W[rowOff + j] * state.spins[j];
+      if ((h >= 0 ? 1 : -1) !== state.spins[i]) {
+        state.spins[i] = h >= 0 ? 1 : -1;
+        state.flash[i] = 1.0;
+        state.flips++;
+        state.eHist.push(computeEnergy());
+        stable = false;
+        break;
+      }
+    }
+    if (stable) {
+      state.recalling = false;
+      document.getElementById('btnRecall').textContent = 'Recall Memory';
+    }
+  }
+}
+
+// Build clickable memory bank thumbnails
+const bankEl = document.getElementById('memBank');
+const bankTiles = [];
+MEMORIES.forEach((m, idx) => {
+  const tile = document.createElement('div');
+  tile.className = 'mem-tile';
+  const c = document.createElement('canvas');
+  c.width = 48; c.height = 48;
+  const cx = c.getContext('2d');
+  for (let r = 0; r < S; r++) {
+    for (let col = 0; col < S; col++) {
+      cx.fillStyle = PATS[idx][r * S + col] > 0 ? '#38bdf8' : '#0f172a';
+      cx.fillRect(col * 4, r * 4, 4, 4);
+    }
+  }
+  const lbl = document.createElement('div'); lbl.className = 'lbl'; lbl.textContent = m.name;
+  const ov = document.createElement('div'); ov.className = 'ov'; ov.textContent = '0%';
+  tile.appendChild(c); tile.appendChild(lbl); tile.appendChild(ov);
+  tile.addEventListener('click', () => {
+    state.spins.set(PATS[idx]);
+    state.recalling = false;
+    state.flips = 0;
+    state.eHist = [computeEnergy()];
+    document.getElementById('btnRecall').textContent = 'Recall Memory';
+  });
+  bankEl.appendChild(tile);
+  bankTiles.push({ tile, ov });
+});
+
+const cvNet = document.getElementById('cvNet');
+const ctxNet = cvNet.getContext('2d');
+const cvE = document.getElementById('cvEnergy');
+const ctxE = cvE.getContext('2d');
+
+function render() {
+  const cell = cvNet.width / S;
+  ctxNet.fillStyle = '#070b14';
+  ctxNet.fillRect(0, 0, cvNet.width, cvNet.height);
+
+  for (let r = 0; r < S; r++) {
+    for (let c = 0; c < S; c++) {
+      const idx = r * S + c;
+      const v = state.spins[idx];
+      const fl = state.flash[idx];
+      state.flash[idx] = Math.max(0, fl - 0.08);
+      if (fl > 0.05) {
+        ctxNet.fillStyle = v > 0 ? '#fde047' : '#fb7185';
+      } else {
+        ctxNet.fillStyle = v > 0 ? '#38bdf8' : '#0f172a';
+      }
+      ctxNet.fillRect(c * cell + 1.5, r * cell + 1.5, cell - 3, cell - 3);
+    }
+  }
+
+  // Compute overlaps with all 6 stored memories
+  let bestIdx = 0, bestOv = -1;
+  for (let m = 0; m < PATS.length; m++) {
+    let dot = 0;
+    for (let i = 0; i < N; i++) dot += state.spins[i] * PATS[m][i];
+    const ov = Math.abs(dot) / N;
+    bankTiles[m].ov.textContent = Math.round(ov * 100) + '%';
+    bankTiles[m].tile.classList.toggle('matched', ov > 0.96);
+    if (ov > bestOv) { bestOv = ov; bestIdx = m; }
+  }
+
+  const curE = state.eHist.length ? state.eHist[state.eHist.length - 1] : computeEnergy();
+  document.getElementById('stE').textContent = curE.toFixed(2);
+  document.getElementById('stBest').textContent = `${MEMORIES[bestIdx].name} (${Math.round(bestOv * 100)}%)`;
+  document.getElementById('stFlips').textContent = String(state.flips);
+
+  // Energy descent plot
+  const ew = cvE.width, eh = cvE.height;
+  ctxE.clearRect(0, 0, ew, eh);
+  const h = state.eHist;
+  if (h.length > 1) {
+    const maxE = Math.max(...h), minE = Math.min(...h);
+    const span = Math.max(1e-3, maxE - minE);
+    ctxE.strokeStyle = '#fbbf24';
+    ctxE.lineWidth = 2.2;
+    ctxE.beginPath();
+    for (let i = 0; i < h.length; i++) {
+      const x = 10 + (i / (h.length - 1)) * (ew - 20);
+      const y = (eh - 10) - ((h[i] - minE) / span) * (eh - 24);
+      i === 0 ? ctxE.moveTo(x, y) : ctxE.lineTo(x, y);
+    }
+    ctxE.stroke();
+  }
+  ctxE.fillStyle = '#93a7cc';
+  ctxE.font = '10.5px system-ui';
+  ctxE.fillText('Monotonic Lyapunov Energy Descent E(s) = −½ sᵀ W s', 10, 14);
+}
+
+function paintNeuron(ev) {
+  const r = cvNet.getBoundingClientRect();
+  const c = Math.max(0, Math.min(S - 1, Math.floor(((ev.clientX - r.left) / r.width) * S)));
+  const row = Math.max(0, Math.min(S - 1, Math.floor(((ev.clientY - r.top) / r.height) * S)));
+  state.spins[row * S + c] = state.drawVal;
+  state.eHist = [computeEnergy()];
+}
+cvNet.addEventListener('contextmenu', e => e.preventDefault());
+cvNet.addEventListener('mousedown', ev => {
+  state.drawVal = ev.button === 2 ? -1 : 1;
+  paintNeuron(ev);
+});
+window.addEventListener('mousemove', ev => { if (state.drawVal !== 0) paintNeuron(ev); });
+window.addEventListener('mouseup', () => { state.drawVal = 0; });
+
+document.getElementById('btnPinv').addEventListener('click', () => {
+  state.rule = 'pinv';
+  document.getElementById('btnPinv').classList.add('active');
+  document.getElementById('btnHebb').classList.remove('active');
+  buildWeights();
+  state.eHist = [computeEnergy()];
+});
+document.getElementById('btnHebb').addEventListener('click', () => {
+  state.rule = 'hebb';
+  document.getElementById('btnHebb').classList.add('active');
+  document.getElementById('btnPinv').classList.remove('active');
+  buildWeights();
+  state.eHist = [computeEnergy()];
+});
+document.getElementById('slNoise').addEventListener('input', e => {
+  state.noisePct = parseInt(e.target.value, 10);
+  document.getElementById('lblNoise').textContent = state.noisePct + '%';
+});
+document.getElementById('btnCorrupt').addEventListener('click', () => {
+  const k = Math.round((state.noisePct / 100) * N);
+  const idxs = Array.from({ length: N }, (_, i) => i);
+  for (let i = idxs.length - 1; i > 0; i--) {
+    const j = (Math.random() * (i + 1)) | 0;
+    [idxs[i], idxs[j]] = [idxs[j], idxs[i]];
+  }
+  for (let i = 0; i < k; i++) state.spins[idxs[i]] = -state.spins[idxs[i]];
+  state.recalling = false;
+  state.flips = 0;
+  state.eHist = [computeEnergy()];
+});
+document.getElementById('btnHalf').addEventListener('click', () => {
+  for (let i = N >> 1; i < N; i++) state.spins[i] = -1;
+  state.recalling = false;
+  state.flips = 0;
+  state.eHist = [computeEnergy()];
+});
+document.getElementById('btnRandom').addEventListener('click', () => {
+  for (let i = 0; i < N; i++) state.spins[i] = Math.random() < 0.5 ? 1 : -1;
+  state.recalling = false;
+  state.flips = 0;
+  state.eHist = [computeEnergy()];
+});
+document.getElementById('btnRecall').addEventListener('click', e => {
+  state.recalling = !state.recalling;
+  e.target.textContent = state.recalling ? 'Recalling…' : 'Recall Memory';
+  if (state.recalling) { state.flips = 0; state.eHist = [computeEnergy()]; }
+});
+
+buildWeights();
+state.spins.set(PATS[0]); // Load Pi and blast 25% noise on startup!
+for (let i = 0; i < 36; i++) {
+  const idx = (Math.random() * N) | 0;
+  state.spins[idx] = -state.spins[idx];
+}
+state.eHist = [computeEnergy()];
+
+function loop() {
+  if (state.recalling) recallChunk(8);
+  render();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wave Function Collapse — Minimum-Entropy Mosaic</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #63b3ed;
+    --gold: #f6ad55;
+    --good: #34d399;
+    --canvas-bg: #090c12;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #2563eb;
+      --gold: #d97706;
+      --good: #059669;
+      --canvas-bg: #101520;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.active {
+    background: color-mix(in srgb, var(--gold) 20%, transparent);
+    border-color: var(--gold);
+    color: var(--gold);
+  }
+  canvas {
+    width: 100%;
+    height: 292px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    cursor: pointer;
+  }
+  .footer {
+    margin-top: 7px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">Wave Function Collapse — Minimum-Entropy Constraint Solver</div>
+      <div class="sub">Click any cell to force a collapse &amp; ripple AC-3 constraints · numbers show remaining legal tile states</div>
+    </div>
+    <div class="btns">
+      <button id="btnRun" class="primary">New Collapse</button>
+      <button id="btnStep">Step +1</button>
+      <button id="btnStyle" class="active">Theme: PCB Copper</button>
+      <button id="btnSpeed">Speed: Normal</button>
+    </div>
+  </div>
+
+  <canvas id="cv" width="756" height="292" aria-label="Wave Function Collapse interactive mosaic"></canvas>
+
+  <div class="footer">
+    <span>Each step observes the lowest-entropy uncollapsed cell, commits one legal tile, and propagates edge rules across the grid</span>
+    <span class="badge" id="stats">Collapsed: 0 / 220 · Total Entropy: 0.0 bits</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const btnRun = document.getElementById('btnRun');
+  const btnStep = document.getElementById('btnStep');
+  const btnStyle = document.getElementById('btnStyle');
+  const btnSpeed = document.getElementById('btnSpeed');
+  const stats = document.getElementById('stats');
+
+  const COLS = 21, ROWS = 8;
+  const N = COLS * ROWS;
+  const CW = Math.floor(cv.width / COLS);
+  const CH = Math.floor(cv.height / ROWS);
+  const OX = Math.floor((cv.width - COLS * CW) * 0.5);
+  const OY = Math.floor((cv.height - ROWS * CH) * 0.5);
+
+  // 16 Wang tiles indexed by 4-bit edge connection mask:
+  // bit 0 = Top(N), bit 1 = Right(E), bit 2 = Bottom(S), bit 3 = Left(W)
+  // Plus aesthetic weights favoring clean runs, corners, T-junctions & occasional hubs/pads.
+  const WEIGHTS = [
+    0.55, // 0000 empty / capacitor pad
+    0.45, // 0001 dead-end N (via)
+    0.45, // 0010 dead-end E
+    1.75, // 0011 corner NE
+    0.45, // 0100 dead-end S
+    2.20, // 0101 straight NS
+    1.75, // 0110 corner SE
+    1.30, // 0111 tee NES
+    0.45, // 1000 dead-end W
+    1.75, // 1001 corner NW
+    2.20, // 1010 straight EW
+    1.30, // 1011 tee NEW
+    1.75, // 1100 corner SW
+    1.30, // 1101 tee NSW
+    1.30, // 1110 tee SEW
+    0.70  // 1111 4-way cross
+  ];
+  const ALL_MASK = (1 << 16) - 1;
+  // Direction specs: [dx, dy, myBit, oppBit]
+  const DIRS = [
+    [0, -1, 0, 2],
+    [1, 0, 1, 3],
+    [0, 1, 2, 0],
+    [-1, 0, 3, 1]
+  ];
+
+  // Precompute neighbor compatibility bitmask: compat[tile][dir] = bitmask of allowed neighbor tiles
+  const COMPAT = Array.from({ length: 16 }, (_, t) =>
+    DIRS.map(([,, myB, oppB]) => {
+      const want = (t >> myB) & 1;
+      let mask = 0;
+      for (let nt = 0; nt < 16; nt++) {
+        if (((nt >> oppB) & 1) === want) mask |= (1 << nt);
+      }
+      return mask;
+    })
+  );
+
+  const THEMES = [
+    { name: 'PCB Copper', bg: '#091512', grid: '#112922', trace: '#f59e0b', glow: 'rgba(245, 158, 11, 0.25)', via: '#fde68a', pad: '#10b981' },
+    { name: 'Venice Canal', bg: '#131722', grid: '#1e2638', trace: '#38bdf8', glow: 'rgba(56, 189, 248, 0.25)', via: '#bae6fd', pad: '#f472b6' },
+    { name: 'Neon Circuit', bg: '#0c0a18', grid: '#1d1736', trace: '#a78bfa', glow: 'rgba(167, 139, 250, 0.28)', via: '#f0abfc', pad: '#34d399' }
+  ];
+  let themeIdx = 0;
+  let speedMode = 1; // 0=Slow, 1=Normal, 2=Turbo
+  const SPEEDS = [
+    { name: 'Slow', stepsPerFrame: 1, frameSkip: 4 },
+    { name: 'Normal', stepsPerFrame: 1, frameSkip: 1 },
+    { name: 'Turbo', stepsPerFrame: 4, frameSkip: 1 }
+  ];
+
+  let cells = new Uint32Array(N);
+  let collapsed = new Uint8Array(N);
+  let lastRipple = new Float32Array(N);
+  let running = true;
+  let done = false;
+  let frameTick = 0;
+  let visible = true;
+
+  function popcount(m) {
+    let c = 0;
+    while (m) { m &= m - 1; c++; }
+    return c;
+  }
+
+  function cellEntropy(mask) {
+    let sumW = 0, sumWLogW = 0;
+    for (let t = 0; t < 16; t++) {
+      if ((mask >> t) & 1) {
+        const w = WEIGHTS[t];
+        sumW += w;
+        sumWLogW += w * Math.log2(w);
+      }
+    }
+    return sumW > 0 ? Math.log2(sumW) - sumWLogW / sumW : 0;
+  }
+
+  function resetGrid(autoRun = true) {
+    cells.fill(ALL_MASK);
+    collapsed.fill(0);
+    lastRipple.fill(0);
+    done = false;
+    running = autoRun;
+    // Gentle boundary rule: outer border edges prefer no dangling stubs off canvas
+    for (let y = 0; y < ROWS; y++) {
+      for (let x = 0; x < COLS; x++) {
+        let m = ALL_MASK;
+        if (y === 0) m &= ~0b1010101010101010; // no Top bit (bit 0 = odd indices)
+        if (x === COLS - 1) {
+          for (let t = 0; t < 16; t++) if ((t >> 1) & 1) m &= ~(1 << t);
+        }
+        if (y === ROWS - 1) {
+          for (let t = 0; t < 16; t++) if ((t >> 2) & 1) m &= ~(1 << t);
+        }
+        if (x === 0) {
+          for (let t = 0; t < 16; t++) if ((t >> 3) & 1) m &= ~(1 << t);
+        }
+        cells[y * COLS + x] = m;
+      }
+    }
+    propagateAll();
+  }
+
+  function propagate(startIdx) {
+    const queue = [startIdx];
+    while (queue.length > 0) {
+      const idx = queue.pop();
+      const x = idx % COLS, y = (idx / COLS) | 0;
+      const myMask = cells[idx];
+      for (let d = 0; d < 4; d++) {
+        const nx = x + DIRS[d][0], ny = y + DIRS[d][1];
+        if (nx < 0 || nx >= COLS || ny < 0 || ny >= ROWS) continue;
+        const nIdx = ny * COLS + nx;
+        let allowed = 0;
+        for (let t = 0; t < 16; t++) {
+          if ((myMask >> t) & 1) allowed |= COMPAT[t][d];
+        }
+        const before = cells[nIdx];
+        const after = before & allowed;
+        if (after === 0) return false; // contradiction
+        if (after !== before) {
+          cells[nIdx] = after;
+          lastRipple[nIdx] = 1.0;
+          if (popcount(after) === 1) collapsed[nIdx] = 1;
+          queue.push(nIdx);
+        }
+      }
+    }
+    return true;
+  }
+
+  function propagateAll() {
+    for (let i = 0; i < N; i++) propagate(i);
+  }
+
+  function collapseCell(idx, forcedTile = -1) {
+    const mask = cells[idx];
+    const opts = [];
+    let totalW = 0;
+    for (let t = 0; t < 16; t++) {
+      if ((mask >> t) & 1) {
+        opts.push(t);
+        totalW += WEIGHTS[t];
+      }
+    }
+    if (!opts.length) return false;
+    let pick = forcedTile;
+    if (pick === -1 || !((mask >> pick) & 1)) {
+      let r = Math.random() * totalW;
+      pick = opts[opts.length - 1];
+      for (const t of opts) {
+        r -= WEIGHTS[t];
+        if (r <= 0) { pick = t; break; }
+      }
+    }
+    cells[idx] = (1 << pick);
+    collapsed[idx] = 1;
+    lastRipple[idx] = 1.0;
+    return propagate(idx);
+  }
+
+  function stepOnce() {
+    if (done) return;
+    let bestH = Infinity;
+    let cands = [];
+    for (let i = 0; i < N; i++) {
+      const cnt = popcount(cells[i]);
+      if (cnt <= 1) { collapsed[i] = 1; continue; }
+      const h = cellEntropy(cells[i]);
+      if (h < bestH - 1e-6) {
+        bestH = h;
+        cands = [i];
+      } else if (Math.abs(h - bestH) <= 1e-6) {
+        cands.push(i);
+      }
+    }
+    if (!cands.length) {
+      done = true;
+      running = false;
+      return;
+    }
+    const pickIdx = cands[(Math.random() * cands.length) | 0];
+    if (!collapseCell(pickIdx)) {
+      resetGrid(true);
+    }
+  }
+
+  function drawTile(x, y, tile, th) {
+    const cx = OX + x * CW + CW * 0.5;
+    const cy = OY + y * CH + CH * 0.5;
+    const hw = CW * 0.5, hh = CH * 0.5;
+    const n = tile & 1, e = (tile >> 1) & 1, s = (tile >> 2) & 1, w = (tile >> 3) & 1;
+    const deg = n + e + s + w;
+
+    if (deg === 0) {
+      // Quiet island / capacitor pad
+      ctx.fillStyle = th.pad;
+      ctx.globalAlpha = 0.22;
+      ctx.beginPath();
+      ctx.roundRect(cx - 5, cy - 5, 10, 10, 3);
+      ctx.fill();
+      ctx.globalAlpha = 1.0;
+      return;
+    }
+
+    const drawStroke = (width, color) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      if (deg === 2 && !((n && s) || (e && w))) {
+        // Smooth quarter-arc corner
+        const ax = e ? cx + hw : cx - hw;
+        const ay = s ? cy + hh : cy - hh;
+        const startX = (n || s) ? cx : ax;
+        const startY = (n || s) ? ay : cy;
+        const endX = (e || w) ? ax : cx;
+        const endY = (e || w) ? cy : ay;
+        ctx.moveTo(startX, startY);
+        ctx.quadraticCurveTo(cx, cy, endX, endY);
+      } else {
+        if (n) { ctx.moveTo(cx, cy); ctx.lineTo(cx, cy - hh); }
+        if (e) { ctx.moveTo(cx, cy); ctx.lineTo(cx + hw, cy); }
+        if (s) { ctx.moveTo(cx, cy); ctx.lineTo(cx, cy + hh); }
+        if (w) { ctx.moveTo(cx, cy); ctx.lineTo(cx - hw, cy); }
+      }
+      ctx.stroke();
+    };
+
+    drawStroke(8.5, th.glow);
+    drawStroke(3.2, th.trace);
+
+    if (deg === 1 || deg >= 3) {
+      ctx.fillStyle = th.via;
+      ctx.beginPath();
+      ctx.arc(cx, cy, deg === 1 ? 4.2 : 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      if (deg === 1) {
+        ctx.fillStyle = th.bg;
+        ctx.beginPath();
+        ctx.arc(cx, cy, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  function render() {
+    const th = THEMES[themeIdx];
+    ctx.fillStyle = th.bg;
+    ctx.fillRect(0, 0, cv.width, cv.height);
+
+    let doneCnt = 0;
+    let totH = 0;
+
+    for (let y = 0; y < ROWS; y++) {
+      for (let x = 0; x < COLS; x++) {
+        const idx = y * COLS + x;
+        const m = cells[idx];
+        const cnt = popcount(m);
+        const rx = OX + x * CW, ry = OY + y * CH;
+
+        if (lastRipple[idx] > 0.01) {
+          ctx.fillStyle = `rgba(99, 179, 237, ${(lastRipple[idx] * 0.25).toFixed(3)})`;
+          ctx.fillRect(rx + 1, ry + 1, CW - 2, CH - 2);
+          lastRipple[idx] *= 0.88;
+        }
+
+        ctx.strokeStyle = th.grid;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(rx + 0.5, ry + 0.5, CW - 1, CH - 1);
+
+        if (cnt === 1) {
+          doneCnt++;
+          const tile = Math.round(Math.log2(m));
+          drawTile(x, y, tile, th);
+        } else {
+          totH += cellEntropy(m);
+          const frac = cnt / 16;
+          ctx.fillStyle = `rgba(148, 163, 184, ${(0.08 + (1 - frac) * 0.16).toFixed(2)})`;
+          ctx.fillRect(rx + 3, ry + 3, CW - 6, CH - 6);
+          ctx.fillStyle = cnt <= 3 ? '#f6ad55' : '#94a3b8';
+          ctx.font = 'bold 11px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(cnt), rx + CW * 0.5, ry + CH * 0.5);
+        }
+      }
+    }
+    stats.textContent = `Collapsed: ${doneCnt} / ${N} · Remaining Entropy: ${totH.toFixed(1)} bits${done ? ' · Seamless!' : ''}`;
+  }
+
+  cv.addEventListener('click', (e) => {
+    const r = cv.getBoundingClientRect();
+    const mx = (e.clientX - r.left) * (cv.width / r.width);
+    const my = (e.clientY - r.top) * (cv.height / r.height);
+    const gx = Math.floor((mx - OX) / CW);
+    const gy = Math.floor((my - OY) / CH);
+    if (gx >= 0 && gx < COLS && gy >= 0 && gy < ROWS) {
+      const idx = gy * COLS + gx;
+      if (popcount(cells[idx]) > 1) {
+        collapseCell(idx);
+        render();
+      } else {
+        resetGrid(false);
+        collapseCell(idx, 15); // seed a glowing 4-way hub right where clicked!
+        running = true;
+        render();
+      }
+    }
+  });
+
+  btnRun.addEventListener('click', () => { resetGrid(true); render(); });
+  btnStep.addEventListener('click', () => { running = false; stepOnce(); render(); });
+  btnStyle.addEventListener('click', () => {
+    themeIdx = (themeIdx + 1) % THEMES.length;
+    btnStyle.textContent = `Theme: ${THEMES[themeIdx].name}`;
+    render();
+  });
+  btnSpeed.addEventListener('click', () => {
+    speedMode = (speedMode + 1) % SPEEDS.length;
+    btnSpeed.textContent = `Speed: ${SPEEDS[speedMode].name}`;
+  });
+
+  function loop() {
+    if (visible) {
+      frameTick++;
+      const sp = SPEEDS[speedMode];
+      if (running && !done && (frameTick % sp.frameSkip === 0)) {
+        for (let k = 0; k < sp.stepsPerFrame; k++) stepOnce();
+      }
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; }).observe(cv);
+  }
+
+  resetGrid(true);
+  render();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

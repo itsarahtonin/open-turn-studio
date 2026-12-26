@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CCLXVI · Barnes-Hut Quadtree O(N log N) Galaxy Collider</title>
+<style>
+  :root {
+    --bg: #080c16;
+    --panel: #101726;
+    --ink: #e8eefc;
+    --muted: #8f9fba;
+    --border: #23304a;
+    --accent: #38bdf8;
+    --tree: rgba(56, 189, 248, 0.22);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 16px 18px 28px; }
+  h1 { margin: 0; font-size: 1.32rem; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin: 3px 0 12px; }
+  .bar {
+    display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px; margin-bottom: 10px;
+    font-size: 0.85rem;
+  }
+  button {
+    font: inherit; padding: 6px 11px; border-radius: 8px;
+    border: 1px solid var(--border); background: #182236; color: var(--ink);
+    cursor: pointer;
+  }
+  button.primary { background: #0284c7; border-color: #0284c7; color: #fff; font-weight: 600; }
+  button:hover { border-color: var(--accent); }
+  label.sl { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+  input[type="range"] { width: 92px; accent-color: var(--accent); }
+  .hud {
+    display: flex; flex-wrap: wrap; gap: 16px;
+    font-size: 0.82rem; color: var(--muted); margin-bottom: 8px;
+    font-variant-numeric: tabular-nums;
+  }
+  .hud strong { color: var(--ink); }
+  canvas {
+    display: block; width: 100%; height: 540px;
+    border-radius: 12px; background: #04070f;
+    border: 1px solid var(--border); cursor: crosshair;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Barnes-Hut Quadtree O(N log N) Galaxy Collider</h1>
+  <p class="sub">Act CCLXVI (266) · Real-time spatial quadtree gravity with symplectic Leapfrog integration — toggle the live quadtree cells and click anywhere to inject a fresh star cluster!</p>
+
+  <div class="bar">
+    <button id="btnCollision" class="primary">Twin Spiral Merger</button>
+    <button id="btnSingle">Single Disk</button>
+    <button id="btnPlummer">Plummer Collapse</button>
+    <button id="btnTree">Quadtree Grid: ON</button>
+    <button id="btnPause">Pause</button>
+    <label class="sl">&theta; <input id="thetaRange" type="range" min="0.2" max="1.2" step="0.05" value="0.65" /><span id="thetaVal">0.65</span></label>
+    <label class="sl">Stars <input id="nRange" type="range" min="150" max="700" step="50" value="420" /><span id="nVal">420</span></label>
+  </div>
+
+  <div class="hud">
+    <span>Bodies: <strong id="stN">420</strong></span>
+    <span>Quadtree Nodes: <strong id="stNodes">0</strong></span>
+    <span>BH Force Evals / Frame: <strong id="stEvals">0</strong></span>
+    <span>vs. Direct O(N&sup2;): <strong id="stSpeedup" style="color:#34d399">0.0x fewer</strong></span>
+    <span>Tip: Click canvas to drop a rotating 40-star satellite cluster!</span>
+  </div>
+
+  <canvas id="c"></canvas>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const thetaRange = document.getElementById('thetaRange');
+  const nRange = document.getElementById('nRange');
+  const thetaVal = document.getElementById('thetaVal');
+  const nVal = document.getElementById('nVal');
+  const btnTree = document.getElementById('btnTree');
+  const btnPause = document.getElementById('btnPause');
+  const stN = document.getElementById('stN');
+  const stNodes = document.getElementById('stNodes');
+  const stEvals = document.getElementById('stEvals');
+  const stSpeedup = document.getElementById('stSpeedup');
+
+  let W = 960, H = 540;
+  let bodies = [];
+  let showTree = true;
+  let paused = false;
+  let isVisible = true;
+  let lastTree = null;
+  let treeNodeCount = 0;
+  let lastEvals = 0;
+  const G = 42.0;
+  const SOFT2 = 95.0;
+
+  class QNode {
+    constructor(cx, cy, half) {
+      this.cx = cx; this.cy = cy; this.half = half;
+      this.m = 0; this.mx = 0; this.my = 0;
+      this.body = null;
+      this.ch = null;
+      treeNodeCount++;
+    }
+    qi(x, y) { return (x >= this.cx ? 1 : 0) | (y >= this.cy ? 2 : 0); }
+    mk(q) {
+      const h = this.half * 0.5;
+      return new QNode(this.cx + ((q & 1) ? h : -h), this.cy + ((q & 2) ? h : -h), h);
+    }
+    insert(b, depth = 0) {
+      if (this.m === 0 && !this.ch) {
+        this.body = b; this.m = b.m; this.mx = b.x * b.m; this.my = b.y * b.m;
+        return;
+      }
+      if (!this.ch) {
+        if (depth > 18) {
+          this.m += b.m; this.mx += b.x * b.m; this.my += b.y * b.m;
+          return;
+        }
+        this.ch = [null, null, null, null];
+        const ob = this.body; this.body = null;
+        const oq = this.qi(ob.x, ob.y);
+        this.ch[oq] = this.mk(oq);
+        this.ch[oq].insert(ob, depth + 1);
+      }
+      const q = this.qi(b.x, b.y);
+      if (!this.ch[q]) this.ch[q] = this.mk(q);
+      this.ch[q].insert(b, depth + 1);
+      this.m += b.m; this.mx += b.x * b.m; this.my += b.y * b.m;
+    }
+  }
+
+  function buildTree() {
+    treeNodeCount = 0;
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const b of bodies) {
+      if (b.x < minX) minX = b.x; if (b.x > maxX) maxX = b.x;
+      if (b.y < minY) minY = b.y; if (b.y > maxY) maxY = b.y;
+    }
+    const cx = 0.5 * (minX + maxX), cy = 0.5 * (minY + maxY);
+    const half = Math.max(maxX - minX, maxY - minY, 200) * 0.52;
+    const root = new QNode(cx, cy, half);
+    for (const b of bodies) root.insert(b);
+    return root;
+  }
+
+  function computeForces(theta) {
+    const root = buildTree();
+    lastTree = root;
+    const th2 = theta * theta;
+    let evals = 0;
+    const stack = [];
+    for (let i = 0; i < bodies.length; i++) {
+      const b = bodies[i];
+      let fx = 0, fy = 0;
+      stack.length = 0;
+      stack.push(root);
+      while (stack.length > 0) {
+        const nd = stack.pop();
+        if (nd.m === 0) continue;
+        if (!nd.ch) {
+          if (nd.body === b) continue;
+          const dx = nd.mx / nd.m - b.x;
+          const dy = nd.my / nd.m - b.y;
+          const r2 = dx * dx + dy * dy + SOFT2;
+          const inv = (G * nd.m) / (r2 * Math.sqrt(r2));
+          fx += dx * inv; fy += dy * inv;
+          evals++;
+        } else {
+          const dx = nd.mx / nd.m - b.x;
+          const dy = nd.my / nd.m - b.y;
+          const d2 = dx * dx + dy * dy;
+          const s = 2 * nd.half;
+          if (s * s < th2 * d2) {
+            const r2 = d2 + SOFT2;
+            const inv = (G * nd.m) / (r2 * Math.sqrt(r2));
+            fx += dx * inv; fy += dy * inv;
+            evals++;
+          } else {
+            for (let q = 0; q < 4; q++) if (nd.ch[q]) stack.push(nd.ch[q]);
+          }
+        }
+      }
+      b.ax = fx; b.ay = fy;
+    }
+    lastEvals = evals;
+  }
+
+  function addDisk(cx, cy, vx0, vy0, count, radius, coreMass, hue, spin) {
+    bodies.push({ x: cx, y: cy, vx: vx0, vy: vy0, ax: 0, ay: 0, m: coreMass, core: true, hue });
+    for (let i = 0; i < count; i++) {
+      const r = 16 + Math.pow(Math.random(), 0.72) * radius;
+      const a = Math.random() * Math.PI * 2;
+      const vCirc = Math.sqrt((G * (coreMass + (count * 0.55) * (r / radius))) / Math.sqrt(r * r + SOFT2));
+      const x = cx + r * Math.cos(a);
+      const y = cy + r * Math.sin(a);
+      const vx = vx0 - spin * vCirc * Math.sin(a) + (Math.random() - 0.5) * 2.5;
+      const vy = vy0 + spin * vCirc * Math.cos(a) + (Math.random() - 0.5) * 2.5;
+      bodies.push({ x, y, vx, vy, ax: 0, ay: 0, m: 1.0, core: false, hue });
+    }
+  }
+
+  function setupScene(kind) {
+    bodies = [];
+    const total = parseInt(nRange.value, 10);
+    if (kind === 'collision') {
+      const half = Math.floor(total / 2);
+      addDisk(W * 0.35, H * 0.44, 16, 6, half, 115, 75, 198, 1);
+      addDisk(W * 0.66, H * 0.56, -16, -6, total - half, 100, 65, 32, -1);
+    } else if (kind === 'single') {
+      addDisk(W * 0.5, H * 0.5, 0, 0, total, 175, 110, 210, 1);
+    } else {
+      for (let i = 0; i < total; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const r = Math.sqrt(Math.random()) * 170;
+        bodies.push({
+          x: W * 0.5 + r * Math.cos(a),
+          y: H * 0.5 + r * Math.sin(a),
+          vx: -r * 0.08 * Math.sin(a),
+          vy: r * 0.08 * Math.cos(a),
+          ax: 0, ay: 0, m: 1.4, core: false, hue: 265 + (r / 170) * 60
+        });
+      }
+    }
+    computeForces(parseFloat(thetaRange.value));
+    ctx.fillStyle = '#04070f';
+    ctx.fillRect(0, 0, W, H);
+  }
+
+  function step() {
+    const dt = 0.065;
+    for (const b of bodies) {
+      b.vx += 0.5 * dt * b.ax;
+      b.vy += 0.5 * dt * b.ay;
+      b.x += dt * b.vx;
+      b.y += dt * b.vy;
+    }
+    computeForces(parseFloat(thetaRange.value));
+    for (const b of bodies) {
+      b.vx += 0.5 * dt * b.ax;
+      b.vy += 0.5 * dt * b.ay;
+    }
+  }
+
+  function drawTreeNode(nd) {
+    if (!nd || !nd.ch) return;
+    const x = nd.cx - nd.half, y = nd.cy - nd.half, s = nd.half * 2;
+    if (x + s < 0 || x > W || y + s < 0 || y > H) return;
+    ctx.strokeRect(x, y, s, s);
+    for (let q = 0; q < 4; q++) if (nd.ch[q]) drawTreeNode(nd.ch[q]);
+  }
+
+  function draw() {
+    // Subtle motion trails
+    ctx.fillStyle = showTree ? 'rgba(4, 7, 15, 0.42)' : 'rgba(4, 7, 15, 0.18)';
+    ctx.fillRect(0, 0, W, H);
+
+    if (showTree && lastTree) {
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.17)';
+      ctx.lineWidth = 0.8;
+      drawTreeNode(lastTree);
+    }
+
+    for (const b of bodies) {
+      const spd = Math.hypot(b.vx, b.vy);
+      const light = Math.min(88, 56 + spd * 0.45);
+      ctx.fillStyle = b.core ? '#ffffff' : `hsl(${b.hue}, 92%, ${light}%)`;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, b.core ? 4.2 : 1.8, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const n = bodies.length;
+    const direct = n * (n - 1);
+    stN.textContent = n;
+    stNodes.textContent = treeNodeCount.toLocaleString();
+    stEvals.textContent = lastEvals.toLocaleString();
+    stSpeedup.textContent = lastEvals > 0 ? `${(direct / lastEvals).toFixed(1)}x fewer` : '—';
+  }
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = Math.max(360, canvas.clientWidth || 960);
+    H = 540;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  canvas.addEventListener('click', (ev) => {
+    const rect = canvas.getBoundingClientRect();
+    const x = ev.clientX - rect.left;
+    const y = ev.clientY - rect.top;
+    addDisk(x, y, (W * 0.5 - x) * 0.05, (H * 0.5 - y) * 0.05, 40, 42, 22, 145, 1);
+  });
+
+  document.getElementById('btnCollision').addEventListener('click', () => setupScene('collision'));
+  document.getElementById('btnSingle').addEventListener('click', () => setupScene('single'));
+  document.getElementById('btnPlummer').addEventListener('click', () => setupScene('plummer'));
+  btnTree.addEventListener('click', () => {
+    showTree = !showTree;
+    btnTree.textContent = showTree ? 'Quadtree Grid: ON' : 'Quadtree Grid: OFF';
+  });
+  btnPause.addEventListener('click', () => {
+    paused = !paused;
+    btnPause.textContent = paused ? 'Resume' : 'Pause';
+  });
+  thetaRange.addEventListener('input', () => { thetaVal.textContent = thetaRange.value; });
+  nRange.addEventListener('input', () => { nVal.textContent = nRange.value; });
+
+  const io = new IntersectionObserver((entries) => {
+    isVisible = entries.some(e => e.isIntersecting);
+  }, { threshold: 0.05 });
+  io.observe(canvas);
+
+  window.addEventListener('resize', resize);
+  resize();
+  setupScene('collision');
+
+  function loop() {
+    if (isVisible) {
+      if (!paused) step();
+      draw();
+    }
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

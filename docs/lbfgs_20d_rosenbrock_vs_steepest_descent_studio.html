@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Act 2,110 - Two-Loop L-BFGS vs Conjugate Gradient &amp; Steepest Descent Studio</title>
+<style>
+:root { --bg:#080d16; --panel:#10192b; --border:#253759; --gold:#f2c96b; --lbfgs:#34d399; --cg:#38bdf8; --sd:#f4727c; --text:#eef4ff; --muted:#95a8c9; }
+* { box-sizing:border-box; }
+body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:radial-gradient(circle at top,#142341 0%,var(--bg) 68%); color:var(--text); }
+.wrap { max-width:1120px; margin:0 auto; padding:20px 18px 44px; }
+h1 { margin:0 0 4px; font-family:Georgia,serif; font-size:clamp(22px,3vw,30px); color:#fff5dc; }
+.sub { color:var(--muted); font-size:13px; margin-bottom:14px; }
+.bar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:10px 14px; margin-bottom:14px; }
+select, button { background:#182742; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:7px 12px; font-weight:700; font-size:12.5px; cursor:pointer; }
+button:hover, select:hover { border-color:var(--gold); }
+button.primary { background:linear-gradient(135deg,#c98a3b,#f2c96b); color:#090d16; border-color:var(--gold); }
+.grid { display:grid; grid-template-columns:1.35fr 1fr; gap:14px; }
+@media(max-width:860px){ .grid { grid-template-columns:1fr; } }
+.card { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:14px; }
+canvas { width:100%; display:block; border-radius:10px; border:1px solid var(--border); background:#070c14; cursor:crosshair; }
+.legend { display:flex; gap:14px; flex-wrap:wrap; margin-top:10px; font-size:12.5px; font-weight:700; }
+.dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:5px; }
+.stat { background:#0b1220; border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin-bottom:9px; font-size:12.5px; }
+.stat strong { display:block; font-size:13.5px; margin-bottom:2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>L-BFGS vs Conjugate Gradient &amp; Steepest Descent Studio</h1>
+  <div class="sub">Act 2,110 - Click anywhere on the log-contour landscape to drop a new start point and race all three quasi-Newton / gradient optimizers live!</div>
+
+  <div class="bar">
+    <label>Landscape:
+      <select id="fnSel" onchange="resetStart()">
+        <option value="rosen">Rosenbrock Banana Valley (a=1, b=100)</option>
+        <option value="beale">Beale Non-Convex Funnel (min at 3, 0.5)</option>
+        <option value="quad">Ill-Conditioned Elliptic Bowl (kappa = 80)</option>
+      </select>
+    </label>
+    <button class="primary" onclick="runRace()">Replay Animation</button>
+    <button onclick="randomStart()">Random Start</button>
+    <span class="sub" id="startLbl" style="margin:0;">Start: (-1.40, 1.30)</span>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <canvas id="cv" width="640" height="480"></canvas>
+      <div class="legend">
+        <span><i class="dot" style="background:var(--lbfgs);"></i>Two-Loop L-BFGS (m=5)</span>
+        <span><i class="dot" style="background:var(--cg);"></i>Polak-Ribiere+ CG</span>
+        <span><i class="dot" style="background:var(--sd);"></i>Steepest Descent (Wolfe)</span>
+        <span><i class="dot" style="background:var(--gold);"></i>Global Minimum x*</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="stat" id="stLbfgs" style="border-left:4px solid var(--lbfgs);"></div>
+      <div class="stat" id="stCg" style="border-left:4px solid var(--cg);"></div>
+      <div class="stat" id="stSd" style="border-left:4px solid var(--sd);"></div>
+      <div style="font-size:12px;color:var(--muted);margin:10px 0 6px;font-weight:700;">Log10 Objective Error vs Iteration</div>
+      <canvas id="lossCv" width="420" height="215"></canvas>
+    </div>
+  </div>
+</div>
+
+<script>
+const FNS = {
+  rosen: {
+    bounds: [-2.0, 2.0, -1.0, 2.6], star: [1.0, 1.0], def: [-1.4, 1.3],
+    fg(x, y) {
+      const a = 1 - x, b = y - x*x;
+      return { f: a*a + 100*b*b, gx: -2*a - 400*x*b, gy: 200*b };
+    }
+  },
+  beale: {
+    bounds: [-0.5, 4.2, -1.8, 2.2], star: [3.0, 0.5], def: [0.2, -1.2],
+    fg(x, y) {
+      const t1 = 1.5 - x + x*y, t2 = 2.25 - x + x*y*y, t3 = 2.625 - x + x*y*y*y;
+      const f = t1*t1 + t2*t2 + t3*t3;
+      const gx = 2*t1*(y-1) + 2*t2*(y*y-1) + 2*t3*(y*y*y-1);
+      const gy = 2*t1*x + 2*t2*(2*x*y) + 2*t3*(3*x*y*y);
+      return { f, gx, gy };
+    }
+  },
+  quad: {
+    bounds: [-2.5, 2.5, -2.0, 2.0], star: [0.0, 0.0], def: [-2.1, 1.4],
+    fg(x, y) {
+      const u = 0.866*x + 0.5*y, v = -0.5*x + 0.866*y;
+      const f = 0.5*(u*u + 80*v*v);
+      const du = u, dv = 80*v;
+      return { f, gx: 0.866*du - 0.5*dv, gy: 0.5*du + 0.866*dv };
+    }
+  }
+};
+
+let startPt = [-1.4, 1.3];
+let paths = null, bgImg = null, animFrame = 0, animId = null;
+
+function curFn() { return FNS[document.getElementById('fnSel').value]; }
+
+function wolfeLS(fn, x, y, f0, gx0, gy0, dx, dy) {
+  const dg0 = gx0*dx + gy0*dy;
+  let a = 1.0, evals = 0;
+  for (let i = 0; i < 24; i++) {
+    evals++;
+    const r = fn.fg(x + a*dx, y + a*dy);
+    if (r.f <= f0 + 1e-4 * a * dg0) return { x: x+a*dx, y: y+a*dy, ...r, evals };
+    a *= 0.5;
+  }
+  const r = fn.fg(x + a*dx, y + a*dy);
+  return { x: x+a*dx, y: y+a*dy, ...r, evals: evals + 1 };
+}
+
+function solveLbfgs(fn, x0, y0) {
+  let x = x0, y = y0, { f, gx, gy } = fn.fg(x, y), evals = 1;
+  const pts = [[x, y, f]], S = [], Y = [], R = [];
+  for (let it = 0; it < 120; it++) {
+    if (Math.hypot(gx, gy) < 1e-8) break;
+    let qx = gx, qy = gy;
+    const al = [];
+    for (let i = S.length - 1; i >= 0; i--) {
+      const a = R[i] * (S[i][0]*qx + S[i][1]*qy);
+      al[i] = a; qx -= a*Y[i][0]; qy -= a*Y[i][1];
+    }
+    const g = S.length ? (S[S.length-1][0]*Y[Y.length-1][0] + S[S.length-1][1]*Y[Y.length-1][1]) / Math.max(1e-24, Y[Y.length-1][0]**2 + Y[Y.length-1][1]**2) : 1 / Math.max(1, Math.hypot(gx, gy));
+    let rx = g*qx, ry = g*qy;
+    for (let i = 0; i < S.length; i++) {
+      const b = R[i] * (Y[i][0]*rx + Y[i][1]*ry);
+      rx += S[i][0]*(al[i]-b); ry += S[i][1]*(al[i]-b);
+    }
+    let dx = -rx, dy = -ry;
+    if (gx*dx + gy*dy >= 0) { dx = -gx; dy = -gy; }
+    const step = wolfeLS(fn, x, y, f, gx, gy, dx, dy);
+    evals += step.evals;
+    const sx = step.x - x, sy = step.y - y, yx = step.gx - gx, yy = step.gy - gy;
+    const sty = sx*yx + sy*yy;
+    if (sty > 1e-18) {
+      if (S.length >= 5) { S.shift(); Y.shift(); R.shift(); }
+      S.push([sx, sy]); Y.push([yx, yy]); R.push(1/sty);
+    }
+    x = step.x; y = step.y; f = step.f; gx = step.gx; gy = step.gy;
+    pts.push([x, y, f]);
+  }
+  return { pts, evals, f, gnorm: Math.hypot(gx, gy) };
+}
+
+function solveCG(fn, x0, y0) {
+  let x = x0, y = y0, { f, gx, gy } = fn.fg(x, y), evals = 1;
+  let dx = -gx, dy = -gy;
+  const pts = [[x, y, f]];
+  for (let it = 0; it < 120; it++) {
+    if (Math.hypot(gx, gy) < 1e-8) break;
+    if (gx*dx + gy*dy >= 0) { dx = -gx; dy = -gy; }
+    const step = wolfeLS(fn, x, y, f, gx, gy, dx, dy);
+    evals += step.evals;
+    const gg = Math.max(1e-24, gx*gx + gy*gy);
+    const beta = Math.max(0, (step.gx*(step.gx-gx) + step.gy*(step.gy-gy)) / gg);
+    dx = -step.gx + beta*dx; dy = -step.gy + beta*dy;
+    x = step.x; y = step.y; f = step.f; gx = step.gx; gy = step.gy;
+    pts.push([x, y, f]);
+  }
+  return { pts, evals, f, gnorm: Math.hypot(gx, gy) };
+}
+
+function solveSD(fn, x0, y0) {
+  let x = x0, y = y0, { f, gx, gy } = fn.fg(x, y), evals = 1;
+  const pts = [[x, y, f]];
+  for (let it = 0; it < 120; it++) {
+    if (Math.hypot(gx, gy) < 1e-8) break;
+    const step = wolfeLS(fn, x, y, f, gx, gy, -gx, -gy);
+    evals += step.evals;
+    x = step.x; y = step.y; f = step.f; gx = step.gx; gy = step.gy;
+    pts.push([x, y, f]);
+  }
+  return { pts, evals, f, gnorm: Math.hypot(gx, gy) };
+}
+
+function renderContour() {
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  const fn = curFn(), [x0, x1, y0, y1] = fn.bounds;
+  const img = ctx.createImageData(cv.width, cv.height);
+  for (let py = 0; py < cv.height; py++) {
+    const y = y1 - (py / cv.height) * (y1 - y0);
+    for (let px = 0; px < cv.width; px++) {
+      const x = x0 + (px / cv.width) * (x1 - x0);
+      const val = Math.log10(fn.fg(x, y).f + 1e-5);
+      const t = Math.max(0, Math.min(1, (val + 3) / 6.5));
+      const stripe = Math.abs((val * 2.5) - Math.round(val * 2.5)) < 0.06 ? 18 : 0;
+      const idx = (py * cv.width + px) * 4;
+      img.data[idx] = Math.min(255, Math.floor(14 + 45 * t + stripe));
+      img.data[idx + 1] = Math.min(255, Math.floor(24 + 58 * (1 - Math.abs(t - 0.45)) + stripe));
+      img.data[idx + 2] = Math.min(255, Math.floor(42 + 88 * (1 - t) + stripe));
+      img.data[idx + 3] = 255;
+    }
+  }
+  bgImg = img;
+}
+
+function toPx(x, y) {
+  const cv = document.getElementById('cv'), [x0, x1, y0, y1] = curFn().bounds;
+  return [(x - x0) / (x1 - x0) * cv.width, (y1 - y) / (y1 - y0) * cv.height];
+}
+
+function drawFrame(step) {
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  ctx.putImageData(bgImg, 0, 0);
+  const fn = curFn();
+  const [sx, sy] = toPx(fn.star[0], fn.star[1]);
+  ctx.beginPath(); ctx.arc(sx, sy, 6, 0, Math.PI * 2);
+  ctx.fillStyle = '#f2c96b'; ctx.fill();
+
+  const drawPath = (pts, col) => {
+    const k = Math.min(pts.length, step + 1);
+    ctx.beginPath();
+    for (let i = 0; i < k; i++) {
+      const [px, py] = toPx(pts[i][0], pts[i][1]);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.strokeStyle = col; ctx.lineWidth = 2.6; ctx.stroke();
+    const last = pts[k - 1];
+    const [lx, ly] = toPx(last[0], last[1]);
+    ctx.beginPath(); ctx.arc(lx, ly, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = col; ctx.fill();
+  };
+  drawPath(paths.sd.pts, '#f4727c');
+  drawPath(paths.cg.pts, '#38bdf8');
+  drawPath(paths.lb.pts, '#34d399');
+
+  // Loss plot
+  const lc = document.getElementById('lossCv'), lctx = lc.getContext('2d');
+  lctx.fillStyle = '#070c14'; lctx.fillRect(0, 0, lc.width, lc.height);
+  const plotCurve = (pts, col) => {
+    const k = Math.min(pts.length, step + 1);
+    lctx.beginPath();
+    for (let i = 0; i < k; i++) {
+      const px = 28 + (i / 120) * (lc.width - 40);
+      const lv = Math.max(-14, Math.min(4, Math.log10(pts[i][2] + 1e-16)));
+      const py = 14 + (4 - lv) / 18 * (lc.height - 30);
+      if (i === 0) lctx.moveTo(px, py); else lctx.lineTo(px, py);
+    }
+    lctx.strokeStyle = col; lctx.lineWidth = 2.2; lctx.stroke();
+  };
+  plotCurve(paths.sd.pts, '#f4727c');
+  plotCurve(paths.cg.pts, '#38bdf8');
+  plotCurve(paths.lb.pts, '#34d399');
+}
+
+function runRace() {
+  if (animId) cancelAnimationFrame(animId);
+  const fn = curFn();
+  document.getElementById('startLbl').textContent = `Start: (${startPt[0].toFixed(2)}, ${startPt[1].toFixed(2)})`;
+  paths = {
+    lb: solveLbfgs(fn, startPt[0], startPt[1]),
+    cg: solveCG(fn, startPt[0], startPt[1]),
+    sd: solveSD(fn, startPt[0], startPt[1])
+  };
+  document.getElementById('stLbfgs').innerHTML = `<strong>Two-Loop L-BFGS (m=5)</strong>iters: ${paths.lb.pts.length-1} | evals: ${paths.lb.evals} | final f = ${paths.lb.f.toExponential(2)}`;
+  document.getElementById('stCg').innerHTML = `<strong>Polak-Ribiere+ CG</strong>iters: ${paths.cg.pts.length-1} | evals: ${paths.cg.evals} | final f = ${paths.cg.f.toExponential(2)}`;
+  document.getElementById('stSd').innerHTML = `<strong>Steepest Descent</strong>iters: ${paths.sd.pts.length-1} | evals: ${paths.sd.evals} | final f = ${paths.sd.f.toExponential(2)}`;
+
+  animFrame = 0;
+  const maxSteps = Math.max(paths.lb.pts.length, paths.cg.pts.length, paths.sd.pts.length);
+  const tick = () => {
+    drawFrame(animFrame);
+    if (animFrame < maxSteps) { animFrame += 2; animId = requestAnimationFrame(tick); }
+  };
+  tick();
+}
+
+function resetStart() { startPt = [...curFn().def]; renderContour(); runRace(); }
+function randomStart() {
+  const [x0, x1, y0, y1] = curFn().bounds;
+  startPt = [x0 + 0.12*(x1-x0) + Math.random()*0.76*(x1-x0), y0 + 0.12*(y1-y0) + Math.random()*0.76*(y1-y0)];
+  runRace();
+}
+
+document.getElementById('cv').addEventListener('click', e => {
+  const cv = e.target, r = cv.getBoundingClientRect(), [x0, x1, y0, y1] = curFn().bounds;
+  const px = (e.clientX - r.left) / r.width, py = (e.clientY - r.top) / r.height;
+  startPt = [x0 + px*(x1-x0), y1 - py*(y1-y0)];
+  runRace();
+});
+
+renderContour();
+runRace();
+</script>
+</body>
+</html>

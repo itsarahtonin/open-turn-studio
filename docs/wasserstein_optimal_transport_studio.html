@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act CMLXXX (980) — Optimal Transport: Wasserstein-2 Geodesic vs. Linear L² Studio</title>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --gold:#f0b94a; --cyan:#58a6ff; --green:#3fb950; --pink:#f778ba; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; }
+  body { background:var(--bg); color:var(--text); padding:18px; }
+  h1 { font-size:1.22rem; color:var(--gold); margin-bottom:4px; }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .bar { display:flex; gap:14px; flex-wrap:wrap; align-items:center; background:var(--card); border:1px solid var(--border); padding:12px; border-radius:10px; margin-bottom:14px; }
+  select, button { background:#21262d; color:var(--text); border:1px solid var(--border); padding:7px 11px; border-radius:6px; font-size:0.82rem; cursor:pointer; }
+  button.primary { background:#238636; border-color:#2ea043; font-weight:600; }
+  label { font-size:0.83rem; color:var(--muted); display:flex; align-items:center; gap:8px; }
+  .grid { display:grid; grid-template-columns: 1.35fr 1fr; gap:14px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; }
+  .card h2 { font-size:0.82rem; text-transform:uppercase; letter-spacing:0.07em; color:var(--muted); margin-bottom:10px; }
+  canvas { width:100%; height:350px; display:block; background:#090d12; border-radius:8px; border:1px solid #21262d; }
+</style>
+</head>
+<body>
+<h1>Act CMLXXX (980) — Optimal Transport: Wasserstein-2 Geodesic vs. Linear L² Studio</h1>
+<div class="sub">Slide t ∈ [0, 1] to contrast McCann's Wasserstein-2 Displacement Interpolation (green — smoothly transports intact shape!) against naive Euclidean L² averaging (pink — teleports &amp; flattens!), alongside the Sinkhorn coupling plan P_ij!</div>
+<div class="bar">
+  <label>Distribution Pair:
+    <select id="pairSel">
+      <option value="gauss">Two Disjoint Gaussians N(−2.4) → N(+2.4)</option>
+      <option value="bimod">Single Peak → Bimodal Twin Peaks (Mass Splitting!)</option>
+      <option value="skew">Narrow Spike → Wide Plateau</option>
+    </select>
+  </label>
+  <label>Geodesic Time t = <strong id="tVal" style="color:var(--gold)">0.50</strong>
+    <input id="tSl" type="range" min="0" max="1" step="0.01" value="0.50" style="width:190px">
+  </label>
+  <button id="btnPlay" class="primary">Animate Geodesic</button>
+  <span id="w2Lbl" style="margin-left:auto;font-family:monospace;color:var(--cyan)">W₂ = —</span>
+</div>
+<div class="grid">
+  <div class="card">
+    <h2>Interpolation Density: Source μ₀ (Blue), Target μ₁ (Gold), W₂ Geodesic (Green) vs L² Mix (Pink)</h2>
+    <canvas id="densCanvas" width="580" height="350"></canvas>
+  </div>
+  <div class="card">
+    <h2>Exact Monge–Kantorovich Optimal Transport Plan P(x, y)</h2>
+    <canvas id="planCanvas" width="380" height="350"></canvas>
+  </div>
+</div>
+<script>
+const M = 72;
+const X = Array.from({length: M}, (_, i) => -4 + (8 * i) / (M - 1));
+let mu0 = [], mu1 = [], plan = [], w2Val = 0, animId = null, animDir = 1;
+
+function makePair(kind) {
+  const g = (x, m, s) => Math.exp(-0.5 * Math.pow((x - m) / s, 2));
+  let a, b;
+  if (kind === "bimod") {
+    a = X.map(x => g(x, 0.0, 0.48));
+    b = X.map(x => 0.5 * g(x, -2.2, 0.42) + 0.5 * g(x, 2.2, 0.42));
+  } else if (kind === "skew") {
+    a = X.map(x => g(x, -2.3, 0.28));
+    b = X.map(x => (Math.abs(x - 1.5) < 1.35 ? 1.0 : 0.02));
+  } else {
+    a = X.map(x => g(x, -2.4, 0.42));
+    b = X.map(x => g(x, +2.4, 0.55));
+  }
+  const norm = arr => { const s = arr.reduce((u, v) => u + v, 0); return arr.map(v => v / s); };
+  mu0 = norm(a); mu1 = norm(b);
+
+  // Exact 1D Northwest-Corner Optimal Transport Plan P[i][j] (exact O(M) Monge-Kantorovich!)
+  plan = Array.from({length: M}, () => new Float64Array(M));
+  let i = 0, j = 0, ra = mu0[0], rb = mu1[0], c2 = 0;
+  while (i < M && j < M) {
+    const fl = Math.min(ra, rb);
+    plan[i][j] = fl;
+    const d = X[i] - X[j];
+    c2 += fl * d * d;
+    ra -= fl; rb -= fl;
+    if (ra <= 1e-14) { i++; if (i < M) ra = mu0[i]; }
+    if (rb <= 1e-14) { j++; if (j < M) rb = mu1[j]; }
+  }
+  w2Val = Math.sqrt(c2);
+  document.getElementById("w2Lbl").textContent = "Exact W₂(μ₀, μ₁) = " + w2Val.toFixed(3);
+}
+
+function pushforwardGeodesic(t) {
+  // Exact McCann displacement interpolation: push mass P[i][j] to (1-t)*X[i] + t*X[j] via linear splatting!
+  const out = new Float64Array(M);
+  const dx = X[1] - X[0];
+  for (let i = 0; i < M; i++) {
+    for (let j = 0; j < M; j++) {
+      const m = plan[i][j];
+      if (m <= 0) continue;
+      const pos = (1 - t) * X[i] + t * X[j];
+      const f = (pos - X[0]) / dx;
+      const k = Math.max(0, Math.min(M - 2, Math.floor(f)));
+      const frac = f - k;
+      out[k] += m * (1 - frac);
+      out[k + 1] += m * frac;
+    }
+  }
+  return out;
+}
+
+function render() {
+  const t = Number(document.getElementById("tSl").value);
+  document.getElementById("tVal").textContent = t.toFixed(2);
+  const lin = mu0.map((v, i) => (1 - t) * v + t * mu1[i]);
+  const was = pushforwardGeodesic(t);
+
+  // 1. Density plot
+  const dc = document.getElementById("densCanvas"), ctx = dc.getContext("2d");
+  ctx.clearRect(0, 0, dc.width, dc.height);
+  const padL = 24, padR = 20, padT = 26, padB = 30;
+  const W = dc.width - padL - padR, H = dc.height - padT - padB;
+  const maxY = Math.max(...mu0, ...mu1, ...was, 0.08) * 1.12;
+  const drawCurve = (arr, col, fill, width, dash = []) => {
+    ctx.save();
+    ctx.strokeStyle = col; ctx.lineWidth = width; ctx.setLineDash(dash);
+    ctx.beginPath();
+    arr.forEach((v, i) => {
+      const px = padL + (i / (M - 1)) * W;
+      const py = padT + H - (v / maxY) * H;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+    if (fill) {
+      ctx.lineTo(padL + W, padT + H); ctx.lineTo(padL, padT + H); ctx.closePath();
+      ctx.fillStyle = fill; ctx.fill();
+    }
+    ctx.restore();
+  };
+  drawCurve(mu0, "rgba(88,166,255,0.55)", "rgba(88,166,255,0.08)", 1.6, [4,3]);
+  drawCurve(mu1, "rgba(240,185,74,0.55)", "rgba(240,185,74,0.08)", 1.6, [4,3]);
+  drawCurve(lin, "#f778ba", "rgba(247,120,186,0.12)", 2.2, [6,4]);
+  drawCurve(was, "#3fb950", "rgba(63,185,80,0.22)", 3.0, []);
+
+  // Legend
+  [["μ₀ Source","#58a6ff"],["μ₁ Target","#f0b94a"],["L² Linear Mix","#f778ba"],["W₂ Geodesic","#3fb950"]].forEach(([lbl,col],i) => {
+    ctx.fillStyle = col; ctx.fillRect(padL + i*134, 8, 12, 4);
+    ctx.fillStyle = "#e6edf3"; ctx.font = "11px sans-serif"; ctx.fillText(lbl, padL + i*134 + 16, 14);
+  });
+
+  // 2. Coupling plan heatmap
+  const pc = document.getElementById("planCanvas"), pctx = pc.getContext("2d");
+  pctx.clearRect(0, 0, pc.width, pc.height);
+  const pad = 24, S = Math.min(pc.width - 2*pad, pc.height - 2*pad);
+  const ox = (pc.width - S) / 2, oy = (pc.height - S) / 2;
+  const cw = S / M;
+  let maxP = 0;
+  for (let i = 0; i < M; i++) for (let j = 0; j < M; j++) if (plan[i][j] > maxP) maxP = plan[i][j];
+  for (let i = 0; i < M; i++) {
+    for (let j = 0; j < M; j++) {
+      const v = plan[i][j];
+      if (v <= 0) continue;
+      const a = Math.pow(v / maxP, 0.35);
+      pctx.fillStyle = `rgba(63, 185, 80, ${0.15 + 0.85 * a})`;
+      pctx.fillRect(ox + i * cw, oy + S - (j + 1) * cw, Math.ceil(cw + 0.5), Math.ceil(cw + 0.5));
+    }
+  }
+  pctx.strokeStyle = "#30363d"; pctx.strokeRect(ox, oy, S, S);
+  pctx.fillStyle = "#8b949e"; pctx.font = "11px monospace";
+  pctx.fillText("x (μ₀) →", ox + S/2 - 26, oy + S + 16);
+}
+
+document.getElementById("pairSel").onchange = () => { makePair(document.getElementById("pairSel").value); render(); };
+document.getElementById("tSl").oninput = render;
+document.getElementById("btnPlay").onclick = () => {
+  if (animId) { cancelAnimationFrame(animId); animId = null; return; }
+  const step = () => {
+    const sl = document.getElementById("tSl");
+    let v = Number(sl.value) + 0.008 * animDir;
+    if (v >= 1) { v = 1; animDir = -1; } else if (v <= 0) { v = 0; animDir = 1; }
+    sl.value = v.toFixed(2);
+    render();
+    animId = requestAnimationFrame(step);
+  };
+  animId = requestAnimationFrame(step);
+};
+makePair("gauss");
+render();
+</script>
+</body>
+</html>

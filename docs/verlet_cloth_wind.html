@@ -1,0 +1,403 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Verlet Soft-Body Silk Tapestry — Open Turn Studio Act XC</title>
+<style>
+  :root {
+    --fg: var(--foreground, #e8edf8);
+    --muted: var(--muted-foreground, #94a3b8);
+    --panel: var(--card, rgba(17, 24, 39, 0.74));
+    --border: var(--card-border, rgba(148, 163, 184, 0.22));
+    --accent: var(--primary, #38bdf8);
+    --amber: #f59e0b;
+    --coral: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--fg);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.35;
+    overflow: hidden;
+  }
+  .shell {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    content-visibility: auto;
+    contain-intrinsic-size: 380px;
+  }
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; }
+  .readout {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .readout strong { color: var(--amber); }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+  button {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: rgba(148, 163, 184, 0.10);
+    color: var(--fg);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  button:hover {
+    background: rgba(148, 163, 184, 0.22);
+    border-color: var(--accent);
+  }
+  button.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--accent);
+  }
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  input[type="range"] {
+    width: 96px;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .canvas-box {
+    width: 100%;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #060a14;
+    touch-action: none;
+  }
+  canvas {
+    width: 100%;
+    height: 256px;
+    display: block;
+    cursor: grab;
+  }
+  canvas.tear { cursor: crosshair; }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<div class="shell" id="widgetRoot">
+  <div class="top">
+    <h1>Verlet Soft-Body Silk Tapestry</h1>
+    <div class="readout" id="clothStats">Threads intact: <strong>852</strong> · <strong>Breeze</strong></div>
+  </div>
+
+  <div class="controls">
+    <button id="bGrab" type="button" class="active">Grab &amp; Billow</button>
+    <button id="bTear" type="button">Shear / Tear</button>
+    <button id="bPins" type="button">Pins: 7 Rail</button>
+    <button id="bDrop" type="button">Drop Curtain</button>
+    <button id="bReset" type="button">Reweave</button>
+    <button id="bPause" type="button">Pause</button>
+    <div class="slider-row">
+      <label for="slWind">Wind=<span id="valWind">0.32</span></label>
+      <input id="slWind" type="range" min="0.00" max="0.95" step="0.05" value="0.32" />
+    </div>
+  </div>
+
+  <div class="canvas-box">
+    <canvas id="cloth" width="700" height="256" aria-label="Interactive Verlet soft-body silk cloth curtain"></canvas>
+  </div>
+
+  <div class="foot">
+    <span>Drag to billow the silk in the wind, or switch to <strong>Shear / Tear</strong> to slice threads cleanly apart!</span>
+    <span>Threads glow amber-coral under tension</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById("cloth");
+  const ctx = canvas.getContext("2d");
+  const root = document.getElementById("widgetRoot");
+  const clothStats = document.getElementById("clothStats");
+  const slWind = document.getElementById("slWind");
+  const valWind = document.getElementById("valWind");
+
+  const bGrab = document.getElementById("bGrab");
+  const bTear = document.getElementById("bTear");
+  const bPins = document.getElementById("bPins");
+  const bDrop = document.getElementById("bDrop");
+  const bReset = document.getElementById("bReset");
+  const bPause = document.getElementById("bPause");
+
+  const W = canvas.width, H = canvas.height;
+  const COLS = 29, ROWS = 15;
+  const SPACING = 14;
+
+  let nodes = [];
+  let links = [];
+  let tool = "grab"; // "grab" or "tear"
+  let pinStyle = 0; // 0 = 7 rail pins, 1 = 2 corner pins (hammock)
+  let windStrength = 0.32;
+  let simTime = 0;
+  let pointer = { down: false, x: 0, y: 0, grabbed: -1 };
+  const prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let running = !prefersReduced;
+  let isVisible = true;
+
+  function buildCloth() {
+    nodes = [];
+    links = [];
+    const startX = (W - (COLS - 1) * SPACING) * 0.5;
+    const startY = 18;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const x = startX + c * SPACING;
+        const y = startY + r * SPACING;
+        let pinned = false;
+        if (r === 0) {
+          if (pinStyle === 0) pinned = (c % 4 === 0 || c === COLS - 1);
+          else pinned = (c === 0 || c === COLS - 1);
+        }
+        nodes.push({ x, y, ox: x, oy: y, pinned });
+      }
+    }
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const i = r * COLS + c;
+        if (c < COLS - 1) links.push({ a: i, b: i + 1, rest: SPACING, alive: true, strain: 0 });
+        if (r < ROWS - 1) links.push({ a: i, b: i + COLS, rest: SPACING, alive: true, strain: 0 });
+      }
+    }
+  }
+
+  function stepVerlet() {
+    simTime += 0.032;
+    const gravity = 0.24;
+    const damping = 0.988;
+
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (n.pinned) continue;
+      if (pointer.down && tool === "grab" && pointer.grabbed === i) {
+        n.x = pointer.x;
+        n.y = pointer.y;
+        n.ox = pointer.x;
+        n.oy = pointer.y;
+        continue;
+      }
+      const vx = (n.x - n.ox) * damping;
+      const vy = (n.y - n.oy) * damping;
+      n.ox = n.x;
+      n.oy = n.y;
+      // Spatially varying gusting wind
+      const gust = windStrength * (0.65 + 0.55 * Math.sin(simTime * 1.4 + n.y * 0.025) + 0.35 * Math.cos(simTime * 2.7 + n.x * 0.018));
+      n.x += vx + gust * 0.36;
+      n.y += vy + gravity + Math.sin(simTime * 2.1 + n.x * 0.03) * windStrength * 0.06;
+
+      // Soft floor & side walls
+      if (n.y > H - 6) { n.y = H - 6; n.ox = n.x - vx * 0.6; }
+      if (n.x < 8) n.x = 8;
+      if (n.x > W - 8) n.x = W - 8;
+    }
+
+    // 5 Jakobsen constraint relaxation passes
+    const tearLimit = SPACING * 3.4;
+    for (let iter = 0; iter < 5; iter++) {
+      for (let k = 0; k < links.length; k++) {
+        const lk = links[k];
+        if (!lk.alive) continue;
+        const a = nodes[lk.a], b = nodes[lk.b];
+        const dx = b.x - a.x;
+        const dy = b.y - a.y;
+        const dist = Math.hypot(dx, dy) + 1e-6;
+        if (dist > tearLimit && iter === 0) {
+          lk.alive = false;
+          continue;
+        }
+        lk.strain = Math.max(0, (dist - lk.rest) / lk.rest);
+        const diff = (dist - lk.rest) / dist;
+        if (a.pinned && b.pinned) continue;
+        if (a.pinned) {
+          b.x -= dx * diff;
+          b.y -= dy * diff;
+        } else if (b.pinned) {
+          a.x += dx * diff;
+          a.y += dy * diff;
+        } else {
+          const half = 0.5 * diff;
+          a.x += dx * half;
+          a.y += dy * half;
+          b.x -= dx * half;
+          b.y -= dy * half;
+        }
+      }
+    }
+  }
+
+  function isLightTheme() {
+    const bg = getComputedStyle(document.documentElement).getPropertyValue("--background").trim();
+    const m = bg && bg.match(/#([0-9a-f]{6})/i);
+    if (!m) return false;
+    const n = parseInt(m[1], 16);
+    return (((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114) > 150;
+  }
+
+  function render() {
+    const light = isLightTheme();
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = light ? "#f8fafc" : "#060a14";
+    ctx.fillRect(0, 0, W, H);
+
+    let intact = 0;
+    ctx.lineWidth = 1.35;
+    for (let k = 0; k < links.length; k++) {
+      const lk = links[k];
+      if (!lk.alive) continue;
+      intact++;
+      const a = nodes[lk.a], b = nodes[lk.b];
+      const st = Math.min(1, lk.strain * 2.2);
+      // Relaxed cyan -> tense gold -> near-tear coral
+      const hue = Math.round(196 - st * 175);
+      const lum = light ? (42 + st * 10) : (64 + st * 6);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.strokeStyle = `hsl(${hue}, 86%, ${lum}%)`;
+      ctx.stroke();
+    }
+
+    // Draw brass mounting pins
+    for (let i = 0; i < nodes.length; i++) {
+      if (nodes[i].pinned) {
+        ctx.beginPath();
+        ctx.arc(nodes[i].x, nodes[i].y, 4, 0, Math.PI * 2);
+        ctx.fillStyle = "#f59e0b";
+        ctx.fill();
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+      }
+    }
+
+    const windLbl = windStrength < 0.1 ? "Calm" : windStrength < 0.45 ? "Gentle Breeze" : "Strong Gale";
+    clothStats.innerHTML = `Threads intact: <strong>${intact}</strong> / ${links.length} · <strong>${windLbl}</strong>`;
+  }
+
+  function canvasCoords(ev) {
+    const rect = canvas.getBoundingClientRect();
+    return [((ev.clientX - rect.left) / rect.width) * W, ((ev.clientY - rect.top) / rect.height) * H];
+  }
+
+  function tearAt(px, py) {
+    const r2 = 16 * 16;
+    for (let k = 0; k < links.length; k++) {
+      const lk = links[k];
+      if (!lk.alive) continue;
+      const a = nodes[lk.a], b = nodes[lk.b];
+      const mx = 0.5 * (a.x + b.x), my = 0.5 * (a.y + b.y);
+      if ((mx - px) * (mx - px) + (my - py) * (my - py) < r2) {
+        lk.alive = false;
+      }
+    }
+  }
+
+  canvas.addEventListener("pointerdown", (ev) => {
+    const [px, py] = canvasCoords(ev);
+    pointer.down = true;
+    pointer.x = px; pointer.y = py;
+    canvas.setPointerCapture(ev.pointerId);
+    if (tool === "tear") {
+      tearAt(px, py);
+    } else {
+      let best = -1, bestD = 26;
+      for (let i = 0; i < nodes.length; i++) {
+        if (nodes[i].pinned) continue;
+        const d = Math.hypot(nodes[i].x - px, nodes[i].y - py);
+        if (d < bestD) { bestD = d; best = i; }
+      }
+      pointer.grabbed = best;
+    }
+  });
+  canvas.addEventListener("pointermove", (ev) => {
+    if (!pointer.down) return;
+    const [px, py] = canvasCoords(ev);
+    pointer.x = px; pointer.y = py;
+    if (tool === "tear") tearAt(px, py);
+  });
+  canvas.addEventListener("pointerup", () => { pointer.down = false; pointer.grabbed = -1; });
+
+  bGrab.addEventListener("click", () => {
+    tool = "grab"; bGrab.classList.add("active"); bTear.classList.remove("active");
+    canvas.classList.remove("tear");
+  });
+  bTear.addEventListener("click", () => {
+    tool = "tear"; bTear.classList.add("active"); bGrab.classList.remove("active");
+    canvas.classList.add("tear");
+  });
+  bPins.addEventListener("click", () => {
+    pinStyle = 1 - pinStyle;
+    bPins.textContent = pinStyle === 0 ? "Pins: 7 Rail" : "Pins: 2 Corners";
+    buildCloth();
+  });
+  bDrop.addEventListener("click", () => { for (const n of nodes) n.pinned = false; });
+  bReset.addEventListener("click", () => buildCloth());
+  bPause.addEventListener("click", () => { running = !running; bPause.textContent = running ? "Pause" : "Play"; });
+  slWind.addEventListener("input", () => {
+    windStrength = Number(slWind.value);
+    valWind.textContent = windStrength.toFixed(2);
+  });
+
+  function loop() {
+    if (isVisible && running) {
+      stepVerlet();
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+
+  root.addEventListener("contentvisibilityautostatechange", (e) => { isVisible = !e.skipped; });
+  if (typeof IntersectionObserver !== "undefined") {
+    new IntersectionObserver((entries) => { if (entries[0]) isVisible = entries[0].isIntersecting; }).observe(root);
+  }
+  window.addEventListener("themechange", () => render());
+  buildCloth();
+  for (let k = 0; k < 35; k++) stepVerlet();
+  render();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

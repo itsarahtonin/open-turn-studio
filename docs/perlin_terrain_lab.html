@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Act CLXXXVII — Multi-Octave Perlin Terrain &amp; Topographic Archipelago</title>
+<style>
+  :root {
+    --bg: #0b1220; --panel: #111b2e; --border: #233352;
+    --text: #e6eefb; --muted: #8fa3c4; --accent: #38bdf8;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f3f6fb; --panel: #ffffff; --border: #d5dfee;
+      --text: #0f172a; --muted: #475569; --accent: #0284c7;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 10px 12px; max-width: 900px; margin: 0 auto;
+    content-visibility: auto;
+  }
+  .hdr { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  h1 { font-size: 15px; font-weight: 700; }
+  .sub { font-size: 11.5px; color: var(--muted); }
+  .wrap {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px; position: relative;
+  }
+  canvas { width: 100%; height: 290px; display: block; border-radius: 6px; cursor: crosshair; image-rendering: auto; }
+  .controls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    margin-top: 8px; padding: 7px 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  }
+  button {
+    background: transparent; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 9px; font-size: 11.5px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  label { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--muted); margin-left: 4px; }
+  input[type=range] { width: 74px; accent-color: var(--accent); }
+  .stats {
+    display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .stats b { color: var(--text); font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="hdr">
+  <h1>Act CLXXXVII — Multi-Octave Perlin fBm Terrain &amp; Hill-Shading</h1>
+  <div class="sub">Quintic-interpolated gradient noise &middot; directional sun normals &middot; live sea-level &amp; contour cartography</div>
+</div>
+
+<div class="wrap">
+  <canvas id="cv" width="420" height="218"></canvas>
+</div>
+
+<div class="controls">
+  <button id="mIsland" class="active">Island</button>
+  <button id="mArch">Archipelago</button>
+  <button id="mRidge">Alpine Ridges</button>
+  <button id="btnContours" class="active">Contours</button>
+  <button id="btnShade" class="active">Hillshade</button>
+  <button id="btnSeed">New Seed</button>
+  <label>Octaves: <span id="oVal">5</span><input id="oSlider" type="range" min="1" max="7" step="1" value="5"></label>
+  <label>Sea: <span id="sVal">0.46</span><input id="sSlider" type="range" min="0.20" max="0.72" step="0.02" value="0.46"></label>
+  <label>Persist: <span id="pVal">0.52</span><input id="pSlider" type="range" min="0.30" max="0.72" step="0.02" value="0.52"></label>
+</div>
+
+<div class="stats">
+  <span>Seed: <b id="stSeed">187</b></span>
+  <span>Land Area: <b id="stLand">0.0%</b></span>
+  <span>Peak Elevation: <b id="stPeak">0</b> m</span>
+  <span>Probe: <b id="stProbe">Hover map to inspect biome &amp; elevation</b></span>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+
+  let seed = 187;
+  let mode = 'island';
+  let octaves = 5;
+  let seaLevel = 0.46;
+  let persistence = 0.52;
+  let showContours = true;
+  let showShade = true;
+
+  let perm = new Uint8Array(512);
+  let heightMap = new Float32Array(W * H);
+  const GRADS = [
+    [1,1],[-1,1],[1,-1],[-1,-1],
+    [1,0],[-1,0],[0,1],[0,-1],
+    [0.707,0.707],[-0.707,0.707],[0.707,-0.707],[-0.707,-0.707]
+  ];
+
+  function buildPerm(s) {
+    const p = new Uint8Array(256);
+    for (let i = 0; i < 256; i++) p[i] = i;
+    let x = (s * 1664525 + 1013904223) >>> 0;
+    for (let i = 255; i > 0; i--) {
+      x = (Math.imul(x ^ (x >>> 15), 2246822519) ^ (x >>> 13)) >>> 0;
+      const j = x % (i + 1);
+      const t = p[i]; p[i] = p[j]; p[j] = t;
+    }
+    for (let i = 0; i < 512; i++) perm[i] = p[i & 255];
+  }
+
+  function fade(t) { return t * t * t * (t * (t * 6 - 15) + 10); }
+  function lerp(a, b, t) { return a + t * (b - a); }
+
+  function perlin2(x, y) {
+    const X = Math.floor(x) & 255;
+    const Y = Math.floor(y) & 255;
+    const xf = x - Math.floor(x);
+    const yf = y - Math.floor(y);
+    const u = fade(xf), v = fade(yf);
+    const aa = perm[perm[X] + Y] % 12;
+    const ab = perm[perm[X] + Y + 1] % 12;
+    const ba = perm[perm[X + 1] + Y] % 12;
+    const bb = perm[perm[X + 1] + Y + 1] % 12;
+    const g00 = GRADS[aa][0] * xf + GRADS[aa][1] * yf;
+    const g10 = GRADS[ba][0] * (xf - 1) + GRADS[ba][1] * yf;
+    const g01 = GRADS[ab][0] * xf + GRADS[ab][1] * (yf - 1);
+    const g11 = GRADS[bb][0] * (xf - 1) + GRADS[bb][1] * (yf - 1);
+    return lerp(lerp(g00, g10, u), lerp(g01, g11, u), v);
+  }
+
+  function biomeColor(h, sea) {
+    if (h < sea - 0.16) return [15, 42, 86];
+    if (h < sea - 0.05) return [24, 78, 134];
+    if (h < sea)        return [42, 136, 178];
+    const land = (h - sea) / Math.max(0.05, 1.0 - sea);
+    if (land < 0.06) return [228, 208, 152]; // Beach
+    if (land < 0.24) return [102, 168, 88];  // Meadow
+    if (land < 0.48) return [52, 126, 72];   // Forest
+    if (land < 0.68) return [114, 112, 98];  // Highland rock
+    if (land < 0.84) return [154, 156, 162]; // Alpine granite
+    return [244, 248, 255];                  // Snowcap
+  }
+
+  function biomeName(h, sea) {
+    if (h < sea - 0.16) return 'Abyssal Ocean';
+    if (h < sea - 0.05) return 'Deep Shelf';
+    if (h < sea)        return 'Turquoise Lagoon';
+    const land = (h - sea) / Math.max(0.05, 1.0 - sea);
+    if (land < 0.06) return 'Sandy Beach';
+    if (land < 0.24) return 'Coastal Meadow';
+    if (land < 0.48) return 'Temperate Forest';
+    if (land < 0.68) return 'Rocky Highlands';
+    if (land < 0.84) return 'Alpine Crags';
+    return 'Glacial Snowcap';
+  }
+
+  function render() {
+    buildPerm(seed);
+    const img = ctx.createImageData(W, H);
+    const data = img.data;
+    const baseFreq = mode === 'arch' ? 4.8 : mode === 'ridge' ? 3.2 : 2.9;
+
+    // Pass 1: Compute height field
+    let landCount = 0;
+    let peak = 0;
+    for (let y = 0; y < H; y++) {
+      const ny = (y / H) * 2 - 1;
+      for (let x = 0; x < W; x++) {
+        const nx = (x / W) * 2 - 1;
+        let amp = 1.0, freq = baseFreq, sum = 0.0, norm = 0.0;
+        const sx = (x / W) * 1.92;
+        const sy = (y / H) * 1.0;
+        for (let o = 0; o < octaves; o++) {
+          let n = perlin2(sx * freq + o * 13.7, sy * freq + o * 7.3);
+          if (mode === 'ridge') n = 1.0 - Math.abs(n * 1.45);
+          else n = n * 0.5 + 0.5;
+          sum += n * amp;
+          norm += amp;
+          amp *= persistence;
+          freq *= 2.02;
+        }
+        let h = sum / norm;
+        if (mode === 'island') {
+          const d = Math.hypot(nx * 0.92, ny * 1.05);
+          h = h * 1.12 - Math.pow(d, 2.05) * 0.62 + 0.14;
+        } else if (mode === 'arch') {
+          const d = Math.max(Math.abs(nx), Math.abs(ny));
+          h = h * 1.15 - Math.max(0, d - 0.68) * 1.1;
+        } else {
+          h = Math.pow(Math.max(0, Math.min(1, h)), 1.35);
+        }
+        h = Math.max(0.0, Math.min(1.0, h));
+        heightMap[y * W + x] = h;
+        if (h >= seaLevel) landCount++;
+        if (h > peak) peak = h;
+      }
+    }
+
+    // Pass 2: Shade + contours
+    const lx = -0.62, ly = -0.58, lz = 0.53; // NW sunlight vector
+    for (let y = 0; y < H; y++) {
+      const ym = Math.max(0, y - 1), yp = Math.min(H - 1, y + 1);
+      for (let x = 0; x < W; x++) {
+        const xm = Math.max(0, x - 1), xp = Math.min(W - 1, x + 1);
+        const h = heightMap[y * W + x];
+        let [r, g, b] = biomeColor(h, seaLevel);
+
+        if (showShade && h >= seaLevel) {
+          const dx = (heightMap[y * W + xp] - heightMap[y * W + xm]) * 18.0;
+          const dy = (heightMap[yp * W + x] - heightMap[ym * W + x]) * 18.0;
+          const invLen = 1.0 / Math.sqrt(dx * dx + dy * dy + 1.0);
+          const dot = Math.max(0.28, Math.min(1.25, (-dx * lx - dy * ly + lz) * invLen * 1.25 + 0.28));
+          r *= dot; g *= dot; b *= dot;
+        }
+
+        if (showContours) {
+          const step = 0.055;
+          const c0 = Math.floor(h / step);
+          const cx = Math.floor(heightMap[y * W + xp] / step);
+          const cy = Math.floor(heightMap[yp * W + x] / step);
+          if (c0 !== cx || c0 !== cy) {
+            const k = h >= seaLevel ? 0.72 : 0.86;
+            r *= k; g *= k; b *= k;
+          }
+          // Crisp coastline highlight
+          const wet = h < seaLevel;
+          if (wet !== (heightMap[y * W + xp] < seaLevel) || wet !== (heightMap[yp * W + x] < seaLevel)) {
+            r = 250; g = 244; b = 215;
+          }
+        }
+
+        const idx = (y * W + x) * 4;
+        data[idx]     = Math.max(0, Math.min(255, r));
+        data[idx + 1] = Math.max(0, Math.min(255, g));
+        data[idx + 2] = Math.max(0, Math.min(255, b));
+        data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    document.getElementById('stSeed').textContent = seed;
+    document.getElementById('stLand').textContent = ((landCount / (W * H)) * 100).toFixed(1) + '%';
+    const peakM = Math.max(0, Math.round((peak - seaLevel) * 4800));
+    document.getElementById('stPeak').textContent = peakM.toLocaleString();
+  }
+
+  cv.addEventListener('pointermove', (e) => {
+    const rect = cv.getBoundingClientRect();
+    const x = Math.max(0, Math.min(W - 1, Math.floor(((e.clientX - rect.left) / rect.width) * W)));
+    const y = Math.max(0, Math.min(H - 1, Math.floor(((e.clientY - rect.top) / rect.height) * H)));
+    const h = heightMap[y * W + x];
+    const elev = Math.round((h - seaLevel) * 4800);
+    document.getElementById('stProbe').textContent =
+      `${biomeName(h, seaLevel)} (${elev >= 0 ? '+' : ''}${elev} m)`;
+  });
+
+  function setMode(m) {
+    mode = m;
+    document.getElementById('mIsland').classList.toggle('active', m === 'island');
+    document.getElementById('mArch').classList.toggle('active', m === 'arch');
+    document.getElementById('mRidge').classList.toggle('active', m === 'ridge');
+    render();
+  }
+  document.getElementById('mIsland').onclick = () => setMode('island');
+  document.getElementById('mArch').onclick = () => setMode('arch');
+  document.getElementById('mRidge').onclick = () => setMode('ridge');
+  document.getElementById('btnContours').onclick = (e) => {
+    showContours = !showContours;
+    e.target.classList.toggle('active', showContours);
+    render();
+  };
+  document.getElementById('btnShade').onclick = (e) => {
+    showShade = !showShade;
+    e.target.classList.toggle('active', showShade);
+    render();
+  };
+  document.getElementById('btnSeed').onclick = () => {
+    seed = Math.floor(Math.random() * 9999) + 1;
+    render();
+  };
+  document.getElementById('oSlider').oninput = (e) => {
+    octaves = parseInt(e.target.value, 10);
+    document.getElementById('oVal').textContent = octaves;
+    render();
+  };
+  document.getElementById('sSlider').oninput = (e) => {
+    seaLevel = parseFloat(e.target.value);
+    document.getElementById('sVal').textContent = seaLevel.toFixed(2);
+    render();
+  };
+  document.getElementById('pSlider').oninput = (e) => {
+    persistence = parseFloat(e.target.value);
+    document.getElementById('pVal').textContent = persistence.toFixed(2);
+    render();
+  };
+
+  render();
+})();
+</script>
+</body>
+</html>

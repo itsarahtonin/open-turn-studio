@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,580 | Hilbert &amp; Z-Order Space-Filling Curve Studio</title>
+<style>
+  :root { --bg:#090d16; --panel:#121a2b; --border:#243452; --ink:#e8f1ff; --muted:#8fa4c8; --accent:#38bdf8; --mint:#34d399; --amber:#f59e0b; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--ink); display:flex; flex-direction:column; min-height:100vh; }
+  header { padding:14px 22px; background:var(--panel); border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+  h1 { margin:0; font-size:18px; color:#7dd3fc; }
+  .sub { font-size:12px; color:var(--muted); }
+  main { display:grid; grid-template-columns:1fr 310px; gap:16px; padding:16px; flex:1; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px; }
+  canvas { width:100%; height:540px; display:block; border-radius:8px; background:#060911; }
+  label { display:block; font-size:12px; color:var(--muted); margin-top:10px; }
+  input[type=range], select { width:100%; margin-top:4px; }
+  select { background:#18243d; color:var(--ink); border:1px solid #355084; border-radius:6px; padding:6px; }
+  .btn-row { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
+  button { background:#1e2c4a; color:var(--ink); border:1px solid #355084; border-radius:8px; padding:7px 11px; font-size:12px; cursor:pointer; }
+  button:hover { background:#2a3e68; }
+  .kpi { background:#0b1222; border:1px solid var(--border); border-radius:8px; padding:10px; margin-top:10px; }
+  .kpi .k { font-size:11px; color:var(--muted); }
+  .kpi .v { font-size:18px; font-weight:700; color:var(--mint); margin-top:2px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act 1,580 | Hilbert &amp; Z-Order Space-Filling Curve Locality Studio</h1>
+    <div class="sub">Sweep a 1D range [a, b] to compare 2D spatial clustering compactness: Hilbert vs. Morton Z-Order vs. Row-Major</div>
+  </div>
+  <div class="sub">Century XVI Interactive Studio</div>
+</header>
+<main>
+  <div class="card">
+    <canvas id="cv" width="600" height="540"></canvas>
+  </div>
+  <div class="card">
+    <div class="kpi"><div class="k">1D Range Window Bounding-Box Area</div><div class="v" id="areaOut">0 cells</div></div>
+    <div class="kpi"><div class="k">Max / Mean Step Jump (L1 Distance)</div><div class="v" id="stepOut">1 / 1.000</div></div>
+
+    <label>Curve Family:</label>
+    <select id="mode">
+      <option value="hilbert" selected>Hilbert Curve (Continuous, L1=1)</option>
+      <option value="morton">Morton Z-Order Curve</option>
+      <option value="row">Row-Major Scan</option>
+    </select>
+
+    <label>Fractal Order k (Grid 2^k x 2^k): <b id="ordVal">4 (16x16)</b></label>
+    <input id="ord" type="range" min="1" max="6" step="1" value="4">
+
+    <label>1D Query Start (%): <b id="stVal">25%</b></label>
+    <input id="qStart" type="range" min="0" max="90" step="1" value="25">
+
+    <label>1D Query Span (%): <b id="spVal">10%</b></label>
+    <input id="qSpan" type="range" min="2" max="35" step="1" value="10">
+
+    <div class="btn-row">
+      <button id="btnAnim">Animate Sweep</button>
+      <button id="btnStop">Pause</button>
+    </div>
+    <p class="sub" style="margin-top:14px;line-height:1.5;">
+      Gold box highlights the exact 2D bounding box of the selected 1D interval [a, b]. Notice how Hilbert never teleports (every consecutive step has Manhattan distance exactly 1) and keeps 1D intervals tightly localized in 2D!
+    </p>
+  </div>
+</main>
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const modeEl = document.getElementById('mode');
+const ordEl = document.getElementById('ord');
+const stEl = document.getElementById('qStart');
+const spEl = document.getElementById('qSpan');
+const ordVal = document.getElementById('ordVal');
+const stVal = document.getElementById('stVal');
+const spVal = document.getElementById('spVal');
+const areaOut = document.getElementById('areaOut');
+const stepOut = document.getElementById('stepOut');
+
+let animId = null;
+
+function rot(n, x, y, rx, ry) {
+  if (ry === 0) {
+    if (rx === 1) { x = n - 1 - x; y = n - 1 - y; }
+    const t = x; x = y; y = t;
+  }
+  return [x, y];
+}
+
+function hilbertD2XY(n, d) {
+  let x = 0, y = 0, t = d;
+  for (let s = 1; s < n; s *= 2) {
+    const rx = 1 & Math.floor(t / 2);
+    const ry = 1 & (t ^ rx);
+    [x, y] = rot(s, x, y, rx, ry);
+    x += s * rx; y += s * ry;
+    t = Math.floor(t / 4);
+  }
+  return [x, y];
+}
+
+function mortonD2XY(d) {
+  let x = 0, y = 0, b = 0;
+  while (d > 0) {
+    x |= (d & 1) << b;
+    y |= ((d >> 1) & 1) << b;
+    d >>= 2;
+    b++;
+  }
+  return [x, y];
+}
+
+function buildPoints(mode, n) {
+  const tot = n * n, pts = new Array(tot);
+  for (let d = 0; d < tot; d++) {
+    if (mode === 'hilbert') pts[d] = hilbertD2XY(n, d);
+    else if (mode === 'morton') pts[d] = mortonD2XY(d);
+    else pts[d] = [d % n, Math.floor(d / n)];
+  }
+  return pts;
+}
+
+function render() {
+  const k = parseInt(ordEl.value, 10);
+  const n = 1 << k;
+  const tot = n * n;
+  const mode = modeEl.value;
+  ordVal.textContent = k + ' (' + n + 'x' + n + ')';
+  const spPct = parseInt(spEl.value, 10);
+  const stPct = Math.min(parseInt(stEl.value, 10), 100 - spPct);
+  stVal.textContent = stPct + '%';
+  spVal.textContent = spPct + '%';
+
+  const pts = buildPoints(mode, n);
+  let sumJ = 0, maxJ = 0;
+  for (let i = 0; i < tot - 1; i++) {
+    const j = Math.abs(pts[i+1][0] - pts[i][0]) + Math.abs(pts[i+1][1] - pts[i][1]);
+    sumJ += j; if (j > maxJ) maxJ = j;
+  }
+  stepOut.textContent = maxJ + ' / ' + (sumJ / Math.max(1, tot - 1)).toFixed(3);
+
+  const a = Math.floor((stPct / 100) * tot);
+  const b = Math.min(tot - 1, Math.max(a + 1, Math.floor(((stPct + spPct) / 100) * tot)));
+
+  let minX = n, maxX = -1, minY = n, maxY = -1;
+  for (let i = a; i <= b; i++) {
+    const [x, y] = pts[i];
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+  }
+  const area = (maxX - minX + 1) * (maxY - minY + 1);
+  areaOut.textContent = area + ' cells (' + (b - a + 1) + ' pts, ' + (100 * (b - a + 1) / area).toFixed(0) + '% fill)';
+
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const size = Math.min(cv.width, cv.height) - 36;
+  const ox = (cv.width - size) / 2, oy = (cv.height - size) / 2;
+  const cell = size / n;
+
+  // Highlighted 2D bounding box
+  ctx.fillStyle = 'rgba(245, 158, 11, 0.14)';
+  ctx.strokeStyle = '#f59e0b';
+  ctx.lineWidth = 2;
+  ctx.fillRect(ox + minX * cell, oy + minY * cell, (maxX - minX + 1) * cell, (maxY - minY + 1) * cell);
+  ctx.strokeRect(ox + minX * cell, oy + minY * cell, (maxX - minX + 1) * cell, (maxY - minY + 1) * cell);
+
+  // Full curve rainbow stroke
+  ctx.lineWidth = Math.max(1.1, Math.min(4.0, cell * 0.22));
+  ctx.lineCap = 'round';
+  for (let i = 0; i < tot - 1; i++) {
+    const [x0, y0] = pts[i], [x1, y1] = pts[i + 1];
+    const inWin = i >= a && i < b;
+    const hue = (i / tot) * 290;
+    ctx.strokeStyle = inWin ? '#fbbf24' : 'hsla(' + hue.toFixed(0) + ', 80%, 58%, 0.45)';
+    ctx.lineWidth = inWin ? Math.max(2.2, Math.min(5.0, cell * 0.34)) : Math.max(1.0, Math.min(3.0, cell * 0.18));
+    ctx.beginPath();
+    ctx.moveTo(ox + (x0 + 0.5) * cell, oy + (y0 + 0.5) * cell);
+    ctx.lineTo(ox + (x1 + 0.5) * cell, oy + (y1 + 0.5) * cell);
+    ctx.stroke();
+  }
+}
+
+document.getElementById('btnAnim').onclick = () => {
+  if (animId) return;
+  let v = parseFloat(stEl.value);
+  const step = () => {
+    const maxV = 100 - parseInt(spEl.value, 10);
+    v = (v + 0.45) % Math.max(1, maxV);
+    stEl.value = Math.round(v);
+    render();
+    animId = requestAnimationFrame(step);
+  };
+  animId = requestAnimationFrame(step);
+};
+document.getElementById('btnStop').onclick = () => { if (animId) { cancelAnimationFrame(animId); animId = null; } };
+[modeEl, ordEl, stEl, spEl].forEach(el => el.addEventListener('input', render));
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act CMLXXXV (985) — Unscented Transform (UKF) vs. Linearized EKF Polar-Banana Studio</title>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --gold:#f0b94a; --cyan:#58a6ff; --green:#3fb950; --pink:#f778ba; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; }
+  body { background:var(--bg); color:var(--text); padding:18px; }
+  h1 { font-size:1.22rem; color:var(--gold); margin-bottom:4px; }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .bar { display:flex; gap:14px; flex-wrap:wrap; align-items:center; background:var(--card); border:1px solid var(--border); padding:12px; border-radius:10px; margin-bottom:14px; }
+  label { font-size:0.83rem; color:var(--muted); display:flex; align-items:center; gap:8px; }
+  button { background:#238636; color:#fff; border:1px solid #2ea043; padding:7px 12px; border-radius:6px; font-size:0.82rem; font-weight:600; cursor:pointer; }
+  .grid { display:grid; grid-template-columns: 1.4fr 1fr; gap:14px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; }
+  .card h2 { font-size:0.82rem; text-transform:uppercase; letter-spacing:0.07em; color:var(--muted); margin-bottom:10px; }
+  canvas { width:100%; height:430px; display:block; background:#090d12; border-radius:8px; border:1px solid #21262d; }
+  .kv { display:flex; justify-content:space-between; padding:8px 0; border-bottom:1px solid #21262d; font-size:0.85rem; }
+  .kv span:last-child { font-family:monospace; font-weight:600; }
+</style>
+</head>
+<body>
+<h1>Act CMLXXXV (985) — Unscented Transform (UKF) vs. Linearized EKF Polar-Banana Studio</h1>
+<div class="sub">Slide bearing uncertainty σ_θ up to 35° and watch the true Monte Carlo radar cloud bend into a banana — see EKF's Jacobian ellipse miss the curved center while UKF's 5 sigma points nail it!</div>
+<div class="bar">
+  <label>Range σ_r = <strong id="vrLbl" style="color:var(--cyan)">0.40</strong>
+    <input id="srSl" type="range" min="0.10" max="1.20" step="0.05" value="0.40">
+  </label>
+  <label>Bearing σ_θ = <strong id="vtLbl" style="color:var(--gold)">22°</strong>
+    <input id="stSl" type="range" min="3" max="38" step="1" value="22">
+  </label>
+  <button id="btnResample">Resample 1,500 Monte Carlo Clouds</button>
+</div>
+<div class="grid">
+  <div class="card">
+    <h2>Cartesian (x, y) Cloud: True Banana (Gold Dots) vs. UKF (Green) vs. EKF (Pink Dashed)</h2>
+    <canvas id="banCanvas" width="600" height="430"></canvas>
+  </div>
+  <div class="card">
+    <h2>2nd-Order Curvature Bias Audit</h2>
+    <div class="kv"><span>Exact Analytical Mean x</span><span id="vEx" style="color:var(--gold)">—</span></div>
+    <div class="kv"><span>UKF (5 Sigma Points) Mean x</span><span id="vUkf" style="color:var(--green)">—</span></div>
+    <div class="kv"><span>EKF (Jacobian) Mean x</span><span id="vEkf" style="color:var(--pink)">—</span></div>
+    <div class="kv"><span>EKF Curvature Bias |x_EKF − x_true|</span><span id="vBiasE" style="color:var(--pink)">—</span></div>
+    <div class="kv"><span>UKF Residual Error |x_UKF − x_true|</span><span id="vBiasU" style="color:var(--green)">—</span></div>
+    <div class="kv"><span>Exact Var_x vs. EKF vs. UKF</span><span id="vVar" style="color:var(--cyan)">—</span></div>
+    <div style="margin-top:12px;font-size:0.8rem;color:var(--muted);line-height:1.55;">
+      <strong>Why EKF Fails on Curved Maps:</strong> First-order Taylor linearization assumes <code>cos(θ) ≈ 1</code> near θ = 0, completely ignoring <code>−½ θ²</code> inward bending! Julier &amp; Uhlmann's Unscented Transform propagates just <strong>2n + 1 = 5</strong> weighted sigma points through the exact nonlinear map, automatically capturing 2nd-order curvature with ZERO Jacobians!
+    </div>
+  </div>
+</div>
+<script>
+const R0 = 10.0;
+let normals = [];
+
+function genNormals() {
+  normals = [];
+  for (let i = 0; i < 1500; i++) {
+    const u1 = Math.max(1e-9, Math.random()), u2 = Math.random();
+    const z1 = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+    const z2 = Math.sqrt(-2 * Math.log(u1)) * Math.sin(2 * Math.PI * u2);
+    normals.push([z1, z2]);
+  }
+}
+
+function drawEllipse(ctx, toPx, mx, my, vx, vy, col, dash = []) {
+  ctx.save();
+  ctx.strokeStyle = col; ctx.lineWidth = 2.6; ctx.setLineDash(dash);
+  ctx.beginPath();
+  const rx = 2 * Math.sqrt(Math.max(1e-6, vx));
+  const ry = 2 * Math.sqrt(Math.max(1e-6, vy));
+  for (let i = 0; i <= 80; i++) {
+    const a = (i / 80) * Math.PI * 2;
+    const [px, py] = toPx(mx + rx * Math.cos(a), my + ry * Math.sin(a));
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+  // Center cross
+  const [cx, cy] = toPx(mx, my);
+  ctx.setLineDash([]); ctx.fillStyle = col;
+  ctx.beginPath(); ctx.arc(cx, cy, 4.5, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+}
+
+function render() {
+  const sr = Number(document.getElementById("srSl").value);
+  const stDeg = Number(document.getElementById("stSl").value);
+  const st = stDeg * Math.PI / 180;
+  document.getElementById("vrLbl").textContent = sr.toFixed(2);
+  document.getElementById("vtLbl").textContent = stDeg + "°";
+
+  // Exact analytical moments
+  const exX = R0 * Math.exp(-0.5 * st * st);
+  const exVx = (R0*R0 + sr*sr) * 0.5 * (1 + Math.exp(-2*st*st)) - exX*exX;
+  const exVy = (R0*R0 + sr*sr) * 0.5 * (1 - Math.exp(-2*st*st));
+
+  // EKF linearized moments
+  const ekfX = R0, ekfVx = sr*sr, ekfVy = R0*R0*st*st;
+
+  // UKF 5 sigma points (n=2, kappa=1, alpha=1, beta=2 -> scale = sqrt(3))
+  const sc = Math.sqrt(3);
+  const sigPolar = [[R0, 0], [R0 + sc*sr, 0], [R0 - sc*sr, 0], [R0, sc*st], [R0, -sc*st]];
+  const wm = [1/3, 1/6, 1/6, 1/6, 1/6];
+  const wc = [1/3, 1/6, 1/6, 1/6, 1/6];
+  const sigCart = sigPolar.map(([r, t]) => [r * Math.cos(t), r * Math.sin(t)]);
+  const ukfX = sigCart.reduce((s, p, i) => s + wm[i] * p[0], 0);
+  const ukfVx = sigCart.reduce((s, p, i) => s + wc[i] * Math.pow(p[0] - ukfX, 2), 0);
+  const ukfVy = sigCart.reduce((s, p, i) => s + wc[i] * Math.pow(p[1], 2), 0);
+
+  document.getElementById("vEx").textContent = exX.toFixed(4);
+  document.getElementById("vUkf").textContent = ukfX.toFixed(4);
+  document.getElementById("vEkf").textContent = ekfX.toFixed(4);
+  document.getElementById("vBiasE").textContent = Math.abs(ekfX - exX).toFixed(4);
+  document.getElementById("vBiasU").textContent = Math.abs(ukfX - exX).toFixed(4);
+  document.getElementById("vVar").textContent = `${exVx.toFixed(2)} | ${ekfVx.toFixed(2)} | ${ukfVx.toFixed(2)}`;
+
+  const cv = document.getElementById("banCanvas"), ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  // Map x in [0, 14], y in [-9, 9]
+  const toPx = (x, y) => [35 + (x / 14.5) * (cv.width - 60), cv.height / 2 - (y / 9.5) * (cv.height / 2 - 20)];
+
+  // Radar range arcs from origin
+  const [ox, oy] = toPx(0, 0);
+  ctx.strokeStyle = "#1c2430"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, oy); ctx.lineTo(cv.width, oy); ctx.stroke();
+  ctx.fillStyle = "#58a6ff"; ctx.beginPath(); ctx.arc(ox, oy, 4, 0, Math.PI*2); ctx.fill();
+  ctx.font = "11px monospace"; ctx.fillText("Radar (0,0)", ox + 6, oy - 8);
+
+  // Monte Carlo true banana cloud
+  ctx.fillStyle = "rgba(240, 185, 74, 0.32)";
+  for (const [z1, z2] of normals) {
+    const r = R0 + sr * z1, th = st * z2;
+    const [px, py] = toPx(r * Math.cos(th), r * Math.sin(th));
+    ctx.fillRect(px - 1, py - 1, 2.2, 2.2);
+  }
+
+  // Ellipses (2-sigma contours)
+  drawEllipse(ctx, toPx, ekfX, 0, ekfVx, ekfVy, "#f778ba", [6, 4]);
+  drawEllipse(ctx, toPx, ukfX, 0, ukfVx, ukfVy, "#3fb950", []);
+
+  // Plot the 5 transformed UKF sigma points!
+  for (const [sx, sy] of sigCart) {
+    const [px, py] = toPx(sx, sy);
+    ctx.fillStyle = "#ffffff"; ctx.strokeStyle = "#3fb950"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(px, py, 4.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+}
+
+["srSl","stSl"].forEach(id => document.getElementById(id).oninput = render);
+document.getElementById("btnResample").onclick = () => { genNormals(); render(); };
+genNormals();
+render();
+</script>
+</body>
+</html>

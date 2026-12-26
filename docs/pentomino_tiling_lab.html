@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CCLXIV · Live Knuth Dancing Links (DLX) Pentomino Tiling Lab</title>
+<style>
+  :root {
+    --bg: #f5f6fa;
+    --panel: #ffffff;
+    --ink: #161b29;
+    --muted: #5a647c;
+    --border: #d6dde9;
+    --accent: #4f46e5;
+    --hole: #1e293b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b0f1a;
+      --panel: #131a2b;
+      --ink: #ecf0fa;
+      --muted: #93a2bd;
+      --border: #25324c;
+      --accent: #818cf8;
+      --hole: #050811;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 18px 20px 32px; }
+  h1 { margin: 0; font-size: 1.35rem; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); font-size: 0.88rem; margin: 3px 0 14px; }
+  .bar {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px; margin-bottom: 14px;
+  }
+  button, select {
+    font: inherit; font-size: 0.86rem; padding: 6px 11px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--bg); color: var(--ink);
+    cursor: pointer;
+  }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  button:hover, select:hover { border-color: var(--accent); }
+  .stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px; margin-bottom: 14px;
+  }
+  .stat {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 9px 12px;
+  }
+  .stat .k { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .stat .v { font-size: 1.12rem; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .stage {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 16px; display: flex; flex-direction: column;
+    align-items: center; gap: 12px; content-visibility: auto;
+  }
+  canvas {
+    display: block; max-width: 100%; border-radius: 10px; cursor: pointer;
+  }
+  .hint { font-size: 0.82rem; color: var(--muted); text-align: center; }
+  .palette {
+    display: flex; flex-wrap: wrap; gap: 6px; justify-content: center;
+  }
+  .chip {
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    font-size: 0.8rem; font-weight: 700; padding: 3px 9px; border-radius: 6px;
+    color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.35);
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Live Knuth Dancing Links (DLX) · 12-Pentomino Tiling Workshop</h1>
+  <p class="sub">Act CCLXIV (264) · Real-time Algorithm X Exact Cover solver running inside your browser — solve classic rectangles or punch custom 4-cell holes in an 8&times;8 chessboard!</p>
+
+  <div class="bar">
+    <label>Board:
+      <select id="boardSel">
+        <option value="6x10" selected>6 &times; 10 Rectangle (2,339 unique solutions)</option>
+        <option value="5x12">5 &times; 12 Rectangle (1,010 unique solutions)</option>
+        <option value="4x15">4 &times; 15 Rectangle (368 unique solutions)</option>
+        <option value="3x20">3 &times; 20 Rectangle (2 unique solutions!)</option>
+        <option value="8x8center">8 &times; 8 Chessboard &minus; Center 2&times;2 (65 solutions)</option>
+        <option value="8x8corners">8 &times; 8 Chessboard &minus; 4 Corners (2,170 solutions)</option>
+        <option value="8x8custom">8 &times; 8 Custom Hole (Click 4 squares!)</option>
+      </select>
+    </label>
+    <button id="btnSolve" class="primary">Find Next Solution</button>
+    <button id="btnRand">Random Shuffle Solve</button>
+    <button id="btnClearHoles">Reset 8&times;8 Holes</button>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><div class="k">Board Geometry</div><div class="v" id="stBoard">6 &times; 10 (60 cells)</div></div>
+    <div class="stat"><div class="k">Status</div><div class="v" id="stStatus">Solved!</div></div>
+    <div class="stat"><div class="k">DLX Search Nodes</div><div class="v" id="stNodes">0</div></div>
+    <div class="stat"><div class="k">Solve Time</div><div class="v" id="stTime">0.0 ms</div></div>
+    <div class="stat"><div class="k">Solution # Shown</div><div class="v" id="stIndex">1</div></div>
+  </div>
+
+  <div class="stage">
+    <canvas id="boardCanvas" width="760" height="440"></canvas>
+    <div class="hint" id="hintText">Click "Find Next Solution" or "Random Shuffle Solve" to watch Knuth's toroidal links pack all 12 pentominoes without overlap.</div>
+    <div class="palette" id="palette"></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const PENTOS = {
+    F: [[0,1],[0,2],[1,0],[1,1],[2,1]],
+    I: [[0,0],[0,1],[0,2],[0,3],[0,4]],
+    L: [[0,0],[1,0],[2,0],[3,0],[3,1]],
+    N: [[0,1],[1,1],[2,0],[2,1],[3,0]],
+    P: [[0,0],[0,1],[1,0],[1,1],[2,0]],
+    T: [[0,0],[0,1],[0,2],[1,1],[2,1]],
+    U: [[0,0],[0,2],[1,0],[1,1],[1,2]],
+    V: [[0,0],[1,0],[2,0],[2,1],[2,2]],
+    W: [[0,0],[1,0],[1,1],[2,1],[2,2]],
+    X: [[0,1],[1,0],[1,1],[1,2],[2,1]],
+    Y: [[0,1],[1,0],[1,1],[2,1],[3,1]],
+    Z: [[0,0],[0,1],[1,1],[2,1],[2,2]]
+  };
+  const COLORS = {
+    F: '#e11d48', I: '#2563eb', L: '#d97706', N: '#059669',
+    P: '#7c3aed', T: '#0891b2', U: '#db2777', V: '#4f46e5',
+    W: '#ea580c', X: '#dc2626', Y: '#0d9488', Z: '#65a30d'
+  };
+  const NAMES = Object.keys(PENTOS);
+
+  const paletteEl = document.getElementById('palette');
+  NAMES.forEach(n => {
+    const el = document.createElement('span');
+    el.className = 'chip';
+    el.style.background = COLORS[n];
+    el.textContent = n;
+    paletteEl.appendChild(el);
+  });
+
+  function orientations(cells) {
+    const seen = new Map();
+    for (const flip of [false, true]) {
+      let pts = flip ? cells.map(([r, c]) => [-r, c]) : cells.map(p => [p[0], p[1]]);
+      for (let rot = 0; rot < 4; rot++) {
+        const mr = Math.min(...pts.map(p => p[0]));
+        const mc = Math.min(...pts.map(p => p[1]));
+        const norm = pts.map(([r, c]) => [r - mr, c - mc]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+        const key = norm.map(p => p[0] + ',' + p[1]).join(';');
+        if (!seen.has(key)) seen.set(key, norm);
+        pts = pts.map(([r, c]) => [c, -r]);
+      }
+    }
+    return [...seen.values()];
+  }
+  const ALL_ORIENTS = Object.fromEntries(NAMES.map(n => [n, orientations(PENTOS[n])]));
+
+  class DLX {
+    constructor(nCols) {
+      this.L = new Int32Array(nCols + 1);
+      this.R = new Int32Array(nCols + 1);
+      this.U = new Int32Array(nCols + 1);
+      this.D = new Int32Array(nCols + 1);
+      this.C = new Int32Array(nCols + 1);
+      this.S = new Int32Array(nCols + 1);
+      this.rowId = new Int32Array(nCols + 1);
+      this.cap = nCols + 1;
+      this.len = nCols + 1;
+      for (let i = 0; i <= nCols; i++) {
+        this.L[i] = i - 1;
+        this.R[i] = i + 1;
+        this.U[i] = i;
+        this.D[i] = i;
+        this.C[i] = i;
+        this.rowId[i] = -1;
+      }
+      this.L[0] = nCols;
+      this.R[nCols] = 0;
+      this.nodes = 0;
+    }
+    ensure(extra) {
+      if (this.len + extra <= this.cap) return;
+      const ncap = Math.max(this.cap * 2, this.len + extra + 1024);
+      const grow = (arr) => { const next = new Int32Array(ncap); next.set(arr); return next; };
+      this.L = grow(this.L); this.R = grow(this.R);
+      this.U = grow(this.U); this.D = grow(this.D);
+      this.C = grow(this.C); this.rowId = grow(this.rowId);
+      this.cap = ncap;
+    }
+    addRow(rid, cols) {
+      this.ensure(cols.length);
+      const first = this.len;
+      for (let idx = 0; idx < cols.length; idx++) {
+        const c = cols[idx] + 1;
+        const node = this.len++;
+        const u = this.U[c];
+        this.U[node] = u;
+        this.D[node] = c;
+        this.D[u] = node;
+        this.U[c] = node;
+        this.C[node] = c;
+        this.S[c]++;
+        this.rowId[node] = rid;
+        if (idx === 0) {
+          this.L[node] = node; this.R[node] = node;
+        } else {
+          const prev = node - 1;
+          this.L[node] = prev; this.R[node] = first;
+          this.R[prev] = node; this.L[first] = node;
+        }
+      }
+    }
+    cover(c) {
+      const { L, R, U, D, C, S } = this;
+      R[L[c]] = R[c]; L[R[c]] = L[c];
+      for (let i = D[c]; i !== c; i = D[i]) {
+        for (let j = R[i]; j !== i; j = R[j]) {
+          U[D[j]] = U[j]; D[U[j]] = D[j]; S[C[j]]--;
+        }
+      }
+    }
+    uncover(c) {
+      const { L, R, U, D, C, S } = this;
+      for (let i = U[c]; i !== c; i = U[i]) {
+        for (let j = L[i]; j !== i; j = L[j]) {
+          S[C[j]]++; U[D[j]] = j; D[U[j]] = j;
+        }
+      }
+      R[L[c]] = c; L[R[c]] = c;
+    }
+    solveOne(skipCount, maxNodes = 900000) {
+      const { R, D, L, C, S, rowId } = this;
+      let found = null;
+      let skipped = 0;
+      const cur = [];
+      this.nodes = 0;
+      let aborted = false;
+
+      const search = () => {
+        this.nodes++;
+        if (this.nodes > maxNodes) { aborted = true; return true; }
+        let c = R[0];
+        if (c === 0) {
+          if (skipped < skipCount) { skipped++; return false; }
+          found = cur.slice();
+          return true;
+        }
+        let bestC = c, bestS = S[c];
+        if (bestS === 0) return false;
+        if (bestS > 1) {
+          for (let j = R[c]; j !== 0; j = R[j]) {
+            const sj = S[j];
+            if (sj < bestS) { bestS = sj; bestC = j; if (sj <= 1) break; }
+          }
+        }
+        if (bestS === 0) return false;
+        this.cover(bestC);
+        for (let r = D[bestC]; r !== bestC; r = D[r]) {
+          cur.push(rowId[r]);
+          for (let j = R[r]; j !== r; j = R[j]) this.cover(C[j]);
+          if (search()) {
+            for (let j = L[r]; j !== r; j = L[j]) this.uncover(C[j]);
+            cur.pop();
+            this.uncover(bestC);
+            return true;
+          }
+          for (let j = L[r]; j !== r; j = L[j]) this.uncover(C[j]);
+          cur.pop();
+        }
+        this.uncover(bestC);
+        return false;
+      };
+      search();
+      return { found, nodes: this.nodes, aborted };
+    }
+  }
+
+  const canvas = document.getElementById('boardCanvas');
+  const ctx = canvas.getContext('2d');
+  const boardSel = document.getElementById('boardSel');
+  const stBoard = document.getElementById('stBoard');
+  const stStatus = document.getElementById('stStatus');
+  const stNodes = document.getElementById('stNodes');
+  const stTime = document.getElementById('stTime');
+  const stIndex = document.getElementById('stIndex');
+  const hintText = document.getElementById('hintText');
+
+  let rows = 6, cols = 10;
+  let holes = new Set();
+  let grid = [];
+  let solIdx = 0;
+  let lastLayout = { ox: 0, oy: 0, cell: 50 };
+
+  function configureBoard(kind) {
+    holes = new Set();
+    solIdx = 0;
+    if (kind === '6x10') { rows = 6; cols = 10; }
+    else if (kind === '5x12') { rows = 5; cols = 12; }
+    else if (kind === '4x15') { rows = 4; cols = 15; }
+    else if (kind === '3x20') { rows = 3; cols = 20; }
+    else if (kind === '8x8center') {
+      rows = 8; cols = 8;
+      ['3,3','3,4','4,3','4,4'].forEach(k => holes.add(k));
+    } else if (kind === '8x8corners') {
+      rows = 8; cols = 8;
+      ['0,0','0,7','7,0','7,7'].forEach(k => holes.add(k));
+    } else if (kind === '8x8custom') {
+      rows = 8; cols = 8;
+      ['2,2','2,5','5,2','5,5'].forEach(k => holes.add(k));
+    }
+    hintText.textContent = kind === '8x8custom'
+      ? 'Click any cells on the 8\u00D78 board to toggle holes (need exactly 4 holes = 60 active cells), then click Solve!'
+      : 'Click "Find Next Solution" or "Random Shuffle Solve" to pack all 12 pentominoes via live JavaScript Dancing Links.';
+  }
+
+  function solveCurrent(randomizeOrder) {
+    const activeCells = [];
+    const cellToCol = new Map();
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (!holes.has(r + ',' + c)) {
+          cellToCol.set(r + ',' + c, activeCells.length);
+          activeCells.push([r, c]);
+        }
+      }
+    }
+    stBoard.textContent = `${rows} \u00D7 ${cols} (${activeCells.length} cells)`;
+    if (activeCells.length !== 60) {
+      grid = Array.from({ length: rows }, () => Array(cols).fill(null));
+      stStatus.textContent = `Need 60 cells (${activeCells.length})`;
+      drawBoard();
+      return;
+    }
+
+    const t0 = performance.now();
+    const dlx = new DLX(12 + 60);
+    const placements = [];
+    const rowEntries = [];
+
+    for (let pi = 0; pi < NAMES.length; pi++) {
+      const name = NAMES[pi];
+      for (const shape of ALL_ORIENTS[name]) {
+        const maxR = Math.max(...shape.map(p => p[0]));
+        const maxC = Math.max(...shape.map(p => p[1]));
+        for (let r0 = 0; r0 <= rows - 1 - maxR; r0++) {
+          for (let c0 = 0; c0 <= cols - 1 - maxC; c0++) {
+            const cells = [];
+            let ok = true;
+            for (const [dr, dc] of shape) {
+              const rr = r0 + dr, cc = c0 + dc;
+              if (holes.has(rr + ',' + cc)) { ok = false; break; }
+              cells.push([rr, cc]);
+            }
+            if (!ok) continue;
+            const rid = placements.length;
+            placements.push({ name, cells });
+            const colIdxs = [pi, ...cells.map(([rr, cc]) => 12 + cellToCol.get(rr + ',' + cc))];
+            rowEntries.push({ rid, colIdxs });
+          }
+        }
+      }
+    }
+
+    if (randomizeOrder) {
+      for (let i = rowEntries.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = rowEntries[i]; rowEntries[i] = rowEntries[j]; rowEntries[j] = tmp;
+      }
+      solIdx = 0;
+    }
+
+    for (const e of rowEntries) dlx.addRow(e.rid, e.colIdxs);
+    const skip = randomizeOrder ? 0 : solIdx;
+    const res = dlx.solveOne(skip);
+    const ms = performance.now() - t0;
+
+    stNodes.textContent = res.nodes.toLocaleString();
+    stTime.textContent = `${ms.toFixed(2)} ms`;
+
+    grid = Array.from({ length: rows }, () => Array(cols).fill(null));
+    if (res.found) {
+      for (const rid of res.found) {
+        const pl = placements[rid];
+        for (const [r, c] of pl.cells) grid[r][c] = pl.name;
+      }
+      stStatus.textContent = 'Exact Cover!';
+      stIndex.textContent = randomizeOrder ? 'Random' : `#${solIdx + 1}`;
+      if (!randomizeOrder) solIdx++;
+    } else {
+      stStatus.textContent = res.aborted ? 'Search Cap Hit' : (solIdx > 0 ? 'Wrapped to #1' : 'UNSAT (No Tiling!)');
+      if (!res.aborted && solIdx > 0) {
+        solIdx = 0;
+        solveCurrent(false);
+        return;
+      }
+    }
+    drawBoard();
+  }
+
+  function drawBoard() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const maxW = Math.min(780, canvas.parentElement.clientWidth - 32);
+    const cell = Math.max(24, Math.min(58, Math.floor(Math.min(maxW / cols, 410 / rows))));
+    const W = cols * cell + 20;
+    const H = rows * cell + 20;
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const ox = 10, oy = 10;
+    lastLayout = { ox, oy, cell };
+    ctx.clearRect(0, 0, W, H);
+
+    const isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    const holeCol = isDark ? '#070b14' : '#1e293b';
+    const emptyCol = isDark ? '#1a2338' : '#e2e8f0';
+
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const x = ox + c * cell, y = oy + r * cell;
+        const isHole = holes.has(r + ',' + c);
+        const p = grid[r] && grid[r][c];
+        ctx.fillStyle = isHole ? holeCol : (p ? COLORS[p] : emptyCol);
+        ctx.fillRect(x, y, cell, cell);
+        if (isHole) {
+          ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(x + 6, y + 6); ctx.lineTo(x + cell - 6, y + cell - 6);
+          ctx.moveTo(x + cell - 6, y + 6); ctx.lineTo(x + 6, y + cell - 6);
+          ctx.stroke();
+        } else if (p) {
+          ctx.fillStyle = 'rgba(255,255,255,0.88)';
+          ctx.font = `bold ${Math.max(11, Math.floor(cell * 0.36))}px ui-monospace, monospace`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(p, x + cell / 2, y + cell / 2);
+        }
+      }
+    }
+
+    // Crisp outer boundaries between DIFFERENT pentomino pieces
+    ctx.strokeStyle = isDark ? '#090d16' : '#ffffff';
+    ctx.lineWidth = 2.6;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const p = grid[r] && grid[r][c];
+        const x = ox + c * cell, y = oy + r * cell;
+        if (c + 1 < cols && p !== (grid[r] && grid[r][c + 1])) {
+          ctx.beginPath(); ctx.moveTo(x + cell, y); ctx.lineTo(x + cell, y + cell); ctx.stroke();
+        }
+        if (r + 1 < rows && p !== (grid[r + 1] && grid[r + 1][c])) {
+          ctx.beginPath(); ctx.moveTo(x, y + cell); ctx.lineTo(x + cell, y + cell); ctx.stroke();
+        }
+      }
+    }
+    ctx.strokeStyle = isDark ? '#334155' : '#0f172a';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(ox, oy, cols * cell, rows * cell);
+  }
+
+  canvas.addEventListener('click', (ev) => {
+    if (boardSel.value !== '8x8custom') return;
+    const rect = canvas.getBoundingClientRect();
+    const c = Math.floor((ev.clientX - rect.left - lastLayout.ox) / lastLayout.cell);
+    const r = Math.floor((ev.clientY - rect.top - lastLayout.oy) / lastLayout.cell);
+    if (r < 0 || r >= rows || c < 0 || c >= cols) return;
+    const key = r + ',' + c;
+    if (holes.has(key)) holes.delete(key);
+    else holes.add(key);
+    solIdx = 0;
+    solveCurrent(false);
+  });
+
+  boardSel.addEventListener('change', () => { configureBoard(boardSel.value); solveCurrent(false); });
+  document.getElementById('btnSolve').addEventListener('click', () => solveCurrent(false));
+  document.getElementById('btnRand').addEventListener('click', () => solveCurrent(true));
+  document.getElementById('btnClearHoles').addEventListener('click', () => {
+    boardSel.value = '8x8custom';
+    configureBoard('8x8custom');
+    holes.clear();
+    grid = Array.from({ length: 8 }, () => Array(8).fill(null));
+    stBoard.textContent = '8 \u00D7 8 (64 cells)';
+    stStatus.textContent = 'Click 4 holes!';
+    drawBoard();
+  });
+
+  window.addEventListener('resize', drawBoard);
+  configureBoard('6x10');
+  solveCurrent(false);
+})();
+</script>
+</body>
+</html>

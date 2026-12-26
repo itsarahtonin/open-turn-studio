@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CCCLXXXI — Dynamic Time Warping (DTW) &amp; Cost-Matrix Lab</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --panel: #0f1729;
+    --border: #1f3050;
+    --text: #e6eefc;
+    --muted: #8ea5ce;
+    --cyan: #38bdf8;
+    --gold: #f59e0b;
+    --coral: #fb7185;
+    --emerald: #34d399;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 18px;
+    background: radial-gradient(circle at 20% 0%, #122142 0%, var(--bg) 68%);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  .wrap { max-width: 1140px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+    gap: 10px; margin-bottom: 14px;
+  }
+  h1 { margin: 0; font-size: 1.32rem; }
+  .badge {
+    font-size: 0.78rem; color: var(--gold); background: rgba(245,158,11,0.13);
+    border: 1px solid rgba(245,158,11,0.38); padding: 3px 9px; border-radius: 999px;
+  }
+  .sub { color: var(--muted); font-size: 0.87rem; margin-top: 3px; }
+  .grid { display: grid; grid-template-columns: 1.25fr 0.95fr; gap: 14px; }
+  @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px; box-shadow: 0 10px 28px rgba(0,0,0,0.35);
+  }
+  .head {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 0.84rem; margin-bottom: 8px;
+  }
+  .head span { color: var(--muted); font-size: 0.77rem; }
+  canvas {
+    width: 100%; height: auto; display: block;
+    border-radius: 8px; border: 1px solid #223557; background: #050912;
+  }
+  canvas#wave { aspect-ratio: 16 / 10; cursor: crosshair; }
+  canvas#mat { aspect-ratio: 1 / 1; }
+  .ctrl-grid {
+    margin-top: 14px; display: grid; grid-template-columns: 1.4fr 1.3fr 1.1fr; gap: 12px;
+  }
+  @media (max-width: 880px) { .ctrl-grid { grid-template-columns: 1fr; } }
+  .sec-title { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+  .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+  button {
+    background: #162441; color: var(--text); border: 1px solid #293e66;
+    border-radius: 7px; padding: 6px 10px; font-size: 0.8rem; cursor: pointer;
+  }
+  button:hover { border-color: var(--cyan); background: #1e3157; }
+  button.active { background: rgba(56,189,248,0.22); border-color: var(--cyan); font-weight: 600; }
+  .slider-row { margin-top: 7px; font-size: 0.8rem; }
+  .slider-head { display: flex; justify-content: space-between; color: var(--muted); }
+  .slider-head span:last-child { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: var(--cyan); margin-top: 3px; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+  .st { background: #0a1020; border: 1px solid #1b2a47; border-radius: 7px; padding: 6px 8px; }
+  .st .k { font-size: 0.69rem; color: var(--muted); }
+  .st .v { font-size: 0.94rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .hint { font-size: 0.76rem; color: var(--muted); margin-top: 6px; line-height: 1.4; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Dynamic Time Warping (DTW) &amp; Cost-Matrix Observatory</h1>
+      <div class="sub">Elastic peak-to-peak correspondence vs. lock-step Euclidean struts &mdash; drag across the lower waveform to sketch your own query!</div>
+    </div>
+    <span class="badge">Act CCCLXXXI (381)</span>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <div class="head">
+        <strong>Signal Alignment (Top: Reference &bull; Bottom: Warped Query)</strong>
+        <span id="strut-leg"><span style="color:var(--gold)">&#9644;</span> DTW Elastic Struts</span>
+      </div>
+      <canvas id="wave" width="600" height="375"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="head">
+        <strong>Accumulated Cost Matrix D[i, j] &amp; Warp Path</strong>
+        <span>Cyan band = Sakoe&ndash;Chiba window</span>
+      </div>
+      <canvas id="mat" width="420" height="420"></canvas>
+    </div>
+  </div>
+
+  <div class="ctrl-grid">
+    <div class="card">
+      <div class="sec-title">Waveform Archetype &amp; Mode</div>
+      <div class="btns">
+        <button id="p-ecg" class="active">Twin-Peak ECG</button>
+        <button id="p-chirp">FM Chirp</button>
+        <button id="p-biphasic">Biphasic Dip</button>
+        <button id="p-triple">Triple Ripple</button>
+      </div>
+      <div class="btns" style="margin-top:8px;">
+        <button id="m-dtw" class="active">Show DTW Elastic</button>
+        <button id="m-euc">Show Euclidean Lock-Step</button>
+        <button id="b-reset">Reset Query Sketch</button>
+      </div>
+      <div class="hint">
+        Click &amp; drag inside the lower waveform band to sculpt the Query curve live and watch the DP heatmap and golden warp path bend in real time.
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="sec-title">Time Distortion &amp; Sakoe&ndash;Chiba Band</div>
+      <div class="slider-row">
+        <div class="slider-head"><span>Nonlinear Warp Exponent p</span><span id="lbl-p">1.65</span></div>
+        <input id="sl-p" type="range" min="0.50" max="2.20" step="0.05" value="1.65" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>Phase Shift &Delta;t</span><span id="lbl-sh">0.06</span></div>
+        <input id="sl-sh" type="range" min="-0.22" max="0.22" step="0.01" value="0.06" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>Sakoe&ndash;Chiba Band w</span><span id="lbl-w">22 (Free)</span></div>
+        <input id="sl-w" type="range" min="2" max="50" step="1" value="22" />
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="sec-title">Live Distance Audit</div>
+      <div class="stats">
+        <div class="st"><div class="k">Euclidean Dist</div><div class="v" id="st-euc" style="color:var(--coral)">--</div></div>
+        <div class="st"><div class="k">DTW Dist</div><div class="v" id="st-dtw" style="color:var(--emerald)">--</div></div>
+        <div class="st"><div class="k">DTW Reduction</div><div class="v" id="st-rat" style="color:var(--gold)">--</div></div>
+        <div class="st"><div class="k">Warp Path Steps</div><div class="v" id="st-len">--</div></div>
+      </div>
+      <div class="hint" id="band-note">
+        Try shrinking Sakoe&ndash;Chiba band <strong>w</strong> below the peak offset &mdash; watch DTW distance spike once the band forbids the true peak alignment!
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const N = 64;
+  const wCanvas = document.getElementById('wave');
+  const wctx = wCanvas.getContext('2d');
+  const mCanvas = document.getElementById('mat');
+  const mctx = mCanvas.getContext('2d');
+
+  let preset = 'ecg';
+  let strutMode = 'dtw';
+  let warpP = 1.65;
+  let phaseShift = 0.06;
+  let band = 22;
+  let customSketch = false;
+
+  let refSig = new Float64Array(N);
+  let qrySig = new Float64Array(N);
+  let dpGrid = null;
+  let warpPath = [];
+  let dtwDist = 0, eucDist = 0;
+
+  function evalWave(kind, t) {
+    if (kind === 'ecg') {
+      return 1.25 * Math.exp(-(((t - 0.35) / 0.06) ** 2)) + 0.88 * Math.exp(-(((t - 0.65) / 0.07) ** 2)) - 0.35;
+    }
+    if (kind === 'chirp') {
+      return Math.sin(2 * Math.PI * (1.2 * t + 2.4 * t * t)) * Math.exp(-(((t - 0.5) / 0.38) ** 2));
+    }
+    if (kind === 'biphasic') {
+      return 1.15 * Math.exp(-(((t - 0.37) / 0.07) ** 2)) - 1.10 * Math.exp(-(((t - 0.63) / 0.07) ** 2));
+    }
+    return 1.0 * Math.exp(-(((t - 0.27) / 0.055) ** 2)) - 0.92 * Math.exp(-(((t - 0.50) / 0.055) ** 2)) + 1.0 * Math.exp(-(((t - 0.73) / 0.055) ** 2));
+  }
+
+  function rebuildSignals() {
+    for (let i = 0; i < N; i++) {
+      const u = i / (N - 1);
+      refSig[i] = evalWave(preset, u);
+      if (!customSketch) {
+        const tw = Math.min(1, Math.max(0, Math.pow(u, warpP) + phaseShift));
+        qrySig[i] = evalWave(preset, tw);
+      }
+    }
+    solveDTW();
+    render();
+  }
+
+  function solveDTW() {
+    let eSq = 0;
+    for (let i = 0; i < N; i++) {
+      const d = refSig[i] - qrySig[i];
+      eSq += d * d;
+    }
+    eucDist = Math.sqrt(eSq);
+
+    const INF = 1e15;
+    const dp = Array.from({ length: N + 1 }, () => new Float64Array(N + 1).fill(INF));
+    dp[0][0] = 0;
+    for (let i = 1; i <= N; i++) {
+      const j0 = Math.max(1, i - band);
+      const j1 = Math.min(N, i + band);
+      for (let j = j0; j <= j1; j++) {
+        const diff = refSig[i - 1] - qrySig[j - 1];
+        const cost = diff * diff;
+        let best = dp[i - 1][j - 1];
+        if (dp[i - 1][j] < best) best = dp[i - 1][j];
+        if (dp[i][j - 1] < best) best = dp[i][j - 1];
+        dp[i][j] = cost + best;
+      }
+    }
+    dpGrid = dp;
+    dtwDist = Math.sqrt(dp[N][N]);
+
+    // Backtrack optimal path
+    const path = [];
+    let i = N, j = N;
+    while (i > 0 && j > 0) {
+      path.push([i - 1, j - 1]);
+      const cd = dp[i - 1][j - 1], cu = dp[i - 1][j], cl = dp[i][j - 1];
+      if (cd <= cu && cd <= cl) { i--; j--; }
+      else if (cu <= cl) { i--; }
+      else { j--; }
+    }
+    path.reverse();
+    warpPath = path;
+
+    document.getElementById('st-euc').textContent = eucDist.toFixed(3);
+    document.getElementById('st-dtw').textContent = dtwDist.toFixed(3);
+    const ratio = eucDist / Math.max(dtwDist, 1e-4);
+    document.getElementById('st-rat').textContent = ratio.toFixed(1) + 'x';
+    document.getElementById('st-len').textContent = `${path.length} / ${N}`;
+  }
+
+  function renderWaves() {
+    const W = wCanvas.width, H = wCanvas.height;
+    wctx.fillStyle = '#050912';
+    wctx.fillRect(0, 0, W, H);
+
+    const padL = 36, padR = 20;
+    const xOf = (i) => padL + (i / (N - 1)) * (W - padL - padR);
+    const yTop = (v) => 98 - v * 52;
+    const yBot = (v) => 278 - v * 52;
+
+    // Subtle baselines and divider
+    wctx.strokeStyle = 'rgba(148,163,184,0.14)';
+    wctx.lineWidth = 1;
+    for (const y of [98, 188, 278]) {
+      wctx.beginPath(); wctx.moveTo(padL, y); wctx.lineTo(W - padR, y); wctx.stroke();
+    }
+    wctx.fillStyle = '#64748b';
+    wctx.font = '11px system-ui';
+    wctx.fillText('Reference X(i)', padL, 22);
+    wctx.fillText(customSketch ? 'Query Y(j) [Custom Sketch]' : 'Query Y(j) [Drag here to sketch]', padL, 206);
+
+    // Draw correspondence struts
+    if (strutMode === 'dtw') {
+      const step = Math.max(1, Math.floor(warpPath.length / 42));
+      for (let k = 0; k < warpPath.length; k += step) {
+        const [i, j] = warpPath[k];
+        const err = Math.abs(refSig[i] - qrySig[j]);
+        wctx.beginPath();
+        wctx.moveTo(xOf(i), yTop(refSig[i]));
+        wctx.lineTo(xOf(j), yBot(qrySig[j]));
+        wctx.strokeStyle = err < 0.12 ? 'rgba(245, 158, 11, 0.42)' : 'rgba(251, 113, 133, 0.48)';
+        wctx.lineWidth = 1.25;
+        wctx.stroke();
+      }
+    } else {
+      for (let i = 0; i < N; i += 2) {
+        wctx.beginPath();
+        wctx.moveTo(xOf(i), yTop(refSig[i]));
+        wctx.lineTo(xOf(i), yBot(qrySig[i]));
+        wctx.strokeStyle = 'rgba(251, 113, 133, 0.42)';
+        wctx.lineWidth = 1.25;
+        wctx.stroke();
+      }
+    }
+
+    // Draw Reference Curve (Cyan)
+    wctx.beginPath();
+    for (let i = 0; i < N; i++) {
+      const x = xOf(i), y = yTop(refSig[i]);
+      if (i === 0) wctx.moveTo(x, y); else wctx.lineTo(x, y);
+    }
+    wctx.strokeStyle = '#38bdf8';
+    wctx.lineWidth = 2.8;
+    wctx.stroke();
+
+    // Draw Query Curve (Emerald)
+    wctx.beginPath();
+    for (let j = 0; j < N; j++) {
+      const x = xOf(j), y = yBot(qrySig[j]);
+      if (j === 0) wctx.moveTo(x, y); else wctx.lineTo(x, y);
+    }
+    wctx.strokeStyle = '#34d399';
+    wctx.lineWidth = 2.8;
+    wctx.stroke();
+  }
+
+  function renderMatrix() {
+    const W = mCanvas.width, H = mCanvas.height;
+    mctx.fillStyle = '#050912';
+    mctx.fillRect(0, 0, W, H);
+    const pad = 28;
+    const size = W - pad * 2;
+    const cell = size / N;
+
+    // Normalize log cost inside valid Sakoe-Chiba band
+    let maxVal = 1e-6;
+    for (let i = 1; i <= N; i++) {
+      for (let j = 1; j <= N; j++) {
+        if (dpGrid[i][j] < 1e14 && dpGrid[i][j] > maxVal) maxVal = dpGrid[i][j];
+      }
+    }
+    const logMax = Math.log1p(maxVal);
+
+    for (let i = 0; i < N; i++) {
+      for (let j = 0; j < N; j++) {
+        const v = dpGrid[i + 1][j + 1];
+        const px = pad + i * cell;
+        const py = pad + (N - 1 - j) * cell;
+        if (v > 1e14) {
+          mctx.fillStyle = '#080e1c';
+        } else {
+          const t = Math.log1p(v) / Math.max(logMax, 1e-6);
+          const r = Math.round(14 + Math.pow(t, 0.85) * 230);
+          const g = Math.round(24 + Math.pow(t, 1.45) * 105);
+          const b = Math.round(58 + (1 - t) * 145);
+          mctx.fillStyle = `rgb(${r},${g},${b})`;
+        }
+        mctx.fillRect(px, py, cell + 0.5, cell + 0.5);
+      }
+    }
+
+    // Diagonal lock-step reference line (dashed)
+    mctx.save();
+    mctx.setLineDash([4, 4]);
+    mctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    mctx.lineWidth = 1.2;
+    mctx.beginPath();
+    mctx.moveTo(pad, pad + size);
+    mctx.lineTo(pad + size, pad);
+    mctx.stroke();
+    mctx.restore();
+
+    // Sakoe-Chiba band boundary lines
+    if (band < N - 1) {
+      mctx.strokeStyle = 'rgba(56,189,248,0.75)';
+      mctx.lineWidth = 1.4;
+      const bPx = band * cell;
+      mctx.beginPath();
+      mctx.moveTo(pad + bPx, pad + size);
+      mctx.lineTo(pad + size, pad + bPx);
+      mctx.moveTo(pad, pad + size - bPx);
+      mctx.lineTo(pad + size - bPx, pad);
+      mctx.stroke();
+    }
+
+    // Optimal golden warp path
+    mctx.beginPath();
+    for (let k = 0; k < warpPath.length; k++) {
+      const [i, j] = warpPath[k];
+      const px = pad + (i + 0.5) * cell;
+      const py = pad + (N - 1 - j + 0.5) * cell;
+      if (k === 0) mctx.moveTo(px, py); else mctx.lineTo(px, py);
+    }
+    mctx.strokeStyle = '#fbbf24';
+    mctx.lineWidth = 3.0;
+    mctx.stroke();
+
+    // Axis labels
+    mctx.fillStyle = '#8ea5ce';
+    mctx.font = '11px system-ui';
+    mctx.fillText('Reference index i ->', pad + size * 0.34, H - 8);
+    mctx.save();
+    mctx.translate(12, pad + size * 0.68);
+    mctx.rotate(-Math.PI / 2);
+    mctx.fillText('Query index j ->', 0, 0);
+    mctx.restore();
+  }
+
+  function render() {
+    renderWaves();
+    renderMatrix();
+  }
+
+  // Freehand sketching on bottom half of waveform canvas
+  let sketching = false;
+  let lastIdx = -1;
+  function sketchAt(e) {
+    const rect = wCanvas.getBoundingClientRect();
+    const mx = ((e.clientX - rect.left) / rect.width) * wCanvas.width;
+    const my = ((e.clientY - rect.top) / rect.height) * wCanvas.height;
+    if (my < 180) return;
+    const padL = 36, padR = 20;
+    const frac = (mx - padL) / (wCanvas.width - padL - padR);
+    const idx = Math.max(0, Math.min(N - 1, Math.round(frac * (N - 1))));
+    const val = Math.max(-1.4, Math.min(1.5, (278 - my) / 52));
+    customSketch = true;
+    if (lastIdx >= 0 && Math.abs(idx - lastIdx) > 1) {
+      const lo = Math.min(idx, lastIdx), hi = Math.max(idx, lastIdx);
+      const v0 = qrySig[lastIdx];
+      for (let k = lo; k <= hi; k++) {
+        const t = (k - lastIdx) / (idx - lastIdx);
+        qrySig[k] = v0 + t * (val - v0);
+      }
+    } else {
+      qrySig[idx] = val;
+    }
+    lastIdx = idx;
+    solveDTW();
+    render();
+  }
+  wCanvas.addEventListener('pointerdown', (e) => { sketching = true; lastIdx = -1; sketchAt(e); });
+  wCanvas.addEventListener('pointermove', (e) => { if (sketching) sketchAt(e); });
+  window.addEventListener('pointerup', () => { sketching = false; lastIdx = -1; });
+
+  // Bind controls
+  ['ecg','chirp','biphasic','triple'].forEach(k => {
+    document.getElementById('p-' + k).addEventListener('click', () => {
+      preset = k; customSketch = false;
+      ['ecg','chirp','biphasic','triple'].forEach(id => {
+        document.getElementById('p-' + id).classList.toggle('active', id === k);
+      });
+      rebuildSignals();
+    });
+  });
+  document.getElementById('m-dtw').addEventListener('click', () => {
+    strutMode = 'dtw';
+    document.getElementById('m-dtw').classList.add('active');
+    document.getElementById('m-euc').classList.remove('active');
+    document.getElementById('strut-leg').innerHTML = '<span style="color:var(--gold)">&#9644;</span> DTW Elastic Struts';
+    render();
+  });
+  document.getElementById('m-euc').addEventListener('click', () => {
+    strutMode = 'euc';
+    document.getElementById('m-euc').classList.add('active');
+    document.getElementById('m-dtw').classList.remove('active');
+    document.getElementById('strut-leg').innerHTML = '<span style="color:var(--coral)">&#9644;</span> Lock-Step Euclidean Struts';
+    render();
+  });
+  document.getElementById('b-reset').addEventListener('click', () => { customSketch = false; rebuildSignals(); });
+  document.getElementById('sl-p').addEventListener('input', (e) => {
+    warpP = parseFloat(e.target.value); customSketch = false;
+    document.getElementById('lbl-p').textContent = warpP.toFixed(2);
+    rebuildSignals();
+  });
+  document.getElementById('sl-sh').addEventListener('input', (e) => {
+    phaseShift = parseFloat(e.target.value); customSketch = false;
+    document.getElementById('lbl-sh').textContent = phaseShift.toFixed(2);
+    rebuildSignals();
+  });
+  document.getElementById('sl-w').addEventListener('input', (e) => {
+    band = parseInt(e.target.value, 10);
+    document.getElementById('lbl-w').textContent = band >= 45 ? `${band} (Full)` : String(band);
+    solveDTW();
+    render();
+  });
+
+  rebuildSignals();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Abelian Sandpile Mandala — Group Identity & SOC</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .stage-wrap {
+      content-visibility: auto;
+      contain-intrinsic-size: auto none auto 282px;
+    }
+    .sand-canvas {
+      display: block;
+      width: 100%;
+      height: 282px;
+      cursor: crosshair;
+      touch-action: none;
+      image-rendering: pixelated;
+    }
+    .s-btn {
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0 select-none">
+  <div class="py-1.5 space-y-2">
+    <!-- Top bar -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
+      <div class="flex flex-wrap items-center gap-1" role="tablist" aria-label="Sandpile modes">
+        <button data-m="identity" role="tab" aria-selected="true" class="s-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Identity e</button>
+        <button data-m="tower" role="tab" aria-selected="false" class="s-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Tower Drop</button>
+        <button data-m="soc" role="tab" aria-selected="false" class="s-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">SOC Rain</button>
+      </div>
+
+      <div class="flex items-center gap-1.5 text-xs">
+        <button id="btn-action" type="button" class="s-btn px-2.5 py-1 rounded border border-[var(--primary)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)] font-medium">
+          Trigger e ⊕ e = e
+        </button>
+        <button id="btn-toggle" type="button" class="s-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">
+          Pause
+        </button>
+      </div>
+    </div>
+
+    <!-- Canvas stage -->
+    <div id="stage-wrap" class="stage-wrap relative rounded-md overflow-hidden border border-[var(--card-border)]">
+      <canvas id="sand" class="sand-canvas" aria-label="65 by 65 Abelian Sandpile grid colored by grain height 0, 1, 2, 3 and unstable avalanche flashes. Click anywhere to drop 4 grains."></canvas>
+      <div id="hud-pill" class="pointer-events-none absolute top-2 left-2 px-2 py-0.5 rounded text-xs font-mono tabular-nums border border-[var(--card-border)] bg-[var(--card)]/85 text-[var(--foreground)] backdrop-blur-sm">
+        Identity e (65×65) · stable
+      </div>
+    </div>
+
+    <!-- Legend & note -->
+    <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+      <span id="note-line" class="text-[var(--muted-foreground)] min-w-0 flex-1 truncate">Click “Trigger e ⊕ e = e” to watch 1,506,767 topplings reassemble the exact same mandala.</span>
+      <div class="flex items-center gap-2 shrink-0 text-[var(--muted-foreground)] font-mono">
+        <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block border border-[var(--card-border)]" style="background:#0E1526"></span>0</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#8E6FE8"></span>1</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#3DBAC7"></span>2</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#F5B951"></span>3</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#F26B5B"></span>≥4</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const L = 65;
+      const SIZE = L * L;
+
+      const canvas = document.getElementById('sand');
+      const stage = document.getElementById('stage-wrap');
+      const ctx = canvas.getContext('2d');
+      const hud = document.getElementById('hud-pill');
+      const noteLine = document.getElementById('note-line');
+      const tabBtns = Array.from(document.querySelectorAll('.s-btn[data-m]'));
+      const btnAction = document.getElementById('btn-action');
+      const btnToggle = document.getElementById('btn-toggle');
+
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+      let grid = new Int32Array(SIZE);
+      let nextGrid = new Int32Array(SIZE);
+      let identityCache = null;
+
+      let width = 620;
+      const height = 282;
+      let boardPx = 260;
+      let boardX = 180;
+      let boardY = 11;
+      let isLight = false;
+      let mode = 'identity';
+      let userPaused = reducedMotion.matches;
+      let offscreenPaused = false;
+      let rafId = null;
+
+      let waveTopples = 0;
+      let verifyingIdentity = false;
+      let lastAvalanche = 0;
+
+      // Offscreen 65x65 pixel buffer for razor-sharp pixelated rendering
+      const off = document.createElement('canvas');
+      off.width = L;
+      off.height = L;
+      const offCtx = off.getContext('2d');
+      const imgData = offCtx.createImageData(L, L);
+
+      function detectLight() {
+        if (document.documentElement.classList.contains('light')) return true;
+        if (document.documentElement.classList.contains('dark')) return false;
+        const bg = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+        const m = bg.match(/\d+/g);
+        if (m && m.length >= 3) return (0.2126 * +m[0] + 0.7152 * +m[1] + 0.0722 * +m[2]) > 140;
+        return window.matchMedia('(prefers-color-scheme: light)').matches;
+      }
+
+      // One vectorized synchronous toppling sweep; returns number of topples
+      function sweep(arr, scratch) {
+        scratch.set(arr);
+        let topples = 0;
+        for (let y = 0; y < L; y++) {
+          const row = y * L;
+          for (let x = 0; x < L; x++) {
+            const idx = row + x;
+            const v = arr[idx];
+            if (v >= 4) {
+              const q = v >> 2;
+              topples += q;
+              scratch[idx] -= q << 2;
+              if (x > 0) scratch[idx - 1] += q;
+              if (x < L - 1) scratch[idx + 1] += q;
+              if (y > 0) scratch[idx - L] += q;
+              if (y < L - 1) scratch[idx + L] += q;
+            }
+          }
+        }
+        arr.set(scratch);
+        return topples;
+      }
+
+      function stabilizeFull(arr) {
+        const sc = new Int32Array(SIZE);
+        let total = 0;
+        while (true) {
+          const t = sweep(arr, sc);
+          if (t === 0) break;
+          total += t;
+        }
+        return total;
+      }
+
+      function computeIdentity() {
+        if (identityCache) return identityCache;
+        const g = new Int32Array(SIZE);
+        g.fill(6);
+        stabilizeFull(g);
+        for (let i = 0; i < SIZE; i++) g[i] = 6 - g[i];
+        stabilizeFull(g);
+        identityCache = g;
+        return identityCache;
+      }
+
+      function paletteRGB() {
+        // [0, 1, 2, 3, >=4]
+        return isLight
+          ? [
+              [244, 241, 232], // 0: archival cream
+              [136, 98, 224],  // 1: violet
+              [20, 154, 166],  // 2: sea-glass teal
+              [219, 146, 24],  // 3: warm ochre gold
+              [224, 68, 54]    // >=4: active coral flash
+            ]
+          : [
+              [14, 21, 38],    // 0: midnight indigo
+              [142, 111, 232], // 1: soft lavender
+              [61, 186, 199],  // 2: sea-glass cyan
+              [245, 185, 81],  // 3: warm amber gold
+              [242, 107, 91]   // >=4: active coral flash
+            ];
+      }
+
+      function draw() {
+        isLight = detectLight();
+        ctx.fillStyle = isLight ? '#EFECE3' : '#090D17';
+        ctx.fillRect(0, 0, width, height);
+
+        const pal = paletteRGB();
+        const data = imgData.data;
+        let unstable = 0;
+        for (let i = 0; i < SIZE; i++) {
+          const v = grid[i];
+          if (v >= 4) unstable++;
+          const c = pal[v >= 4 ? 4 : v];
+          const p = i << 2;
+          data[p] = c[0];
+          data[p + 1] = c[1];
+          data[p + 2] = c[2];
+          data[p + 3] = 255;
+        }
+        offCtx.putImageData(imgData, 0, 0);
+
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(off, boardX, boardY, boardPx, boardPx);
+
+        ctx.strokeStyle = isLight ? 'rgba(138, 108, 56, 0.5)' : 'rgba(222, 188, 122, 0.4)';
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(boardX - 0.5, boardY - 0.5, boardPx + 1, boardPx + 1);
+
+        if (mode === 'identity') {
+          if (unstable > 0) {
+            hud.textContent = `e ⊕ e avalanching · ${waveTopples.toLocaleString()} topplings`;
+          } else if (verifyingIdentity) {
+            let diff = 0;
+            const id = computeIdentity();
+            for (let i = 0; i < SIZE; i++) if (grid[i] !== id[i]) diff++;
+            hud.textContent = `e ⊕ e = e verified! (${waveTopples.toLocaleString()} topplings · ${diff} diff pixels)`;
+          } else {
+            hud.textContent = `Identity e (65×65) · stable`;
+          }
+        } else if (mode === 'tower') {
+          hud.textContent = unstable > 0
+            ? `Tower blooming · ${waveTopples.toLocaleString()} topplings`
+            : `Tower settled · ${waveTopples.toLocaleString()} topplings`;
+        } else {
+          hud.textContent = `SOC Rain · last avalanche: ${lastAvalanche.toLocaleString()} topplings`;
+        }
+      }
+
+      function tick() {
+        if (userPaused || offscreenPaused) { rafId = null; return; }
+
+        if (mode === 'identity') {
+          const sweepsPerFrame = 36;
+          let moved = 0;
+          for (let s = 0; s < sweepsPerFrame; s++) {
+            const t = sweep(grid, nextGrid);
+            moved += t;
+            waveTopples += t;
+            if (t === 0) break;
+          }
+          draw();
+          if (moved > 0) rafId = requestAnimationFrame(tick);
+          else rafId = null;
+          return;
+        }
+
+        if (mode === 'tower') {
+          const sweepsPerFrame = 28;
+          let moved = 0;
+          for (let s = 0; s < sweepsPerFrame; s++) {
+            const t = sweep(grid, nextGrid);
+            moved += t;
+            waveTopples += t;
+            if (t === 0) break;
+          }
+          draw();
+          if (moved > 0) rafId = requestAnimationFrame(tick);
+          else rafId = null;
+          return;
+        }
+
+        // SOC Rain mode
+        let moved = 0;
+        for (let s = 0; s < 6; s++) {
+          const t = sweep(grid, nextGrid);
+          moved += t;
+          if (t === 0) break;
+        }
+        if (moved > 0) {
+          waveTopples += moved;
+          lastAvalanche = waveTopples;
+        } else {
+          // Drop a fresh single grain onto a random site
+          waveTopples = 0;
+          const idx = Math.floor(Math.random() * SIZE);
+          grid[idx] += 1;
+        }
+        draw();
+        rafId = requestAnimationFrame(tick);
+      }
+
+      function ensureLoop() {
+        if (!userPaused && !offscreenPaused && rafId === null) {
+          rafId = requestAnimationFrame(tick);
+        }
+      }
+
+      function stopLoop() {
+        if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+      }
+
+      function setMode(next) {
+        stopLoop();
+        mode = next;
+        verifyingIdentity = false;
+        waveTopples = 0;
+        tabBtns.forEach(btn => {
+          const active = btn.dataset.m === mode;
+          btn.setAttribute('aria-selected', String(active));
+          btn.className = active
+            ? 's-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium'
+            : 's-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]';
+        });
+
+        if (mode === 'identity') {
+          grid.set(computeIdentity());
+          btnAction.textContent = 'Trigger e ⊕ e = e';
+          noteLine.textContent = 'Click “Trigger e ⊕ e = e” to watch 1,506,767 topplings reassemble the exact same mandala.';
+          draw();
+        } else if (mode === 'tower') {
+          grid.fill(0);
+          grid[Math.floor(L / 2) * L + Math.floor(L / 2)] = 10000;
+          btnAction.textContent = 'Drop +4,000 Center';
+          noteLine.textContent = '10,000 grains dropped on one center square blooming into Apollonian fractal patches.';
+          if (reducedMotion.matches) {
+            waveTopples = stabilizeFull(grid);
+            draw();
+          } else {
+            draw();
+            ensureLoop();
+          }
+        } else {
+          // Start SOC right on the critical recurrent manifold!
+          grid.set(computeIdentity());
+          for (let i = 0; i < 600; i++) {
+            const idx = Math.floor(Math.random() * SIZE);
+            grid[idx] += 1;
+            if (grid[idx] >= 4) stabilizeFull(grid);
+          }
+          lastAvalanche = 0;
+          btnAction.textContent = 'Drop +16 Burst';
+          noteLine.textContent = 'Self-organized critical state: single random grains trigger power-law cascades (τ ≈ 1.10).';
+          draw();
+          ensureLoop();
+        }
+      }
+
+      tabBtns.forEach(btn => btn.addEventListener('click', () => setMode(btn.dataset.m)));
+
+      btnAction.addEventListener('click', () => {
+        if (mode === 'identity') {
+          const id = computeIdentity();
+          for (let i = 0; i < SIZE; i++) grid[i] += id[i];
+          waveTopples = 0;
+          verifyingIdentity = true;
+          if (userPaused) {
+            userPaused = false;
+            btnToggle.textContent = 'Pause';
+          }
+          draw();
+          ensureLoop();
+        } else if (mode === 'tower') {
+          grid[Math.floor(L / 2) * L + Math.floor(L / 2)] += 4000;
+          draw();
+          ensureLoop();
+        } else {
+          const c = Math.floor(L / 2) * L + Math.floor(L / 2);
+          grid[c] += 16;
+          draw();
+          ensureLoop();
+        }
+      });
+
+      btnToggle.addEventListener('click', () => {
+        userPaused = !userPaused;
+        btnToggle.textContent = userPaused ? 'Play' : 'Pause';
+        if (userPaused) stopLoop();
+        else ensureLoop();
+      });
+
+      canvas.addEventListener('pointerdown', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const gx = Math.floor(((e.clientX - rect.left - boardX) / boardPx) * L);
+        const gy = Math.floor(((e.clientY - rect.top - boardY) / boardPx) * L);
+        if (gx >= 0 && gx < L && gy >= 0 && gy < L) {
+          grid[gy * L + gx] += 4;
+          verifyingIdentity = false;
+          draw();
+          ensureLoop();
+        }
+      });
+
+      function resize() {
+        const rect = stage.getBoundingClientRect();
+        width = Math.max(280, Math.floor(rect.width || 620));
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        boardPx = Math.min(260, width - 24);
+        boardX = Math.floor((width - boardPx) * 0.5);
+        boardY = Math.floor((height - boardPx) * 0.5);
+        draw();
+      }
+
+      if ('contentVisibility' in document.documentElement.style) {
+        stage.addEventListener('contentvisibilityautostatechange', (e) => {
+          offscreenPaused = Boolean(e.skipped);
+          if (offscreenPaused) stopLoop();
+          else ensureLoop();
+        });
+      } else if ('IntersectionObserver' in window) {
+        const io = new IntersectionObserver((entries) => {
+          entries.forEach(entry => {
+            offscreenPaused = !entry.isIntersecting;
+            if (offscreenPaused) stopLoop();
+            else ensureLoop();
+          });
+        }, { rootMargin: '160px' });
+        io.observe(stage);
+      }
+
+      window.addEventListener('themechange', draw);
+      window.addEventListener('resize', resize);
+
+      btnToggle.textContent = userPaused ? 'Play' : 'Pause';
+      resize();
+      setMode('identity');
+    })();
+  </script>
+</body>
+</html>

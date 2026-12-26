@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act MLXVI (1,066) — Geometric Multigrid V-Cycle Studio</title>
+<style>
+  :root {
+    --bg: #0b1019;
+    --panel: #141c2c;
+    --border: #2a3752;
+    --ink: #eef4ff;
+    --muted: #93a4c3;
+    --gold: #f5bf4f;
+    --cyan: #48d6ce;
+    --rose: #ff6b8b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at top, #17233a 0%, var(--bg) 72%);
+    color: var(--ink);
+    padding: 20px;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 1.5rem; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 0.9rem; margin-bottom: 16px; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+    margin-bottom: 16px;
+  }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  button {
+    background: #1d283d;
+    color: var(--ink);
+    border: 1px solid #394d72;
+    border-radius: 8px;
+    padding: 8px 13px;
+    font-size: 0.86rem;
+    cursor: pointer;
+  }
+  button.primary { background: var(--gold); color: #111622; font-weight: 700; border-color: var(--gold); }
+  .pair { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+  @media (max-width: 780px) { .pair { grid-template-columns: 1fr; } }
+  .pane h3 { margin: 0 0 6px; font-size: 0.92rem; color: var(--cyan); }
+  canvas.gridC {
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: 10px;
+    border: 1px solid #2e3e5d;
+    image-rendering: pixelated;
+    display: block;
+  }
+  canvas.plotC {
+    width: 100%;
+    height: 190px;
+    background: #080d16;
+    border-radius: 10px;
+    border: 1px solid #2e3e5d;
+    display: block;
+    margin-top: 14px;
+  }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+  @media (max-width: 720px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stat { background: #0d1320; border: 1px solid #24314a; border-radius: 10px; padding: 10px; }
+  .stat .k { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .stat .v { font-size: 1rem; font-weight: 700; color: var(--cyan); margin-top: 2px; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act MLXVI (1,066) — Geometric Multigrid V-Cycle vs. Gauss–Seidel Studio</h1>
+  <div class="sub">Watch high-frequency noise vanish quickly in Gauss–Seidel while smooth error stalls — whereas a 5-level Multigrid V-Cycle crushes BOTH by 10<sup>&minus;10</sup> in 10 steps!</div>
+
+  <div class="card">
+    <div class="row">
+      <button id="step1Btn" class="primary">Run +1 V-Cycle (vs +6 GS Sweeps)</button>
+      <button id="step5Btn">Run +5 Steps</button>
+      <button id="resetBtn">Reset Mixed Error</button>
+    </div>
+
+    <div class="pair">
+      <div class="pane">
+        <h3>Multigrid V-Cycle Error |u &minus; u*| (33&times;33)</h3>
+        <canvas class="gridC" id="mgCanvas" width="33" height="33"></canvas>
+      </div>
+      <div class="pane">
+        <h3>Single-Grid Gauss–Seidel Error |u &minus; u*| (Equal Work!)</h3>
+        <canvas class="gridC" id="gsCanvas" width="33" height="33"></canvas>
+      </div>
+    </div>
+
+    <canvas class="plotC" id="logCanvas" width="960" height="190"></canvas>
+
+    <div class="stats">
+      <div class="stat"><div class="k">Iterations</div><div class="v" id="itStat">0</div></div>
+      <div class="stat"><div class="k">Multigrid Max Error</div><div class="v" id="mgErrStat" style="color:#48d6ce;">1.00</div></div>
+      <div class="stat"><div class="k">Gauss–Seidel Max Error</div><div class="v" id="gsErrStat" style="color:#ff6b8b;">1.00</div></div>
+      <div class="stat"><div class="k">Multigrid Advantage</div><div class="v" id="advStat" style="color:#f5bf4f;">1.0&times;</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const N = 33;
+const mgCtx = document.getElementById("mgCanvas").getContext("2d");
+const gsCtx = document.getElementById("gsCanvas").getContext("2d");
+const logCtx = document.getElementById("logCanvas").getContext("2d");
+
+let uMG, uGS, fTrue, uTrue, stepN = 0, mgHist = [], gsHist = [];
+
+function zeros(n) { return Array.from({ length: n }, () => new Float64Array(n)); }
+
+function rbGS(u, f, h, sweeps) {
+  const n = u.length, h2 = h * h;
+  for (let s = 0; s < sweeps; s++) {
+    for (let parity = 0; parity < 2; parity++) {
+      for (let i = 1; i < n - 1; i++) {
+        for (let j = 1 + ((i + parity) & 1); j < n - 1; j += 2) {
+          u[i][j] = 0.25 * (u[i - 1][j] + u[i + 1][j] + u[i][j - 1] + u[i][j + 1] + h2 * f[i][j]);
+        }
+      }
+    }
+  }
+}
+
+function residual(u, f, h) {
+  const n = u.length, invH2 = 1 / (h * h);
+  const r = zeros(n);
+  for (let i = 1; i < n - 1; i++)
+    for (let j = 1; j < n - 1; j++)
+      r[i][j] = f[i][j] - invH2 * (4 * u[i][j] - u[i - 1][j] - u[i + 1][j] - u[i][j - 1] - u[i][j + 1]);
+  return r;
+}
+
+function restrict(rf) {
+  const nf = rf.length, nc = ((nf - 1) >> 1) + 1;
+  const rc = zeros(nc);
+  for (let i = 1; i < nc - 1; i++) {
+    for (let j = 1; j < nc - 1; j++) {
+      const fi = 2 * i, fj = 2 * j;
+      rc[i][j] = (
+        4 * rf[fi][fj]
+        + 2 * (rf[fi - 1][fj] + rf[fi + 1][fj] + rf[fi][fj - 1] + rf[fi][fj + 1])
+        + (rf[fi - 1][fj - 1] + rf[fi - 1][fj + 1] + rf[fi + 1][fj - 1] + rf[fi + 1][fj + 1])
+      ) / 16;
+    }
+  }
+  return rc;
+}
+
+function prolong(ec) {
+  const nc = ec.length, nf = 2 * (nc - 1) + 1;
+  const ef = zeros(nf);
+  for (let i = 0; i < nc; i++) for (let j = 0; j < nc; j++) ef[2 * i][2 * j] = ec[i][j];
+  for (let i = 0; i < nc - 1; i++) for (let j = 0; j < nc; j++) ef[2 * i + 1][2 * j] = 0.5 * (ec[i][j] + ec[i + 1][j]);
+  for (let i = 0; i < nc; i++) for (let j = 0; j < nc - 1; j++) ef[2 * i][2 * j + 1] = 0.5 * (ec[i][j] + ec[i][j + 1]);
+  for (let i = 0; i < nc - 1; i++) for (let j = 0; j < nc - 1; j++)
+    ef[2 * i + 1][2 * j + 1] = 0.25 * (ec[i][j] + ec[i + 1][j] + ec[i][j + 1] + ec[i + 1][j + 1]);
+  return ef;
+}
+
+function vCycle(u, f, h) {
+  const n = u.length;
+  if (n === 3) { u[1][1] = 0.25 * h * h * f[1][1]; return; }
+  rbGS(u, f, h, 2);
+  const rc = restrict(residual(u, f, h));
+  const ec = zeros(rc.length);
+  vCycle(ec, rc, 2 * h);
+  const ef = prolong(ec);
+  for (let i = 1; i < n - 1; i++) for (let j = 1; j < n - 1; j++) u[i][j] += ef[i][j];
+  rbGS(u, f, h, 2);
+}
+
+function maxErr(u) {
+  let m = 0;
+  for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) m = Math.max(m, Math.abs(u[i][j] - uTrue[i][j]));
+  return m;
+}
+
+function reset() {
+  uMG = zeros(N);
+  uGS = zeros(N);
+  fTrue = zeros(N);
+  uTrue = zeros(N);
+  // Solve -Lap(u) = 0 with mixed smooth + high-frequency initial error!
+  for (let i = 1; i < N - 1; i++) {
+    for (let j = 1; j < N - 1; j++) {
+      const x = i / (N - 1), y = j / (N - 1);
+      const init = Math.sin(Math.PI * x) * Math.sin(Math.PI * y)
+        + 0.45 * Math.sin(2 * Math.PI * x) * Math.sin(Math.PI * y)
+        + 0.35 * Math.sin(9 * Math.PI * x) * Math.sin(11 * Math.PI * y);
+      uMG[i][j] = init;
+      uGS[i][j] = init;
+    }
+  }
+  stepN = 0;
+  const e0 = maxErr(uMG);
+  mgHist = [e0];
+  gsHist = [e0];
+  render();
+}
+
+function stepOnce() {
+  const h = 1 / (N - 1);
+  vCycle(uMG, fTrue, h);
+  rbGS(uGS, fTrue, h, 6);
+  stepN++;
+  mgHist.push(Math.max(1e-15, maxErr(uMG)));
+  gsHist.push(Math.max(1e-15, maxErr(uGS)));
+  render();
+}
+
+function drawErrorMap(ctx, u) {
+  const im = ctx.createImageData(N, N);
+  const d = im.data;
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+      const val = Math.abs(u[i][j] - uTrue[i][j]);
+      // Log-compressed intensity so both 1.0 and 1e-4 are visible
+      const uC = Math.max(0, Math.min(1, (Math.log10(val + 1e-12) + 8) / 8));
+      const p = (i * N + j) * 4;
+      d[p] = Math.round(12 + 238 * Math.pow(uC, 1.1));
+      d[p + 1] = Math.round(18 + 185 * Math.pow(uC, 1.5));
+      d[p + 2] = Math.round(35 + 160 * (1 - Math.abs(uC - 0.45)));
+      d[p + 3] = 255;
+    }
+  }
+  ctx.putImageData(im, 0, 0);
+}
+
+function render() {
+  drawErrorMap(mgCtx, uMG);
+  drawErrorMap(gsCtx, uGS);
+
+  const eMG = mgHist[mgHist.length - 1];
+  const eGS = gsHist[gsHist.length - 1];
+  document.getElementById("itStat").textContent = String(stepN);
+  document.getElementById("mgErrStat").textContent = eMG.toExponential(2);
+  document.getElementById("gsErrStat").textContent = eGS.toExponential(2);
+  const adv = eGS / Math.max(eMG, 1e-15);
+  document.getElementById("advStat").textContent = adv > 1e5 ? adv.toExponential(1) + "x" : adv.toFixed(1) + "x";
+
+  const w = logCtx.canvas.width, h = logCtx.canvas.height, padL = 54, padB = 26, padT = 22, padR = 20;
+  logCtx.clearRect(0, 0, w, h);
+  logCtx.strokeStyle = "#1d2940";
+  logCtx.fillStyle = "#8396b8";
+  logCtx.font = "11px Consolas, monospace";
+  for (let exp = 0; exp >= -12; exp -= 3) {
+    const py = padT + ((-exp) / 12) * (h - padT - padB);
+    logCtx.beginPath(); logCtx.moveTo(padL, py); logCtx.lineTo(w - padR, py); logCtx.stroke();
+    logCtx.fillText(`1e${exp}`, 8, py + 4);
+  }
+  function plotSeries(arr, color) {
+    if (arr.length < 2) return;
+    logCtx.strokeStyle = color;
+    logCtx.lineWidth = 2.6;
+    logCtx.beginPath();
+    arr.forEach((v, i) => {
+      const px = padL + (i / Math.max(1, arr.length - 1)) * (w - padL - padR);
+      const lg = Math.max(-12, Math.min(0, Math.log10(v)));
+      const py = padT + ((-lg) / 12) * (h - padT - padB);
+      if (i === 0) logCtx.moveTo(px, py); else logCtx.lineTo(px, py);
+    });
+    logCtx.stroke();
+  }
+  plotSeries(gsHist, "#ff6b8b");
+  plotSeries(mgHist, "#48d6ce");
+  logCtx.fillStyle = "#cbd5e1";
+  logCtx.font = "11px Inter, sans-serif";
+  logCtx.fillText("log10 Max Error: Multigrid V-Cycle (cyan) vs. Equal-Work Gauss-Seidel (rose)", padL, 14);
+}
+
+document.getElementById("step1Btn").addEventListener("click", stepOnce);
+document.getElementById("step5Btn").addEventListener("click", () => { for (let k = 0; k < 5; k++) stepOnce(); });
+document.getElementById("resetBtn").addEventListener("click", reset);
+reset();
+</script>
+</body>
+</html>

@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Act CCXVIII — Tutte's Rubber-Band Planar Graph Untangler</title>
+<style>
+  :root {
+    --bg: #080d1a; --panel: #11182c; --border: #243356;
+    --text: #e6eefc; --muted: #8fa3c6; --accent: #38bdf8;
+    --gold: #fbbf24; --green: #34d399; --coral: #fb7185;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f4f7fb; --panel: #ffffff; --border: #d5dfee;
+      --text: #0f172a; --muted: #475569; --accent: #0284c7;
+      --gold: #d97706; --green: #059669; --coral: #e11d48;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 10px 12px; max-width: 900px; margin: 0 auto;
+    content-visibility: auto;
+  }
+  .hdr { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  h1 { font-size: 15px; font-weight: 700; }
+  .sub { font-size: 11.5px; color: var(--muted); }
+  .wrap { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 8px; }
+  canvas { width: 100%; height: 295px; display: block; border-radius: 6px; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .controls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    margin-top: 8px; padding: 7px 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  }
+  button {
+    background: transparent; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 9px; font-size: 11.5px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  button.go { background: var(--green); color: #052e16; border-color: var(--green); font-weight: 700; }
+  .stats {
+    display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .stats b { color: var(--text); font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="hdr">
+  <h1>Act CCXVIII — Tutte's Rubber-Band Planar Graph Untangler</h1>
+  <div class="sub">Pin the gold outer face &amp; let ideal springs pull every interior vertex to its neighbors' barycenter &rarr; <b>0 crossings!</b></div>
+</div>
+
+<div class="wrap">
+  <canvas id="cv" width="840" height="295"></canvas>
+</div>
+
+<div class="controls">
+  <button id="gDod" class="active">Dodecahedron (20v, 30e)</button>
+  <button id="gIco">Icosahedron (12v, 30e)</button>
+  <button id="gCube">Cube (8v, 12e)</button>
+  <button id="gOct">Octahedron (6v, 12e)</button>
+  <button id="btnScramble">Scramble Interior</button>
+  <button id="btnRelax" class="go">Relax Tutte Springs!</button>
+</div>
+
+<div class="stats">
+  <span>Graph: <b id="stGraph">Dodecahedron</b></span>
+  <span>Edge Crossings: <b id="stCross">0</b></span>
+  <span>Max Force Residual: <b id="stRes">0.000</b></span>
+  <span>Tip: <b>Drag any gold outer corner</b> to warp the convex polyhedron live!</span>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+
+  function buildGraphs() {
+    const dodE = [];
+    for (let i = 0; i < 5; i++) {
+      dodE.push([i, (i + 1) % 5]);
+      dodE.push([i, 5 + i]);
+      dodE.push([5 + i, 10 + i]);
+      dodE.push([5 + i, 10 + ((i + 4) % 5)]);
+      dodE.push([10 + i, 15 + i]);
+      dodE.push([15 + i, 15 + ((i + 1) % 5)]);
+    }
+    const phi = (1 + Math.sqrt(5)) / 2;
+    const ico3 = [
+      [0,1,phi],[0,-1,phi],[0,1,-phi],[0,-1,-phi],
+      [1,phi,0],[-1,phi,0],[1,-phi,0],[-1,-phi,0],
+      [phi,0,1],[-phi,0,1],[phi,0,-1],[-phi,0,-1]
+    ];
+    const icoE = [];
+    for (let i = 0; i < 12; i++)
+      for (let j = i + 1; j < 12; j++) {
+        const d = Math.hypot(ico3[i][0]-ico3[j][0], ico3[i][1]-ico3[j][1], ico3[i][2]-ico3[j][2]);
+        if (Math.abs(d - 2) < 1e-4) icoE.push([i, j]);
+      }
+    const cubeE = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+    const octE = [[0,1],[1,2],[2,0],[3,4],[4,5],[5,3],[0,3],[0,4],[1,4],[1,5],[2,5],[2,3]];
+    return {
+      dod:  { name: 'Dodecahedron (20v, 30e, 12f)', n: 20, edges: dodE, outer: [0, 1, 2, 3, 4] },
+      ico:  { name: 'Icosahedron (12v, 30e, 20f)',  n: 12, edges: icoE, outer: [0, 4, 8] },
+      cube: { name: 'Cube (8v, 12e, 6f)',           n: 8,  edges: cubeE, outer: [0, 1, 2, 3] },
+      oct:  { name: 'Octahedron (6v, 12e, 8f)',     n: 6,  edges: octE, outer: [0, 1, 2] },
+    };
+  }
+
+  const GRAPHS = buildGraphs();
+  let curKey = 'dod';
+  let adj = [];
+  let outerSet = new Set();
+  let pos = [];
+  let relaxing = false;
+  let dragIdx = -1;
+  let visible = true;
+
+  function loadGraph(key, startScrambled) {
+    curKey = key;
+    const g = GRAPHS[key];
+    adj = Array.from({ length: g.n }, () => []);
+    for (const [u, v] of g.edges) { adj[u].push(v); adj[v].push(u); }
+    outerSet = new Set(g.outer);
+    pos = Array.from({ length: g.n }, () => [W * 0.5, H * 0.5]);
+
+    const R = Math.min(W, H) * 0.44;
+    const k = g.outer.length;
+    g.outer.forEach((v, idx) => {
+      const ang = (2 * Math.PI * idx) / k - Math.PI / 2;
+      pos[v] = [W * 0.5 + Math.cos(ang) * R, H * 0.52 + Math.sin(ang) * R];
+    });
+
+    scrambleInterior();
+    if (!startScrambled) {
+      for (let it = 0; it < 140; it++) relaxStep(0.5);
+    }
+    relaxing = false;
+    document.getElementById('stGraph').textContent = g.name;
+    ['gDod', 'gIco', 'gCube', 'gOct'].forEach((id) => {
+      document.getElementById(id).classList.toggle('active', id.toLowerCase().slice(1) === key);
+    });
+    draw();
+  }
+
+  function scrambleInterior() {
+    const g = GRAPHS[curKey];
+    for (let i = 0; i < g.n; i++) {
+      if (!outerSet.has(i)) {
+        const ang = Math.random() * Math.PI * 2;
+        const rad = 25 + Math.random() * 88;
+        pos[i] = [W * 0.5 + Math.cos(ang) * rad, H * 0.52 + Math.sin(ang) * rad];
+      }
+    }
+    relaxing = false;
+    draw();
+  }
+
+  function relaxStep(alpha) {
+    const g = GRAPHS[curKey];
+    let maxMove = 0;
+    const next = pos.map((p) => p.slice());
+    for (let u = 0; u < g.n; u++) {
+      if (outerSet.has(u)) continue;
+      let sx = 0, sy = 0;
+      const nb = adj[u];
+      for (let i = 0; i < nb.length; i++) { sx += pos[nb[i]][0]; sy += pos[nb[i]][1]; }
+      const tx = sx / nb.length, ty = sy / nb.length;
+      const nx = pos[u][0] + alpha * (tx - pos[u][0]);
+      const ny = pos[u][1] + alpha * (ty - pos[u][1]);
+      const mv = Math.hypot(tx - pos[u][0], ty - pos[u][1]);
+      if (mv > maxMove) maxMove = mv;
+      next[u] = [nx, ny];
+    }
+    pos = next;
+    return maxMove;
+  }
+
+  function orient(a, b, c) {
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  }
+  function crossEdges(edges) {
+    const bad = new Uint8Array(edges.length);
+    let count = 0;
+    for (let i = 0; i < edges.length; i++) {
+      const [u1, v1] = edges[i];
+      for (let j = i + 1; j < edges.length; j++) {
+        const [u2, v2] = edges[j];
+        if (u1 === u2 || u1 === v2 || v1 === u2 || v1 === v2) continue;
+        const o1 = orient(pos[u1], pos[v1], pos[u2]);
+        const o2 = orient(pos[u1], pos[v1], pos[v2]);
+        const o3 = orient(pos[u2], pos[v2], pos[u1]);
+        const o4 = orient(pos[u2], pos[v2], pos[v1]);
+        if (o1 * o2 < -1e-4 && o3 * o4 < -1e-4) {
+          bad[i] = 1; bad[j] = 1; count++;
+        }
+      }
+    }
+    return [count, bad];
+  }
+
+  function maxResidual() {
+    const g = GRAPHS[curKey];
+    let m = 0;
+    for (let u = 0; u < g.n; u++) {
+      if (outerSet.has(u)) continue;
+      let sx = 0, sy = 0;
+      for (const w of adj[u]) { sx += pos[w][0]; sy += pos[w][1]; }
+      const d = Math.hypot(sx / adj[u].length - pos[u][0], sy / adj[u].length - pos[u][1]);
+      if (d > m) m = d;
+    }
+    return m;
+  }
+
+  function draw() {
+    const dark = !window.matchMedia('(prefers-color-scheme: light)').matches;
+    ctx.fillStyle = dark ? '#060b16' : '#f1f5f9';
+    ctx.fillRect(0, 0, W, H);
+
+    const g = GRAPHS[curKey];
+    const [nCross, bad] = crossEdges(g.edges);
+
+    // Subtle outer face polygon tint
+    ctx.fillStyle = 'rgba(56,189,248,0.06)';
+    ctx.beginPath();
+    g.outer.forEach((v, i) => {
+      if (i === 0) ctx.moveTo(pos[v][0], pos[v][1]);
+      else ctx.lineTo(pos[v][0], pos[v][1]);
+    });
+    ctx.closePath();
+    ctx.fill();
+
+    // Edges (coral if crossing, crisp cyan/emerald if planar!)
+    for (let i = 0; i < g.edges.length; i++) {
+      const [u, v] = g.edges[i];
+      ctx.strokeStyle = bad[i]
+        ? '#fb7185'
+        : (nCross === 0 ? '#34d399' : (dark ? '#38bdf8' : '#0284c7'));
+      ctx.lineWidth = bad[i] ? 2.1 : 1.9;
+      ctx.beginPath();
+      ctx.moveTo(pos[u][0], pos[u][1]);
+      ctx.lineTo(pos[v][0], pos[v][1]);
+      ctx.stroke();
+    }
+
+    // Vertices
+    for (let i = 0; i < g.n; i++) {
+      const isOut = outerSet.has(i);
+      ctx.fillStyle = isOut ? '#fbbf24' : '#38bdf8';
+      ctx.beginPath(); ctx.arc(pos[i][0], pos[i][1], isOut ? 7.2 : 5.0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = dark ? '#060b16' : '#ffffff';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+    }
+
+    const crEl = document.getElementById('stCross');
+    crEl.textContent = nCross === 0 ? '0 (PLANAR CONVEX!)' : String(nCross);
+    crEl.style.color = nCross === 0 ? '#34d399' : '#fb7185';
+    document.getElementById('stRes').textContent = maxResidual().toFixed(2) + ' px';
+  }
+
+  cv.addEventListener('pointerdown', (e) => {
+    const r = cv.getBoundingClientRect();
+    const mx = ((e.clientX - r.left) / r.width) * W;
+    const my = ((e.clientY - r.top) / r.height) * H;
+    let best = -1, bestD = 22;
+    pos.forEach((p, i) => {
+      const d = Math.hypot(p[0] - mx, p[1] - my);
+      if (d < bestD) { bestD = d; best = i; }
+    });
+    dragIdx = best;
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (dragIdx < 0) return;
+    const r = cv.getBoundingClientRect();
+    pos[dragIdx] = [
+      Math.max(16, Math.min(W - 16, ((e.clientX - r.left) / r.width) * W)),
+      Math.max(16, Math.min(H - 16, ((e.clientY - r.top) / r.height) * H))
+    ];
+    if (outerSet.has(dragIdx)) {
+      // Live rubber-band solve as you drag a pinned outer corner!
+      for (let it = 0; it < 28; it++) relaxStep(0.65);
+    }
+    draw();
+  });
+  window.addEventListener('pointerup', () => { dragIdx = -1; });
+
+  document.getElementById('gDod').onclick = () => loadGraph('dod', true);
+  document.getElementById('gIco').onclick = () => loadGraph('ico', true);
+  document.getElementById('gCube').onclick = () => loadGraph('cube', true);
+  document.getElementById('gOct').onclick = () => loadGraph('oct', true);
+  document.getElementById('btnScramble').onclick = scrambleInterior;
+  document.getElementById('btnRelax').onclick = () => { relaxing = true; };
+
+  const io = new IntersectionObserver((entries) => {
+    visible = entries[0].isIntersecting;
+  }, { threshold: 0.05 });
+  io.observe(cv);
+
+  loadGraph('dod', true);
+  function loop() {
+    if (visible && relaxing) {
+      const mv = relaxStep(0.16);
+      draw();
+      if (mv < 0.04) relaxing = false;
+    }
+    requestAnimationFrame(loop);
+  }
+  loop();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act DCLXV (665) — Hamiltonian Monte Carlo (HMC) vs. Random-Walk Metropolis</title>
+<style>
+  :root {
+    --bg: #080c15;
+    --panel: #111829;
+    --border: #243252;
+    --text: #e6eefc;
+    --muted: #8fa3c4;
+    --cyan: #38bdf8;
+    --rose: #fb7185;
+    --mint: #34d399;
+    --gold: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+  }
+  header {
+    padding: 13px 20px;
+    background: #0e1423;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  header h1 { margin: 0; font-size: 1.12rem; }
+  header span { color: var(--muted); font-size: 0.84rem; }
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    padding: 9px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    font-size: 0.82rem;
+  }
+  button {
+    background: #1b2842;
+    color: var(--text);
+    border: 1px solid #30456e;
+    border-radius: 7px;
+    padding: 7px 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { background: #26385b; }
+  button.active { background: #1c3d5a; border-color: var(--cyan); color: #bae6fd; }
+  .ctrl { display: flex; align-items: center; gap: 6px; color: var(--muted); margin-left: 6px; }
+  input[type=range] { width: 90px; accent-color: var(--cyan); }
+  main {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    padding: 12px;
+    flex: 1;
+  }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .card {
+    background: #060911;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    min-height: 490px;
+  }
+  .head {
+    padding: 8px 12px;
+    background: #101727;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.8rem;
+  }
+  canvas { display: block; width: 100%; flex: 1; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; padding: 0 12px 12px; }
+  .pill {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-family: ui-monospace, Consolas, monospace;
+  }
+  .pill .k { font-family: system-ui, sans-serif; font-size: 0.72rem; color: var(--muted); }
+  .pill .v { font-size: 0.94rem; font-weight: 700; margin-top: 2px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DCLXV (665) — Hamiltonian Monte Carlo (Leapfrog) vs. Random-Walk Metropolis</h1>
+  <span>Left: Symplectic HMC skating along curved posterior contours • Right: Diffusive Random-Walk MH bouncing inside narrow walls</span>
+</header>
+
+<div class="bar">
+  <button id="d-ban" class="active" onclick="setDist('ban')">Rosenbrock Banana</button>
+  <button id="d-ridge" onclick="setDist('ridge')">Correlated Cigar (ρ=0.96)</button>
+  <button id="d-ring" onclick="setDist('ring')">Donut Shell</button>
+  <button onclick="resetChains()">Reset Chains</button>
+  <button onclick="togglePause()" id="btn-p">Pause</button>
+  <div class="ctrl">
+    <span>HMC Step ε</span>
+    <input type="range" id="sl-eps" min="0.03" max="0.16" step="0.01" value="0.08" oninput="document.getElementById('lbl-eps').textContent=this.value" />
+    <b id="lbl-eps" style="color:#e6eefc">0.08</b>
+  </div>
+  <div class="ctrl">
+    <span>Leapfrog L</span>
+    <input type="range" id="sl-l" min="5" max="28" step="1" value="16" oninput="document.getElementById('lbl-l').textContent=this.value" />
+    <b id="lbl-l" style="color:#e6eefc">16</b>
+  </div>
+</div>
+
+<main>
+  <div class="card">
+    <div class="head">
+      <b style="color:var(--cyan)">Hamiltonian Monte Carlo (Symplectic Leapfrog)</b>
+      <span id="hmc-tag" style="color:var(--mint)">Accept: —</span>
+    </div>
+    <canvas id="c-hmc"></canvas>
+  </div>
+  <div class="card">
+    <div class="head">
+      <b style="color:var(--rose)">Random-Walk Metropolis–Hastings</b>
+      <span id="rw-tag" style="color:var(--gold)">Accept: —</span>
+    </div>
+    <canvas id="c-rw"></canvas>
+  </div>
+</main>
+
+<div class="stats">
+  <div class="pill"><div class="k">HMC Samples Drawn</div><div class="v" id="st-hn" style="color:var(--cyan)">0</div></div>
+  <div class="pill"><div class="k">HMC Mean Jump |Δq|</div><div class="v" id="st-hj" style="color:var(--mint)">0.00</div></div>
+  <div class="pill"><div class="k">RWMH Mean Jump |Δq|</div><div class="v" id="st-rj" style="color:var(--rose)">0.00</div></div>
+  <div class="pill"><div class="k">HMC Exploration Gain</div><div class="v" id="st-gain" style="color:var(--gold)">—</div></div>
+</div>
+
+<script>
+const cH = document.getElementById('c-hmc'), ctxH = cH.getContext('2d');
+const cR = document.getElementById('c-rw'), ctxR = cR.getContext('2d');
+
+let distKind = 'ban', paused = false;
+let hQ = [0, 0], rQ = [0, 0];
+let hSamples = [], rSamples = [];
+let lastArc = [];
+let hAcc = 0, rAcc = 0, nSteps = 0, hJumpSum = 0, rJumpSum = 0;
+let bgCanvas = document.createElement('canvas');
+
+function randn() {
+  let u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+function U_and_grad(x, y) {
+  if (distKind === 'ban') {
+    const b = 0.32, ib2 = 1 / (b * b);
+    const diff = y - x * x + 1.1;
+    const U = 0.5 * x * x + 0.5 * diff * diff * ib2;
+    const gx = x - 2 * x * diff * ib2;
+    const gy = diff * ib2;
+    return [U, gx, gy];
+  }
+  if (distKind === 'ridge') {
+    // Tilted 45-deg cigar: u = (x+y)/sqrt2 (sig=1.5), v = (y-x)/sqrt2 (sig=0.22)
+    const u = (x + y) * 0.70710678, v = (y - x) * 0.70710678;
+    const iu = 1 / (1.5 * 1.5), iv = 1 / (0.22 * 0.22);
+    const U = 0.5 * (u * u * iu + v * v * iv);
+    const gx = (u * iu - v * iv) * 0.70710678;
+    const gy = (u * iu + v * iv) * 0.70710678;
+    return [U, gx, gy];
+  }
+  // Donut shell: radius R = 2.0, thickness sig = 0.25
+  const r = Math.hypot(x, y) || 1e-6;
+  const sig2 = 0.26 * 0.26;
+  const U = 0.5 * ((r - 2.0) ** 2) / sig2;
+  const fac = (r - 2.0) / (sig2 * r);
+  return [U, x * fac, y * fac];
+}
+
+function renderDensityBackdrop(w, h) {
+  bgCanvas.width = w; bgCanvas.height = h;
+  const bCtx = bgCanvas.getContext('2d');
+  const img = bCtx.createImageData(w, h);
+  const d = img.data;
+  const span = 3.4;
+  for (let py = 0; py < h; py++) {
+    const wy = (0.5 - py / h) * 2 * span;
+    for (let px = 0; px < w; px++) {
+      const wx = (px / w - 0.5) * 2 * span;
+      const [U] = U_and_grad(wx, wy);
+      const dens = Math.exp(-Math.min(20, U));
+      const contour = Math.abs(Math.sin(U * 2.2)) < 0.08 && U < 8 ? 0.14 : 0;
+      const i = (py * w + px) * 4;
+      d[i] = Math.min(255, Math.floor(8 + 26 * dens + 90 * contour));
+      d[i + 1] = Math.min(255, Math.floor(14 + 78 * dens + 110 * contour));
+      d[i + 2] = Math.min(255, Math.floor(28 + 125 * dens + 130 * contour));
+      d[i + 3] = 255;
+    }
+  }
+  bCtx.putImageData(img, 0, 0);
+}
+
+function resize() {
+  for (const [c, ctx] of [[cH, ctxH], [cR, ctxR]]) {
+    const r = c.parentElement.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    c.width = Math.max(260, Math.floor(r.width * dpr));
+    c.height = Math.max(260, Math.floor((r.height - 34) * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  renderDensityBackdrop(Math.max(200, Math.floor(cH.clientWidth || 440)), Math.max(200, Math.floor(cH.clientHeight || 440)));
+}
+window.addEventListener('resize', resize);
+
+function setDist(k) {
+  distKind = k;
+  for (const id of ['ban', 'ridge', 'ring']) document.getElementById('d-' + id).classList.toggle('active', id === k);
+  renderDensityBackdrop(Math.max(200, Math.floor(cH.clientWidth || 440)), Math.max(200, Math.floor(cH.clientHeight || 440)));
+  resetChains();
+}
+
+function togglePause() {
+  paused = !paused;
+  document.getElementById('btn-p').textContent = paused ? 'Resume' : 'Pause';
+}
+
+function resetChains() {
+  const start = distKind === 'ring' ? [2.0, 0.0] : (distKind === 'ban' ? [0.0, -1.1] : [0.0, 0.0]);
+  hQ = [...start]; rQ = [...start];
+  hSamples = [[...hQ]]; rSamples = [[...rQ]];
+  lastArc = [];
+  hAcc = 0; rAcc = 0; nSteps = 0; hJumpSum = 0; rJumpSum = 0;
+}
+
+function stepBoth() {
+  const eps = parseFloat(document.getElementById('sl-eps').value);
+  const L = parseInt(document.getElementById('sl-l').value, 10);
+
+  // 1. HMC Step
+  let px = randn(), py = randn();
+  const [U0, g0x, g0y] = U_and_grad(hQ[0], hQ[1]);
+  const H0 = U0 + 0.5 * (px * px + py * py);
+  let qx = hQ[0], qy = hQ[1];
+  const arc = [[qx, qy]];
+  px -= 0.5 * eps * g0x; py -= 0.5 * eps * g0y;
+  for (let s = 0; s < L; s++) {
+    qx += eps * px; qy += eps * py;
+    arc.push([qx, qy]);
+    const [, gx, gy] = U_and_grad(qx, qy);
+    if (s < L - 1) { px -= eps * gx; py -= eps * gy; }
+    else { px -= 0.5 * eps * gx; py -= 0.5 * eps * gy; }
+  }
+  const [U1] = U_and_grad(qx, qy);
+  const H1 = U1 + 0.5 * (px * px + py * py);
+  if (H1 <= H0 || Math.random() < Math.exp(H0 - H1)) {
+    hJumpSum += Math.hypot(qx - hQ[0], qy - hQ[1]);
+    hQ = [qx, qy];
+    hAcc++;
+  }
+  lastArc = arc;
+  hSamples.push([hQ[0], hQ[1]]);
+  if (hSamples.length > 650) hSamples.shift();
+
+  // 2. Random-Walk Metropolis Step (tuned isotropic sigma = 0.34)
+  const rwSig = 0.34;
+  const rx = rQ[0] + randn() * rwSig, ry = rQ[1] + randn() * rwSig;
+  const [Ur0] = U_and_grad(rQ[0], rQ[1]);
+  const [Ur1] = U_and_grad(rx, ry);
+  if (Ur1 <= Ur0 || Math.random() < Math.exp(Ur0 - Ur1)) {
+    rJumpSum += Math.hypot(rx - rQ[0], ry - rQ[1]);
+    rQ = [rx, ry];
+    rAcc++;
+  }
+  rSamples.push([rQ[0], rQ[1]]);
+  if (rSamples.length > 650) rSamples.shift();
+  nSteps++;
+}
+
+function drawPane(ctx, canvas, samples, curQ, dotCol, arc) {
+  const w = canvas.clientWidth || 440, h = canvas.clientHeight || 440;
+  ctx.clearRect(0, 0, w, h);
+  ctx.drawImage(bgCanvas, 0, 0, w, h);
+  const span = 3.4;
+  const toS = (x, y) => ({ x: (0.5 + x / (2 * span)) * w, y: (0.5 - y / (2 * span)) * h });
+
+  // Sample cloud
+  for (let i = 0; i < samples.length; i++) {
+    const p = toS(samples[i][0], samples[i][1]);
+    ctx.fillStyle = dotCol;
+    ctx.globalAlpha = 0.18 + 0.62 * (i / samples.length);
+    ctx.beginPath(); ctx.arc(p.x, p.y, 2.3, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // Recent connecting path (last 18 jumps for RWMH, live Leapfrog arc for HMC!)
+  if (arc && arc.length > 1) {
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 2.1;
+    ctx.beginPath();
+    arc.forEach((pt, idx) => { const s = toS(pt[0], pt[1]); if (idx === 0) ctx.moveTo(s.x, s.y); else ctx.lineTo(s.x, s.y); });
+    ctx.stroke();
+  } else if (samples.length > 2) {
+    ctx.strokeStyle = 'rgba(251, 113, 133, 0.7)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    const start = Math.max(0, samples.length - 20);
+    for (let i = start; i < samples.length; i++) {
+      const s = toS(samples[i][0], samples[i][1]);
+      if (i === start) ctx.moveTo(s.x, s.y); else ctx.lineTo(s.x, s.y);
+    }
+    ctx.stroke();
+  }
+
+  const head = toS(curQ[0], curQ[1]);
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(head.x, head.y, 5, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = dotCol; ctx.lineWidth = 2; ctx.stroke();
+}
+
+let frame = 0;
+function tick() {
+  if (!paused && ++frame % 4 === 0) stepBoth();
+  drawPane(ctxH, cH, hSamples, hQ, '#38bdf8', lastArc);
+  drawPane(ctxR, cR, rSamples, rQ, '#fb7185', null);
+
+  if (nSteps > 0) {
+    const hMeanJ = hJumpSum / nSteps, rMeanJ = rJumpSum / nSteps;
+    document.getElementById('hmc-tag').textContent = `Accept: ${(100 * hAcc / nSteps).toFixed(1)}%`;
+    document.getElementById('rw-tag').textContent = `Accept: ${(100 * rAcc / nSteps).toFixed(1)}%`;
+    document.getElementById('st-hn').textContent = nSteps.toString();
+    document.getElementById('st-hj').textContent = hMeanJ.toFixed(3);
+    document.getElementById('st-rj').textContent = rMeanJ.toFixed(3);
+    document.getElementById('st-gain').textContent = `${(hMeanJ / Math.max(1e-4, rMeanJ)).toFixed(2)}× farther/draw!`;
+  }
+  requestAnimationFrame(tick);
+}
+
+resize();
+resetChains();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

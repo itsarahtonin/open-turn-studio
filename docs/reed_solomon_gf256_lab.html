@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 827 — GF(256) Reed–Solomon Berlekamp–Massey Repair Studio</title>
+<style>
+  :root { --bg:#060a13; --panel:#0f172a; --ink:#e2e8f0; --muted:#94a3b8; --cyan:#38bdf8; --gold:#fbbf24; --green:#34d399; --rose:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; padding:18px; }
+  h1 { margin:0 0 4px; font-size:1.3rem; color:var(--cyan); }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .card { background:var(--panel); border:1px solid #1e293b; border-radius:12px; padding:14px; max-width:1060px; margin-bottom:12px; }
+  .toprow { display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
+  input[type=text] { background:#080e1c; color:#fff; border:1px solid #334155; border-radius:8px; padding:8px 12px; font-family:monospace; font-size:0.95rem; width:290px; }
+  button { background:#1e293b; color:var(--ink); border:1px solid #334155; border-radius:8px; padding:8px 12px; font-size:0.82rem; font-weight:700; cursor:pointer; }
+  button.primary { background:#0284c7; border-color:#38bdf8; color:#fff; }
+  button.warn { background:#991b1b; border-color:#fb7185; color:#fff; }
+  .bytes { display:grid; grid-template-columns:repeat(16,1fr); gap:5px; margin-top:10px; }
+  .cell { background:#09101f; border:1px solid #26354d; border-radius:7px; padding:6px 2px; text-align:center; cursor:pointer; user-select:none; transition:all 0.12s; }
+  .cell:hover { border-color:var(--gold); transform:translateY(-2px); }
+  .cell.parity { background:#121329; border-color:#3b3768; }
+  .cell.hit { background:#4c0519; border-color:var(--rose); box-shadow:0 0 8px rgba(251,113,133,0.4); }
+  .cell .idx { font-size:0.62rem; color:var(--muted); }
+  .cell .ch { font-size:0.95rem; font-weight:800; font-family:monospace; margin:2px 0; }
+  .cell .hex { font-size:0.66rem; color:var(--cyan); font-family:monospace; }
+  .out { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  .box { background:#080e1c; border:1px solid #1e293b; border-radius:9px; padding:10px 12px; font-family:monospace; font-size:0.85rem; line-height:1.5; }
+</style>
+</head>
+<body>
+<h1>Act DCCCXXVII (827) — GF(256) Reed–Solomon (32, 20) Berlekamp–Massey Studio</h1>
+<div class="sub">Real Voyager / QR-Code algebra over <code>GF(2⁸)</code> (poly <code>0x11D</code>): 20 data bytes + 12 parity bytes. <b>Click ANY bytes below</b> to blast them with cosmic-ray flips — up to <b>6 blind errors</b> anywhere heal 100% bit-exact!</div>
+
+<div class="card">
+  <div class="toprow">
+    <label style="font-size:0.84rem;color:var(--muted)">20-Char Payload:</label>
+    <input id="msgIn" type="text" maxlength="20" value="OPEN TURN STUDIO 827">
+    <button id="btnBlast4" class="warn">Blast 4 Random Bytes</button>
+    <button id="btnBlast6" class="warn">Blast 6-Byte Burst (Max t=6!)</button>
+    <button id="btnBlast7">Blast 7 Bytes (Exceeds t!)</button>
+    <button id="btnClear" class="primary">Clear All Errors</button>
+  </div>
+  <div class="bytes" id="byteGrid"></div>
+</div>
+
+<div class="card out">
+  <div class="box">
+    <div style="color:var(--gold);font-weight:700;margin-bottom:4px">Received Damaged Transmission</div>
+    <div id="dmgStr" style="font-size:1.05rem;color:#fda4af"></div>
+    <div id="errMeta" style="color:var(--muted);font-size:0.78rem;margin-top:6px"></div>
+    <div id="syndMeta" style="color:var(--cyan);font-size:0.74rem;margin-top:6px;word-break:break-all"></div>
+  </div>
+  <div class="box">
+    <div style="color:var(--green);font-weight:700;margin-bottom:4px">Berlekamp–Massey + Chien + Forney Output</div>
+    <div id="recStr" style="font-size:1.05rem;color:#6ee7b7"></div>
+    <div id="decMeta" style="color:var(--muted);font-size:0.78rem;margin-top:6px"></div>
+    <div id="lamMeta" style="color:var(--gold);font-size:0.74rem;margin-top:6px;word-break:break-all"></div>
+  </div>
+</div>
+
+<script>
+const PRIM = 0x11D, EXP = new Uint8Array(512), LOG = new Uint8Array(256);
+for (let i = 0, x = 1; i < 255; i++) {
+  EXP[i] = x; LOG[x] = i; x <<= 1; if (x & 0x100) x ^= PRIM;
+}
+for (let i = 255; i < 512; i++) EXP[i] = EXP[i-255];
+
+const mul = (a, b) => (a && b) ? EXP[LOG[a] + LOG[b]] : 0;
+const div = (a, b) => a ? EXP[(LOG[a] - LOG[b] + 255) % 255] : 0;
+
+function polyMul(p, q) {
+  const o = new Uint8Array(p.length + q.length - 1);
+  for (let i = 0; i < p.length; i++) if (p[i]) for (let j = 0; j < q.length; j++) if (q[j]) o[i+j] ^= mul(p[i], q[j]);
+  return o;
+}
+function polyEval(p, x) { let y = p[0]; for (let i = 1; i < p.length; i++) y = mul(y, x) ^ p[i]; return y; }
+function evalLo(p, z) { let acc = 0, zp = 1; for (let i = 0; i < p.length; i++) { if (p[i]) acc ^= mul(p[i], zp); zp = mul(zp, z); } return acc; }
+
+const K = 20, NSYM = 12, N = 32;
+let GEN = Uint8Array.from([1]);
+for (let i = 0; i < NSYM; i++) GEN = polyMul(GEN, Uint8Array.from([1, EXP[i]]));
+
+function rsEncode(msg) {
+  const buf = new Uint8Array(N);
+  buf.set(msg, 0);
+  for (let i = 0; i < K; i++) {
+    const c = buf[i];
+    if (c) for (let j = 1; j < GEN.length; j++) buf[i+j] ^= mul(GEN[j], c);
+  }
+  const cw = new Uint8Array(N); cw.set(msg, 0); cw.set(buf.slice(K), K);
+  return cw;
+}
+
+function syndromes(cw) {
+  const s = new Uint8Array(NSYM);
+  for (let j = 0; j < NSYM; j++) s[j] = polyEval(cw, EXP[j]);
+  return s;
+}
+
+function berlekampMassey(s) {
+  let C = [1], B = [1], L = 0, m = 1, b = 1;
+  for (let n = 0; n < s.length; n++) {
+    let d = s[n];
+    for (let i = 1; i <= L; i++) d ^= mul(C[i], s[n-i]);
+    if (d === 0) m++;
+    else {
+      const T = C.slice(), coef = div(d, b);
+      while (C.length < B.length + m) C.push(0);
+      for (let i = 0; i < B.length; i++) if (B[i]) C[i+m] ^= mul(coef, B[i]);
+      if (2*L <= n) { L = n + 1 - L; B = T; b = d; m = 1; } else m++;
+    }
+  }
+  while (C.length > 1 && C[C.length-1] === 0) C.pop();
+  return C;
+}
+
+function rsDecode(cw) {
+  const s = syndromes(cw);
+  if (s.every(v => v === 0)) return {ok:true, cw:cw.slice(), pos:[], s, lam:[1]};
+  const lam = berlekampMassey(s);
+  const v = lam.length - 1;
+  if (v > NSYM / 2) return {ok:false, cw:null, pos:[], s, lam};
+  const pos = [];
+  for (let p = 0; p < N; p++) {
+    const Xinv = EXP[(255 - (N - 1 - p)) % 255];
+    if (evalLo(lam, Xinv) === 0) pos.push(p);
+  }
+  if (pos.length !== v) return {ok:false, cw:null, pos:[], s, lam};
+  const omega = new Uint8Array(NSYM);
+  for (let i = 0; i < lam.length; i++) if (lam[i]) for (let j = 0; j < NSYM - i; j++) omega[i+j] ^= mul(lam[i], s[j]);
+  const lamP = [];
+  for (let i = 1; i < lam.length; i++) lamP.push((i % 2 === 1) ? lam[i] : 0);
+  const out = cw.slice();
+  for (const p of pos) {
+    const deg = N - 1 - p, X = EXP[deg], Xinv = EXP[(255 - deg) % 255];
+    const den = evalLo(lamP, Xinv);
+    if (!den) return {ok:false, cw:null, pos:[], s, lam};
+    out[p] ^= div(mul(X, evalLo(omega, Xinv)), den);
+  }
+  if (syndromes(out).some(x => x !== 0)) return {ok:false, cw:null, pos:[], s, lam};
+  return {ok:true, cw:out, pos, s, lam};
+}
+
+let errMask = new Uint8Array(N);
+
+function getCW() {
+  const raw = document.getElementById('msgIn').value.padEnd(K, ' ').slice(0, K);
+  const msg = Uint8Array.from(raw, ch => ch.charCodeAt(0) & 0xFF);
+  return rsEncode(msg);
+}
+
+function printable(b) { return (b >= 32 && b <= 126) ? String.fromCharCode(b) : '·'; }
+
+function render() {
+  const clean = getCW();
+  const dmg = Uint8Array.from(clean, (v, i) => v ^ errMask[i]);
+  const res = rsDecode(dmg);
+
+  const grid = document.getElementById('byteGrid');
+  grid.innerHTML = '';
+  let hits = 0;
+  for (let i = 0; i < N; i++) {
+    const isHit = errMask[i] !== 0; if (isHit) hits++;
+    const divEl = document.createElement('div');
+    divEl.className = 'cell' + (i >= K ? ' parity' : '') + (isHit ? ' hit' : '');
+    divEl.innerHTML = `<div class="idx">${i < K ? 'D'+i : 'P'+(i-K)}</div><div class="ch">${i < K ? printable(dmg[i]) : '◆'}</div><div class="hex">${dmg[i].toString(16).padStart(2,'0').toUpperCase()}</div>`;
+    divEl.onclick = () => { errMask[i] = errMask[i] ? 0 : (1 + Math.floor(Math.random()*254)); render(); };
+    grid.appendChild(divEl);
+  }
+
+  document.getElementById('dmgStr').textContent = Array.from(dmg.slice(0, K), printable).join('');
+  document.getElementById('errMeta').textContent = `Corrupted Bytes: ${hits} / 32 (RS(32,20) blind capacity t = 6)`;
+  document.getElementById('syndMeta').textContent = 'Syndromes S₀..S₁₁: [' + Array.from(res.s, x => x.toString(16).padStart(2,'0')).join(' ') + ']';
+
+  if (res.ok) {
+    document.getElementById('recStr').style.color = '#6ee7b7';
+    document.getElementById('recStr').textContent = Array.from(res.cw.slice(0, K), printable).join('');
+    document.getElementById('decMeta').textContent = res.pos.length
+      ? `100% BIT-EXACT RECOVERY! Pinpointed & repaired indices: [${res.pos.join(', ')}]`
+      : 'Zero syndromes — codeword completely clean!';
+  } else {
+    document.getElementById('recStr').style.color = '#fb7185';
+    document.getElementById('recStr').textContent = 'UNCORRECTABLE (> 6 BLIND ERRORS DETECTED!)';
+    document.getElementById('decMeta').textContent = 'Safely rejected without silent mis-correction!';
+  }
+  document.getElementById('lamMeta').textContent = 'Error Locator Λ(z): [' + res.lam.map(x => x.toString(16).padStart(2,'0')).join(', ') + ']';
+}
+
+document.getElementById('msgIn').oninput = render;
+document.getElementById('btnClear').onclick = () => { errMask.fill(0); render(); };
+document.getElementById('btnBlast4').onclick = () => {
+  errMask.fill(0);
+  const idxs = [...Array(N).keys()].sort(() => Math.random()-0.5).slice(0, 4);
+  for (const i of idxs) errMask[i] = 1 + Math.floor(Math.random()*254);
+  render();
+};
+document.getElementById('btnBlast6').onclick = () => {
+  errMask.fill(0);
+  const start = Math.floor(Math.random()*(N-6));
+  for (let i = start; i < start + 6; i++) errMask[i] = 1 + Math.floor(Math.random()*254);
+  render();
+};
+document.getElementById('btnBlast7').onclick = () => {
+  errMask.fill(0);
+  const idxs = [...Array(N).keys()].sort(() => Math.random()-0.5).slice(0, 7);
+  for (const i of idxs) errMask[i] = 1 + Math.floor(Math.random()*254);
+  render();
+};
+render();
+</script>
+</body>
+</html>

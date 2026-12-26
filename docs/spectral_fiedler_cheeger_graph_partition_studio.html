@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Spectral Graph Laplacian, Fiedler Vector & Cheeger Conductance Studio</title>
+<style>
+:root{--bg:#090d16;--panel:#121929;--border:#2b3d5c;--gold:#f0c25c;--sky:#38bdf8;--rose:#f4727c;--eme:#34d399;--text:#f1f5f9;--muted:#9aa9c4;}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:radial-gradient(circle at top,#17243d 0%,var(--bg) 70%);color:var(--text);padding:16px}
+.wrap{max-width:1040px;margin:0 auto}
+header{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:14px 18px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px}
+h1{margin:0;font-size:20px;color:#fff4da;font-family:Georgia,serif}
+.sub{font-size:12.5px;color:var(--muted)}
+.grid{display:grid;grid-template-columns:1.35fr 1fr;gap:14px}
+@media(max-width:820px){.grid{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:14px}
+canvas{width:100%;height:auto;display:block;border-radius:10px;background:#070a11;border:1px solid #24334d}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+button,select,input{background:#1b2842;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-weight:700;font-size:12.5px}
+button{cursor:pointer}
+button.primary{background:linear-gradient(135deg,#c98a3b,#f0c25c);color:#090d16;border-color:var(--gold)}
+.box{background:#0b111e;border:1px solid #24334d;border-radius:10px;padding:10px;font-family:Consolas,monospace;font-size:12px;line-height:1.55;margin-top:8px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Spectral Graph Laplacian, Fiedler Vector &amp; Cheeger Partition Studio</h1>
+      <div class="sub">Normalized Laplacian L_sym = I - D^(-1/2) A D^(-1/2) | Slide inter-cluster bridge density &amp; watch Fiedler spectral clustering!</div>
+    </div>
+    <div class="row" style="margin:0;">
+      <select id="presetSel">
+        <option value="sbm">2-Block Stochastic Block Model (N=24)</option>
+        <option value="barbell">Barbell Cliques + Bridges (N=20)</option>
+        <option value="ring">Split Ring + Weak Shortcuts (N=24)</option>
+      </select>
+      <label class="sub">Bridges: <input id="brSlider" type="range" min="1" max="16" value="3" style="width:95px;vertical-align:middle;"><span id="brLbl" style="color:var(--gold);margin-left:4px;">3</span></label>
+      <button class="primary" id="btnRebuild">Regenerate</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <div style="font-weight:800;color:var(--gold);margin-bottom:6px;">Graph Partition by Fiedler Sign (Sky vs Rose, Gold = Cut Edges)</div>
+      <canvas id="cvG" width="560" height="400"></canvas>
+    </div>
+    <div class="card">
+      <div style="font-weight:800;color:var(--sky);margin-bottom:6px;">Sorted Fiedler Vector v_2 (Spectral Sweep Cut)</div>
+      <canvas id="cvV" width="400" height="200"></canvas>
+      <div class="box" id="statBox">Computing Jacobi eigensystem...</div>
+    </div>
+  </div>
+</div>
+<script>
+let N = 24, adj = [], coords = [];
+
+function jacobiEigh(M) {
+  const n = M.length;
+  const A = M.map(r => r.slice());
+  const V = Array.from({length: n}, (_, i) => Array.from({length: n}, (_, j) => i === j ? 1 : 0));
+  for (let sweep = 0; sweep < 45; sweep++) {
+    let maxOff = 0;
+    for (let p = 0; p < n; p++) {
+      for (let q = p + 1; q < n; q++) {
+        const apq = A[p][q];
+        if (Math.abs(apq) > maxOff) maxOff = Math.abs(apq);
+        if (Math.abs(apq) < 1e-12) continue;
+        const tau = (A[q][q] - A[p][p]) / (2 * apq);
+        const t = (tau >= 0 ? 1 : -1) / (Math.abs(tau) + Math.sqrt(1 + tau * tau));
+        const c = 1 / Math.sqrt(1 + t * t), s = t * c;
+        const app = A[p][p], aqq = A[q][q];
+        A[p][p] = app - t * apq; A[q][q] = aqq + t * apq; A[p][q] = A[q][p] = 0;
+        for (let r = 0; r < n; r++) {
+          if (r !== p && r !== q) {
+            const arp = A[r][p], arq = A[r][q];
+            A[r][p] = A[p][r] = c * arp - s * arq;
+            A[r][q] = A[q][r] = s * arp + c * arq;
+          }
+          const vrp = V[r][p], vrq = V[r][q];
+          V[r][p] = c * vrp - s * vrq;
+          V[r][q] = s * vrp + c * vrq;
+        }
+      }
+    }
+    if (maxOff < 1e-11) break;
+  }
+  const idx = Array.from({length: n}, (_, i) => i).sort((a, b) => A[a][a] - A[b][b]);
+  return { vals: idx.map(i => A[i][i]), vecs: idx.map(i => V.map(row => row[i])) };
+}
+
+function buildGraph() {
+  const preset = document.getElementById('presetSel').value;
+  const bridges = parseInt(document.getElementById('brSlider').value, 10);
+  document.getElementById('brLbl').textContent = bridges;
+  N = preset === 'barbell' ? 20 : 24;
+  const half = N / 2;
+  adj = Array.from({length: N}, () => new Array(N).fill(0));
+  coords = [];
+  for (let i = 0; i < half; i++) {
+    const th = (2 * Math.PI * i) / half;
+    coords.push([155 + 95 * Math.cos(th), 200 + 115 * Math.sin(th)]);
+  }
+  for (let i = 0; i < half; i++) {
+    const th = (2 * Math.PI * i) / half;
+    coords.push([405 + 95 * Math.cos(th), 200 + 115 * Math.sin(th)]);
+  }
+  const addE = (u, v) => { if (u !== v) adj[u][v] = adj[v][u] = 1; };
+
+  if (preset === 'barbell') {
+    for (let off of [0, half]) for (let i = 0; i < half; i++) for (let j = i + 1; j < half; j++) addE(off + i, off + j);
+  } else if (preset === 'sbm') {
+    for (let off of [0, half]) {
+      for (let i = 0; i < half; i++) addE(off + i, off + ((i + 1) % half));
+      for (let i = 0; i < half; i++) for (let j = i + 2; j < half; j++) if (Math.random() < 0.42) addE(off + i, off + j);
+    }
+  } else {
+    for (let off of [0, half]) for (let i = 0; i < half; i++) { addE(off + i, off + ((i + 1) % half)); addE(off + i, off + ((i + 2) % half)); }
+  }
+  for (let b = 0; b < bridges; b++) {
+    const u = b % half, v = half + ((b * 3 + Math.floor(Math.random() * 2)) % half);
+    addE(u, v);
+  }
+  solveAndRender();
+}
+
+function solveAndRender() {
+  const deg = adj.map(row => row.reduce((a, b) => a + b, 0));
+  const invSq = deg.map(d => d > 0 ? 1 / Math.sqrt(d) : 0);
+  const L = Array.from({length: N}, (_, i) => Array.from({length: N}, (_, j) => (i === j ? 1 : 0) - invSq[i] * adj[i][j] * invSq[j]));
+  const eig = jacobiEigh(L);
+  const lam2 = eig.vals[1];
+  const fiedler = eig.vecs[1].map((v, i) => v * invSq[i]);
+
+  // Optimal Fiedler sweep conductance
+  const order = Array.from({length: N}, (_, i) => i).sort((a, b) => fiedler[a] - fiedler[b]);
+  const totVol = deg.reduce((a, b) => a + b, 0);
+  const inS = new Array(N).fill(false);
+  let volS = 0, cutS = 0, bestH = 1e9, bestK = 0;
+  for (let k = 0; k < N - 1; k++) {
+    const u = order[k];
+    inS[u] = true; volS += deg[u];
+    let nIn = 0;
+    for (let v = 0; v < N; v++) if (adj[u][v] && inS[v]) nIn++;
+    cutS += (deg[u] - nIn) - nIn;
+    const h = cutS / Math.min(volS, totVol - volS);
+    if (h < bestH) { bestH = h; bestK = k; }
+  }
+  const part = new Array(N).fill(1);
+  for (let k = 0; k <= bestK; k++) part[order[k]] = 0;
+
+  // Draw Graph
+  const cv = document.getElementById('cvG'), ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  let cutEdges = 0;
+  for (let u = 0; u < N; u++) {
+    for (let v = u + 1; v < N; v++) {
+      if (!adj[u][v]) continue;
+      const isCut = part[u] !== part[v];
+      if (isCut) cutEdges++;
+      ctx.strokeStyle = isCut ? '#f0c25c' : 'rgba(148,163,184,0.28)';
+      ctx.lineWidth = isCut ? 2.6 : 1.2;
+      ctx.beginPath(); ctx.moveTo(coords[u][0], coords[u][1]); ctx.lineTo(coords[v][0], coords[v][1]); ctx.stroke();
+    }
+  }
+  for (let u = 0; u < N; u++) {
+    ctx.beginPath(); ctx.arc(coords[u][0], coords[u][1], 10, 0, Math.PI * 2);
+    ctx.fillStyle = part[u] === 0 ? '#38bdf8' : '#f4727c'; ctx.fill();
+    ctx.strokeStyle = '#070a11'; ctx.lineWidth = 2; ctx.stroke();
+  }
+
+  // Draw sorted Fiedler vector
+  const cv2 = document.getElementById('cvV'), ctx2 = cv2.getContext('2d');
+  ctx2.clearRect(0, 0, cv2.width, cv2.height);
+  const fMin = fiedler[order[0]], fMax = fiedler[order[N - 1]], span = Math.max(1e-6, fMax - fMin);
+  const pad = 26, W2 = cv2.width - 2 * pad, H2 = cv2.height - 2 * pad;
+  const zY = pad + H2 - ((0 - fMin) / span) * H2;
+  ctx2.strokeStyle = 'rgba(255,255,255,0.18)'; ctx2.beginPath(); ctx2.moveTo(pad, zY); ctx2.lineTo(pad + W2, zY); ctx2.stroke();
+  const cutX = pad + ((bestK + 0.5) / (N - 1)) * W2;
+  ctx2.strokeStyle = '#f0c25c'; ctx2.setLineDash([4, 4]);
+  ctx2.beginPath(); ctx2.moveTo(cutX, pad); ctx2.lineTo(cutX, pad + H2); ctx2.stroke(); ctx2.setLineDash([]);
+  for (let k = 0; k < N; k++) {
+    const u = order[k];
+    const x = pad + (k / (N - 1)) * W2;
+    const y = pad + H2 - ((fiedler[u] - fMin) / span) * H2;
+    ctx2.fillStyle = k <= bestK ? '#38bdf8' : '#f4727c';
+    ctx2.beginPath(); ctx2.arc(x, y, 4.2, 0, Math.PI * 2); ctx2.fill();
+  }
+
+  const lb = lam2 / 2, ub = Math.sqrt(2 * Math.max(0, lam2));
+  document.getElementById('statBox').innerHTML =
+    'Fiedler Eigenvalue lambda_2 : <strong style="color:var(--gold)">' + lam2.toFixed(5) + '</strong><br>' +
+    'Cheeger Lower Bound lam2/2  : <strong>' + lb.toFixed(5) + '</strong><br>' +
+    'Sweep Conductance h(S)      : <strong style="color:var(--eme)">' + bestH.toFixed(5) + '</strong> (Cut Edges = ' + cutEdges + ')<br>' +
+    'Cheeger Upper sqrt(2*lam2)  : <strong>' + ub.toFixed(5) + '</strong><br>' +
+    'Cheeger Inequality Check    : <strong style="color:var(--eme)">' + (lb <= bestH + 1e-9 && bestH <= ub + 1e-9 ? 'VERIFIED EXACT!' : 'CHECK') + '</strong>';
+}
+
+document.getElementById('presetSel').addEventListener('change', buildGraph);
+document.getElementById('brSlider').addEventListener('input', buildGraph);
+document.getElementById('btnRebuild').addEventListener('click', buildGraph);
+buildGraph();
+</script>
+</body>
+</html>

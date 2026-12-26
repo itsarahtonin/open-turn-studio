@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,132 — Interactive 2D Alpha-Shape Concave Hull &amp; Topology Studio</title>
+<style>
+  :root { --bg:#070b14; --panel:#101729; --line:#213152; --ink:#eef2ff; --muted:#93a5c9; --cyan:#38bdf8; --emerald:#34d399; --amber:#fbbf24; --violet:#a78bfa; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); padding:18px; display:flex; justify-content:center; }
+  .wrap { width:min(1060px,100%); display:flex; flex-direction:column; gap:14px; }
+  header { background:linear-gradient(135deg,#131e38,#0b1121); border:1px solid var(--line); border-radius:14px; padding:16px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+  h1 { margin:0; font-size:1.22rem; }
+  .sub { color:var(--muted); font-size:0.86rem; margin-top:4px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:15px; display:flex; flex-direction:column; gap:12px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  button { background:#182646; color:var(--ink); border:1px solid #324a78; border-radius:8px; padding:7px 12px; font-size:0.8rem; font-weight:600; cursor:pointer; }
+  button:hover { background:#233864; }
+  button.active { background:#0284c7; border-color:#38bdf8; }
+  input[type=range] { flex:1; min-width:220px; accent-color:var(--amber); }
+  canvas { width:100%; height:440px; background:#050811; border:1px solid #1e2c4d; border-radius:10px; display:block; }
+  .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+  .kpi { background:#090f1e; border:1px solid #1e2d4d; border-radius:9px; padding:9px 11px; }
+  .kpi .k { font-size:0.7rem; color:var(--muted); text-transform:uppercase; }
+  .kpi .v { font-size:1.05rem; font-weight:700; margin-top:3px; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,132 — Interactive 2D Alpha-Shape Concave Hull &amp; Topology Studio</h1>
+      <div class="sub">Sweep circumradius threshold <b>&alpha;</b> from Convex Hull (&alpha; &rarr; &infin;) down to exact concave holes and disjoint islands!</div>
+    </div>
+    <div class="row" id="shBar"></div>
+  </header>
+
+  <div class="card">
+    <div class="row">
+      <span style="font-weight:700;font-size:0.88rem;">Alpha Threshold &alpha; = <b id="lblA" style="color:var(--amber)">0.26</b></span>
+      <input id="slA" type="range" min="0.08" max="2.50" step="0.01" value="0.26" />
+    </div>
+    <div class="kpis">
+      <div class="kpi"><div class="k">Kept Triangles F</div><div class="v" id="kF" style="color:var(--cyan)">0</div></div>
+      <div class="kpi"><div class="k">Boundary Loops</div><div class="v" id="kL" style="color:var(--amber)">0</div></div>
+      <div class="kpi"><div class="k">Euler &chi; = V&minus;E+F</div><div class="v" id="kChi" style="color:var(--emerald)">0</div></div>
+      <div class="kpi"><div class="k">Shape Area</div><div class="v" id="kArea" style="color:var(--violet)">0.00</div></div>
+    </div>
+    <canvas id="cv" width="980" height="440"></canvas>
+  </div>
+</div>
+
+<script>
+function circum(a, b, c) {
+  const [ax, ay] = a, [bx, by] = b, [cx, cy] = c;
+  const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+  if (Math.abs(d) < 1e-12) return { x: 0, y: 0, r: 1e9 };
+  const a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+  const ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d;
+  const uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d;
+  return { x: ux, y: uy, r: Math.hypot(ax - ux, ay - uy) };
+}
+
+function delaunay(pts) {
+  const N = pts.length;
+  const all = pts.concat([[-40, -20], [40, -20], [0, 50]]);
+  let tris = [{ a: N, b: N + 1, c: N + 2, cc: circum(all[N], all[N + 1], all[N + 2]) }];
+  for (let i = 0; i < N; i++) {
+    const [px, py] = all[i];
+    const bad = [], good = [];
+    for (const t of tris) {
+      if ((px - t.cc.x) ** 2 + (py - t.cc.y) ** 2 < t.cc.r * t.cc.r + 1e-10) bad.push(t);
+      else good.push(t);
+    }
+    const ec = new Map();
+    for (const t of bad) {
+      for (const [u, v] of [[t.a, t.b], [t.b, t.c], [t.c, t.a]]) {
+        const k = u < v ? `${u},${v}` : `${v},${u}`;
+        ec.set(k, (ec.get(k) || 0) + 1);
+      }
+    }
+    for (const [k, cnt] of ec.entries()) {
+      if (cnt === 1) {
+        const [u, v] = k.split(',').map(Number);
+        good.push({ a: u, b: v, c: i, cc: circum(all[u], all[v], all[i]) });
+      }
+    }
+    tris = good;
+  }
+  return tris.filter(t => t.a < N && t.b < N && t.c < N);
+}
+
+function makeShapes() {
+  let s = 1132;
+  const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+
+  // 1. Annulus
+  const ann = [];
+  for (let i = 0; i < 36; i++) { const t = (2 * Math.PI * i) / 36; ann.push([Math.cos(t), Math.sin(t)]); }
+  for (let i = 0; i < 24; i++) { const t = (2 * Math.PI * i) / 24; ann.push([0.54 * Math.cos(t), 0.54 * Math.sin(t)]); }
+  for (let i = 0; i < 48; i++) { const r = Math.sqrt(0.32 + 0.62 * rnd()), t = 2 * Math.PI * rnd(); ann.push([r * Math.cos(t), r * Math.sin(t)]); }
+
+  // 2. Letter C
+  const letC = [];
+  for (let i = 0; i <= 26; i++) {
+    const t = 0.55 + ((2 * Math.PI - 1.1) * i) / 26;
+    letC.push([1.05 * Math.cos(t), 1.05 * Math.sin(t)]);
+    letC.push([0.62 * Math.cos(t), 0.62 * Math.sin(t)]);
+    if (i % 2 === 0) letC.push([0.84 * Math.cos(t), 0.84 * Math.sin(t)]);
+  }
+
+  // 3. Twin Islands
+  const twin = [];
+  for (const cx of [-1.05, 1.05]) {
+    for (let i = 0; i < 24; i++) { const t = (2 * Math.PI * i) / 24; twin.push([cx + 0.58 * Math.cos(t), 0.58 * Math.sin(t)]); }
+    for (let i = 0; i < 20; i++) { const r = 0.5 * Math.sqrt(rnd()), t = 2 * Math.PI * rnd(); twin.push([cx + r * Math.cos(t), r * Math.sin(t)]); }
+  }
+
+  return [
+    { name: 'Annulus Ring (χ=0)', pts: ann, defA: 0.28 },
+    { name: 'Concave C-Arc (χ=1)', pts: letC, defA: 0.27 },
+    { name: 'Twin Islands (χ=2)', pts: twin, defA: 0.34 },
+  ];
+}
+
+const SHAPES = makeShapes();
+let curPts = [], curTris = [];
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d'), slA = document.getElementById('slA');
+
+function loadShape(idx) {
+  document.querySelectorAll('#shBar button').forEach((b, i) => b.classList.toggle('active', i === idx));
+  curPts = SHAPES[idx].pts;
+  curTris = delaunay(curPts);
+  slA.value = String(SHAPES[idx].defA);
+  render();
+}
+
+function render() {
+  const alpha = parseFloat(slA.value);
+  document.getElementById('lblA').textContent = alpha.toFixed(2);
+  const W = cv.width, H = cv.height, sc = 165, cx = W / 2, cy = H / 2;
+  const toX = x => cx + x * sc, toY = y => cy - y * sc;
+
+  ctx.fillStyle = '#050811'; ctx.fillRect(0, 0, W, H);
+
+  // Faint full Delaunay mesh
+  ctx.strokeStyle = 'rgba(56,189,248,0.10)'; ctx.lineWidth = 1;
+  for (const t of curTris) {
+    ctx.beginPath();
+    ctx.moveTo(toX(curPts[t.a][0]), toY(curPts[t.a][1]));
+    ctx.lineTo(toX(curPts[t.b][0]), toY(curPts[t.b][1]));
+    ctx.lineTo(toX(curPts[t.c][0]), toY(curPts[t.c][1]));
+    ctx.closePath(); ctx.stroke();
+  }
+
+  const kept = [], edgeCnt = new Map(), verts = new Set();
+  let area = 0;
+  for (const t of curTris) {
+    if (t.cc.r <= alpha) {
+      kept.push(t);
+      verts.add(t.a); verts.add(t.b); verts.add(t.c);
+      const [ax, ay] = curPts[t.a], [bx, by] = curPts[t.b], [cxp, cyp] = curPts[t.c];
+      area += 0.5 * Math.abs((bx - ax) * (cyp - ay) - (by - ay) * (cxp - ax));
+      for (const [u, v] of [[t.a, t.b], [t.b, t.c], [t.c, t.a]]) {
+        const k = u < v ? `${u},${v}` : `${v},${u}`;
+        edgeCnt.set(k, (edgeCnt.get(k) || 0) + 1);
+      }
+      ctx.fillStyle = 'rgba(56,189,248,0.20)';
+      ctx.strokeStyle = 'rgba(56,189,248,0.42)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(toX(ax), toY(ay)); ctx.lineTo(toX(bx), toY(by)); ctx.lineTo(toX(cxp), toY(cyp));
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    }
+  }
+
+  // Exposed Alpha-Shape boundary edges
+  const bAdj = new Map();
+  ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2.8;
+  for (const [k, cnt] of edgeCnt.entries()) {
+    if (cnt === 1) {
+      const [u, v] = k.split(',').map(Number);
+      if (!bAdj.has(u)) bAdj.set(u, []);
+      if (!bAdj.has(v)) bAdj.set(v, []);
+      bAdj.get(u).push(v); bAdj.get(v).push(u);
+      ctx.beginPath(); ctx.moveTo(toX(curPts[u][0]), toY(curPts[u][1])); ctx.lineTo(toX(curPts[v][0]), toY(curPts[v][1])); ctx.stroke();
+    }
+  }
+
+  // Count boundary loops
+  const vis = new Set(); let loops = 0;
+  for (const node of bAdj.keys()) {
+    if (vis.has(node)) continue;
+    loops++;
+    const st = [node]; vis.add(node);
+    while (st.length) {
+      const u = st.pop();
+      for (const nb of bAdj.get(u)) if (!vis.has(nb)) { vis.add(nb); st.push(nb); }
+    }
+  }
+
+  // Draw vertices
+  ctx.fillStyle = '#f8fafc';
+  for (const [x, y] of curPts) { ctx.beginPath(); ctx.arc(toX(x), toY(y), 2.8, 0, Math.PI * 2); ctx.fill(); }
+
+  document.getElementById('kF').textContent = String(kept.length);
+  document.getElementById('kL').textContent = String(loops);
+  document.getElementById('kChi').textContent = String(verts.size - edgeCnt.size + kept.length);
+  document.getElementById('kArea').textContent = area.toFixed(3);
+}
+
+const bar = document.getElementById('shBar');
+SHAPES.forEach((sh, i) => {
+  const b = document.createElement('button');
+  b.textContent = sh.name;
+  b.onclick = () => loadShape(i);
+  bar.appendChild(b);
+});
+slA.oninput = render;
+loadShape(0);
+</script>
+</body>
+</html>

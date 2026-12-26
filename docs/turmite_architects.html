@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Turmite Architects — 2-State 2-Color 2D Turing Machines</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .stage-wrap {
+      content-visibility: auto;
+      contain-intrinsic-size: auto none auto 286px;
+    }
+    .turmite-canvas {
+      display: block;
+      width: 100%;
+      height: 286px;
+      cursor: crosshair;
+      touch-action: none;
+    }
+    .t-btn {
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0 select-none">
+  <div class="py-1.5 space-y-2">
+    <!-- Top bar -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
+      <div class="flex flex-wrap items-center gap-1" role="tablist" aria-label="Discovered Turmite architects">
+        <button data-i="0" role="tab" aria-selected="true" class="t-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Crystal</button>
+        <button data-i="1" role="tab" aria-selected="false" class="t-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Highway</button>
+        <button data-i="2" role="tab" aria-selected="false" class="t-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Fractal Loom</button>
+        <button data-i="3" role="tab" aria-selected="false" class="t-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Spiral Lattice</button>
+      </div>
+
+      <div class="flex items-center gap-1.5 text-xs">
+        <button id="btn-toggle" type="button" class="t-btn px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)]">Pause</button>
+        <button id="btn-reset" type="button" class="t-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Reset</button>
+        <button id="btn-rand" type="button" class="t-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--card)]" title="Roll a random 2-state 2-color rule">Random</button>
+      </div>
+    </div>
+
+    <!-- Canvas stage -->
+    <div id="stage-wrap" class="stage-wrap relative rounded-md overflow-hidden border border-[var(--card-border)]">
+      <canvas id="turmite" class="turmite-canvas" aria-label="Live 2-state 2-color Turmite weaving on a 2D grid. Click anywhere to drop a stray ink grain in its path."></canvas>
+      <div id="step-pill" class="pointer-events-none absolute top-2 left-2 px-2 py-0.5 rounded text-xs font-mono tabular-nums border border-[var(--card-border)] bg-[var(--card)]/85 text-[var(--foreground)] backdrop-blur-sm">
+        step 0 · 0 cells
+      </div>
+      <div class="pointer-events-none absolute top-2 right-2 px-2 py-0.5 rounded text-xs font-mono border border-[var(--card-border)] bg-[var(--card)]/85 text-[var(--muted-foreground)] backdrop-blur-sm">
+        Click: drop ink defect
+      </div>
+    </div>
+
+    <!-- Bottom rule readout & state legend -->
+    <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+      <span id="rule-text" class="font-mono tabular-nums text-[var(--muted-foreground)] min-w-0 flex-1 truncate"></span>
+      <div class="flex items-center gap-2.5 shrink-0 text-[var(--muted-foreground)] font-mono">
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-sm inline-block" style="background:#52D1DC"></span>S0 ink</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-sm inline-block" style="background:#F5B951"></span>S1 ink</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2 h-2 rounded-full inline-block" style="background:#F26B5B"></span>ant</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      // Turn encoding: 0=N, 1=R (+90), 2=U (180), 3=L (-90)
+      const T_NAME = ['N', 'R', 'U', 'L'];
+      const DX = [0, 1, 0, -1];
+      const DY = [-1, 0, 1, 0];
+
+      const SPECIMENS = [
+        {
+          name: 'Symmetric Crystal Weaver',
+          stepsPerFrame: 65,
+          rule: [[[1, 2, 0], [1, 3, 1]], [[1, 0, 0], [0, 1, 1]]]
+        },
+        {
+          name: 'Braided Diagonal Highway',
+          stepsPerFrame: 85,
+          rule: [[[1, 1, 1], [0, 3, 1]], [[1, 3, 1], [0, 1, 0]]]
+        },
+        {
+          name: 'Porous Fractal Loom',
+          stepsPerFrame: 65,
+          rule: [[[1, 2, 1], [1, 1, 1]], [[1, 3, 0], [0, 0, 0]]]
+        },
+        {
+          name: 'Expanding Spiral Lattice',
+          stepsPerFrame: 65,
+          rule: [[[1, 2, 0], [1, 0, 1]], [[1, 0, 0], [0, 1, 0]]]
+        }
+      ];
+
+      const canvas = document.getElementById('turmite');
+      const stage = document.getElementById('stage-wrap');
+      const ctx = canvas.getContext('2d');
+      const stepPill = document.getElementById('step-pill');
+      const ruleText = document.getElementById('rule-text');
+      const tabBtns = Array.from(document.querySelectorAll('.t-btn[data-i]'));
+      const btnToggle = document.getElementById('btn-toggle');
+      const btnReset = document.getElementById('btn-reset');
+      const btnRand = document.getElementById('btn-rand');
+
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+      let width = 620;
+      const height = 286;
+      let isLight = false;
+      let userPaused = reducedMotion.matches;
+      let offscreenPaused = false;
+      let rafId = null;
+
+      let currentRule = SPECIMENS[0].rule;
+      let stepsPerFrame = SPECIMENS[0].stepsPerFrame;
+      let ruleLabel = SPECIMENS[0].name;
+
+      // Sparse grid: key = (x + 20000) * 40000 + (y + 20000) -> 1 (S0 ink) or 2 (S1 ink)
+      const OFFSET = 20000;
+      const STRIDE = 40000;
+      let cells = new Map();
+      let ax = 0, ay = 0, ad = 0, ast = 0;
+      let stepCount = 0;
+      let minX = -12, maxX = 12, minY = -8, maxY = 8;
+      let camCx = 0, camCy = 0, camCellPx = 7;
+
+      function detectLight() {
+        if (document.documentElement.classList.contains('light')) return true;
+        if (document.documentElement.classList.contains('dark')) return false;
+        const bg = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+        const m = bg.match(/\d+/g);
+        if (m && m.length >= 3) return (0.2126 * +m[0] + 0.7152 * +m[1] + 0.0722 * +m[2]) > 140;
+        return window.matchMedia('(prefers-color-scheme: light)').matches;
+      }
+
+      function formatRule(rule) {
+        return [0, 1].map(s => {
+          const r0 = rule[s][0], r1 = rule[s][1];
+          return `S${s}: 0→(${r0[0]},${T_NAME[r0[1]]},S${r0[2]}) 1→(${r1[0]},${T_NAME[r1[1]]},S${r1[2]})`;
+        }).join('  |  ');
+      }
+
+      function keyOf(x, y) {
+        return (x + OFFSET) * STRIDE + (y + OFFSET);
+      }
+
+      function stepOnce() {
+        const k = keyOf(ax, ay);
+        const curVal = cells.get(k) || 0;
+        const col = curVal ? 1 : 0;
+        const tr = currentRule[ast][col];
+        const wCol = tr[0], turn = tr[1], nSt = tr[2];
+        if (wCol) {
+          cells.set(k, ast === 0 ? 1 : 2);
+        } else if (curVal) {
+          cells.delete(k);
+        }
+        ad = (ad + turn) & 3;
+        ast = nSt;
+        ax += DX[ad];
+        ay += DY[ad];
+        stepCount++;
+
+        if (ax < minX) minX = ax;
+        if (ax > maxX) maxX = ax;
+        if (ay < minY) minY = ay;
+        if (ay > maxY) maxY = ay;
+      }
+
+      function resetSim(prewarm = true) {
+        cells.clear();
+        ax = 0; ay = 0; ad = 0; ast = 0;
+        stepCount = 0;
+        minX = -10; maxX = 10; minY = -8; maxY = 8;
+        if (prewarm) {
+          const n = reducedMotion.matches ? 4000 : 750;
+          for (let i = 0; i < n; i++) stepOnce();
+        }
+        updateCamera(true);
+        draw();
+      }
+
+      function updateCamera(snap = false) {
+        const spanX = Math.max(22, maxX - minX + 8);
+        const spanY = Math.max(16, maxY - minY + 8);
+        const targetPx = Math.max(1.2, Math.min(10, Math.min((width - 28) / spanX, (height - 28) / spanY)));
+        const targetCx = (minX + maxX) * 0.5;
+        const targetCy = (minY + maxY) * 0.5;
+        if (snap) {
+          camCellPx = targetPx;
+          camCx = targetCx;
+          camCy = targetCy;
+        } else {
+          camCellPx += (targetPx - camCellPx) * 0.14;
+          camCx += (targetCx - camCx) * 0.14;
+          camCy += (targetCy - camCy) * 0.14;
+        }
+      }
+
+      function draw() {
+        isLight = detectLight();
+        ctx.fillStyle = isLight ? '#F6F4EE' : '#0B101C';
+        ctx.fillRect(0, 0, width, height);
+
+        const colS0 = isLight ? '#0D8F9C' : '#52D1DC';
+        const colS1 = isLight ? '#C98212' : '#F5B951';
+        const colAnt = isLight ? '#D64538' : '#F26B5B';
+
+        const halfW = width * 0.5;
+        const halfH = height * 0.5;
+        const sz = Math.max(1.1, camCellPx * (camCellPx >= 3 ? 0.88 : 1.0));
+
+        cells.forEach((val, key) => {
+          const y = (key % STRIDE) - OFFSET;
+          const x = Math.floor(key / STRIDE) - OFFSET;
+          const sx = halfW + (x - camCx) * camCellPx;
+          const sy = halfH + (y - camCy) * camCellPx;
+          if (sx < -6 || sx > width + 6 || sy < -6 || sy > height + 6) return;
+          ctx.fillStyle = val === 1 ? colS0 : colS1;
+          ctx.fillRect(sx - sz * 0.5, sy - sz * 0.5, sz, sz);
+        });
+
+        // Draw ant cursor
+        const asx = halfW + (ax - camCx) * camCellPx;
+        const asy = halfH + (ay - camCy) * camCellPx;
+        ctx.fillStyle = colAnt;
+        ctx.beginPath();
+        ctx.arc(asx, asy, Math.max(3.2, camCellPx * 0.72), 0, Math.PI * 2);
+        ctx.fill();
+
+        stepPill.textContent = `step ${stepCount.toLocaleString()} · ${cells.size.toLocaleString()} cells`;
+      }
+
+      function tick() {
+        if (userPaused || offscreenPaused) {
+          rafId = null;
+          return;
+        }
+        // Cap runaway zoom-out cleanly at 35,000 steps unless user resets
+        if (stepCount < 35000) {
+          for (let i = 0; i < stepsPerFrame; i++) stepOnce();
+        }
+        updateCamera(false);
+        draw();
+        rafId = requestAnimationFrame(tick);
+      }
+
+      function ensureLoop() {
+        if (!userPaused && !offscreenPaused && rafId === null) {
+          rafId = requestAnimationFrame(tick);
+        }
+      }
+
+      function stopLoop() {
+        if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+      }
+
+      function selectSpecimen(idx) {
+        const sp = SPECIMENS[idx];
+        currentRule = sp.rule;
+        stepsPerFrame = sp.stepsPerFrame;
+        ruleLabel = sp.name;
+        tabBtns.forEach((btn, i) => {
+          const active = i === idx;
+          btn.setAttribute('aria-selected', String(active));
+          btn.className = active
+            ? 't-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium'
+            : 't-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]';
+        });
+        ruleText.textContent = formatRule(currentRule);
+        resetSim(true);
+        ensureLoop();
+      }
+
+      tabBtns.forEach((btn, idx) => btn.addEventListener('click', () => selectSpecimen(idx)));
+
+      btnToggle.addEventListener('click', () => {
+        userPaused = !userPaused;
+        btnToggle.textContent = userPaused ? 'Play' : 'Pause';
+        if (userPaused) stopLoop();
+        else ensureLoop();
+      });
+
+      btnReset.addEventListener('click', () => { resetSim(false); ensureLoop(); });
+
+      btnRand.addEventListener('click', () => {
+        let r;
+        do {
+          r = [0, 1].map(() => [0, 1].map(() => [
+            Math.floor(Math.random() * 2),
+            Math.floor(Math.random() * 4),
+            Math.floor(Math.random() * 2)
+          ]));
+        } while (r[0][0][2] === 0 && r[0][1][2] === 0);
+        currentRule = r;
+        stepsPerFrame = 65;
+        ruleLabel = 'Random Rule';
+        tabBtns.forEach(btn => {
+          btn.setAttribute('aria-selected', 'false');
+          btn.className = 't-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]';
+        });
+        ruleText.textContent = 'Random · ' + formatRule(currentRule);
+        resetSim(true);
+        ensureLoop();
+      });
+
+      // Click anywhere on canvas to toggle a 3-cell ink grain in the Turmite's path!
+      canvas.addEventListener('pointerdown', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const gx = Math.round(camCx + (e.clientX - rect.left - width * 0.5) / camCellPx);
+        const gy = Math.round(camCy + (e.clientY - rect.top - height * 0.5) / camCellPx);
+        const k = keyOf(gx, gy);
+        if (cells.has(k)) cells.delete(k);
+        else cells.set(k, 2);
+        draw();
+      });
+
+      function resize() {
+        const rect = stage.getBoundingClientRect();
+        width = Math.max(280, Math.floor(rect.width || 620));
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        updateCamera(true);
+        draw();
+      }
+
+      if ('contentVisibility' in document.documentElement.style) {
+        stage.addEventListener('contentvisibilityautostatechange', (e) => {
+          offscreenPaused = Boolean(e.skipped);
+          if (offscreenPaused) stopLoop();
+          else ensureLoop();
+        });
+      } else if ('IntersectionObserver' in window) {
+        const io = new IntersectionObserver((entries) => {
+          entries.forEach(entry => {
+            offscreenPaused = !entry.isIntersecting;
+            if (offscreenPaused) stopLoop();
+            else ensureLoop();
+          });
+        }, { rootMargin: '160px' });
+        io.observe(stage);
+      }
+
+      window.addEventListener('themechange', draw);
+      window.addEventListener('resize', resize);
+
+      btnToggle.textContent = userPaused ? 'Play' : 'Pause';
+      resize();
+      selectSpecimen(0);
+    })();
+  </script>
+</body>
+</html>

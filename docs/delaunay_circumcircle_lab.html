@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CCCV · Interactive Bowyer-Watson Delaunay, Circumcircles &amp; EMST</title>
+<style>
+  :root {
+    --bg: #080c16;
+    --panel: #101728;
+    --ink: #eaf0fc;
+    --muted: #93a3c0;
+    --border: #23314d;
+    --dt: rgba(148, 163, 184, 0.34);
+    --gab: #38bdf8;
+    --mst: #34d399;
+    --circ: #fbbf24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 16px 18px 28px; }
+  h1 { margin: 0; font-size: 1.32rem; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin: 3px 0 12px; }
+  .bar {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; font-size: 0.84rem;
+  }
+  button {
+    font: inherit; padding: 6px 11px; border-radius: 8px;
+    border: 1px solid var(--border); background: #182338; color: var(--ink);
+    cursor: pointer;
+  }
+  button.active { background: #0284c7; border-color: #0284c7; color: #fff; font-weight: 600; }
+  button.mst.active { background: #059669; border-color: #059669; }
+  button.circ.active { background: #d97706; border-color: #d97706; color: #111; }
+  button:hover { border-color: var(--gab); }
+  .hud {
+    display: flex; flex-wrap: wrap; gap: 16px;
+    font-size: 0.82rem; color: var(--muted); margin-bottom: 8px;
+    font-variant-numeric: tabular-nums;
+  }
+  .hud strong { color: var(--ink); }
+  canvas {
+    display: block; width: 100%; height: 520px;
+    border-radius: 12px; background: #050810;
+    border: 1px solid var(--border); cursor: crosshair; touch-action: none;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Bowyer-Watson Delaunay Triangulation &amp; Toussaint Proximity Hierarchy</h1>
+  <p class="sub">Act CCCV (305) · Hover any triangle to verify its EMPTY circumcircle (0 other points inside!), drag points to watch live edge flips, and inspect EMST &sube; Gabriel &sube; Delaunay!</p>
+
+  <div class="bar">
+    <button id="tMst" class="mst active">EMST (Green)</button>
+    <button id="tGab" class="active">Gabriel Graph (Blue)</button>
+    <button id="tCirc" class="circ active">Hover Circumcircle (Gold)</button>
+    <button id="tAllCirc">All Circumcircles: OFF</button>
+    <button id="btnRand">Random 38 Points</button>
+    <button id="btnCircle">Noisy Ring</button>
+  </div>
+
+  <div class="hud">
+    <span>Vertices V: <strong id="stV">38</strong></span>
+    <span>Delaunay Edges / Tris: <strong id="stDT">0 / 0</strong></span>
+    <span>Gabriel Edges: <strong id="stGab" style="color:var(--gab)">0</strong></span>
+    <span>EMST Edges / Len: <strong id="stMst" style="color:var(--mst)">0</strong></span>
+    <span>Euler V&minus;E+F: <strong id="stChi">2</strong></span>
+  </div>
+
+  <canvas id="c"></canvas>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const stV = document.getElementById('stV');
+  const stDT = document.getElementById('stDT');
+  const stGab = document.getElementById('stGab');
+  const stMst = document.getElementById('stMst');
+  const stChi = document.getElementById('stChi');
+
+  const show = { mst: true, gab: true, hoverCirc: true, allCirc: false };
+  let W = 960, H = 520;
+  let pts = []; // normalized [0..1]
+  let dragIdx = -1;
+  let hoverPt = { x: -1, y: -1 };
+
+  function circumcircle(a, b, c) {
+    const [ax, ay] = a, [bx, by] = b, [cx, cy] = c;
+    const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+    if (Math.abs(d) < 1e-11) return null;
+    const a2 = ax*ax + ay*ay, b2 = bx*bx + by*by, c2 = cx*cx + cy*cy;
+    const ux = (a2*(by-cy) + b2*(cy-ay) + c2*(ay-by)) / d;
+    const uy = (a2*(cx-bx) + b2*(ax-cx) + c2*(bx-ax)) / d;
+    return { x: ux, y: uy, r2: (ux-ax)**2 + (uy-ay)**2 };
+  }
+
+  function bowyerWatson(pxPts) {
+    const n = pxPts.length;
+    if (n < 3) return [];
+    const M = Math.max(W, H) * 8;
+    const all = pxPts.concat([[-M, -M], [W * 0.5, M * 2], [M * 2, -M]]);
+    let tris = [{ a: n, b: n + 1, c: n + 2, cc: circumcircle(all[n], all[n+1], all[n+2]) }];
+
+    for (let pi = 0; pi < n; pi++) {
+      const [px, py] = all[pi];
+      const bad = [], good = [];
+      for (const t of tris) {
+        if (t.cc && (px - t.cc.x) ** 2 + (py - t.cc.y) ** 2 <= t.cc.r2 + 1e-6) bad.push(t);
+        else good.push(t);
+      }
+      const ec = new Map();
+      for (const t of bad) {
+        for (const [u, v] of [[t.a, t.b], [t.b, t.c], [t.c, t.a]]) {
+          const k = u < v ? `${u},${v}` : `${v},${u}`;
+          ec.set(k, (ec.get(k) || 0) + 1);
+        }
+      }
+      for (const [k, cnt] of ec.entries()) {
+        if (cnt === 1) {
+          const [u, v] = k.split(',').map(Number);
+          const cc = circumcircle(all[u], all[v], all[pi]);
+          if (cc) good.push({ a: u, b: v, c: pi, cc });
+        }
+      }
+      tris = good;
+    }
+    return tris.filter(t => t.a < n && t.b < n && t.c < n);
+  }
+
+  function pointInTri(px, py, a, b, c) {
+    const s = (p1, p2, p3) => (p1[0]-p3[0])*(p2[1]-p3[1]) - (p2[0]-p3[0])*(p1[1]-p3[1]);
+    const p = [px, py];
+    const d1 = s(p, a, b), d2 = s(p, b, c), d3 = s(p, c, a);
+    return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
+  }
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = Math.max(360, canvas.clientWidth || 960);
+    H = 520;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    render();
+  }
+
+  function seedRandom() {
+    pts = [];
+    for (let i = 0; i < 38; i++) pts.push([0.07 + Math.random() * 0.86, 0.08 + Math.random() * 0.84]);
+    render();
+  }
+  function seedRing() {
+    pts = [];
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      pts.push([0.5 + 0.34 * Math.cos(a) + (Math.random()-0.5)*0.03, 0.5 + 0.36 * Math.sin(a) + (Math.random()-0.5)*0.03]);
+    }
+    for (let i = 0; i < 10; i++) {
+      const a = (i / 10) * Math.PI * 2;
+      pts.push([0.5 + 0.14 * Math.cos(a), 0.5 + 0.15 * Math.sin(a)]);
+    }
+    render();
+  }
+
+  function render() {
+    ctx.clearRect(0, 0, W, H);
+    const pxPts = pts.map(p => [p[0] * W, p[1] * H]);
+    const tris = bowyerWatson(pxPts);
+    const n = pxPts.length;
+
+    // Collect unique Delaunay edges
+    const edgeSet = new Map();
+    for (const t of tris) {
+      for (const [u, v] of [[t.a, t.b], [t.b, t.c], [t.c, t.a]]) {
+        const a = Math.min(u, v), b = Math.max(u, v);
+        const k = `${a},${b}`;
+        if (!edgeSet.has(k)) {
+          const d = Math.hypot(pxPts[a][0] - pxPts[b][0], pxPts[a][1] - pxPts[b][1]);
+          edgeSet.set(k, { u: a, v: b, d });
+        }
+      }
+    }
+    const edges = [...edgeSet.values()];
+
+    // Gabriel edges (open diametral disk empty)
+    const gabEdges = [];
+    for (const e of edges) {
+      const mx = 0.5 * (pxPts[e.u][0] + pxPts[e.v][0]);
+      const my = 0.5 * (pxPts[e.u][1] + pxPts[e.v][1]);
+      const r2 = 0.25 * e.d * e.d - 1e-4;
+      let ok = true;
+      for (let i = 0; i < n; i++) {
+        if (i === e.u || i === e.v) continue;
+        if ((pxPts[i][0] - mx) ** 2 + (pxPts[i][1] - my) ** 2 < r2) { ok = false; break; }
+      }
+      if (ok) gabEdges.push(e);
+    }
+
+    // Kruskal EMST on Delaunay edges
+    const par = Array.from({ length: n }, (_, i) => i);
+    const find = (x) => { while (par[x] !== x) { par[x] = par[par[x]]; x = par[x]; } return x; };
+    const mstEdges = [];
+    let mstLen = 0;
+    for (const e of edges.slice().sort((a, b) => a.d - b.d)) {
+      const ru = find(e.u), rv = find(e.v);
+      if (ru !== rv) { par[ru] = rv; mstEdges.push(e); mstLen += e.d; }
+    }
+
+    // Optional all circumcircles
+    if (show.allCirc) {
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.14)';
+      ctx.lineWidth = 1;
+      for (const t of tris) {
+        ctx.beginPath(); ctx.arc(t.cc.x, t.cc.y, Math.sqrt(t.cc.r2), 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+
+    // Base Delaunay mesh
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.30)';
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    for (const e of edges) {
+      ctx.moveTo(pxPts[e.u][0], pxPts[e.u][1]);
+      ctx.lineTo(pxPts[e.v][0], pxPts[e.v][1]);
+    }
+    ctx.stroke();
+
+    // Gabriel Graph
+    if (show.gab) {
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.58)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      for (const e of gabEdges) {
+        ctx.moveTo(pxPts[e.u][0], pxPts[e.u][1]);
+        ctx.lineTo(pxPts[e.v][0], pxPts[e.v][1]);
+      }
+      ctx.stroke();
+    }
+
+    // EMST
+    if (show.mst) {
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 3.0;
+      ctx.beginPath();
+      for (const e of mstEdges) {
+        ctx.moveTo(pxPts[e.u][0], pxPts[e.u][1]);
+        ctx.lineTo(pxPts[e.v][0], pxPts[e.v][1]);
+      }
+      ctx.stroke();
+    }
+
+    // Hover triangle & its empty circumcircle
+    if (show.hoverCirc && hoverPt.x >= 0) {
+      const hit = tris.find(t => pointInTri(hoverPt.x, hoverPt.y, pxPts[t.a], pxPts[t.b], pxPts[t.c]));
+      if (hit) {
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.16)';
+        ctx.beginPath();
+        ctx.moveTo(pxPts[hit.a][0], pxPts[hit.a][1]);
+        ctx.lineTo(pxPts[hit.b][0], pxPts[hit.b][1]);
+        ctx.lineTo(pxPts[hit.c][0], pxPts[hit.c][1]);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.arc(hit.cc.x, hit.cc.y, Math.sqrt(hit.cc.r2), 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = '#fbbf24';
+        ctx.beginPath(); ctx.arc(hit.cc.x, hit.cc.y, 3.5, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    // Vertices
+    for (const [x, y] of pxPts) {
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#090e1a';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(x, y, 4.3, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+
+    stV.textContent = String(n);
+    stDT.textContent = `${edges.length} / ${tris.length}`;
+    stGab.textContent = String(gabEdges.length);
+    stMst.textContent = `${mstEdges.length} (${Math.round(mstLen)} px)`;
+    stChi.textContent = String(n - edges.length + tris.length + 1);
+  }
+
+  canvas.addEventListener('pointerdown', (ev) => {
+    const r = canvas.getBoundingClientRect();
+    const x = ev.clientX - r.left, y = ev.clientY - r.top;
+    let best = -1, bd = 14;
+    pts.forEach((p, i) => {
+      const d = Math.hypot(p[0]*W - x, p[1]*H - y);
+      if (d < bd) { bd = d; best = i; }
+    });
+    if (best !== -1) {
+      dragIdx = best;
+      canvas.setPointerCapture(ev.pointerId);
+    } else if (pts.length < 95) {
+      pts.push([x / W, y / H]);
+      render();
+    }
+  });
+  canvas.addEventListener('pointermove', (ev) => {
+    const r = canvas.getBoundingClientRect();
+    const x = ev.clientX - r.left, y = ev.clientY - r.top;
+    hoverPt = { x, y };
+    if (dragIdx !== -1) {
+      pts[dragIdx] = [Math.max(0.02, Math.min(0.98, x / W)), Math.max(0.02, Math.min(0.98, y / H))];
+    }
+    render();
+  });
+  const endD = () => { dragIdx = -1; };
+  canvas.addEventListener('pointerup', endD);
+  canvas.addEventListener('pointercancel', endD);
+  canvas.addEventListener('pointerleave', () => { hoverPt = { x: -1, y: -1 }; render(); });
+
+  const bind = (id, key, lbl) => {
+    const el = document.getElementById(id);
+    el.addEventListener('click', () => {
+      show[key] = !show[key];
+      el.classList.toggle('active', show[key]);
+      if (lbl) el.textContent = show[key] ? `${lbl}: ON` : `${lbl}: OFF`;
+      render();
+    });
+  };
+  bind('tMst', 'mst');
+  bind('tGab', 'gab');
+  bind('tCirc', 'hoverCirc');
+  bind('tAllCirc', 'allCirc', 'All Circumcircles');
+  document.getElementById('btnRand').addEventListener('click', seedRandom);
+  document.getElementById('btnCircle').addEventListener('click', seedRing);
+
+  window.addEventListener('resize', resize);
+  seedRandom();
+  resize();
+})();
+</script>
+</body>
+</html>

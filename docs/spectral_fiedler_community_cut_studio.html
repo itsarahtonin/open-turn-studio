@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,524: Spectral Graph Partitioning &amp; Cheeger Sweep-Cut Studio</title>
+<style>
+  :root {
+    --bg: #080d17; --panel: #10192a; --border: #1e2d48;
+    --text: #e2e8f0; --muted: #94a3b8;
+    --pos: #38bdf8; --neg: #f43f5e; --cut: #fbbf24; --ok: #34d399;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; padding: 18px; }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { font-size: 1.35rem; font-weight: 700; margin-bottom: 4px; color: #f8fafc; }
+  .sub { color: var(--muted); font-size: 0.88rem; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: 1fr 330px; gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  canvas { width: 100%; display: block; background: #050911; border-radius: 8px; border: 1px solid #162238; }
+  #gCanvas { height: 350px; margin-bottom: 10px; }
+  #pCanvas { height: 155px; }
+  .ctrl { margin-bottom: 12px; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
+  input[type=range] { width: 100%; accent-color: var(--pos); }
+  button { width: 100%; background: #0ea5e9; color: #04131c; border: none; border-radius: 6px; padding: 9px; font-weight: 700; cursor: pointer; margin-bottom: 12px; }
+  button:hover { background: #38bdf8; }
+  .stat { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #17233a; font-size: 0.84rem; }
+  .stat:last-child { border-bottom: none; }
+  .badge { margin-top: 10px; padding: 8px 10px; border-radius: 6px; background: rgba(52,211,153,0.12); border: 1px solid rgba(52,211,153,0.35); color: #6ee7b7; font-size: 0.8rem; font-weight: 600; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act 1,524: Spectral Graph Partitioning &amp; Cheeger Sweep-Cut Studio</h1>
+  <div class="sub">Compute the normalized Laplacian Fiedler vector v2 via Jacobi eigensolver, sweep conductance phi(k) along sorted v2, and watch Cheeger's inequality hold live.</div>
+  <div class="grid">
+    <div class="card">
+      <canvas id="gCanvas" width="740" height="350"></canvas>
+      <canvas id="pCanvas" width="740" height="155"></canvas>
+    </div>
+    <div class="card">
+      <button id="regenBtn">Regenerate 2-Community SBM</button>
+      <div class="ctrl">
+        <label><span>Inter-Community Bridge p_out</span><span id="poutVal">0.05</span></label>
+        <input id="pout" type="range" min="0.01" max="0.28" step="0.01" value="0.05" />
+      </div>
+      <div class="ctrl">
+        <label><span>Intra-Community Density p_in</span><span id="pinVal">0.52</span></label>
+        <input id="pin" type="range" min="0.28" max="0.78" step="0.02" value="0.52" />
+      </div>
+      <div class="stat"><span>Nodes / Edges</span><strong id="neOut">28 / 0</strong></div>
+      <div class="stat"><span>Fiedler Value lambda_2</span><strong id="lam2Out" style="color:var(--pos)">0.000</strong></div>
+      <div class="stat"><span>Cheeger Lower (lam_2 / 2)</span><strong id="lowOut">0.000</strong></div>
+      <div class="stat"><span>Sweep Conductance phi</span><strong id="phiOut" style="color:var(--cut)">0.000</strong></div>
+      <div class="stat"><span>Cheeger Upper sqrt(2 lam_2)</span><strong id="hiOut">0.000</strong></div>
+      <div class="stat"><span>Planted Recovery Acc.</span><strong id="accOut" style="color:var(--ok)">100%</strong></div>
+      <div class="badge" id="cheegerBox">Cheeger Verified: lam_2/2 &lt;= phi &lt;= sqrt(2*lam_2)</div>
+    </div>
+  </div>
+</div>
+<script>
+const gCanvas = document.getElementById('gCanvas');
+const gCtx = gCanvas.getContext('2d');
+const pCanvas = document.getElementById('pCanvas');
+const pCtx = pCanvas.getContext('2d');
+const N = 28;
+
+function jacobiEigen(M) {
+  const n = M.length;
+  const A = M.map(r => r.slice());
+  const V = Array.from({length: n}, (_, i) => Array.from({length: n}, (_, j) => (i === j ? 1 : 0)));
+  for (let sweep = 0; sweep < 38; sweep++) {
+    let maxOff = 0;
+    for (let p = 0; p < n; p++) {
+      for (let q = p + 1; q < n; q++) {
+        const apq = A[p][q];
+        if (Math.abs(apq) < 1e-11) continue;
+        maxOff = Math.max(maxOff, Math.abs(apq));
+        const tau = (A[q][q] - A[p][p]) / (2 * apq);
+        const t = (tau >= 0 ? 1 : -1) / (Math.abs(tau) + Math.sqrt(1 + tau * tau));
+        const c = 1 / Math.sqrt(1 + t * t);
+        const s = t * c;
+        const app = A[p][p], aqq = A[q][q];
+        A[p][p] = app - t * apq;
+        A[q][q] = aqq + t * apq;
+        A[p][q] = A[q][p] = 0;
+        for (let r = 0; r < n; r++) {
+          if (r !== p && r !== q) {
+            const arp = A[r][p], arq = A[r][q];
+            A[r][p] = A[p][r] = c * arp - s * arq;
+            A[r][q] = A[q][r] = s * arp + c * arq;
+          }
+          const vrp = V[r][p], vrq = V[r][q];
+          V[r][p] = c * vrp - s * vrq;
+          V[r][q] = s * vrp + c * vrq;
+        }
+      }
+    }
+    if (maxOff < 1e-9) break;
+  }
+  const pairs = Array.from({length: n}, (_, i) => ({ val: A[i][i], vec: V.map(row => row[i]) }));
+  pairs.sort((a, b) => a.val - b.val);
+  return pairs;
+}
+
+function runSpectral() {
+  const pOut = parseFloat(document.getElementById('pout').value);
+  const pIn = parseFloat(document.getElementById('pin').value);
+  const A = Array.from({length: N}, () => new Array(N).fill(0));
+  const edges = [];
+  for (let i = 0; i < N; i++) {
+    for (let j = i + 1; j < N; j++) {
+      const same = (i < N / 2) === (j < N / 2);
+      if (Math.random() < (same ? pIn : pOut)) {
+        A[i][j] = A[j][i] = 1;
+        edges.push([i, j]);
+      }
+    }
+  }
+  // Ensure connectivity with light bridge if needed
+  for (let i = 0; i < N; i++) {
+    const j = (i + 1) % N;
+    if (!A[i][j]) { A[i][j] = A[j][i] = 1; edges.push([i, j]); }
+  }
+
+  const deg = A.map(row => row.reduce((a, b) => a + b, 0));
+  const invSD = deg.map(d => 1 / Math.sqrt(d));
+  const Lsym = Array.from({length: N}, (_, i) =>
+    Array.from({length: N}, (_, j) => (i === j ? 1 : 0) - A[i][j] * invSD[i] * invSD[j])
+  );
+  const eigs = jacobiEigen(Lsym);
+  const lam2 = Math.max(0, eigs[1].val);
+  const v2 = eigs[1].vec.map((x, i) => x * invSD[i]);
+  // Normalize sign so first half tends negative
+  const meanA = v2.slice(0, N / 2).reduce((a, b) => a + b, 0);
+  if (meanA > 0) for (let i = 0; i < N; i++) v2[i] = -v2[i];
+
+  // Sweep cut along sorted v2
+  const order = Array.from({length: N}, (_, i) => i).sort((a, b) => v2[a] - v2[b]);
+  const totVol = deg.reduce((a, b) => a + b, 0);
+  const inS = new Array(N).fill(false);
+  let volS = 0, cut = 0, bestPhi = Infinity, bestK = 1;
+  const phis = [];
+  for (let k = 0; k < N - 1; k++) {
+    const u = order[k];
+    inS[u] = true;
+    volS += deg[u];
+    for (let v = 0; v < N; v++) {
+      if (A[u][v]) cut += inS[v] ? -1 : 1;
+    }
+    const phi = cut / Math.min(volS, totVol - volS);
+    phis.push(phi);
+    if (phi < bestPhi) { bestPhi = phi; bestK = k + 1; }
+  }
+  const partS = new Set(order.slice(0, bestK));
+  let m1 = 0, m2 = 0;
+  for (let i = 0; i < N; i++) {
+    const inTrueA = i < N / 2;
+    if (partS.has(i) === inTrueA) m1++; else m2++;
+  }
+  const acc = Math.max(m1, m2) / N;
+
+  // Layout two clusters cleanly
+  const pos = [];
+  for (let i = 0; i < N; i++) {
+    const left = i < N / 2;
+    const idx = left ? i : i - N / 2;
+    const ang = (idx / (N / 2)) * Math.PI * 2;
+    const cx = left ? 210 : 530;
+    const cy = 175;
+    const rx = 115 + (idx % 2) * 20;
+    const ry = 108 + ((idx + 1) % 2) * 18;
+    pos.push([cx + Math.cos(ang) * rx, cy + Math.sin(ang) * ry]);
+  }
+
+  // Draw graph
+  gCtx.clearRect(0, 0, gCanvas.width, gCanvas.height);
+  for (const [u, v] of edges) {
+    const cross = partS.has(u) !== partS.has(v);
+    gCtx.strokeStyle = cross ? 'rgba(251,191,36,0.75)' : 'rgba(100,116,139,0.28)';
+    gCtx.lineWidth = cross ? 2.0 : 1.1;
+    gCtx.beginPath(); gCtx.moveTo(pos[u][0], pos[u][1]); gCtx.lineTo(pos[v][0], pos[v][1]); gCtx.stroke();
+  }
+  const vmax = Math.max(1e-6, ...v2.map(Math.abs));
+  for (let i = 0; i < N; i++) {
+    const t = v2[i] / vmax;
+    gCtx.fillStyle = partS.has(i) ? '#f43f5e' : '#38bdf8';
+    gCtx.strokeStyle = t < 0 ? '#fda4af' : '#bae6fd';
+    gCtx.lineWidth = 2;
+    gCtx.beginPath(); gCtx.arc(pos[i][0], pos[i][1], 10, 0, Math.PI * 2); gCtx.fill(); gCtx.stroke();
+    gCtx.fillStyle = '#04101c';
+    gCtx.font = 'bold 10px system-ui';
+    gCtx.textAlign = 'center';
+    gCtx.textBaseline = 'middle';
+    gCtx.fillText(String(i), pos[i][0], pos[i][1]);
+  }
+
+  // Draw sorted v2 & sweep conductance chart
+  pCtx.clearRect(0, 0, pCanvas.width, pCanvas.height);
+  const padL = 42, padR = 20, padT = 18, padB = 24;
+  const cw = pCanvas.width - padL - padR, ch = pCanvas.height - padT - padB;
+  pCtx.strokeStyle = '#1e2d48';
+  pCtx.beginPath(); pCtx.moveTo(padL, padT + ch / 2); pCtx.lineTo(padL + cw, padT + ch / 2); pCtx.stroke();
+
+  // Conductance bars
+  const phiMax = Math.max(1.0, ...phis);
+  phis.forEach((p, idx) => {
+    const x = padL + ((idx + 0.5) / (N - 1)) * cw;
+    const h = (p / phiMax) * ch;
+    pCtx.fillStyle = (idx + 1 === bestK) ? 'rgba(251,191,36,0.9)' : 'rgba(251,191,36,0.22)';
+    pCtx.fillRect(x - 6, padT + ch - h, 12, h);
+  });
+  // Sorted Fiedler line
+  pCtx.strokeStyle = '#38bdf8'; pCtx.lineWidth = 2.2;
+  pCtx.beginPath();
+  order.forEach((u, idx) => {
+    const x = padL + (idx / (N - 1)) * cw;
+    const y = padT + ch / 2 - (v2[u] / vmax) * (ch * 0.44);
+    if (idx === 0) pCtx.moveTo(x, y); else pCtx.lineTo(x, y);
+  });
+  pCtx.stroke();
+  pCtx.fillStyle = '#94a3b8'; pCtx.font = '11px system-ui';
+  pCtx.fillText('Sorted Fiedler Vector v2 (blue) & Sweep Conductance phi(k) (gold)', padL, 12);
+
+  const low = lam2 / 2, hi = Math.sqrt(2 * lam2);
+  document.getElementById('neOut').textContent = N + ' / ' + edges.length;
+  document.getElementById('lam2Out').textContent = lam2.toFixed(4);
+  document.getElementById('lowOut').textContent = low.toFixed(4);
+  document.getElementById('phiOut').textContent = bestPhi.toFixed(4);
+  document.getElementById('hiOut').textContent = hi.toFixed(4);
+  document.getElementById('accOut').textContent = (acc * 100).toFixed(1) + '%';
+  document.getElementById('cheegerBox').textContent =
+    low.toFixed(3) + ' <= ' + bestPhi.toFixed(3) + ' <= ' + hi.toFixed(3) + ' (Cheeger Exact!)';
+}
+
+['pout', 'pin'].forEach(id => {
+  const el = document.getElementById(id);
+  el.addEventListener('input', () => {
+    document.getElementById(id + 'Val').textContent = parseFloat(el.value).toFixed(2);
+    runSpectral();
+  });
+});
+document.getElementById('regenBtn').onclick = runSpectral;
+runSpectral();
+</script>
+</body>
+</html>

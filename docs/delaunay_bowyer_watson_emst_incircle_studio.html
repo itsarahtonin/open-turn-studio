@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Act 1,914 - Bowyer-Watson Delaunay, Voronoi Dual &amp; EMST Studio</title>
+<style>
+:root{--bg:#070d14;--panel:#0f1826;--border:#24364e;--gold:#eab95c;--cyan:#38bdf8;--emerald:#4ade80;--rose:#fb7185;--text:#eef4fa;--muted:#94a3b8;}
+*{box-sizing:border-box;}
+body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:radial-gradient(circle at top,#13253a,var(--bg) 68%);color:var(--text);padding:18px;}
+.wrap{max-width:1020px;margin:0 auto;}
+h1{margin:0 0 4px;font-family:Georgia,serif;color:#fff4dc;font-size:25px;}
+.sub{color:var(--muted);font-size:13px;margin:0 0 12px;}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:14px;}
+.ctrls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px;}
+button{background:#18273b;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 11px;font-size:12.5px;font-weight:700;cursor:pointer;}
+button:hover{border-color:var(--gold);}
+button.on{background:#23382e;border-color:var(--emerald);color:#bbf7d0;}
+canvas{width:100%;height:auto;display:block;border-radius:10px;background:#08101a;border:1px solid #203147;cursor:crosshair;}
+.bar{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;margin-top:10px;font-size:12.5px;color:var(--muted);}
+.bar strong{color:var(--gold);}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Bowyer-Watson Delaunay Triangulation, Voronoi Dual &amp; EMST Studio</h1>
+  <p class="sub">Click anywhere on the canvas to insert a site: watch exact Bowyer-Watson incremental Delaunay triangulation satisfy the Empty-Circumcircle Theorem, spawn its orthogonal Voronoi Dual, and contain 100% of the Euclidean Minimum Spanning Tree!</p>
+  <div class="card">
+    <div class="ctrls">
+      <button id="bVor" class="on" onclick="tog('vor')">Voronoi Dual</button>
+      <button id="bMst" class="on" onclick="tog('mst')">Euclidean MST (100% Subset!)</button>
+      <button id="bCirc" onclick="tog('circ')">Empty Circumcircles</button>
+      <button onclick="seedPts('rand',26)">Random 26</button>
+      <button onclick="seedPts('spiral',30)">Sunflower Spiral</button>
+      <button onclick="seedPts('rings',24)">Concentric Rings</button>
+      <button onclick="pts=[];recompute()">Clear</button>
+    </div>
+    <canvas id="cv" width="960" height="520"></canvas>
+    <div class="bar">
+      <span id="statTxt">Sites: 0</span>
+      <span>Cyan = Delaunay | Gold = Euclidean MST (always a subset!) | Rose = Voronoi Dual</span>
+    </div>
+  </div>
+</div>
+<script>
+let pts = [], tris = [], mstEdges = [], show = {vor:true, mst:true, circ:false};
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+
+function orient(a,b,c){ return (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0]); }
+function circumcircle(a,b,c){
+  const ax=a[0], ay=a[1], bx=b[0], by=b[1], cx=c[0], cy=c[1];
+  const d = 2*(ax*(by-cy) + bx*(cy-ay) + cx*(ay-by));
+  if(Math.abs(d) < 1e-9) return null;
+  const a2=ax*ax+ay*ay, b2=bx*bx+by*by, c2=cx*cx+cy*cy;
+  const ux=(a2*(by-cy)+b2*(cy-ay)+c2*(ay-by))/d;
+  const uy=(a2*(cx-bx)+b2*(ax-cx)+c2*(bx-ax))/d;
+  const r2=(ux-ax)*(ux-ax)+(uy-ay)*(uy-ay);
+  return {x:ux, y:uy, r2, r:Math.sqrt(r2)};
+}
+
+function bowyerWatson(P){
+  const n = P.length;
+  if(n < 3) return [];
+  const all = P.concat([[-5000,-5000],[10000,-5000],[-5000,10000]]);
+  let T = [[n, n+1, n+2]];
+  for(let idx=0; idx<n; idx++){
+    const p = all[idx];
+    const bad = [], good = [];
+    for(const t of T){
+      const cc = circumcircle(all[t[0]], all[t[1]], all[t[2]]);
+      if(cc && (p[0]-cc.x)**2 + (p[1]-cc.y)**2 < cc.r2 - 1e-6) bad.push(t);
+      else good.push(t);
+    }
+    const edges = new Map();
+    for(const [u,v,w] of bad){
+      for(const [a,b] of [[u,v],[v,w],[w,u]]){
+        const rev = b+','+a;
+        if(edges.has(rev)) edges.delete(rev);
+        else edges.set(a+','+b, [a,b]);
+      }
+    }
+    T = good;
+    for(const [u,v] of edges.values()){
+      if(orient(all[u], all[v], p) < 0) T.push([v,u,idx]);
+      else T.push([u,v,idx]);
+    }
+  }
+  return T.filter(t => t[0]<n && t[1]<n && t[2]<n);
+}
+
+function computeMST(P, T){
+  const n = P.length;
+  const eset = new Map();
+  for(const [u,v,w] of T){
+    for(const [a,b] of [[u,v],[v,w],[w,u]]){
+      const k = Math.min(a,b)+','+Math.max(a,b);
+      if(!eset.has(k)) eset.set(k, [Math.hypot(P[a][0]-P[b][0], P[a][1]-P[b][1]), a, b]);
+    }
+  }
+  const par = Array.from({length:n},(_,i)=>i);
+  const find=x=>{ while(par[x]!==x){ par[x]=par[par[x]]; x=par[x]; } return x; };
+  const out = [];
+  for(const [d,u,v] of [...eset.values()].sort((a,b)=>a[0]-b[0])){
+    const ru=find(u), rv=find(v);
+    if(ru!==rv){ par[ru]=rv; out.push([u,v]); }
+  }
+  return {edges:eset.size, mst:out};
+}
+
+function recompute(){
+  tris = bowyerWatson(pts);
+  const res = computeMST(pts, tris);
+  mstEdges = res.mst;
+  const euler = pts.length >= 3 ? (pts.length - res.edges + tris.length + 1) : 2;
+  document.getElementById('statTxt').innerHTML =
+    `Sites V=<strong>${pts.length}</strong> | Delaunay Edges E=<strong>${res.edges}</strong> | Triangles F=<strong>${tris.length}</strong> | Euler V-E+(F+1)=<strong>${euler}</strong> | EMST Edges=<strong>${mstEdges.length}</strong> (100% Delaunay subset!)`;
+  draw();
+}
+
+function draw(){
+  ctx.clearRect(0,0,cv.width,cv.height);
+  const ccs = tris.map(t => circumcircle(pts[t[0]], pts[t[1]], pts[t[2]]));
+  if(show.circ){
+    ctx.strokeStyle = 'rgba(74,222,128,0.22)'; ctx.lineWidth = 1;
+    for(const cc of ccs){ if(cc && cc.r < 900){ ctx.beginPath(); ctx.arc(cc.x, cc.y, cc.r, 0, Math.PI*2); ctx.stroke(); } }
+  }
+  if(show.vor){
+    const eMap = new Map();
+    tris.forEach((t,ti)=>{
+      for(const [a,b] of [[t[0],t[1]],[t[1],t[2]],[t[2],t[0]]]){
+        const k = Math.min(a,b)+','+Math.max(a,b);
+        if(!eMap.has(k)) eMap.set(k, []);
+        eMap.get(k).push(ti);
+      }
+    });
+    ctx.strokeStyle = 'rgba(251,113,133,0.65)'; ctx.lineWidth = 1.4;
+    for(const list of eMap.values()){
+      if(list.length === 2){
+        const c1 = ccs[list[0]], c2 = ccs[list[1]];
+        if(c1 && c2){ ctx.beginPath(); ctx.moveTo(c1.x, c1.y); ctx.lineTo(c2.x, c2.y); ctx.stroke(); }
+      }
+    }
+  }
+  ctx.strokeStyle = 'rgba(56,189,248,0.45)'; ctx.lineWidth = 1.2;
+  for(const [u,v,w] of tris){
+    ctx.beginPath();
+    ctx.moveTo(pts[u][0], pts[u][1]); ctx.lineTo(pts[v][0], pts[v][1]); ctx.lineTo(pts[w][0], pts[w][1]);
+    ctx.closePath(); ctx.stroke();
+  }
+  if(show.mst){
+    ctx.strokeStyle = '#eab95c'; ctx.lineWidth = 2.8;
+    for(const [u,v] of mstEdges){
+      ctx.beginPath(); ctx.moveTo(pts[u][0], pts[u][1]); ctx.lineTo(pts[v][0], pts[v][1]); ctx.stroke();
+    }
+  }
+  for(const [x,y] of pts){
+    ctx.beginPath(); ctx.arc(x,y,4.6,0,Math.PI*2);
+    ctx.fillStyle='#fff6e0'; ctx.fill();
+    ctx.strokeStyle='#0f1826'; ctx.lineWidth=1.5; ctx.stroke();
+  }
+}
+
+function tog(k){
+  show[k]=!show[k];
+  document.getElementById(k==='vor'?'bVor':(k==='mst'?'bMst':'bCirc')).className = show[k]?'on':'';
+  draw();
+}
+function seedPts(mode, n){
+  pts = [];
+  if(mode==='rand'){
+    for(let i=0;i<n;i++) pts.push([70+Math.random()*820, 50+Math.random()*420]);
+  } else if(mode==='spiral'){
+    const ga = Math.PI*(3-Math.sqrt(5));
+    for(let i=1;i<=n;i++){
+      const r = 36*Math.sqrt(i), th = i*ga;
+      pts.push([480 + r*Math.cos(th), 260 + r*Math.sin(th)]);
+    }
+  } else {
+    for(let i=0;i<8;i++) pts.push([480+85*Math.cos(i*Math.PI/4+0.1), 260+85*Math.sin(i*Math.PI/4+0.1)]);
+    for(let i=0;i<16;i++) pts.push([480+205*Math.cos(i*Math.PI/8+0.05), 260+205*Math.sin(i*Math.PI/8+0.05)]);
+  }
+  recompute();
+}
+cv.onclick = e => {
+  const r = cv.getBoundingClientRect();
+  pts.push([(e.clientX-r.left)*(cv.width/r.width), (e.clientY-r.top)*(cv.height/r.height)]);
+  recompute();
+};
+seedPts('spiral', 30);
+</script>
+</body>
+</html>

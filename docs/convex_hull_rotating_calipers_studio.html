@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Act 1,932 - Convex Hull &amp; Shamos Rotating Calipers Studio</title>
+<style>
+:root{--bg:#070c13;--panel:#101826;--border:#263750;--gold:#f0c05a;--cyan:#38bdf8;--emerald:#4ade80;--rose:#fb7185;--text:#eef4fa;--muted:#94a3b8;}
+*{box-sizing:border-box;}
+body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:radial-gradient(circle at top,#13243a,var(--bg) 68%);color:var(--text);padding:18px;}
+.wrap{max-width:1000px;margin:0 auto;}
+h1{margin:0 0 4px;font-family:Georgia,serif;color:#fff4dc;font-size:25px;}
+.sub{color:var(--muted);font-size:13px;margin:0 0 12px;}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:14px;}
+.ctrls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px;}
+button{background:#18273c;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 12px;font-size:12.5px;font-weight:700;cursor:pointer;}
+button:hover{border-color:var(--gold);}
+button.primary{background:linear-gradient(135deg,#0284c7,#d97706);border-color:var(--gold);color:#070c13;}
+canvas{width:100%;height:auto;display:block;border-radius:10px;background:#08101a;border:1px solid #1f3047;cursor:crosshair;}
+.bar{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;margin-top:10px;font-size:12.5px;color:var(--muted);}
+.bar strong{color:var(--gold);}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Andrew's Monotone Chain Convex Hull &amp; Shamos Rotating Calipers Studio</h1>
+  <p class="sub">Click anywhere to add points: watch the exact CCW convex hull update instantly while Shamos Rotating Calipers sweeps antipodal pairs in O(H) time to lock onto BOTH the Exact Maximum Diameter (rose) and the Minimum-Width Enclosing Strip (emerald)!</p>
+  <div class="card">
+    <div class="ctrls">
+      <button class="primary" onclick="gen('ellipse')">Tilted Ellipse Cloud</button>
+      <button onclick="gen('rand')">Random 30</button>
+      <button onclick="gen('poly')">Noisy Pentagon</button>
+      <button onclick="pts=[];render()">Clear</button>
+      <label style="font-size:12.5px;color:var(--muted);margin-left:auto;">Inspect Caliper Edge:
+        <input type="range" id="edgeSlider" min="0" max="0" value="0" oninput="render()">
+        <span id="edgeLbl" style="color:var(--gold);font-weight:700;">Opt</span>
+      </label>
+    </div>
+    <canvas id="cv" width="940" height="480"></canvas>
+    <div class="bar">
+      <span id="stat">Points: 0</span>
+      <span>Cyan = Convex Hull | Rose = Exact Diameter | Emerald = Minimum-Width Caliper Strip</span>
+    </div>
+  </div>
+</div>
+<script>
+let pts = [];
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const cross = (o,a,b) => (a[0]-o[0])*(b[1]-o[1]) - (a[1]-o[1])*(b[0]-o[0]);
+
+function hullChain(P){
+  if(P.length <= 2) return P.slice();
+  const s = P.slice().sort((a,b)=>a[0]-b[0] || a[1]-b[1]);
+  const lo=[], hi=[];
+  for(const p of s){ while(lo.length>=2 && cross(lo[lo.length-2],lo[lo.length-1],p)<=0) lo.pop(); lo.push(p); }
+  for(let i=s.length-1;i>=0;i--){ const p=s[i]; while(hi.length>=2 && cross(hi[hi.length-2],hi[hi.length-1],p)<=0) hi.pop(); hi.push(p); }
+  lo.pop(); hi.pop(); return lo.concat(hi);
+}
+
+function calipers(H){
+  const h = H.length;
+  if(h < 3) return null;
+  const area2 = (i,j,k) => Math.abs(cross(H[i], H[j], H[k]));
+  let k = 1, bestD = 0, diamPair = [0,1], bestW = 1e18, bestStrip = null;
+  const edgesInfo = [];
+  for(let i=0;i<h;i++){
+    const ni = (i+1)%h;
+    while(area2(i,ni,(k+1)%h) > area2(i,ni,k)) k = (k+1)%h;
+    for(const c of [k, (k+1)%h]){
+      for(const e of [i, ni]){
+        const d = Math.hypot(H[e][0]-H[c][0], H[e][1]-H[c][1]);
+        if(d > bestD){ bestD = d; diamPair = [e, c]; }
+      }
+    }
+    const elen = Math.hypot(H[ni][0]-H[i][0], H[ni][1]-H[i][1]);
+    const w = area2(i,ni,k) / elen;
+    const info = {i, ni, k, w};
+    edgesInfo.push(info);
+    if(w < bestW){ bestW = w; bestStrip = info; }
+  }
+  return {bestD, diamPair, bestW, bestStrip, edgesInfo};
+}
+
+function drawStrip(H, info, color, lw){
+  const a = H[info.i], b = H[info.ni], c = H[info.k];
+  const dx = b[0]-a[0], dy = b[1]-a[1], len = Math.hypot(dx,dy);
+  const ux = dx/len, uy = dy/len;
+  const extend = (p) => [[p[0]-ux*1100, p[1]-uy*1100], [p[0]+ux*1100, p[1]+uy*1100]];
+  const L1 = extend(a), L2 = extend(c);
+  ctx.strokeStyle = color; ctx.lineWidth = lw; ctx.setLineDash([7,5]);
+  ctx.beginPath(); ctx.moveTo(L1[0][0],L1[0][1]); ctx.lineTo(L1[1][0],L1[1][1]); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(L2[0][0],L2[0][1]); ctx.lineTo(L2[1][0],L2[1][1]); ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function render(){
+  ctx.clearRect(0,0,cv.width,cv.height);
+  const H = hullChain(pts);
+  const cal = calipers(H);
+  const sl = document.getElementById('edgeSlider');
+  sl.max = H.length;
+  const sel = parseInt(sl.value, 10);
+  document.getElementById('edgeLbl').textContent = sel===0 ? 'Optimal' : ('Edge #'+sel);
+
+  if(cal){
+    drawStrip(H, cal.bestStrip, '#4ade80', 2.2);
+    if(sel > 0 && sel <= cal.edgesInfo.length) drawStrip(H, cal.edgesInfo[sel-1], 'rgba(240,192,90,0.65)', 1.5);
+  }
+  if(H.length >= 2){
+    ctx.beginPath(); ctx.moveTo(H[0][0], H[0][1]);
+    for(let i=1;i<H.length;i++) ctx.lineTo(H[i][0], H[i][1]);
+    ctx.closePath();
+    ctx.fillStyle='rgba(56,189,248,0.09)'; ctx.fill();
+    ctx.strokeStyle='#38bdf8'; ctx.lineWidth=2.4; ctx.stroke();
+  }
+  if(cal){
+    const p1 = H[cal.diamPair[0]], p2 = H[cal.diamPair[1]];
+    ctx.strokeStyle='#fb7185'; ctx.lineWidth=3.0;
+    ctx.beginPath(); ctx.moveTo(p1[0],p1[1]); ctx.lineTo(p2[0],p2[1]); ctx.stroke();
+  }
+  const hSet = new Set(H.map(p=>p[0]+','+p[1]));
+  for(const p of pts){
+    const onH = hSet.has(p[0]+','+p[1]);
+    ctx.beginPath(); ctx.arc(p[0], p[1], onH?5.5:4.0, 0, Math.PI*2);
+    ctx.fillStyle = onH ? '#f0c05a' : '#94a3b8'; ctx.fill();
+  }
+  document.getElementById('stat').innerHTML = cal
+    ? `N=<strong>${pts.length}</strong> pts | Hull H=<strong>${H.length}</strong> | Exact Diameter=<strong>${cal.bestD.toFixed(1)} px</strong> | Min-Width Strip=<strong>${cal.bestW.toFixed(1)} px</strong>`
+    : `N=<strong>${pts.length}</strong> pts (click to add at least 3 points!)`;
+}
+
+function gen(mode){
+  pts = [];
+  if(mode==='ellipse'){
+    const ang = -0.42;
+    for(let i=0;i<36;i++){
+      const u = (Math.random()*2-1)*260, v = (Math.random()*2-1)*78;
+      if((u/260)**2 + (v/78)**2 <= 1.0)
+        pts.push([470 + u*Math.cos(ang) - v*Math.sin(ang), 240 + u*Math.sin(ang) + v*Math.cos(ang)]);
+    }
+  } else if(mode==='poly'){
+    for(let k=0;k<5;k++){
+      const a = k*Math.PI*2/5 - 0.3;
+      pts.push([470+185*Math.cos(a), 240+165*Math.sin(a)]);
+    }
+    for(let i=0;i<20;i++) pts.push([470+(Math.random()-0.5)*220, 240+(Math.random()-0.5)*180]);
+  } else {
+    for(let i=0;i<30;i++) pts.push([120+Math.random()*700, 60+Math.random()*360]);
+  }
+  document.getElementById('edgeSlider').value = 0;
+  render();
+}
+
+cv.onclick = e => {
+  const r = cv.getBoundingClientRect();
+  pts.push([(e.clientX-r.left)*(cv.width/r.width), (e.clientY-r.top)*(cv.height/r.height)]);
+  render();
+};
+gen('ellipse');
+</script>
+</body>
+</html>

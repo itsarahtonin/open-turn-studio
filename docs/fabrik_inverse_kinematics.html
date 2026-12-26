@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FABRIK Inverse Kinematics Arm &amp; Tentacle Lab</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #38bdf8;
+    --gold: #f6ad55;
+    --good: #34d399;
+    --canvas-bg: #080b10;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #0284c7;
+      --gold: #d97706;
+      --good: #059669;
+      --canvas-bg: #0e131e;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  canvas {
+    width: 100%;
+    height: 274px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    cursor: crosshair;
+    touch-action: none;
+  }
+  .footer {
+    margin-top: 7px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">FABRIK Inverse Kinematics Arm &amp; Tentacle Lab</div>
+      <div class="sub">Move cursor to guide the target orb · exact Forward/Backward geometric projection keeps every segment rigid!</div>
+    </div>
+    <div class="btns">
+      <button id="btnTentacle" class="active">10-Joint Tentacle</button>
+      <button id="btnRobot">2-Bone Robot Arm</button>
+      <button id="btnSpine">22-Joint Free Spine</button>
+      <button id="btnElbow">Flip Elbow</button>
+    </div>
+  </div>
+
+  <canvas id="cv" width="756" height="274" aria-label="Interactive inverse kinematics robot arm and tentacle"></canvas>
+
+  <div class="footer">
+    <span id="meta">FABRIK solves a 10-joint anchored chain in 6 Forward+Backward passes — zero Jacobian matrix inversions or singularities!</span>
+    <span class="badge" id="stats">Segments: 10 · Tip Error: 0.00 px · Reach: 230 px</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const btnTentacle = document.getElementById('btnTentacle');
+  const btnRobot = document.getElementById('btnRobot');
+  const btnSpine = document.getElementById('btnSpine');
+  const btnElbow = document.getElementById('btnElbow');
+  const meta = document.getElementById('meta');
+  const stats = document.getElementById('stats');
+
+  const W = cv.width, H = cv.height;
+  const BASE = { x: W * 0.5, y: H - 24 };
+
+  let mode = 'tentacle'; // 'tentacle' | 'robot' | 'spine'
+  let elbowSign = 1;
+  let joints = [];
+  let lengths = [];
+  let totalReach = 0;
+  let target = { x: W * 0.68, y: H * 0.36 };
+  let pointerActive = false;
+  let autoT = 0;
+  let visible = true;
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function setup(m) {
+    mode = m;
+    [btnTentacle, btnRobot, btnSpine].forEach(b => b.classList.remove('active'));
+    if (m === 'tentacle') btnTentacle.classList.add('active');
+    else if (m === 'robot') btnRobot.classList.add('active');
+    else btnSpine.classList.add('active');
+    btnElbow.style.display = m === 'robot' ? 'inline-block' : 'none';
+
+    joints = [];
+    lengths = [];
+    if (m === 'tentacle') {
+      const n = 10;
+      for (let i = 0; i < n; i++) lengths.push(28 - i * 1.1);
+      let y = BASE.y;
+      joints.push({ x: BASE.x, y });
+      for (let i = 0; i < n; i++) { y -= lengths[i]; joints.push({ x: BASE.x, y }); }
+      meta.textContent = 'FABRIK solves a 10-joint anchored chain in 6 Forward+Backward passes — zero Jacobian inversions or gimbal lock!';
+    } else if (m === 'robot') {
+      lengths = [125, 100];
+      joints = [{ x: BASE.x, y: BASE.y }, { x: BASE.x, y: BASE.y - 125 }, { x: BASE.x, y: BASE.y - 225 }];
+      meta.textContent = 'Exact analytical Law-of-Cosines 2-bone IK · dashed rings mark outer (L₁+L₂) and inner |L₁−L₂| reachable annulus!';
+    } else {
+      const n = 22;
+      for (let i = 0; i < n; i++) lengths.push(14);
+      for (let i = 0; i <= n; i++) joints.push({ x: W * 0.5 - i * 14, y: H * 0.5 });
+      meta.textContent = 'Free-floating 22-joint spine: each vertebra follows its parent at exact constant distance — instant slithering motion!';
+    }
+    totalReach = lengths.reduce((a, b) => a + b, 0);
+  }
+
+  function solveIK() {
+    if (mode === 'robot') {
+      const L1 = lengths[0], L2 = lengths[1];
+      const dx = target.x - BASE.x, dy = target.y - BASE.y;
+      let d = Math.hypot(dx, dy);
+      const minD = Math.abs(L1 - L2) + 0.5;
+      const maxD = L1 + L2 - 0.1;
+      const clampedD = Math.max(minD, Math.min(maxD, d));
+      const baseAng = Math.atan2(dy, dx);
+      const cosA = Math.max(-1, Math.min(1, (L1 * L1 + clampedD * clampedD - L2 * L2) / (2 * L1 * clampedD)));
+      const a = Math.acos(cosA);
+      const th1 = baseAng - elbowSign * a;
+      joints[0] = { x: BASE.x, y: BASE.y };
+      joints[1] = { x: BASE.x + Math.cos(th1) * L1, y: BASE.y + Math.sin(th1) * L1 };
+      const ex = (BASE.x + Math.cos(baseAng) * clampedD) - joints[1].x;
+      const ey = (BASE.y + Math.sin(baseAng) * clampedD) - joints[1].y;
+      const eLen = Math.hypot(ex, ey) || 1;
+      joints[2] = { x: joints[1].x + (ex / eLen) * L2, y: joints[1].y + (ey / eLen) * L2 };
+      return;
+    }
+
+    if (mode === 'spine') {
+      // Head eases gently toward target; trailing vertebrae project rigidly
+      joints[0].x += (target.x - joints[0].x) * 0.22;
+      joints[0].y += (target.y - joints[0].y) * 0.22;
+      for (let i = 1; i < joints.length; i++) {
+        const a = joints[i - 1], b = joints[i];
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const d = Math.hypot(dx, dy) || 1;
+        b.x = a.x + (dx / d) * lengths[i - 1];
+        b.y = a.y + (dy / d) * lengths[i - 1];
+      }
+      return;
+    }
+
+    // Anchored FABRIK (Forward + Backward Reaching)
+    const n = joints.length - 1;
+    const distToBase = Math.hypot(target.x - BASE.x, target.y - BASE.y);
+    if (distToBase >= totalReach) {
+      // Out of reach: stretch cleanly toward target
+      const ux = (target.x - BASE.x) / distToBase;
+      const uy = (target.y - BASE.y) / distToBase;
+      joints[0] = { x: BASE.x, y: BASE.y };
+      for (let i = 0; i < n; i++) {
+        joints[i + 1] = { x: joints[i].x + ux * lengths[i], y: joints[i].y + uy * lengths[i] };
+      }
+    } else {
+      for (let it = 0; it < 6; it++) {
+        // Forward reaching: pin tip to target
+        joints[n].x = target.x;
+        joints[n].y = target.y;
+        for (let i = n - 1; i >= 0; i--) {
+          const dx = joints[i].x - joints[i + 1].x;
+          const dy = joints[i].y - joints[i + 1].y;
+          const d = Math.hypot(dx, dy) || 1e-6;
+          joints[i].x = joints[i + 1].x + (dx / d) * lengths[i];
+          joints[i].y = joints[i + 1].y + (dy / d) * lengths[i];
+        }
+        // Backward reaching: re-pin base to anchor
+        joints[0].x = BASE.x;
+        joints[0].y = BASE.y;
+        for (let i = 0; i < n; i++) {
+          const dx = joints[i + 1].x - joints[i].x;
+          const dy = joints[i + 1].y - joints[i].y;
+          const d = Math.hypot(dx, dy) || 1e-6;
+          joints[i + 1].x = joints[i].x + (dx / d) * lengths[i];
+          joints[i + 1].y = joints[i].y + (dy / d) * lengths[i];
+        }
+      }
+    }
+  }
+
+  function render() {
+    ctx.fillStyle = '#080b10';
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle workspace reach circle for anchored modes
+    if (mode !== 'spine') {
+      ctx.save();
+      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.22)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(BASE.x, BASE.y, totalReach, Math.PI, Math.PI * 2); ctx.stroke();
+      if (mode === 'robot') {
+        ctx.strokeStyle = 'rgba(248, 113, 113, 0.24)';
+        ctx.beginPath(); ctx.arc(BASE.x, BASE.y, Math.abs(lengths[0] - lengths[1]), Math.PI, Math.PI * 2); ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Draw bones / tapered ribbon
+    const n = joints.length - 1;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < n; i++) {
+      const a = joints[i], b = joints[i + 1];
+      const frac = i / Math.max(1, n - 1);
+      const thick = mode === 'robot' ? (10 - i * 2.5) : (mode === 'spine' ? 12 * (1 - frac * 0.72) : 13 * (1 - frac * 0.65));
+      const hue = mode === 'robot' ? 200 : (mode === 'spine' ? 155 + frac * 130 : 195 + frac * 125);
+      ctx.strokeStyle = `hsl(${hue.toFixed(0)}, 82%, 58%)`;
+      ctx.lineWidth = thick;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+
+    // Joint pins
+    for (let i = 0; i < joints.length; i++) {
+      const j = joints[i];
+      const isBase = (i === 0 && mode !== 'spine');
+      ctx.fillStyle = isBase ? '#f6ad55' : '#e2e8f0';
+      ctx.beginPath();
+      ctx.arc(j.x, j.y, isBase ? 6.5 : (mode === 'robot' ? 5 : 3.2), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Glowing target orb
+    const tg = ctx.createRadialGradient(target.x, target.y, 1, target.x, target.y, 14);
+    tg.addColorStop(0, '#fff7dc'); tg.addColorStop(0.5, '#f6ad55'); tg.addColorStop(1, 'rgba(246,173,85,0)');
+    ctx.fillStyle = tg;
+    ctx.beginPath(); ctx.arc(target.x, target.y, 14, 0, Math.PI * 2); ctx.fill();
+
+    const tip = mode === 'spine' ? joints[0] : joints[joints.length - 1];
+    const err = Math.hypot(tip.x - target.x, tip.y - target.y);
+    stats.textContent = `Segments: ${n} · Tip Error: ${err.toFixed(2)} px · Total Reach: ${totalReach.toFixed(0)} px`;
+  }
+
+  function pos(e) {
+    const r = cv.getBoundingClientRect();
+    return {
+      x: Math.max(12, Math.min(W - 12, (e.clientX - r.left) * (W / r.width))),
+      y: Math.max(12, Math.min(H - 12, (e.clientY - r.top) * (H / r.height)))
+    };
+  }
+
+  cv.addEventListener('pointermove', (e) => { pointerActive = true; target = pos(e); });
+  cv.addEventListener('pointerdown', (e) => { pointerActive = true; target = pos(e); });
+  cv.addEventListener('pointerleave', () => { pointerActive = false; });
+
+  btnTentacle.addEventListener('click', () => setup('tentacle'));
+  btnRobot.addEventListener('click', () => setup('robot'));
+  btnSpine.addEventListener('click', () => setup('spine'));
+  btnElbow.addEventListener('click', () => { elbowSign *= -1; });
+
+  let lastT = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.05, (now - lastT) / 1000);
+    lastT = now;
+    if (visible && !reducedMotion) {
+      if (!pointerActive) {
+        autoT += dt * 1.15;
+        target.x = W * 0.5 + Math.cos(autoT) * 215;
+        target.y = H * 0.45 + Math.sin(autoT * 1.7) * 86;
+      }
+      solveIK();
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; }).observe(cv);
+  }
+
+  setup('tentacle');
+  solveIK();
+  render();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

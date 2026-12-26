@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act DII (502) — Progressive Monte Carlo Path-Traced Cornell Box</title>
+<style>
+  :root {
+    --bg: #060912;
+    --panel: #0f1628;
+    --border: #233354;
+    --text: #e6eefc;
+    --muted: #8ea1c4;
+    --cyan: #38bdf8;
+    --gold: #fbbf24;
+    --emerald: #34d399;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    overflow: hidden;
+  }
+  header {
+    padding: 10px 18px;
+    background: linear-gradient(90deg, #0b1121, #131f38);
+    border-bottom: 1px solid var(--border);
+  }
+  header h1 { font-size: 16px; font-weight: 600; }
+  header h1 span { color: var(--gold); }
+  .sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .main { display: flex; flex: 1; min-height: 0; }
+  .stage {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 14px;
+    background: radial-gradient(circle at 50% 45%, #0e1629 0%, #050810 85%);
+    min-height: 0;
+  }
+  canvas {
+    max-width: 100%;
+    max-height: 100%;
+    aspect-ratio: 1 / 1;
+    height: min(100%, 600px);
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    box-shadow: 0 20px 55px rgba(0, 0, 0, 0.7);
+    background: #000;
+    image-rendering: auto;
+  }
+  aside {
+    width: 300px;
+    background: var(--panel);
+    border-left: 1px solid var(--border);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow-y: auto;
+  }
+  .sec {
+    background: rgba(7, 11, 20, 0.72);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 9px 11px;
+  }
+  .sec h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.85px; color: var(--cyan); margin-bottom: 7px; }
+  .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button {
+    background: #17233b;
+    color: var(--text);
+    border: 1px solid #2b3d63;
+    border-radius: 7px;
+    padding: 6px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: 0.14s;
+  }
+  button:hover { background: #1f3052; border-color: var(--cyan); }
+  button.active { background: #15536e; border-color: var(--cyan); font-weight: 600; color: #fff; }
+  .ctrl { margin-bottom: 7px; }
+  .ctrl:last-child { margin-bottom: 0; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+  .ctrl label span { color: var(--text); font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: var(--gold); }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .st { background: #0a101e; border: 1px solid #1d2b47; border-radius: 6px; padding: 6px 8px; }
+  .st .k { font-size: 10px; color: var(--muted); text-transform: uppercase; }
+  .st .v { font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .v.gold { color: var(--gold); }
+  .v.g { color: var(--emerald); }
+  .v.c { color: var(--cyan); }
+  .hint { font-size: 11px; color: var(--muted); line-height: 1.45; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DII (502) &mdash; <span>Progressive Monte Carlo Path-Traced Cornell Box</span></h1>
+  <div class="sub">Real-time browser Kajiya Rendering Equation solver &middot; Cosine-weighted hemisphere sampling, crimson/emerald color bleeding, mirror + Fresnel glass spheres, &amp; ACES tone mapping!</div>
+</header>
+
+<div class="main">
+  <div class="stage">
+    <canvas id="cv" width="240" height="240"></canvas>
+  </div>
+
+  <aside>
+    <div class="sec">
+      <h2>Scene Configuration</h2>
+      <div class="btn-grid" id="sceneBtns">
+        <button data-s="classic" class="active">Mirror + Glass</button>
+        <button data-s="diffuse">Matte Color Bleed</button>
+        <button data-s="gold">Gold + Emerald Orb</button>
+        <button data-s="caustic">Twin Glass Lenses</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <h2>Path Tracer Controls</h2>
+      <div class="ctrl">
+        <label>Max Bounces <span id="lblBounce">5</span></label>
+        <input id="slBounce" type="range" min="1" max="8" step="1" value="5">
+      </div>
+      <div class="ctrl">
+        <label>Light Intensity <span id="lblLight">14.0</span></label>
+        <input id="slLight" type="range" min="6" max="24" step="1" value="14">
+      </div>
+      <div class="ctrl">
+        <label>Glass Index n <span id="lblIor">1.50</span></label>
+        <input id="slIor" type="range" min="1.10" max="2.40" step="0.05" value="1.50">
+      </div>
+      <div class="btn-grid" style="margin-top:6px;">
+        <button id="btnPause">Pause</button>
+        <button id="btnRestart">Reset SPP</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <h2>Monte Carlo Convergence</h2>
+      <div class="stats">
+        <div class="st"><div class="k">Samples / Pixel</div><div class="v gold" id="stSpp">0</div></div>
+        <div class="st"><div class="k">Noise (&prop; 1/&radic;N)</div><div class="v g" id="stNoise">100%</div></div>
+        <div class="st"><div class="k">Total Rays</div><div class="v c" id="stRays">0M</div></div>
+        <div class="st"><div class="k">Resolution</div><div class="v">240&times;240</div></div>
+      </div>
+    </div>
+
+    <div class="sec">
+      <h2>What You're Seeing</h2>
+      <div class="hint">
+        &bull; <strong>Color Bleeding:</strong> Drop <em>Max Bounces = 1</em> and watch indirect light vanish; raise to <strong>5</strong> to see warm crimson &amp; emerald wall bounce paint the spheres!<br>
+        &bull; <strong>Fresnel Glass:</strong> Combines Snell's refraction with Schlick reflectance &amp; internal caustics.<br>
+        &bull; Monte Carlo variance shrinks smoothly as <strong>O(1/&radic;SPP)</strong> every frame!
+      </div>
+    </div>
+  </aside>
+</div>
+
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const W = 240, H = 240;
+const imgData = ctx.createImageData(W, H);
+const accum = new Float32Array(W * H * 3);
+
+// Material types: 0 = Diffuse, 1 = Mirror/Metal, 2 = Dielectric Glass
+const state = {
+  scene: 'classic',
+  maxBounces: 5,
+  lightPower: 14.0,
+  ior: 1.50,
+  paused: false,
+  spp: 0,
+  totalRays: 0,
+  spheres: [],
+};
+
+function buildScene(name) {
+  state.scene = name;
+  const L = state.lightPower;
+  // Cornell box built from giant wall spheres + ceiling area light + 2 hero spheres (classic SmallPT geometry!)
+  const walls = [
+    // Left crimson wall
+    { cx: -1e4 - 2.2, cy: 0, cz: 0, r: 1e4, col: [0.82, 0.16, 0.16], emit: [0,0,0], mat: 0, rough: 0 },
+    // Right emerald wall
+    { cx:  1e4 + 2.2, cy: 0, cz: 0, r: 1e4, col: [0.16, 0.78, 0.34], emit: [0,0,0], mat: 0, rough: 0 },
+    // Back matte wall
+    { cx: 0, cy: 0, cz: -1e4 - 3.6, r: 1e4, col: [0.76, 0.78, 0.82], emit: [0,0,0], mat: 0, rough: 0 },
+    // Front wall behind camera (dark)
+    { cx: 0, cy: 0, cz:  1e4 + 5.5, r: 1e4, col: [0.12, 0.14, 0.18], emit: [0,0,0], mat: 0, rough: 0 },
+    // Floor
+    { cx: 0, cy: -1e4 - 2.0, cz: 0, r: 1e4, col: [0.78, 0.78, 0.78], emit: [0,0,0], mat: 0, rough: 0 },
+    // Ceiling
+    { cx: 0, cy:  1e4 + 2.2, cz: 0, r: 1e4, col: [0.78, 0.78, 0.78], emit: [0,0,0], mat: 0, rough: 0 },
+    // Overhead soft area lamp (slightly recessed ceiling sphere)
+    { cx: 0, cy: 3.85, cz: -1.6, r: 1.80, col: [0,0,0], emit: [L, L * 0.94, L * 0.84], mat: 0, rough: 0 },
+  ];
+
+  let heroes = [];
+  if (name === 'classic') {
+    heroes = [
+      { cx: -0.95, cy: -1.15, cz: -2.05, r: 0.85, col: [0.96, 0.96, 0.98], emit: [0,0,0], mat: 1, rough: 0.02 },
+      { cx:  0.88, cy: -1.20, cz: -1.25, r: 0.80, col: [0.98, 0.99, 1.00], emit: [0,0,0], mat: 2, rough: 0.0 },
+    ];
+  } else if (name === 'diffuse') {
+    heroes = [
+      { cx: -0.92, cy: -1.12, cz: -2.00, r: 0.88, col: [0.90, 0.90, 0.92], emit: [0,0,0], mat: 0, rough: 0 },
+      { cx:  0.90, cy: -1.24, cz: -1.25, r: 0.76, col: [0.92, 0.86, 0.72], emit: [0,0,0], mat: 0, rough: 0 },
+    ];
+  } else if (name === 'gold') {
+    heroes = [
+      { cx: -0.90, cy: -1.12, cz: -2.05, r: 0.88, col: [0.98, 0.76, 0.28], emit: [0,0,0], mat: 1, rough: 0.14 },
+      { cx:  0.86, cy: -1.22, cz: -1.20, r: 0.78, col: [0.42, 0.95, 0.78], emit: [0,0,0], mat: 2, rough: 0.0 },
+    ];
+  } else if (name === 'caustic') {
+    heroes = [
+      { cx: -0.82, cy: -1.18, cz: -1.90, r: 0.82, col: [0.95, 0.98, 1.00], emit: [0,0,0], mat: 2, rough: 0.0 },
+      { cx:  0.88, cy: -1.22, cz: -1.20, r: 0.78, col: [1.00, 0.92, 0.86], emit: [0,0,0], mat: 2, rough: 0.0 },
+    ];
+  }
+  state.spheres = walls.concat(heroes);
+  resetAccum();
+}
+
+function resetAccum() {
+  accum.fill(0);
+  state.spp = 0;
+  state.totalRays = 0;
+}
+
+// Fast xorshift32 PRNG for blazing Monte Carlo sampling
+let seed = 502502;
+function rnd() {
+  seed ^= seed << 13;
+  seed ^= seed >>> 17;
+  seed ^= seed << 5;
+  return ((seed >>> 0) / 4294967296);
+}
+
+function trace(ox, oy, oz, dx, dy, dz) {
+  let tr = 1.0, tg = 1.0, tb = 1.0;
+  let lr = 0.0, lg = 0.0, lb = 0.0;
+  const spheres = state.spheres;
+  const nSph = spheres.length;
+  const maxB = state.maxBounces;
+
+  for (let b = 0; b <= maxB; b++) {
+    state.totalRays++;
+    let tMin = 1e9;
+    let hitIdx = -1;
+    for (let i = 0; i < nSph; i++) {
+      const s = spheres[i];
+      const vx = s.cx - ox, vy = s.cy - oy, vz = s.cz - oz;
+      const proj = vx * dx + vy * dy + vz * dz;
+      const disc = proj * proj - (vx * vx + vy * vy + vz * vz) + s.r * s.r;
+      if (disc < 0) continue;
+      const sq = Math.sqrt(disc);
+      let t = proj - sq;
+      if (t < 1e-4) t = proj + sq;
+      if (t > 1e-4 && t < tMin) { tMin = t; hitIdx = i; }
+    }
+    if (hitIdx < 0) break;
+
+    const s = spheres[hitIdx];
+    const hx = ox + dx * tMin, hy = oy + dy * tMin, hz = oz + dz * tMin;
+    const invR = 1.0 / s.r;
+    let nx = (hx - s.cx) * invR, ny = (hy - s.cy) * invR, nz = (hz - s.cz) * invR;
+    const into = (nx * dx + ny * dy + nz * dz) < 0;
+    const fnx = into ? nx : -nx, fny = into ? ny : -ny, fnz = into ? nz : -nz;
+
+    lr += tr * s.emit[0];
+    lg += tg * s.emit[1];
+    lb += tb * s.emit[2];
+    if (s.emit[0] + s.emit[1] + s.emit[2] > 0.01) break;
+    if (b === maxB) break;
+
+    tr *= s.col[0]; tg *= s.col[1]; tb *= s.col[2];
+
+    if (s.mat === 0) {
+      // Cosine-weighted hemisphere diffuse bounce
+      const r1 = 2 * Math.PI * rnd();
+      const r2 = rnd();
+      const r2s = Math.sqrt(r2);
+      // Orthonormal basis (u, v, w = fn)
+      let ux, uy, uz;
+      if (Math.abs(fnx) > 0.1) {
+        const inv = 1 / Math.hypot(fnz, fnx);
+        ux = -fnz * inv; uy = 0; uz = fnx * inv;
+      } else {
+        const inv = 1 / Math.hypot(fnz, fny);
+        ux = 0; uy = fnz * inv; uz = -fny * inv;
+      }
+      const vx = fny * uz - fnz * uy;
+      const vy = fnz * ux - fnx * uz;
+      const vz = fnx * uy - fny * ux;
+      const c1 = Math.cos(r1) * r2s, s1 = Math.sin(r1) * r2s, z1 = Math.sqrt(1 - r2);
+      dx = ux * c1 + vx * s1 + fnx * z1;
+      dy = uy * c1 + vy * s1 + fny * z1;
+      dz = uz * c1 + vz * s1 + fnz * z1;
+      ox = hx + fnx * 1e-3; oy = hy + fny * 1e-3; oz = hz + fnz * 1e-3;
+    } else if (s.mat === 1) {
+      // Specular mirror / brushed metal
+      const dot = dx * fnx + dy * fny + dz * fnz;
+      let rx = dx - 2 * dot * fnx;
+      let ry = dy - 2 * dot * fny;
+      let rz = dz - 2 * dot * fnz;
+      if (s.rough > 0) {
+        rx += (rnd() * 2 - 1) * s.rough;
+        ry += (rnd() * 2 - 1) * s.rough;
+        rz += (rnd() * 2 - 1) * s.rough;
+      }
+      const invL = 1 / Math.hypot(rx, ry, rz);
+      dx = rx * invL; dy = ry * invL; dz = rz * invL;
+      ox = hx + fnx * 1e-3; oy = hy + fny * 1e-3; oz = hz + fnz * 1e-3;
+    } else {
+      // Dielectric Fresnel Glass (Snell + Schlick reflectance + TIR)
+      const eta = into ? (1.0 / state.ior) : state.ior;
+      const cosI = -(dx * fnx + dy * fny + dz * fnz);
+      const sinT2 = eta * eta * Math.max(0, 1 - cosI * cosI);
+      const r0 = Math.pow((1 - state.ior) / (1 + state.ior), 2);
+      const cSch = into ? (1 - cosI) : (1 - Math.sqrt(Math.max(0, 1 - sinT2)));
+      const reflProb = sinT2 >= 1.0 ? 1.0 : (r0 + (1 - r0) * Math.pow(cSch, 5));
+
+      if (rnd() < reflProb) {
+        const dot = dx * fnx + dy * fny + dz * fnz;
+        dx = dx - 2 * dot * fnx;
+        dy = dy - 2 * dot * fny;
+        dz = dz - 2 * dot * fnz;
+        ox = hx + fnx * 1e-3; oy = hy + fny * 1e-3; oz = hz + fnz * 1e-3;
+      } else {
+        const cosT = Math.sqrt(Math.max(0, 1 - sinT2));
+        const tx = eta * dx + (eta * cosI - cosT) * fnx;
+        const ty = eta * dy + (eta * cosI - cosT) * fny;
+        const tz = eta * dz + (eta * cosI - cosT) * fnz;
+        const invL = 1 / Math.hypot(tx, ty, tz);
+        dx = tx * invL; dy = ty * invL; dz = tz * invL;
+        ox = hx - fnx * 1e-3; oy = hy - fny * 1e-3; oz = hz - fnz * 1e-3;
+      }
+    }
+  }
+  return [lr, lg, lb];
+}
+
+// ACES-like filmic tone mapping + gamma 2.2
+function toneMap(x) {
+  const v = Math.max(0, x);
+  const m = (v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14);
+  return Math.min(255, Math.max(0, Math.round(Math.pow(Math.min(1, m), 1 / 2.2) * 255)));
+}
+
+function renderPass() {
+  const camZ = 4.25;
+  const fovScale = 0.58;
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const u = ((x + rnd()) / W - 0.5) * 2 * fovScale;
+      const v = (0.5 - (y + rnd()) / H) * 2 * fovScale;
+      const invL = 1 / Math.hypot(u, v, -1.0);
+      const [r, g, b] = trace(0, 0.05, camZ, u * invL, v * invL, -1.0 * invL);
+      const idx = (y * W + x) * 3;
+      accum[idx] += r;
+      accum[idx + 1] += g;
+      accum[idx + 2] += b;
+    }
+  }
+  state.spp++;
+  const invSpp = 1.0 / state.spp;
+  const d = imgData.data;
+  for (let i = 0; i < W * H; i++) {
+    const p3 = i * 3, p4 = i * 4;
+    d[p4]     = toneMap(accum[p3] * invSpp);
+    d[p4 + 1] = toneMap(accum[p3 + 1] * invSpp);
+    d[p4 + 2] = toneMap(accum[p3 + 2] * invSpp);
+    d[p4 + 3] = 255;
+  }
+  ctx.putImageData(imgData, 0, 0);
+
+  document.getElementById('stSpp').textContent = String(state.spp);
+  document.getElementById('stNoise').textContent = (100 / Math.sqrt(state.spp)).toFixed(1) + '%';
+  document.getElementById('stRays').textContent = (state.totalRays / 1e6).toFixed(2) + 'M';
+}
+
+document.querySelectorAll('#sceneBtns button').forEach(b => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('#sceneBtns button').forEach(x => x.classList.toggle('active', x === b));
+    buildScene(b.dataset.s);
+  });
+});
+document.getElementById('slBounce').addEventListener('input', e => {
+  state.maxBounces = parseInt(e.target.value, 10);
+  document.getElementById('lblBounce').textContent = String(state.maxBounces);
+  resetAccum();
+});
+document.getElementById('slLight').addEventListener('input', e => {
+  state.lightPower = parseFloat(e.target.value);
+  document.getElementById('lblLight').textContent = state.lightPower.toFixed(1);
+  buildScene(state.scene);
+});
+document.getElementById('slIor').addEventListener('input', e => {
+  state.ior = parseFloat(e.target.value);
+  document.getElementById('lblIor').textContent = state.ior.toFixed(2);
+  resetAccum();
+});
+document.getElementById('btnPause').addEventListener('click', e => {
+  state.paused = !state.paused;
+  e.target.textContent = state.paused ? 'Resume' : 'Pause';
+  e.target.classList.toggle('active', state.paused);
+});
+document.getElementById('btnRestart').addEventListener('click', resetAccum);
+
+buildScene('classic');
+function loop() {
+  if (!state.paused && state.spp < 2000) {
+    renderPass();
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

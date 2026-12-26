@@ -1,0 +1,520 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Chimera Fireflies — Symmetry-Breaking Coupled Oscillators</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .stage-wrap {
+      content-visibility: auto;
+      contain-intrinsic-size: auto none auto 280px;
+    }
+    .chimera-canvas {
+      display: block;
+      width: 100%;
+      height: 280px;
+      cursor: pointer;
+      touch-action: none;
+    }
+    .ctrl-btn {
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0 select-none">
+  <div class="py-1.5 space-y-2">
+    <!-- Top bar -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
+      <div class="flex items-center gap-1" role="tablist" aria-label="Chimera mode">
+        <button id="mode-twin" role="tab" aria-selected="true" class="ctrl-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">
+          Breathing Twins (40+40)
+        </button>
+        <button id="mode-ring" role="tab" aria-selected="false" class="ctrl-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">
+          Ring Chimera (96)
+        </button>
+      </div>
+
+      <div class="flex items-center gap-1.5 text-xs">
+        <button id="btn-toggle" type="button" class="ctrl-btn px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)]">
+          Pause
+        </button>
+        <button id="btn-jolt" type="button" class="ctrl-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]" title="Scatter the locked group to perturb symmetry">
+          Jolt Locked
+        </button>
+        <button id="btn-reset" type="button" class="ctrl-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--card)]">
+          Reset
+        </button>
+      </div>
+    </div>
+
+    <!-- Canvas -->
+    <div id="stage-wrap" class="stage-wrap relative rounded-md overflow-hidden border border-[var(--card-border)]">
+      <canvas id="chimera" class="chimera-canvas" aria-label="Interactive simulation of identical Kuramoto oscillators spontaneously splitting into locked synchrony and breathing chaos."></canvas>
+      <div id="hud-pill" class="pointer-events-none absolute top-2 left-2 px-2 py-0.5 rounded text-xs font-mono tabular-nums border border-[var(--card-border)] bg-[var(--card)]/85 text-[var(--foreground)] backdrop-blur-sm">
+        R₁ = 1.00 · R₂ = 0.65
+      </div>
+    </div>
+
+    <!-- Bottom caption -->
+    <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
+      <p id="caption" class="min-w-0 flex-1 truncate">100% identical oscillators (β = 0.10, A = 0.28): one colony locks solid while its twin breathes forever.</p>
+      <span id="hint" class="font-mono tabular-nums shrink-0">Click colony or ring to perturb</span>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const canvas = document.getElementById('chimera');
+      const stage = document.getElementById('stage-wrap');
+      const ctx = canvas.getContext('2d');
+      const hud = document.getElementById('hud-pill');
+      const caption = document.getElementById('caption');
+      const btnTwin = document.getElementById('mode-twin');
+      const btnRing = document.getElementById('mode-ring');
+      const btnToggle = document.getElementById('btn-toggle');
+      const btnJolt = document.getElementById('btn-jolt');
+      const btnReset = document.getElementById('btn-reset');
+
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+      const TWO_PI = Math.PI * 2;
+
+      let mode = 'twin';
+      let width = 620;
+      const height = 280;
+      let isLight = false;
+      let userPaused = reducedMotion.matches;
+      let offscreenPaused = false;
+      let rafId = null;
+
+      // Twin-population state (40 + 40 identical oscillators)
+      const N_TWIN = 40;
+      const TWIN_A = 0.28;
+      const TWIN_BETA = 0.10;
+      const TWIN_MU = 0.5 * (1 + TWIN_A);
+      const TWIN_NU = 0.5 * (1 - TWIN_A);
+      const TWIN_ALPHA = Math.PI * 0.5 - TWIN_BETA;
+      let th1 = new Float64Array(N_TWIN);
+      let th2 = new Float64Array(N_TWIN);
+      let histR1 = [];
+      let histR2 = [];
+      const MAX_HIST = 140;
+
+      // Ring Chimera state (96 identical cosine-coupled oscillators)
+      const N_RING = 96;
+      const RING_A = 0.995;
+      const RING_ALPHA = 1.45;
+      let ringX = new Float64Array(N_RING);
+      let ringCosX = new Float64Array(N_RING);
+      let ringSinX = new Float64Array(N_RING);
+      let ringTh = new Float64Array(N_RING);
+      for (let i = 0; i < N_RING; i++) {
+        ringX[i] = -Math.PI + (i / N_RING) * TWO_PI;
+        ringCosX[i] = Math.cos(ringX[i]);
+        ringSinX[i] = Math.sin(ringX[i]);
+      }
+
+      function detectLight() {
+        if (document.documentElement.classList.contains('light')) return true;
+        if (document.documentElement.classList.contains('dark')) return false;
+        const bg = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+        const m = bg.match(/\d+/g);
+        if (m && m.length >= 3) return (0.2126 * +m[0] + 0.7152 * +m[1] + 0.0722 * +m[2]) > 140;
+        return window.matchMedia('(prefers-color-scheme: light)').matches;
+      }
+
+      function phaseColor(theta) {
+        const deg = (((theta % TWO_PI) + TWO_PI) % TWO_PI) * (180 / Math.PI);
+        return isLight
+          ? `hsl(${(deg + 25) % 360}, 72%, 40%)`
+          : `hsl(${(deg + 25) % 360}, 82%, 64%)`;
+      }
+
+      function complexMean(arr) {
+        let re = 0, im = 0;
+        for (let i = 0; i < arr.length; i++) {
+          re += Math.cos(arr[i]);
+          im += Math.sin(arr[i]);
+        }
+        re /= arr.length;
+        im /= arr.length;
+        return { re, im, r: Math.hypot(re, im), phi: Math.atan2(im, re) };
+      }
+
+      function stepTwin(dt = 0.09) {
+        // RK2 midpoint step for fast smooth breathing dynamics
+        function deriv(a1, a2) {
+          const z1 = complexMean(a1);
+          const z2 = complexMean(a2);
+          const c1re = TWIN_MU * z1.re + TWIN_NU * z2.re;
+          const c1im = TWIN_MU * z1.im + TWIN_NU * z2.im;
+          const c2re = TWIN_NU * z1.re + TWIN_MU * z2.re;
+          const c2im = TWIN_NU * z1.im + TWIN_MU * z2.im;
+          const d1 = new Float64Array(N_TWIN);
+          const d2 = new Float64Array(N_TWIN);
+          for (let i = 0; i < N_TWIN; i++) {
+            const s1 = Math.sin(a1[i] + TWIN_ALPHA), co1 = Math.cos(a1[i] + TWIN_ALPHA);
+            d1[i] = -(s1 * c1re - co1 * c1im);
+            const s2 = Math.sin(a2[i] + TWIN_ALPHA), co2 = Math.cos(a2[i] + TWIN_ALPHA);
+            d2[i] = -(s2 * c2re - co2 * c2im);
+          }
+          return [d1, d2];
+        }
+        const [k1a, k1b] = deriv(th1, th2);
+        const m1 = new Float64Array(N_TWIN), m2 = new Float64Array(N_TWIN);
+        for (let i = 0; i < N_TWIN; i++) {
+          m1[i] = th1[i] + 0.5 * dt * k1a[i];
+          m2[i] = th2[i] + 0.5 * dt * k1b[i];
+        }
+        const [k2a, k2b] = deriv(m1, m2);
+        for (let i = 0; i < N_TWIN; i++) {
+          th1[i] = ((th1[i] + dt * k2a[i]) % TWO_PI + TWO_PI) % TWO_PI;
+          th2[i] = ((th2[i] + dt * k2b[i]) % TWO_PI + TWO_PI) % TWO_PI;
+        }
+      }
+
+      function stepRing(dt = 0.08) {
+        function deriv(th) {
+          let c0r = 0, c0i = 0, ccr = 0, cci = 0, csr = 0, csi = 0;
+          for (let i = 0; i < N_RING; i++) {
+            const co = Math.cos(th[i]), si = Math.sin(th[i]);
+            c0r += co; c0i += si;
+            ccr += co * ringCosX[i]; cci += si * ringCosX[i];
+            csr += co * ringSinX[i]; csi += si * ringSinX[i];
+          }
+          const invN = 1 / N_RING;
+          c0r *= invN; c0i *= invN; ccr *= invN; cci *= invN; csr *= invN; csi *= invN;
+          const out = new Float64Array(N_RING);
+          for (let i = 0; i < N_RING; i++) {
+            const zr = c0r + RING_A * (ringCosX[i] * ccr + ringSinX[i] * csr);
+            const zi = c0i + RING_A * (ringCosX[i] * cci + ringSinX[i] * csi);
+            const s = Math.sin(th[i] + RING_ALPHA), c = Math.cos(th[i] + RING_ALPHA);
+            out[i] = -(s * zr - c * zi);
+          }
+          return out;
+        }
+        const k1 = deriv(ringTh);
+        const mid = new Float64Array(N_RING);
+        for (let i = 0; i < N_RING; i++) mid[i] = ringTh[i] + 0.5 * dt * k1[i];
+        const k2 = deriv(mid);
+        for (let i = 0; i < N_RING; i++) {
+          ringTh[i] = ((ringTh[i] + dt * k2[i]) % TWO_PI + TWO_PI) % TWO_PI;
+        }
+      }
+
+      function initTwin() {
+        for (let i = 0; i < N_TWIN; i++) {
+          th1[i] = (Math.random() - 0.5) * 0.08;
+          th2[i] = Math.random() * TWO_PI;
+        }
+        histR1 = [];
+        histR2 = [];
+        // Pre-warm into steady breathing limit cycle
+        for (let s = 0; s < 320; s++) {
+          stepTwin(0.09);
+          if (s >= 180) {
+            histR1.push(complexMean(th1).r);
+            histR2.push(complexMean(th2).r);
+          }
+        }
+      }
+
+      function initRing() {
+        for (let i = 0; i < N_RING; i++) {
+          const env = 6.0 * Math.exp(-0.76 * ringX[i] * ringX[i]) * (Math.random() - 0.5);
+          ringTh[i] = ((env % TWO_PI) + TWO_PI) % TWO_PI;
+        }
+        for (let s = 0; s < 260; s++) stepRing(0.08);
+      }
+
+      function drawTwin() {
+        const bg = isLight ? '#F6F4EE' : '#0B101C';
+        const ringStroke = isLight ? 'rgba(110, 95, 68, 0.25)' : 'rgba(205, 176, 118, 0.22)';
+        const textCol = isLight ? 'rgba(42, 38, 32, 0.8)' : 'rgba(220, 226, 238, 0.82)';
+        const col1 = isLight ? '#0D8F9C' : '#52D1DC';
+        const col2 = isLight ? '#C98212' : '#F5B951';
+
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, width, height);
+
+        const z1 = complexMean(th1);
+        const z2 = complexMean(th2);
+        const dialR = Math.min(64, width * 0.14);
+        const cy = 114;
+        const cx1 = width * 0.24;
+        const cx2 = width * 0.54;
+
+        // Draw two phase-circle dials
+        [
+          { cx: cx1, arr: th1, z: z1, col: col1, label: 'Colony 1' },
+          { cx: cx2, arr: th2, z: z2, col: col2, label: 'Colony 2' }
+        ].forEach(d => {
+          ctx.strokeStyle = ringStroke;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.arc(d.cx, cy, dialR, 0, TWO_PI);
+          ctx.stroke();
+
+          // Order parameter centroid vector
+          ctx.strokeStyle = d.col;
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(d.cx, cy);
+          ctx.lineTo(d.cx + Math.cos(d.z.phi) * d.z.r * dialR, cy + Math.sin(d.z.phi) * d.z.r * dialR);
+          ctx.stroke();
+
+          // Individual oscillator fireflies around unit circle
+          for (let i = 0; i < d.arr.length; i++) {
+            const x = d.cx + Math.cos(d.arr[i]) * dialR;
+            const y = cy + Math.sin(d.arr[i]) * dialR;
+            ctx.fillStyle = d.col;
+            ctx.globalAlpha = 0.78;
+            ctx.beginPath();
+            ctx.arc(x, y, 3.1, 0, TWO_PI);
+            ctx.fill();
+          }
+          ctx.globalAlpha = 1;
+
+          // Center readout
+          ctx.fillStyle = textCol;
+          ctx.font = '12px ui-monospace, SFMono-Regular, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText(`${d.label} · R=${d.z.r.toFixed(2)}`, d.cx, cy + dialR + 22);
+        });
+
+        // Right-side sparkline of R1(t) vs R2(t)
+        const sx = width * 0.72;
+        const sw = width - sx - 16;
+        const sy = 44;
+        const sh = 148;
+        if (sw > 60) {
+          ctx.strokeStyle = ringStroke;
+          ctx.lineWidth = 1;
+          ctx.strokeRect(sx, sy, sw, sh);
+
+          const drawSeries = (arr, col) => {
+            if (arr.length < 2) return;
+            ctx.strokeStyle = col;
+            ctx.lineWidth = 1.8;
+            ctx.beginPath();
+            arr.forEach((v, idx) => {
+              const x = sx + (idx / (MAX_HIST - 1)) * sw;
+              const y = sy + (1 - v) * sh;
+              if (idx === 0) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+            });
+            ctx.stroke();
+          };
+          drawSeries(histR1, col1);
+          drawSeries(histR2, col2);
+
+          ctx.fillStyle = textCol;
+          ctx.font = '12px ui-monospace, SFMono-Regular, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText('Order R(t)', sx + sw / 2, sy + sh + 20);
+        }
+
+        hud.textContent = `R₁ = ${z1.r.toFixed(3)} · R₂ = ${z2.r.toFixed(3)}`;
+      }
+
+      function drawRing() {
+        const bg = isLight ? '#F6F4EE' : '#0B101C';
+        const guideCol = isLight ? 'rgba(110, 95, 68, 0.16)' : 'rgba(205, 176, 118, 0.14)';
+        const textCol = isLight ? 'rgba(42, 38, 32, 0.78)' : 'rgba(220, 226, 238, 0.8)';
+
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, width, height);
+
+        const cx = width * 0.5;
+        const cy = height * 0.52;
+        const R = Math.min(102, height * 0.37);
+
+        // Guide rings
+        ctx.strokeStyle = guideCol;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(cx, cy, R, 0, TWO_PI);
+        ctx.moveTo(cx + R * 0.62, cy);
+        ctx.arc(cx, cy, R * 0.62, 0, TWO_PI);
+        ctx.stroke();
+
+        let locked = 0;
+        for (let i = 0; i < N_RING; i++) {
+          // Local order over 9 neighbors
+          let re = 0, im = 0;
+          for (let k = -4; k <= 4; k++) {
+            const j = (i + k + N_RING) % N_RING;
+            re += Math.cos(ringTh[j]);
+            im += Math.sin(ringTh[j]);
+          }
+          const rLoc = Math.hypot(re, im) / 9;
+          if (rLoc > 0.88) locked++;
+
+          const ang = ringX[i] - Math.PI * 0.5;
+          const ox = cx + Math.cos(ang) * R;
+          const oy = cy + Math.sin(ang) * R;
+
+          // Inner spoke showing local synchrony R_loc
+          const innerR = R * (0.62 + 0.34 * rLoc);
+          ctx.strokeStyle = rLoc > 0.88
+            ? (isLight ? 'rgba(13,143,156,0.55)' : 'rgba(82,209,220,0.55)')
+            : (isLight ? 'rgba(214,69,56,0.35)' : 'rgba(242,107,91,0.35)');
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(ang) * R * 0.62, cy + Math.sin(ang) * R * 0.62);
+          ctx.lineTo(cx + Math.cos(ang) * innerR, cy + Math.sin(ang) * innerR);
+          ctx.stroke();
+
+          // Firefly dot colored by its live phase theta_i
+          ctx.fillStyle = phaseColor(ringTh[i]);
+          ctx.beginPath();
+          ctx.arc(ox, oy, rLoc > 0.88 ? 4.0 : 3.2, 0, TWO_PI);
+          ctx.fill();
+        }
+
+        ctx.fillStyle = textCol;
+        ctx.font = '12px ui-monospace, SFMono-Regular, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText('inner bars = local order', cx, cy + 4);
+
+        hud.textContent = `Locked arc: ${Math.round((locked / N_RING) * 100)}% · Incoherent: ${100 - Math.round((locked / N_RING) * 100)}%`;
+      }
+
+      function draw() {
+        isLight = detectLight();
+        if (mode === 'twin') drawTwin();
+        else drawRing();
+      }
+
+      function tick() {
+        if (userPaused || offscreenPaused) {
+          rafId = null;
+          return;
+        }
+        if (mode === 'twin') {
+          for (let s = 0; s < 3; s++) stepTwin(0.08);
+          histR1.push(complexMean(th1).r);
+          histR2.push(complexMean(th2).r);
+          if (histR1.length > MAX_HIST) { histR1.shift(); histR2.shift(); }
+        } else {
+          for (let s = 0; s < 3; s++) stepRing(0.07);
+        }
+        draw();
+        rafId = requestAnimationFrame(tick);
+      }
+
+      function ensureLoop() {
+        if (!userPaused && !offscreenPaused && rafId === null) {
+          rafId = requestAnimationFrame(tick);
+        }
+      }
+
+      function stopLoop() {
+        if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+      }
+
+      function setMode(next) {
+        mode = next;
+        const isTwin = mode === 'twin';
+        btnTwin.setAttribute('aria-selected', String(isTwin));
+        btnRing.setAttribute('aria-selected', String(!isTwin));
+        btnTwin.className = isTwin
+          ? 'ctrl-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium'
+          : 'ctrl-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]';
+        btnRing.className = !isTwin
+          ? 'ctrl-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium'
+          : 'ctrl-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]';
+        caption.textContent = isTwin
+          ? '100% identical oscillators (β = 0.10, A = 0.28): one colony locks solid while its twin breathes forever.'
+          : '96 identical cosine-coupled oscillators (A = 0.995, α = 1.45): one arc marches in unison while the opposite boils.';
+        btnJolt.textContent = isTwin ? 'Jolt Locked' : 'Kick Arc';
+        draw();
+      }
+
+      btnTwin.addEventListener('click', () => setMode('twin'));
+      btnRing.addEventListener('click', () => setMode('ring'));
+
+      btnToggle.addEventListener('click', () => {
+        userPaused = !userPaused;
+        btnToggle.textContent = userPaused ? 'Play' : 'Pause';
+        if (userPaused) stopLoop();
+        else ensureLoop();
+      });
+
+      btnJolt.addEventListener('click', () => {
+        if (mode === 'twin') {
+          const z1 = complexMean(th1), z2 = complexMean(th2);
+          const target = z1.r >= z2.r ? th1 : th2;
+          for (let i = 0; i < N_TWIN; i++) target[i] = Math.random() * TWO_PI;
+        } else {
+          const center = Math.floor(Math.random() * N_RING);
+          for (let k = -10; k <= 10; k++) {
+            ringTh[(center + k + N_RING) % N_RING] = Math.random() * TWO_PI;
+          }
+        }
+        draw();
+      });
+
+      btnReset.addEventListener('click', () => {
+        if (mode === 'twin') initTwin();
+        else initRing();
+        draw();
+      });
+
+      canvas.addEventListener('pointerdown', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        if (mode === 'twin') {
+          const target = x < width * 0.39 ? th1 : th2;
+          for (let i = 0; i < N_TWIN; i++) target[i] = Math.random() * TWO_PI;
+        } else {
+          const ang = Math.atan2(y - height * 0.52, x - width * 0.5) + Math.PI * 0.5;
+          const norm = ((ang + Math.PI) % TWO_PI + TWO_PI) % TWO_PI;
+          const idx = Math.floor((norm / TWO_PI) * N_RING);
+          for (let k = -9; k <= 9; k++) {
+            ringTh[(idx + k + N_RING) % N_RING] = Math.random() * TWO_PI;
+          }
+        }
+        draw();
+      });
+
+      function resize() {
+        const rect = stage.getBoundingClientRect();
+        width = Math.max(280, Math.floor(rect.width || 620));
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        draw();
+      }
+
+      if ('contentVisibility' in document.documentElement.style) {
+        stage.addEventListener('contentvisibilityautostatechange', (e) => {
+          offscreenPaused = Boolean(e.skipped);
+          if (offscreenPaused) stopLoop();
+          else ensureLoop();
+        });
+      } else if ('IntersectionObserver' in window) {
+        const io = new IntersectionObserver((entries) => {
+          entries.forEach(entry => {
+            offscreenPaused = !entry.isIntersecting;
+            if (offscreenPaused) stopLoop();
+            else ensureLoop();
+          });
+        }, { rootMargin: '160px' });
+        io.observe(stage);
+      }
+
+      window.addEventListener('themechange', draw);
+      window.addEventListener('resize', resize);
+
+      btnToggle.textContent = userPaused ? 'Play' : 'Pause';
+      initTwin();
+      initRing();
+      resize();
+      ensureLoop();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 1,714: Christofides 3/2-Approximation TSP vs. Exact Held-Karp Studio</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background: #0d121d; color: #eef3fa; padding: 20px;
+}
+.wrap { max-width: 1120px; margin: 0 auto; }
+h1 { margin: 0 0 6px; font-size: 24px; color: #f6c453; }
+.sub { color: #9eb1cc; font-size: 13.5px; margin-bottom: 16px; }
+.layout { display: grid; grid-template-columns: 1fr 330px; gap: 16px; align-items: start; }
+@media (max-width: 880px) { .layout { grid-template-columns: 1fr; } }
+.card { background: #161f30; border: 1px solid #2b3a55; border-radius: 14px; padding: 16px; }
+.toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+button {
+  background: #212e47; color: #eef3fa; border: 1px solid #364a6e; border-radius: 8px;
+  padding: 7px 12px; font-weight: 700; font-size: 12.5px; cursor: pointer;
+}
+button:hover { border-color: #f6c453; }
+button.go { background: #34d399; color: #091f16; border-color: #34d399; }
+canvas { width: 100%; height: auto; background: #090e17; border-radius: 10px; cursor: crosshair; display: block; }
+.chk-list { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; font-size: 13.5px; }
+.chk-list label { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.kpi { background: #1d283d; border: 1px solid #2f4060; border-radius: 10px; padding: 10px; margin-bottom: 8px; }
+.kpi-v { font-size: 21px; font-weight: 800; color: #56b4ff; }
+.kpi-l { font-size: 11.5px; color: #9eb1cc; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Christofides 3/2-Approximation TSP vs. Exact Held-Karp Studio</h1>
+  <div class="sub">Act 1,714 | Click anywhere on the map to add cities (up to 14) and inspect every step of Christofides (1976) beside the exact Held-Karp optimum!</div>
+
+  <div class="layout">
+    <div class="card">
+      <div class="toolbar">
+        <button class="go" id="btnRand">Random 12 Cities</button>
+        <button id="btnCluster">3 Clusters</button>
+        <button id="btnCircle">Ring + Interior</button>
+        <button id="btnPop">Undo Last City</button>
+      </div>
+      <canvas id="tspCanvas" width="700" height="490"></canvas>
+    </div>
+
+    <div class="card">
+      <h3 style="margin:0 0 10px;color:#f6c453;font-size:16px;">Guaranteed Bounds Check</h3>
+      <div class="kpi"><div class="kpi-v" id="kOpt" style="color:#34d399;">-</div><div class="kpi-l">Exact Held-Karp OPT</div></div>
+      <div class="kpi"><div class="kpi-v" id="kChris" style="color:#f6c453;">-</div><div class="kpi-l">Christofides Tour (Ratio vs OPT)</div></div>
+      <div class="kpi"><div class="kpi-v" id="kMst" style="color:#56b4ff;">-</div><div class="kpi-l">Prim's MST (<= 1.00 * OPT)</div></div>
+      <div class="kpi"><div class="kpi-v" id="kMwpm" style="color:#f472b6;">-</div><div class="kpi-l">Odd-Vertex MWPM (<= 0.50 * OPT)</div></div>
+
+      <div class="chk-list">
+        <label><input type="checkbox" id="showMst" checked> <span style="color:#56b4ff;">Prim's MST Edges</span></label>
+        <label><input type="checkbox" id="showMwpm" checked> <span style="color:#f472b6;">Odd-Degree MWPM Edges</span></label>
+        <label><input type="checkbox" id="showChris" checked> <span style="color:#f6c453;">Christofides Shortcut Tour</span></label>
+        <label><input type="checkbox" id="showOpt" checked> <span style="color:#34d399;">Exact Held-Karp OPT Tour</span></label>
+      </div>
+      <div style="font-size:12px;color:#9eb1cc;">
+        Gold-ringed dots mark <strong>odd-degree MST vertices</strong> (always an even count by the Handshaking Lemma!). Matching them cheaply creates an Eulerian multigraph whose shortcut tour is guaranteed <= 1.5 * OPT!
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('tspCanvas');
+const ctx = canvas.getContext('2d');
+let pts = [];
+let res = null;
+
+function dist(a, b) { return Math.hypot(a[0] - b[0], a[1] - b[1]); }
+
+function solveAll() {
+  const n = pts.length;
+  if (n < 3) { res = null; draw(); return; }
+  const D = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => dist(pts[i], pts[j])));
+
+  // 1. Prim's MST
+  const inMst = Array(n).fill(false), bestD = Array(n).fill(1e9), par = Array(n).fill(-1);
+  bestD[0] = 0;
+  let mstW = 0;
+  const mstEdges = [];
+  for (let k = 0; k < n; k++) {
+    let u = -1;
+    for (let i = 0; i < n; i++) if (!inMst[i] && (u === -1 || bestD[i] < bestD[u])) u = i;
+    inMst[u] = true;
+    mstW += bestD[u];
+    if (par[u] !== -1) mstEdges.push([par[u], u]);
+    for (let v = 0; v < n; v++) if (!inMst[v] && D[u][v] < bestD[v]) { bestD[v] = D[u][v]; par[v] = u; }
+  }
+
+  // 2. Odd-degree vertices & Exact MWPM bitmask DP
+  const deg = Array(n).fill(0);
+  mstEdges.forEach(([u, v]) => { deg[u]++; deg[v]++; });
+  const odds = [];
+  for (let i = 0; i < n; i++) if (deg[i] % 2 === 1) odds.push(i);
+  const m = odds.length;
+  const memo = new Map();
+  memo.set(0, { w: 0, edges: [] });
+  function mwpm(mask) {
+    if (memo.has(mask)) return memo.get(mask);
+    let i = 0; while (((mask >> i) & 1) === 0) i++;
+    const rem = mask ^ (1 << i);
+    let best = { w: 1e9, edges: [] };
+    for (let j = i + 1; j < m; j++) {
+      if ((rem >> j) & 1) {
+        const sub = mwpm(rem ^ (1 << j));
+        const cand = D[odds[i]][odds[j]] + sub.w;
+        if (cand < best.w) best = { w: cand, edges: [[odds[i], odds[j]]].concat(sub.edges) };
+      }
+    }
+    memo.set(mask, best);
+    return best;
+  }
+  const match = mwpm((1 << m) - 1);
+
+  // 3. Hierholzer Eulerian circuit -> Christofides tour
+  const adj = Array.from({ length: n }, () => []);
+  mstEdges.concat(match.edges).forEach(([u, v]) => { adj[u].push(v); adj[v].push(u); });
+  const st = [0], circ = [];
+  while (st.length) {
+    const u = st[st.length - 1];
+    if (adj[u].length) {
+      const v = adj[u].pop();
+      const idx = adj[v].indexOf(u);
+      if (idx >= 0) adj[v].splice(idx, 1);
+      st.push(v);
+    } else circ.push(st.pop());
+  }
+  const seen = new Set(), chrisTour = [];
+  for (const u of circ) if (!seen.has(u)) { seen.add(u); chrisTour.push(u); }
+  let chrisLen = 0;
+  for (let i = 0; i < n; i++) chrisLen += D[chrisTour[i]][chrisTour[(i + 1) % n]];
+
+  // 4. Exact Held-Karp OPT Tour (n <= 14)
+  const full = 1 << n;
+  const dp = Array.from({ length: full }, () => Float64Array.from({ length: n }, () => 1e9));
+  const prv = Array.from({ length: full }, () => Int8Array.from({ length: n }, () => -1));
+  dp[1][0] = 0;
+  for (let mask = 1; mask < full; mask += 2) {
+    for (let u = 0; u < n; u++) {
+      const cur = dp[mask][u];
+      if (cur > 1e8) continue;
+      for (let v = 1; v < n; v++) {
+        if ((mask >> v) & 1) continue;
+        const nm = mask | (1 << v);
+        const cand = cur + D[u][v];
+        if (cand < dp[nm][v]) { dp[nm][v] = cand; prv[nm][v] = u; }
+      }
+    }
+  }
+  let optLen = 1e9, lastU = 1;
+  for (let u = 1; u < n; u++) {
+    const cand = dp[full - 1][u] + D[u][0];
+    if (cand < optLen) { optLen = cand; lastU = u; }
+  }
+  const optTour = [0];
+  let cm = full - 1, cu = lastU;
+  const rev = [];
+  while (cu !== 0 && cu !== -1) {
+    rev.push(cu);
+    const pu = prv[cm][cu];
+    cm ^= (1 << cu);
+    cu = pu;
+  }
+  rev.reverse().forEach(x => optTour.push(x));
+
+  res = { mstW, mstEdges, odds: new Set(odds), mwpmW: match.w, mwpmEdges: match.edges, chrisLen, chrisTour, optLen, optTour };
+  document.getElementById('kOpt').textContent = optLen.toFixed(1) + ' px';
+  document.getElementById('kChris').textContent = chrisLen.toFixed(1) + ' px (' + (chrisLen / optLen).toFixed(3) + 'x)';
+  document.getElementById('kMst').textContent = mstW.toFixed(1) + ' px (' + (mstW / optLen).toFixed(3) + 'x)';
+  document.getElementById('kMwpm').textContent = match.w.toFixed(1) + ' px (' + (match.w / optLen).toFixed(3) + 'x)';
+  draw();
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!res) return;
+
+  if (document.getElementById('showOpt').checked) {
+    ctx.strokeStyle = 'rgba(52,211,153,0.45)';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    res.optTour.forEach((u, i) => {
+      const [x, y] = pts[u];
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.closePath(); ctx.stroke();
+  }
+  if (document.getElementById('showChris').checked) {
+    ctx.strokeStyle = '#f6c453';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    res.chrisTour.forEach((u, i) => {
+      const [x, y] = pts[u];
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.closePath(); ctx.stroke();
+  }
+  if (document.getElementById('showMst').checked) {
+    ctx.strokeStyle = '#56b4ff';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 4]);
+    res.mstEdges.forEach(([u, v]) => {
+      ctx.beginPath(); ctx.moveTo(pts[u][0], pts[u][1]); ctx.lineTo(pts[v][0], pts[v][1]); ctx.stroke();
+    });
+    ctx.setLineDash([]);
+  }
+  if (document.getElementById('showMwpm').checked) {
+    ctx.strokeStyle = '#f472b6';
+    ctx.lineWidth = 2.4;
+    ctx.setLineDash([3, 3]);
+    res.mwpmEdges.forEach(([u, v]) => {
+      ctx.beginPath(); ctx.moveTo(pts[u][0], pts[u][1]); ctx.lineTo(pts[v][0], pts[v][1]); ctx.stroke();
+    });
+    ctx.setLineDash([]);
+  }
+
+  pts.forEach(([x, y], i) => {
+    const isOdd = res.odds.has(i);
+    ctx.beginPath(); ctx.arc(x, y, isOdd ? 8 : 6, 0, Math.PI * 2);
+    ctx.fillStyle = isOdd ? '#f472b6' : '#eef3fa';
+    ctx.fill();
+    if (isOdd) { ctx.lineWidth = 2.2; ctx.strokeStyle = '#f6c453'; ctx.stroke(); }
+  });
+}
+
+function genRand() {
+  pts = [];
+  for (let i = 0; i < 12; i++) pts.push([55 + Math.random() * 590, 45 + Math.random() * 400]);
+  solveAll();
+}
+function genCluster() {
+  pts = [];
+  const cs = [[170, 140], [520, 150], [350, 360]];
+  cs.forEach(([cx, cy]) => {
+    for (let i = 0; i < 4; i++) pts.push([cx + (Math.random() - 0.5) * 140, cy + (Math.random() - 0.5) * 120]);
+  });
+  solveAll();
+}
+function genCircle() {
+  pts = [];
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    pts.push([350 + Math.cos(a) * 190, 245 + Math.sin(a) * 165]);
+  }
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + 0.4;
+    pts.push([350 + Math.cos(a) * 75, 245 + Math.sin(a) * 65]);
+  }
+  solveAll();
+}
+
+canvas.addEventListener('click', e => {
+  if (pts.length >= 14) return;
+  const r = canvas.getBoundingClientRect();
+  pts.push([(e.clientX - r.left) * (canvas.width / r.width), (e.clientY - r.top) * (canvas.height / r.height)]);
+  solveAll();
+});
+
+document.getElementById('btnRand').onclick = genRand;
+document.getElementById('btnCluster').onclick = genCluster;
+document.getElementById('btnCircle').onclick = genCircle;
+document.getElementById('btnPop').onclick = () => { if (pts.length > 3) { pts.pop(); solveAll(); } };
+['showMst','showMwpm','showChris','showOpt'].forEach(id => document.getElementById(id).onchange = draw);
+
+genRand();
+</script>
+</body>
+</html>

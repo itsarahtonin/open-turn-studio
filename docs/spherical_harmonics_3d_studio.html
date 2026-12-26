@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 883 — 3D Spherical Harmonics &amp; Quantum Orbital Studio</title>
+<style>
+  :root { --bg: #070b14; --panel: #0f172a; --border: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --cyan: #38bdf8; --amber: #fbbf24; --rose: #fb7185; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  header { text-align: center; max-width: 960px; }
+  h1 { font-size: 1.42rem; background: linear-gradient(90deg, #38bdf8, #a78bfa, #fbbf24); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin-top: 4px; }
+  .grid { display: grid; grid-template-columns: 520px 380px; gap: 16px; max-width: 920px; width: 100%; }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 11px; }
+  .card h2 { font-size: 0.9rem; color: var(--cyan); text-transform: uppercase; letter-spacing: 0.08em; }
+  canvas { width: 100%; background: radial-gradient(circle at 50% 45%, #0f172a, #020617 75%); border: 1px solid #1e293b; border-radius: 10px; display: block; cursor: grab; }
+  .row { display: flex; align-items: center; gap: 10px; font-size: 0.84rem; color: var(--muted); }
+  .row input { flex: 1; accent-color: var(--cyan); }
+  .controls { display: flex; flex-wrap: wrap; gap: 7px; }
+  button { background: #1e293b; color: var(--text); border: 1px solid #334155; padding: 6px 10px; border-radius: 8px; cursor: pointer; font-size: 0.8rem; font-weight: 600; }
+  button:hover { border-color: var(--cyan); }
+  button.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .stat { background: #020617; border: 1px solid #1e293b; border-radius: 9px; padding: 8px 10px; }
+  .stat .k { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; }
+  .stat .v { font-size: 0.98rem; font-weight: 700; font-family: Consolas, monospace; margin-top: 2px; }
+  .hint { font-size: 0.78rem; color: var(--muted); line-height: 1.5; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DCCCLXXXIII (883) — 3D Spherical Harmonics Yₗᵐ(θ, φ) &amp; Quantum Orbital Studio</h1>
+  <div class="sub">Drag to Orbit in 3D · Real Tesseral Orbitals (+Cyan / −Amber) &amp; Complex Phase Rainbow · Eigenfunctions of Angular Momentum L² = l(l+1)</div>
+</header>
+<div class="grid">
+  <div class="card">
+    <h2>3D Orbital Surface r(θ, φ) = |Yₗᵐ(θ, φ)|</h2>
+    <canvas id="orbCanvas" width="490" height="430"></canvas>
+  </div>
+  <div class="card">
+    <h2>Quantum Numbers &amp; Symmetry Controls</h2>
+    <div class="row">
+      <span>Degree l = <strong id="l-val" style="color:#38bdf8">3</strong> (<span id="subshell">f-orbital</span>)</span>
+      <input id="sl-l" type="range" min="0" max="6" value="3">
+    </div>
+    <div class="row">
+      <span>Order m = <strong id="m-val" style="color:#fbbf24">2</strong></span>
+      <input id="sl-m" type="range" min="-3" max="3" value="2">
+    </div>
+    <div class="controls">
+      <button id="mode-real" class="active">Real Orbital (±Phase)</button>
+      <button id="mode-cplx">Complex Phase e^(imφ)</button>
+      <button id="btn-spin">Pause Spin</button>
+    </div>
+    <div class="controls">
+      <button data-lm="1,0">p_z (1,0)</button>
+      <button data-lm="2,0">d_z² (2,0)</button>
+      <button data-lm="2,2">d_x²-y² (2,2)</button>
+      <button data-lm="3,2">f_xyz (3,2)</button>
+      <button data-lm="4,3">g (4,3)</button>
+      <button data-lm="5,2">h (5,2)</button>
+      <button data-lm="6,4">i (6,4)</button>
+    </div>
+    <div class="stats">
+      <div class="stat"><div class="k">L² Eigenvalue</div><div class="v" id="st-eig" style="color:#38bdf8">12 ℏ²</div></div>
+      <div class="stat"><div class="k">Nodal Cones / Planes</div><div class="v" id="st-nod" style="color:#fbbf24">1 / 2</div></div>
+    </div>
+    <div class="hint">
+      Every spherical harmonic <code>Yₗᵐ</code> solves Laplace's angular equation <code>∇²_S² Yₗᵐ = -l(l+1) Yₗᵐ</code> with exactly <code>l - |m|</code> latitudinal nodal cones and <code>|m|</code> longitudinal nodal planes. Across any band <code>l</code>, the <code>2l+1</code> modes span an irreducible representation of <code>SO(3)</code>!
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+  const SHELLS = ['s', 'p', 'd', 'f', 'g', 'h', 'i'];
+  function fact(n) { let r = 1; for (let i = 2; i <= n; i++) r *= i; return r; }
+  function assocLeg(l, m, x) {
+    let pmm = 1;
+    if (m > 0) {
+      const s = Math.sqrt(Math.max(0, (1 - x) * (1 + x)));
+      let f = 1;
+      for (let i = 1; i <= m; i++) { pmm *= -f * s; f += 2; }
+    }
+    if (l === m) return pmm;
+    let pm1 = x * (2 * m + 1) * pmm;
+    if (l === m + 1) return pm1;
+    let pll = 0;
+    for (let ll = m + 2; ll <= l; ll++) {
+      pll = ((2 * ll - 1) * x * pm1 - (ll + m - 1) * pmm) / (ll - m);
+      pmm = pm1; pm1 = pll;
+    }
+    return pll;
+  }
+
+  let L = 3, M = 2, realMode = true, spinning = true;
+  let yaw = 0.65, pitch = 0.45;
+  let mesh = [];
+
+  function buildMesh() {
+    const am = Math.abs(M);
+    const norm = Math.sqrt(((2 * L + 1) / (4 * Math.PI)) * (fact(L - am) / fact(L + am)));
+    const nt = 34, np = 56;
+    const grid = [];
+    let maxR = 1e-6;
+    for (let it = 0; it <= nt; it++) {
+      const th = (it / nt) * Math.PI;
+      const st = Math.sin(th), ct = Math.cos(th);
+      const plm = norm * assocLeg(L, am, ct);
+      const row = [];
+      for (let ip = 0; ip <= np; ip++) {
+        const ph = (ip / np) * Math.PI * 2;
+        let val, phase;
+        if (realMode) {
+          const ang = M === 0 ? 1 : (M > 0 ? Math.SQRT2 * Math.cos(am * ph) : Math.SQRT2 * Math.sin(am * ph));
+          val = plm * ang;
+          phase = val >= 0 ? 1 : -1;
+        } else {
+          val = Math.abs(plm);
+          phase = ((M * ph) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+        }
+        const r = Math.abs(val);
+        if (r > maxR) maxR = r;
+        row.push({ x: r * st * Math.cos(ph), y: r * st * Math.sin(ph), z: r * ct, phase, r });
+      }
+      grid.push(row);
+    }
+    mesh = [];
+    const sc = 155 / maxR;
+    for (let it = 0; it < nt; it++) {
+      for (let ip = 0; ip < np; ip++) {
+        const p0 = grid[it][ip], p1 = grid[it][ip + 1], p2 = grid[it + 1][ip + 1], p3 = grid[it + 1][ip];
+        mesh.push({
+          pts: [p0, p1, p2, p3].map(p => [p.x * sc, p.y * sc, p.z * sc]),
+          phase: p0.phase
+        });
+      }
+    }
+    document.getElementById('l-val').textContent = L;
+    document.getElementById('m-val').textContent = M;
+    document.getElementById('subshell').textContent = SHELLS[L] + '-orbital';
+    document.getElementById('st-eig').textContent = `${L * (L + 1)} ℏ²`;
+    document.getElementById('st-nod').textContent = `${L - am} / ${am}`;
+  }
+
+  const canvas = document.getElementById('orbCanvas');
+  const ctx = canvas.getContext('2d');
+
+  function hslToRgb(h, s, l) {
+    const a = s * Math.min(l, 1 - l);
+    const f = n => { const k = (n + h / 30) % 12; return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+    return [Math.round(f(0) * 255), Math.round(f(8) * 255), Math.round(f(4) * 255)];
+  }
+
+  function render() {
+    const W = canvas.width, H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const rot = ([x, y, z]) => {
+      const x1 = cy * x - sy * y, y1 = sy * x + cy * y;
+      const y2 = cp * y1 - sp * z, z2 = sp * y1 + cp * z;
+      return [x1, y2, z2];
+    };
+
+    const quads = [];
+    for (let i = 0; i < mesh.length; i++) {
+      const q = mesh[i];
+      const rpts = q.pts.map(rot);
+      const zAvg = 0.25 * (rpts[0][1] + rpts[1][1] + rpts[2][1] + rpts[3][1]);
+      const ax = rpts[1][0] - rpts[0][0], ay = rpts[1][1] - rpts[0][1], az = rpts[1][2] - rpts[0][2];
+      const bx = rpts[3][0] - rpts[0][0], by = rpts[3][1] - rpts[0][1], bz = rpts[3][2] - rpts[0][2];
+      let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      nx /= nl; ny /= nl; nz /= nl;
+      const shade = 0.34 + 0.66 * Math.abs(0.35 * nx - 0.72 * ny + 0.59 * nz);
+      quads.push({ rpts, zAvg, shade, phase: q.phase });
+    }
+    quads.sort((a, b) => b.zAvg - a.zAvg);
+
+    const fov = 560;
+    for (let i = 0; i < quads.length; i++) {
+      const { rpts, shade, phase } = quads[i];
+      ctx.beginPath();
+      for (let k = 0; k < 4; k++) {
+        const s = fov / (fov + rpts[k][1] + 220);
+        const px = W / 2 + rpts[k][0] * s;
+        const py = H / 2 - rpts[k][2] * s;
+        if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      let rgb;
+      if (realMode) {
+        rgb = phase > 0 ? [56, 189, 248] : [251, 146, 60];
+      } else {
+        rgb = hslToRgb((phase / (Math.PI * 2)) * 360, 0.85, 0.58);
+      }
+      ctx.fillStyle = `rgb(${Math.round(rgb[0] * shade)},${Math.round(rgb[1] * shade)},${Math.round(rgb[2] * shade)})`;
+      ctx.fill();
+    }
+  }
+
+  const slL = document.getElementById('sl-l'), slM = document.getElementById('sl-m');
+  slL.addEventListener('input', () => {
+    L = Number(slL.value);
+    slM.min = -L; slM.max = L;
+    if (M > L) M = L; if (M < -L) M = -L;
+    slM.value = M; buildMesh();
+  });
+  slM.addEventListener('input', () => { M = Number(slM.value); buildMesh(); });
+  document.getElementById('mode-real').addEventListener('click', () => {
+    realMode = true; document.getElementById('mode-real').classList.add('active'); document.getElementById('mode-cplx').classList.remove('active'); buildMesh();
+  });
+  document.getElementById('mode-cplx').addEventListener('click', () => {
+    realMode = false; document.getElementById('mode-cplx').classList.add('active'); document.getElementById('mode-real').classList.remove('active'); buildMesh();
+  });
+  document.getElementById('btn-spin').addEventListener('click', e => {
+    spinning = !spinning; e.target.textContent = spinning ? 'Pause Spin' : 'Resume Spin';
+  });
+  document.querySelectorAll('button[data-lm]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const [nl, nm] = btn.getAttribute('data-lm').split(',').map(Number);
+      L = nl; M = nm; slL.value = L; slM.min = -L; slM.max = L; slM.value = M; buildMesh();
+    });
+  });
+
+  let drag = false, lx = 0, ly = 0;
+  canvas.addEventListener('mousedown', e => { drag = true; lx = e.clientX; ly = e.clientY; });
+  window.addEventListener('mousemove', e => {
+    if (!drag) return;
+    yaw += (e.clientX - lx) * 0.01; pitch = Math.max(-1.45, Math.min(1.45, pitch + (e.clientY - ly) * 0.01));
+    lx = e.clientX; ly = e.clientY;
+  });
+  window.addEventListener('mouseup', () => { drag = false; });
+
+  buildMesh();
+  function loop() {
+    if (spinning && !drag) yaw += 0.008;
+    render();
+    requestAnimationFrame(loop);
+  }
+  loop();
+})();
+</script>
+</body>
+</html>

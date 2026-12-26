@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,780 - Berlekamp-Massey Linear Recurrence & LFSR Cracker Studio</title>
+<style>
+  :root { --bg:#0d1018; --card:#151a26; --b:#273049; --ink:#edf2ff; --mut:#9aa8c7; --gold:#f6c453; --cyan:#4fd1ff; --eme:#4ee09c; --rose:#ff729f; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:'Segoe UI',system-ui,sans-serif; background:var(--bg); color:var(--ink); padding:20px; }
+  .wrap { max-width:980px; margin:0 auto; }
+  h1 { margin:0 0 4px; color:var(--gold); font-size:25px; }
+  .sub { color:var(--mut); font-size:14px; margin:0 0 14px; }
+  .card { background:var(--card); border:1px solid var(--b); border-radius:14px; padding:16px; margin-bottom:14px; }
+  .bar { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
+  button { background:#1d2436; color:var(--ink); border:1px solid var(--b); border-radius:8px; padding:7px 12px; font-weight:600; cursor:pointer; font-size:13px; }
+  button:hover, button.hi { background:var(--gold); color:#111; border-color:var(--gold); }
+  input[type=text] { width:100%; background:#0a0e16; border:1px solid var(--b); border-radius:9px; padding:10px 12px; color:var(--ink); font-family:Consolas,monospace; font-size:14px; }
+  .formula { background:#0c111d; border-left:3px solid var(--eme); border-radius:9px; padding:12px 14px; font-family:Consolas,monospace; font-size:15px; color:var(--eme); margin:10px 0; }
+  .pills { display:flex; gap:7px; flex-wrap:wrap; margin-top:8px; }
+  .pill { background:#101624; border:1px solid var(--b); border-radius:8px; padding:6px 10px; font-family:Consolas,monospace; font-size:13px; }
+  .pill.pred { border-color:var(--gold); color:var(--gold); background:rgba(246,196,83,0.12); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Berlekamp-Massey Linear Recurrence &amp; LFSR Sequence Cracker</h1>
+  <p class="sub">Act 1,780: Enter comma-separated integers (or click a preset) and watch Berlekamp-Massey synthesize the exact shortest linear recurrence over Q (or GF(2)) and predict the next 10 terms!</p>
+
+  <div class="card">
+    <div class="bar">
+      <button class="hi" id="pFib">Fibonacci</button>
+      <button id="pTrib">Tribonacci</button>
+      <button id="pPad">Padovan</button>
+      <button id="pSquares">Perfect Squares (n^2)</button>
+      <button id="pCubes">Cubes (n^3)</button>
+      <button id="pLFSR">GF(2) 5-Bit LFSR Stream</button>
+    </div>
+    <input type="text" id="seqIn" value="0, 1, 1, 2, 3, 5, 8, 13, 21, 34">
+  </div>
+
+  <div class="card">
+    <div style="font-weight:700;color:var(--cyan);">Synthesized Minimal Recurrence (Order L = <span id="ordLbl">2</span>)</div>
+    <div class="formula" id="formulaBox">a(n) = 1*a(n-1) + 1*a(n-2)</div>
+    <div style="font-size:13px;color:var(--mut);margin-top:10px;">Observed Terms (blue) -> Blindly Extrapolated Next 10 Terms (gold):</div>
+    <div class="pills" id="outPills"></div>
+  </div>
+</div>
+
+<script>
+let modMode = false;
+
+function bmReal(seq) {
+  let C = [1], B = [1], L = 0, m = 1, b = 1;
+  for (let n = 0; n < seq.length; n++) {
+    let d = seq[n];
+    for (let i = 1; i <= L; i++) d += C[i] * seq[n - i];
+    if (Math.abs(d) < 1e-9) { m++; }
+    else {
+      const T = [...C], coef = d / b;
+      while (C.length < B.length + m) C.push(0);
+      for (let i = 0; i < B.length; i++) C[i + m] -= coef * B[i];
+      if (2 * L <= n) { L = n + 1 - L; B = T; b = d; m = 1; }
+      else m++;
+    }
+  }
+  return C.slice(1, L + 1).map(x => -x);
+}
+
+function bmGF2(seq) {
+  let C = [1], B = [1], L = 0, m = 1;
+  for (let n = 0; n < seq.length; n++) {
+    let d = seq[n] & 1;
+    for (let i = 1; i <= L; i++) d ^= (C[i] & (seq[n - i] & 1));
+    if (d === 0) m++;
+    else {
+      const T = [...C];
+      while (C.length < B.length + m) C.push(0);
+      for (let i = 0; i < B.length; i++) C[i + m] ^= B[i];
+      if (2 * L <= n) { L = n + 1 - L; B = T; m = 1; }
+      else m++;
+    }
+  }
+  return C.slice(1, L + 1);
+}
+
+function fmtNum(x) {
+  const r = Math.round(x);
+  return Math.abs(x - r) < 1e-6 ? String(r) : x.toFixed(3);
+}
+
+function solve() {
+  const raw = document.getElementById('seqIn').value.split(/[\s,]+/).filter(Boolean).map(Number).filter(x => !Number.isNaN(x));
+  if (raw.length < 2) return;
+  const rec = modMode ? bmGF2(raw) : bmReal(raw);
+  document.getElementById('ordLbl').textContent = `${rec.length} (${modMode ? 'GF(2) XOR' : 'Exact Real/Integer'})`;
+
+  const terms = [];
+  rec.forEach((c, i) => {
+    const clean = Math.abs(c) < 1e-7 ? 0 : c;
+    if (clean !== 0) {
+      if (modMode) terms.push(`a(n-${i + 1})`);
+      else terms.push(`${fmtNum(clean)}*a(n-${i + 1})`);
+    }
+  });
+  document.getElementById('formulaBox').textContent = terms.length
+    ? `a(n) = ${terms.join(modMode ? ' XOR ' : ' + ').replace(/\+ -/g, '- ')}`
+    : 'a(n) = 0';
+
+  const full = [...raw];
+  for (let step = 0; step < 10; step++) {
+    let nxt = 0;
+    for (let i = 0; i < rec.length; i++) {
+      if (modMode) nxt ^= (rec[i] & full[full.length - 1 - i]);
+      else nxt += rec[i] * full[full.length - 1 - i];
+    }
+    full.push(modMode ? (nxt & 1) : (Math.abs(nxt - Math.round(nxt)) < 1e-5 ? Math.round(nxt) : nxt));
+  }
+
+  document.getElementById('outPills').innerHTML = full.map((v, idx) =>
+    `<span class="pill ${idx >= raw.length ? 'pred' : ''}">${fmtNum(v)}</span>`
+  ).join('');
+}
+
+function setPreset(str, isGF2, btnId) {
+  modMode = isGF2;
+  document.getElementById('seqIn').value = str;
+  ['pFib','pTrib','pPad','pSquares','pCubes','pLFSR'].forEach(id => document.getElementById(id).className = id === btnId ? 'hi' : '');
+  solve();
+}
+
+document.getElementById('pFib').onclick = () => setPreset('0, 1, 1, 2, 3, 5, 8, 13, 21, 34', false, 'pFib');
+document.getElementById('pTrib').onclick = () => setPreset('0, 0, 1, 1, 2, 4, 7, 13, 24, 44', false, 'pTrib');
+document.getElementById('pPad').onclick = () => setPreset('1, 1, 1, 2, 2, 3, 4, 5, 7, 9', false, 'pPad');
+document.getElementById('pSquares').onclick = () => setPreset('0, 1, 4, 9, 16, 25, 36, 49', false, 'pSquares');
+document.getElementById('pCubes').onclick = () => setPreset('0, 1, 8, 27, 64, 125, 216, 343, 512', false, 'pCubes');
+document.getElementById('pLFSR').onclick = () => setPreset('1, 0, 1, 1, 0, 0, 1, 1, 1, 1, 1, 0', true, 'pLFSR');
+document.getElementById('seqIn').addEventListener('input', () => { modMode = false; solve(); });
+
+solve();
+</script>
+</body>
+</html>

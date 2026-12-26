@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 866 — Sinkhorn Optimal Transport &amp; Wasserstein Barycenter Studio</title>
+<style>
+  :root { --bg: #080c14; --panel: #101827; --border: #1f2a40; --text: #e2e8f0; --muted: #94a3b8; --cyan: #38bdf8; --amber: #fbbf24; --rose: #fb7185; --emerald: #34d399; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  header { text-align: center; max-width: 960px; }
+  h1 { font-size: 1.42rem; background: linear-gradient(90deg, #38bdf8, #34d399, #fbbf24); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin-top: 4px; }
+  .grid { display: grid; grid-template-columns: 500px 400px; gap: 16px; max-width: 920px; width: 100%; }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .card h2 { font-size: 0.9rem; color: var(--cyan); text-transform: uppercase; letter-spacing: 0.08em; }
+  canvas { width: 100%; background: #030712; border: 1px solid #1e293b; border-radius: 10px; display: block; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { background: #1e293b; color: var(--text); border: 1px solid #334155; padding: 6px 11px; border-radius: 8px; cursor: pointer; font-size: 0.81rem; font-weight: 600; }
+  button:hover { border-color: var(--cyan); }
+  button.active { background: #0369a1; border-color: #38bdf8; color: #fff; }
+  .row { display: flex; align-items: center; gap: 10px; font-size: 0.82rem; color: var(--muted); }
+  .row input[type=range] { flex: 1; accent-color: var(--emerald); }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .stat { background: #030712; border: 1px solid #1e293b; border-radius: 9px; padding: 8px 10px; }
+  .stat .k { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; }
+  .stat .v { font-size: 0.98rem; font-weight: 700; font-family: Consolas, monospace; margin-top: 2px; }
+  .legend { display: flex; gap: 14px; font-size: 0.78rem; flex-wrap: wrap; color: var(--muted); }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DCCCLXVI (866) — Sinkhorn Optimal Transport &amp; Wasserstein-2 Barycenter Studio</h1>
+  <div class="sub">Live Log-Domain Sinkhorn-Knopp Solver · Coupling Matrix P* Heatmap · Geometric Displacement Morphing vs. Euclidean Ghost Blend</div>
+</header>
+<div class="grid">
+  <div class="card">
+    <h2>Displacement Morphing: Wasserstein-2 vs. Euclidean</h2>
+    <canvas id="distCanvas" width="470" height="270"></canvas>
+    <div class="legend">
+      <span><i class="dot" style="background:#38bdf8"></i>Source a(x)</span>
+      <span><i class="dot" style="background:#fbbf24"></i>Target b(x)</span>
+      <span><i class="dot" style="background:#34d399"></i>Wasserstein Barycenter (t)</span>
+      <span><i class="dot" style="background:#fb7185"></i>Euclidean Blend (1-t)a + tb</span>
+    </div>
+    <div class="row">
+      <span>Interpolation t = <strong id="t-val" style="color:#34d399">0.50</strong></span>
+      <input id="sl-t" type="range" min="0" max="100" value="50">
+      <button id="btn-anim">Play Wave</button>
+    </div>
+    <div class="row">
+      <span>Entropy ε = <strong id="eps-val" style="color:#38bdf8">0.0020</strong></span>
+      <input id="sl-eps" type="range" min="5" max="150" value="20">
+    </div>
+    <div class="controls">
+      <button id="p-shift" class="active">Pulse Shift</button>
+      <button id="p-split">Split 1 → 2</button>
+      <button id="p-bimod">Twin Crossing</button>
+      <button id="p-sharp">Narrow → Wide</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Optimal Transport Plan P* (Source → Target)</h2>
+    <canvas id="planCanvas" width="370" height="310"></canvas>
+    <div class="stats">
+      <div class="stat"><div class="k">Exact W₂</div><div class="v" id="st-w2" style="color:#34d399">—</div></div>
+      <div class="stat"><div class="k">Sinkhorn W₂^ε</div><div class="v" id="st-w2e" style="color:#38bdf8">—</div></div>
+      <div class="stat"><div class="k">Bary Std / Euc</div><div class="v" id="st-ratio" style="color:#fbbf24">—</div></div>
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+  const N = 40;
+  const xs = Array.from({ length: N }, (_, i) => i / (N - 1));
+  const C = Array.from({ length: N }, (_, i) => Array.from({ length: N }, (_, j) => (xs[i] - xs[j]) ** 2));
+
+  function lse(arr) {
+    let m = -Infinity;
+    for (let i = 0; i < arr.length; i++) if (arr[i] > m) m = arr[i];
+    let s = 0;
+    for (let i = 0; i < arr.length; i++) s += Math.exp(arr[i] - m);
+    return m + Math.log(s);
+  }
+
+  function norm(arr) {
+    const s = arr.reduce((a, b) => a + b, 0);
+    return arr.map(v => v / s);
+  }
+
+  function gauss(mu, sig) {
+    return xs.map(x => Math.exp(-0.5 * (((x - mu) / sig) ** 2)) + 1e-9);
+  }
+
+  function makePreset(name) {
+    if (name === 'shift') {
+      return [norm(gauss(0.20, 0.05)), norm(gauss(0.80, 0.05))];
+    } else if (name === 'split') {
+      const a = norm(gauss(0.50, 0.055));
+      const g1 = gauss(0.18, 0.048), g2 = gauss(0.82, 0.048);
+      return [a, norm(xs.map((_, i) => 0.5 * g1[i] + 0.5 * g2[i]))];
+    } else if (name === 'bimod') {
+      const a1 = gauss(0.18, 0.045), a2 = gauss(0.48, 0.05);
+      const b1 = gauss(0.52, 0.05), b2 = gauss(0.82, 0.055);
+      return [norm(xs.map((_, i) => 0.65 * a1[i] + 0.35 * a2[i])), norm(xs.map((_, i) => 0.35 * b1[i] + 0.65 * b2[i]))];
+    } else {
+      return [norm(gauss(0.28, 0.035)), norm(gauss(0.68, 0.12))];
+    }
+  }
+
+  function exactW2(a, b) {
+    let i = 0, j = 0, ra = a[0], rb = b[0], cost = 0;
+    while (i < N && j < N) {
+      const f = ra < rb ? ra : rb;
+      const d = xs[i] - xs[j];
+      cost += f * d * d;
+      ra -= f; rb -= f;
+      if (ra <= 1e-13) { i++; if (i < N) ra = a[i]; }
+      if (rb <= 1e-13) { j++; if (j < N) rb = b[j]; }
+    }
+    return Math.sqrt(cost);
+  }
+
+  function sinkhorn(a, b, eps) {
+    const la = a.map(x => Math.log(Math.max(x, 1e-30)));
+    const lb = b.map(x => Math.log(Math.max(x, 1e-30)));
+    const f = new Float64Array(N), g = new Float64Array(N);
+    const inv = 1 / eps;
+    const buf = new Float64Array(N);
+    for (let it = 0; it < 220; it++) {
+      for (let i = 0; i < N; i++) {
+        for (let j = 0; j < N; j++) buf[j] = (g[j] - C[i][j]) * inv;
+        f[i] = eps * (la[i] - lse(buf));
+      }
+      for (let j = 0; j < N; j++) {
+        for (let i = 0; i < N; i++) buf[i] = (f[i] - C[i][j]) * inv;
+        g[j] = eps * (lb[j] - lse(buf));
+      }
+    }
+    const P = Array.from({ length: N }, (_, i) => Array.from({ length: N }, (_, j) => Math.exp((f[i] + g[j] - C[i][j]) * inv)));
+    let ot = 0;
+    for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) ot += P[i][j] * C[i][j];
+    return { P, w2e: Math.sqrt(Math.max(0, ot)) };
+  }
+
+  function displacementInterp(P, t) {
+    // Exact McCann displacement pushforward along transport plan P: (1-t)x_i + t x_j
+    const out = new Float64Array(N);
+    for (let i = 0; i < N; i++) {
+      for (let j = 0; j < N; j++) {
+        const m = P[i][j];
+        if (m < 1e-12) continue;
+        const pos = ((1 - t) * i + t * j);
+        const lo = Math.floor(pos), hi = Math.min(N - 1, lo + 1);
+        const frac = pos - lo;
+        out[lo] += m * (1 - frac);
+        out[hi] += m * frac;
+      }
+    }
+    return Array.from(out);
+  }
+
+  function std1d(p) {
+    let mu = 0, v = 0;
+    for (let i = 0; i < N; i++) mu += xs[i] * p[i];
+    for (let i = 0; i < N; i++) v += ((xs[i] - mu) ** 2) * p[i];
+    return Math.sqrt(Math.max(0, v));
+  }
+
+  let curPreset = 'shift';
+  let [a, b] = makePreset(curPreset);
+  let eps = 0.0020;
+  let tVal = 0.50;
+  let planCache = null;
+  let playing = false;
+
+  const dCtx = document.getElementById('distCanvas').getContext('2d');
+  const pCtx = document.getElementById('planCanvas').getContext('2d');
+
+  function recompute() {
+    planCache = sinkhorn(a, b, eps);
+    document.getElementById('st-w2').textContent = exactW2(a, b).toFixed(4);
+    document.getElementById('st-w2e').textContent = planCache.w2e.toFixed(4);
+    renderPlan();
+    renderDist();
+  }
+
+  function renderPlan() {
+    const W = 370, H = 310;
+    pCtx.fillStyle = '#030712'; pCtx.fillRect(0, 0, W, H);
+    const padL = 36, padB = 26, size = Math.min(W - padL - 12, H - padB - 12);
+    const cell = size / N;
+    let mx = 0;
+    for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) if (planCache.P[i][j] > mx) mx = planCache.P[i][j];
+    for (let i = 0; i < N; i++) {
+      for (let j = 0; j < N; j++) {
+        const v = Math.pow(planCache.P[i][j] / Math.max(1e-9, mx), 0.45);
+        const r = Math.round(10 + 240 * v);
+        const g = Math.round(18 + 205 * Math.pow(v, 1.3));
+        const bl = Math.round(45 + 165 * (1 - 0.5 * v) * v);
+        pCtx.fillStyle = `rgb(${r},${g},${bl})`;
+        pCtx.fillRect(padL + j * cell, 8 + (N - 1 - i) * cell, cell + 0.6, cell + 0.6);
+      }
+    }
+    pCtx.fillStyle = '#94a3b8'; pCtx.font = '11px Consolas, monospace';
+    pCtx.fillText('Target j (b) →', padL + size * 0.34, H - 8);
+    pCtx.save(); pCtx.translate(14, 8 + size * 0.65); pCtx.rotate(-Math.PI / 2);
+    pCtx.fillText('Source i (a) →', 0, 0); pCtx.restore();
+  }
+
+  function renderDist() {
+    const W = 470, H = 270;
+    dCtx.fillStyle = '#030712'; dCtx.fillRect(0, 0, W, H);
+    const w2Mid = displacementInterp(planCache.P, tVal);
+    const eucMid = a.map((v, i) => (1 - tVal) * v + tVal * b[i]);
+    const ratio = std1d(eucMid) / Math.max(1e-6, std1d(w2Mid));
+    document.getElementById('st-ratio').textContent = ratio.toFixed(2) + '×';
+
+    const mx = Math.max(...a, ...b, ...w2Mid, ...eucMid) * 1.15;
+    const draw = (arr, stroke, fill, dashed) => {
+      dCtx.save();
+      if (dashed) dCtx.setLineDash([5, 4]);
+      dCtx.beginPath();
+      for (let i = 0; i < N; i++) {
+        const x = 16 + (i / (N - 1)) * (W - 32);
+        const y = H - 22 - (arr[i] / mx) * (H - 42);
+        if (i === 0) dCtx.moveTo(x, y); else dCtx.lineTo(x, y);
+      }
+      dCtx.strokeStyle = stroke; dCtx.lineWidth = dashed ? 2 : 2.6; dCtx.stroke();
+      if (fill) {
+        dCtx.lineTo(W - 16, H - 22); dCtx.lineTo(16, H - 22); dCtx.closePath();
+        dCtx.fillStyle = fill; dCtx.fill();
+      }
+      dCtx.restore();
+    };
+    draw(a, '#38bdf8', 'rgba(56,189,248,0.12)', false);
+    draw(b, '#fbbf24', 'rgba(251,191,36,0.12)', false);
+    draw(eucMid, '#fb7185', null, true);
+    draw(w2Mid, '#34d399', 'rgba(52,211,153,0.22)', false);
+  }
+
+  ['shift', 'split', 'bimod', 'sharp'].forEach(id => {
+    document.getElementById('p-' + id).addEventListener('click', () => {
+      ['shift', 'split', 'bimod', 'sharp'].forEach(k => document.getElementById('p-' + k).classList.remove('active'));
+      document.getElementById('p-' + id).classList.add('active');
+      curPreset = id; [a, b] = makePreset(id); recompute();
+    });
+  });
+  document.getElementById('sl-t').addEventListener('input', e => {
+    tVal = Number(e.target.value) / 100;
+    document.getElementById('t-val').textContent = tVal.toFixed(2);
+    renderDist();
+  });
+  document.getElementById('sl-eps').addEventListener('input', e => {
+    eps = Number(e.target.value) * 0.0001;
+    document.getElementById('eps-val').textContent = eps.toFixed(4);
+    recompute();
+  });
+  document.getElementById('btn-anim').addEventListener('click', e => {
+    playing = !playing;
+    e.target.textContent = playing ? 'Stop Wave' : 'Play Wave';
+  });
+
+  let dir = 1;
+  function tick() {
+    if (playing) {
+      tVal += dir * 0.008;
+      if (tVal >= 1) { tVal = 1; dir = -1; }
+      if (tVal <= 0) { tVal = 0; dir = 1; }
+      document.getElementById('sl-t').value = Math.round(tVal * 100);
+      document.getElementById('t-val').textContent = tVal.toFixed(2);
+      renderDist();
+    }
+    requestAnimationFrame(tick);
+  }
+  recompute();
+  tick();
+})();
+</script>
+</body>
+</html>

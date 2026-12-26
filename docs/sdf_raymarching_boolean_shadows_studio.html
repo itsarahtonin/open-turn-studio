@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,376 — Interactive 2D SDF Sphere-Tracing Raymarching &amp; Smooth-Min Studio</title>
+<style>
+  :root {
+    --bg: #090d15; --panel: #131b29; --border: #25344d;
+    --text: #e6edf7; --muted: #93a4be; --gold: #f5c542;
+    --cyan: #38bdf8; --mint: #34d399; --rose: #fb7185;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; }
+  .wrap { max-width: 1080px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px; }
+  h1 { font-size: 1.32rem; color: var(--gold); }
+  .sub { font-size: 0.87rem; color: var(--muted); }
+  .bar {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 14px; margin-bottom: 14px; display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
+  }
+  .ctrl { display: flex; align-items: center; gap: 7px; font-size: 0.85rem; }
+  input[type=range] { width: 120px; accent-color: var(--gold); }
+  button {
+    background: #1d283b; color: var(--text); border: 1px solid var(--border);
+    padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 0.84rem;
+  }
+  button:hover { border-color: var(--gold); color: var(--gold); }
+  button.on { border-color: var(--mint); color: var(--mint); background: #132d27; }
+  canvas {
+    width: 100%; height: 550px; display: block; background: #070b12;
+    border: 1px solid var(--border); border-radius: 10px; cursor: crosshair;
+  }
+  .foot { display: flex; justify-content: space-between; flex-wrap: wrap; margin-top: 10px; font-size: 0.83rem; color: var(--muted); }
+  .foot b { color: var(--gold); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,376 — 2D SDF Sphere-Tracing Raymarching &amp; Smooth-Min CSG Studio</h1>
+      <div class="sub">Move mouse to aim the laser ray · Drag the gold emitter · Watch exact empty sphere-tracing circles step safely to the metaball surface!</div>
+    </div>
+    <div class="sub" id="hitInfo">Steps: 0</div>
+  </header>
+
+  <div class="bar">
+    <div class="ctrl">Smooth-Min k <input id="sK" type="range" min="1" max="110" value="44"><b id="vK">44 px</b></div>
+    <button id="btnFan" class="on">Soft-Shadow Light Fan</button>
+    <button id="btnIso" class="on">SDF Isolines</button>
+    <button id="btnOrbit" class="on">Animate Shapes</button>
+  </div>
+
+  <canvas id="cv" width="980" height="550"></canvas>
+  <div class="foot">
+    <span id="statTxt">Hit: — | Final SDF residual: —</span>
+    <span>Every cyan circle has radius d = SDF(p<sub>i</sub>): guaranteed empty of geometry (Hart 1996 Sphere Tracing)!</span>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+let smoothK = 44, showFan = true, showIso = true, animateOn = true;
+let ro = { x: 140, y: 280 }, aim = { x: 640, y: 270 };
+let dragRo = false, tSim = 0;
+
+function sdCircle(px, py, cx, cy, r) { return Math.hypot(px - cx, py - cy) - r; }
+function sdBox(px, py, cx, cy, bx, by, ang) {
+  const dx = px - cx, dy = py - cy;
+  const c = Math.cos(-ang), s = Math.sin(-ang);
+  const rx = Math.abs(dx * c - dy * s) - bx;
+  const ry = Math.abs(dx * s + dy * c) - by;
+  return Math.hypot(Math.max(rx, 0), Math.max(ry, 0)) + Math.min(Math.max(rx, ry), 0);
+}
+function smin(a, b, k) {
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.min(a, b) - h * h * k * 0.25;
+}
+
+function sceneSDF(x, y) {
+  const c1x = 510 + Math.cos(tSim * 0.9) * 55;
+  const c1y = 225 + Math.sin(tSim * 1.1) * 45;
+  const c2x = 640 + Math.sin(tSim * 0.7) * 45;
+  const c2y = 330 + Math.cos(tSim * 0.8) * 40;
+  const d1 = sdCircle(x, y, c1x, c1y, 68);
+  const d2 = sdCircle(x, y, c2x, c2y, 60);
+  const d3 = sdBox(x, y, 765, 220, 48, 72, tSim * 0.35);
+  const d4 = sdCircle(x, y, 420, 405, 42);
+  let d = smin(d1, d2, smoothK);
+  d = smin(d, d3, smoothK * 0.85);
+  d = smin(d, d4, smoothK * 0.7);
+  return d;
+}
+
+function traceRay(ox, oy, dx, dy, maxSteps) {
+  let t = 0;
+  const circles = [];
+  for (let i = 0; i < maxSteps; i++) {
+    const px = ox + dx * t, py = oy + dy * t;
+    const d = sceneSDF(px, py);
+    circles.push([px, py, Math.max(0, d)]);
+    if (d < 0.75) return { hit: true, t, px, py, d, circles };
+    t += d;
+    if (px < -20 || px > cv.width + 20 || py < -20 || py > cv.height + 20 || t > 1100) {
+      return { hit: false, t, px, py, d, circles };
+    }
+  }
+  return { hit: false, t, px: ox + dx * t, py: oy + dy * t, d: 99, circles };
+}
+
+function renderField() {
+  const step = 6;
+  const W = cv.width, H = cv.height;
+  for (let y = 0; y < H; y += step) {
+    for (let x = 0; x < W; x += step) {
+      const d = sceneSDF(x + 3, y + 3);
+      if (d <= 0) {
+        const depth = Math.min(1, -d / 50);
+        ctx.fillStyle = 'rgb(' + Math.round(28 + depth * 35) + ',' + Math.round(75 + depth * 90) + ',' + Math.round(135 + depth * 85) + ')';
+        ctx.fillRect(x, y, step, step);
+      } else if (showIso) {
+        const ring = Math.abs((d % 26) - 13);
+        if (ring < 1.35) {
+          ctx.fillStyle = 'rgba(56,189,248,0.16)';
+          ctx.fillRect(x, y, step, step);
+        }
+      }
+    }
+  }
+}
+
+function render() {
+  if (animateOn) tSim += 0.016;
+  ctx.fillStyle = '#070b12';
+  ctx.fillRect(0, 0, cv.width, cv.height);
+
+  renderField();
+
+  if (showFan) {
+    const nRays = 48;
+    ctx.strokeStyle = 'rgba(245,197,66,0.10)';
+    ctx.lineWidth = 1;
+    for (let i = 0; i < nRays; i++) {
+      const a = (i / nRays) * Math.PI * 2;
+      const res = traceRay(ro.x, ro.y, Math.cos(a), Math.sin(a), 36);
+      ctx.beginPath(); ctx.moveTo(ro.x, ro.y); ctx.lineTo(res.px, res.py); ctx.stroke();
+    }
+  }
+
+  // Primary aimed ray with inscribed sphere-tracing circles!
+  const ang = Math.atan2(aim.y - ro.y, aim.x - ro.x);
+  const dx = Math.cos(ang), dy = Math.sin(ang);
+  const mainRes = traceRay(ro.x, ro.y, dx, dy, 48);
+
+  for (let i = 0; i < mainRes.circles.length; i++) {
+    const [cx, cy, r] = mainRes.circles[i];
+    ctx.strokeStyle = 'rgba(56,189,248,0.52)';
+    ctx.fillStyle = 'rgba(56,189,248,0.06)';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath(); ctx.arc(cx, cy, 2.5, 0, Math.PI * 2); ctx.fill();
+  }
+
+  ctx.strokeStyle = '#f5c542';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath(); ctx.moveTo(ro.x, ro.y); ctx.lineTo(mainRes.px, mainRes.py); ctx.stroke();
+
+  if (mainRes.hit) {
+    ctx.fillStyle = '#34d399';
+    ctx.beginPath(); ctx.arc(mainRes.px, mainRes.py, 5.5, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Emitter dot
+  ctx.fillStyle = '#f5c542';
+  ctx.beginPath(); ctx.arc(ro.x, ro.y, 7, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#070b12'; ctx.lineWidth = 2; ctx.stroke();
+
+  document.getElementById('hitInfo').textContent = 'Sphere-Trace Steps: ' + mainRes.circles.length;
+  document.getElementById('statTxt').textContent =
+    (mainRes.hit ? 'SURFACE HIT at t = ' + mainRes.t.toFixed(1) + ' px' : 'RAY ESCAPED') +
+    ' | Final SDF = ' + mainRes.d.toFixed(3) + ' px | Smooth-Min k = ' + smoothK;
+
+  requestAnimationFrame(render);
+}
+
+function getPos(e) {
+  const r = cv.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * (cv.width / r.width), y: (e.clientY - r.top) * (cv.height / r.height) };
+}
+cv.addEventListener('mousedown', (e) => {
+  const p = getPos(e);
+  if (Math.hypot(p.x - ro.x, p.y - ro.y) < 18) dragRo = true;
+  else aim = p;
+});
+cv.addEventListener('mousemove', (e) => {
+  const p = getPos(e);
+  if (dragRo) ro = p; else aim = p;
+});
+window.addEventListener('mouseup', () => { dragRo = false; });
+
+document.getElementById('sK').addEventListener('input', (e) => {
+  smoothK = parseFloat(e.target.value);
+  document.getElementById('vK').textContent = smoothK + ' px';
+});
+document.getElementById('btnFan').addEventListener('click', (e) => { showFan = !showFan; e.target.classList.toggle('on', showFan); });
+document.getElementById('btnIso').addEventListener('click', (e) => { showIso = !showIso; e.target.classList.toggle('on', showIso); });
+document.getElementById('btnOrbit').addEventListener('click', (e) => { animateOn = !animateOn; e.target.classList.toggle('on', animateOn); });
+
+requestAnimationFrame(render);
+</script>
+</body>
+</html>

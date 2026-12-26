@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act MXXXVIII (1,038) — Markowitz Efficient Frontier Studio</title>
+<style>
+  :root {
+    --bg: #0b1019;
+    --panel: #141c2c;
+    --border: #2a3752;
+    --ink: #eef4ff;
+    --muted: #93a4c3;
+    --gold: #f5bf4f;
+    --cyan: #48d6ce;
+    --rose: #ff6b8b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at top, #17233a 0%, var(--bg) 72%);
+    color: var(--ink);
+    padding: 20px;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1140px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 1.5rem; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 0.9rem; margin-bottom: 16px; }
+  .grid { display: grid; grid-template-columns: 1.45fr 1fr; gap: 18px; align-items: start; }
+  @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+  }
+  canvas {
+    width: 100%;
+    height: 440px;
+    background: #080d16;
+    border-radius: 10px;
+    border: 1px solid #2e3e5d;
+    display: block;
+  }
+  .controls { display: grid; gap: 12px; }
+  label { display: flex; justify-content: space-between; font-size: 0.86rem; color: var(--muted); margin-bottom: 4px; }
+  label strong { color: var(--ink); }
+  input[type="range"] { width: 100%; accent-color: var(--gold); }
+  .bars { display: grid; gap: 8px; margin-top: 12px; }
+  .bar-row { display: grid; grid-template-columns: 76px 1fr 48px; gap: 8px; align-items: center; font-size: 0.84rem; }
+  .track { background: #0d1421; border-radius: 6px; height: 14px; overflow: hidden; border: 1px solid #25334e; }
+  .fill { height: 100%; background: linear-gradient(90deg, var(--cyan), var(--gold)); transition: width 0.08s; }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 12px; }
+  .stat { background: #0d1320; border: 1px solid #24314a; border-radius: 10px; padding: 10px; }
+  .stat .k { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .stat .v { font-size: 1rem; font-weight: 700; color: var(--cyan); margin-top: 2px; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act MXXXVIII (1,038) — Markowitz Efficient Frontier &amp; QP Studio</h1>
+  <div class="sub">Long-only convex Quadratic Programming (&min; &frac12;w<sup>T</sup>&Sigma;w) vs. 1,200 random portfolios &bull; Watch negative bond–equity correlation bend the frontier left!</div>
+
+  <div class="grid">
+    <div class="card">
+      <canvas id="efCanvas" width="640" height="440"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="controls">
+        <div>
+          <label><span>Target Annual Return R</span><strong id="retVal">9.5%</strong></label>
+          <input id="retSlider" type="range" min="4.5" max="14.5" step="0.25" value="9.5" />
+        </div>
+        <div>
+          <label><span>Bond–Equity Correlation &rho;</span><strong id="corrVal">-0.25</strong></label>
+          <input id="corrSlider" type="range" min="-0.60" max="0.60" step="0.05" value="-0.25" />
+        </div>
+        <div>
+          <label><span>Risk-Free Rate r<sub>f</sub></span><strong id="rfVal">2.5%</strong></label>
+          <input id="rfSlider" type="range" min="0.5" max="4.5" step="0.25" value="2.5" />
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><div class="k">Optimal Volatility &sigma;</div><div class="v" id="volStat">0.00%</div></div>
+        <div class="stat"><div class="k">Sharpe Ratio</div><div class="v" id="shStat">0.00</div></div>
+        <div class="stat"><div class="k">GMV Volatility</div><div class="v" id="gmvStat">0.00%</div></div>
+        <div class="stat"><div class="k">Max Sharpe (Tangency)</div><div class="v" id="tanStat">0.00</div></div>
+      </div>
+
+      <div class="bars" id="barsBox"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const ASSETS = [
+  { name: "Bonds", mu: 0.040, vol: 0.070 },
+  { name: "Gold", mu: 0.058, vol: 0.125 },
+  { name: "Utilities", mu: 0.076, vol: 0.140 },
+  { name: "Broad Eq", mu: 0.100, vol: 0.170 },
+  { name: "Tech", mu: 0.150, vol: 0.270 },
+];
+const N = ASSETS.length;
+
+const canvas = document.getElementById("efCanvas");
+const ctx = canvas.getContext("2d");
+const retSlider = document.getElementById("retSlider");
+const corrSlider = document.getElementById("corrSlider");
+const rfSlider = document.getElementById("rfSlider");
+
+// Fixed deterministic Dirichlet-like random weights so cloud moves smoothly with correlation
+const CLOUD = [];
+let seed = 1038;
+function rng() {
+  seed = (seed * 1664525 + 1013904223) >>> 0;
+  return seed / 4294967296;
+}
+for (let k = 0; k < 1200; k++) {
+  const raw = Array.from({ length: N }, () => -Math.log(Math.max(1e-6, rng())));
+  const s = raw.reduce((a, b) => a + b, 0);
+  CLOUD.push(raw.map((x) => x / s));
+}
+
+function buildCov(rho) {
+  const base = [
+    [1.00,  0.08,  0.10, rho,  rho],
+    [0.08,  1.00,  0.05, 0.00, 0.05],
+    [0.10,  0.05,  1.00, 0.55, 0.35],
+    [rho,   0.00,  0.55, 1.00, 0.72],
+    [rho,   0.05,  0.35, 0.72, 1.00],
+  ];
+  const S = Array.from({ length: N }, () => new Array(N).fill(0));
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) S[i][j] = ASSETS[i].vol * ASSETS[j].vol * base[i][j];
+  }
+  return S;
+}
+
+function portStats(w, S) {
+  let r = 0, v = 0;
+  for (let i = 0; i < N; i++) {
+    r += w[i] * ASSETS[i].mu;
+    for (let j = 0; j < N; j++) v += w[i] * S[i][j] * w[j];
+  }
+  return { r, vol: Math.sqrt(Math.max(0, v)) };
+}
+
+// Fast projected coordinate-descent / penalty solver for min 0.5 w^T S w + lam*(mu^T w - R)^2 on simplex!
+function solveFrontierPoint(S, targetR) {
+  let w = new Array(N).fill(1 / N);
+  const pen = 18.0;
+  const lr = 0.14;
+  for (let it = 0; it < 380; it++) {
+    let curR = 0;
+    for (let i = 0; i < N; i++) curR += w[i] * ASSETS[i].mu;
+    const grad = new Array(N).fill(0);
+    for (let i = 0; i < N; i++) {
+      let sw = 0;
+      for (let j = 0; j < N; j++) sw += S[i][j] * w[j];
+      grad[i] = sw + 2 * pen * (curR - targetR) * ASSETS[i].mu;
+    }
+    const cand = w.map((wi, i) => wi - lr * grad[i]);
+    // Exact Euclidean projection onto probability simplex (Duchi et al.)
+    const u = cand.slice().sort((a, b) => b - a);
+    let cssv = 0, rhoIdx = 0;
+    for (let i = 0; i < N; i++) {
+      cssv += u[i];
+      if (u[i] - (cssv - 1) / (i + 1) > 0) rhoIdx = i;
+    }
+    const theta = (u.slice(0, rhoIdx + 1).reduce((a, b) => a + b, 0) - 1) / (rhoIdx + 1);
+    w = cand.map((v) => Math.max(0, v - theta));
+  }
+  return w;
+}
+
+function render() {
+  const targetR = Number(retSlider.value) / 100;
+  const rho = Number(corrSlider.value);
+  const rf = Number(rfSlider.value) / 100;
+  document.getElementById("retVal").textContent = (targetR * 100).toFixed(2) + "%";
+  document.getElementById("corrVal").textContent = rho.toFixed(2);
+  document.getElementById("rfVal").textContent = (rf * 100).toFixed(2) + "%";
+
+  const S = buildCov(rho);
+  const frontier = [];
+  let gmv = { vol: Infinity, r: 0, w: [] };
+  let tan = { sh: -Infinity, vol: 0, r: 0, w: [] };
+
+  for (let k = 0; k <= 30; k++) {
+    const R = 0.042 + (k / 30) * 0.106;
+    const w = solveFrontierPoint(S, R);
+    const st = portStats(w, S);
+    frontier.push({ ...st, w });
+    if (st.vol < gmv.vol) gmv = { ...st, w };
+    const sh = (st.r - rf) / Math.max(1e-6, st.vol);
+    if (sh > tan.sh) tan = { sh, ...st, w };
+  }
+
+  const wSel = solveFrontierPoint(S, targetR);
+  const stSel = portStats(wSel, S);
+  const shSel = (stSel.r - rf) / Math.max(1e-6, stSel.vol);
+
+  const w = canvas.width, h = canvas.height, pad = 52;
+  const maxVol = 0.30, maxRet = 0.17;
+  const toPx = (vol, r) => [pad + (vol / maxVol) * (w - pad - 24), h - pad - (r / maxRet) * (h - pad - 24)];
+
+  ctx.clearRect(0, 0, w, h);
+
+  // Axes & grid
+  ctx.strokeStyle = "#1c273d";
+  ctx.lineWidth = 1;
+  ctx.fillStyle = "#8396b8";
+  ctx.font = "11px Consolas, monospace";
+  for (let v = 0; v <= 0.30; v += 0.05) {
+    const [gx] = toPx(v, 0);
+    ctx.beginPath(); ctx.moveTo(gx, 20); ctx.lineTo(gx, h - pad); ctx.stroke();
+    ctx.fillText((v * 100).toFixed(0) + "%", gx - 10, h - pad + 18);
+  }
+  for (let r = 0.02; r <= 0.16; r += 0.02) {
+    const [, gy] = toPx(0, r);
+    ctx.beginPath(); ctx.moveTo(pad, gy); ctx.lineTo(w - 20, gy); ctx.stroke();
+    ctx.fillText((r * 100).toFixed(0) + "%", 10, gy + 4);
+  }
+  ctx.fillStyle = "#93a4c3";
+  ctx.fillText("Portfolio Volatility (Annual Std Dev)", w / 2 - 90, h - 10);
+
+  // Random Monte-Carlo portfolio cloud
+  for (const rw of CLOUD) {
+    const st = portStats(rw, S);
+    const [px, py] = toPx(st.vol, st.r);
+    ctx.fillStyle = "rgba(147, 164, 195, 0.24)";
+    ctx.fillRect(px - 1.5, py - 1.5, 3, 3);
+  }
+
+  // Capital Allocation Line (CAL) from (0, rf) through Tangency portfolio
+  const [x0, y0] = toPx(0, rf);
+  const [xt, yt] = toPx(tan.vol, tan.r);
+  const slope = (tan.r - rf) / Math.max(1e-6, tan.vol);
+  const [xe, ye] = toPx(0.28, rf + slope * 0.28);
+  ctx.strokeStyle = "rgba(255, 107, 139, 0.55)";
+  ctx.setLineDash([6, 4]);
+  ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(xe, ye); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Exact Efficient Frontier curve
+  ctx.strokeStyle = "#48d6ce";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  frontier.forEach((pt, i) => {
+    const [px, py] = toPx(pt.vol, pt.r);
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  });
+  ctx.stroke();
+
+  // Individual assets
+  for (const a of ASSETS) {
+    const [px, py] = toPx(a.vol, a.mu);
+    ctx.fillStyle = "#94a3b8";
+    ctx.beginPath(); ctx.arc(px, py, 4.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#cbd5e1";
+    ctx.font = "11px Inter, sans-serif";
+    ctx.fillText(a.name, px + 7, py + 4);
+  }
+
+  // Tangency & Selected points
+  ctx.fillStyle = "#ff6b8b";
+  ctx.beginPath(); ctx.arc(xt, yt, 6.5, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#ff6b8b";
+  ctx.fillText("Tangency", xt + 8, yt - 6);
+
+  const [sx, sy] = toPx(stSel.vol, stSel.r);
+  ctx.fillStyle = "#f5bf4f";
+  ctx.beginPath(); ctx.arc(sx, sy, 7.5, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  document.getElementById("volStat").textContent = (stSel.vol * 100).toFixed(2) + "%";
+  document.getElementById("shStat").textContent = shSel.toFixed(3);
+  document.getElementById("gmvStat").textContent = (gmv.vol * 100).toFixed(2) + "%";
+  document.getElementById("tanStat").textContent = tan.sh.toFixed(3);
+
+  let barsHtml = "";
+  ASSETS.forEach((a, i) => {
+    const pct = (wSel[i] * 100).toFixed(1);
+    barsHtml += `<div class="bar-row"><span>${a.name}</span><div class="track"><div class="fill" style="width:${pct}%"></div></div><span>${pct}%</span></div>`;
+  });
+  document.getElementById("barsBox").innerHTML = barsHtml;
+}
+
+[retSlider, corrSlider, rfSlider].forEach((el) => el.addEventListener("input", render));
+render();
+</script>
+</body>
+</html>

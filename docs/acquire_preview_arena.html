@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 911 — Season 16 Preview: Playable *Acquire* Arena</title>
+<style>
+  :root { --bg: #070b14; --panel: #0f172a; --border: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --gold: #fbbf24; --cyan: #38bdf8; --emerald: #34d399; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 16px; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  header { text-align: center; max-width: 1020px; }
+  h1 { font-size: 1.42rem; background: linear-gradient(90deg, #fbbf24, #34d399, #38bdf8); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { color: var(--muted); font-size: 0.84rem; margin-top: 4px; }
+  .layout { display: grid; grid-template-columns: 580px 390px; gap: 14px; max-width: 990px; width: 100%; }
+  @media (max-width: 990px) { .layout { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 13px; display: flex; flex-direction: column; gap: 10px; }
+  .card h2 { font-size: 0.85rem; color: var(--gold); text-transform: uppercase; letter-spacing: 0.1em; display: flex; justify-content: space-between; }
+  .board { display: grid; grid-template-columns: repeat(12, 1fr); gap: 4px; background: #020617; padding: 8px; border-radius: 10px; border: 1px solid #1e293b; }
+  .cell { aspect-ratio: 1.12; border-radius: 5px; display: flex; align-items: center; justify-content: center; font-family: Consolas, monospace; font-size: 0.7rem; font-weight: 700; background: #0f172a; color: #475569; border: 1px solid #1e293b; user-select: none; transition: 0.12s; }
+  .cell.inhand { border-color: #fbbf24; color: #fde68a; cursor: pointer; box-shadow: 0 0 8px rgba(251,191,36,0.35); }
+  .cell.inhand:hover { transform: scale(1.08); background: #1e293b; }
+  .cell.single { background: #334155; color: #f8fafc; border-color: #64748b; }
+  .hand { display: flex; gap: 8px; flex-wrap: wrap; }
+  button { background: #1e293b; color: var(--text); border: 1px solid #334155; padding: 6px 10px; border-radius: 8px; cursor: pointer; font-size: 0.78rem; font-weight: 600; }
+  button:hover:not(:disabled) { border-color: var(--gold); color: #fff; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  .chain-tbl { width: 100%; border-collapse: collapse; font-family: Consolas, monospace; font-size: 0.74rem; }
+  .chain-tbl th, .chain-tbl td { padding: 4px 5px; border-bottom: 1px solid #1e293b; text-align: left; }
+  .chain-tbl th { color: var(--muted); font-size: 0.67rem; }
+  .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; }
+  .panel-box { background: #020617; border: 1px solid #1e293b; border-radius: 10px; padding: 9px; font-size: 0.8rem; display: flex; flex-direction: column; gap: 8px; }
+  .log { background: #020617; border: 1px solid #1e293b; border-radius: 9px; padding: 8px; font-family: Consolas, monospace; font-size: 0.73rem; height: 118px; overflow-y: auto; line-height: 1.45; color: #cbd5e1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act CMXI (911) — Season 16 Official Preview: Sid Sackson's *Acquire* (3P Live Arena)</h1>
+  <div class="sub">You vs. Two House Brokers · Play Gold-Bordered Hand Tiles · Found Chains (+1 Free Stock!) · Trigger Hostile Mergers &amp; Buy Up to 3 Shares/Turn</div>
+</header>
+<div class="layout">
+  <div class="card">
+    <h2>9×12 Corporate Grid <span id="phase-lbl" style="color:#34d399">YOUR TURN: PLAY TILE</span></h2>
+    <div class="board" id="board"></div>
+    <div style="font-size:0.76rem;color:#94a3b8">Your 6-Tile Hand (click tile below OR directly on the board):</div>
+    <div class="hand" id="hand"></div>
+    <div class="panel-box" id="action-box"></div>
+  </div>
+  <div class="card">
+    <h2>Hotel Chains &amp; Stock Market <button id="btn-new" style="padding:3px 9px;font-size:0.72rem">New Match</button></h2>
+    <table class="chain-tbl">
+      <thead><tr><th>Chain</th><th>Sz</th><th>Price</th><th>Bank</th><th>You</th><th>AI1</th><th>AI2</th></tr></thead>
+      <tbody id="chain-body"></tbody>
+    </table>
+    <div class="panel-box" id="players-box"></div>
+    <div class="log" id="log-box"></div>
+  </div>
+</div>
+<script>
+(() => {
+  const ROWS = 9, COLS = 12, N_TILES = 108;
+  const ROW_CH = 'ABCDEFGHI';
+  const CHAINS = [
+    { name: 'Worldwide', tier: 0, col: '#a855f7' },
+    { name: 'Sackson',   tier: 0, col: '#ef4444' },
+    { name: 'Festival',  tier: 1, col: '#22c55e' },
+    { name: 'Imperial',  tier: 1, col: '#ec4899' },
+    { name: 'American',  tier: 1, col: '#3b82f6' },
+    { name: 'Continental', tier: 2, col: '#06b6d4' },
+    { name: 'Tower',     tier: 2, col: '#eab308' }
+  ];
+  const label = t => `${(t % COLS) + 1}${ROW_CH[(t / COLS) | 0]}`;
+  const nbrs = t => {
+    const r = (t / COLS) | 0, c = t % COLS, out = [];
+    if (r > 0) out.push(t - COLS); if (r < ROWS - 1) out.push(t + COLS);
+    if (c > 0) out.push(t - 1); if (c < COLS - 1) out.push(t + 1);
+    return out;
+  };
+  function price(cid, sz) {
+    if (sz < 2) return 0;
+    const b = sz <= 5 ? sz - 2 : (sz <= 10 ? 4 : (sz <= 20 ? 5 : (sz <= 30 ? 6 : (sz <= 40 ? 7 : 8))));
+    return (2 + b + CHAINS[cid].tier) * 100;
+  }
+  const round100 = x => { const v = Math.floor(x); return v % 100 === 0 ? v : v + 100 - (v % 100); };
+
+  let G = null;
+
+  function tileKind(t) {
+    const adj = new Set(); let hasS = false;
+    for (const nb of nbrs(t)) {
+      const v = G.board[nb];
+      if (v >= 0 && v < 7) adj.add(v); else if (v === 7) hasS = true;
+    }
+    const a = Array.from(adj).sort((x, y) => x - y);
+    if (a.length >= 2) {
+      const safe = a.filter(c => G.sizes[c] >= 11).length;
+      return safe >= 2 ? { kind: 'DEAD', adj: a } : { kind: 'MERGER', adj: a };
+    }
+    if (a.length === 1) return { kind: 'GROW', adj: a };
+    if (hasS) return G.sizes.every(s => s > 0) ? { kind: 'TEMP', adj: [] } : { kind: 'FOUND', adj: [] };
+    return { kind: 'SINGLE', adj: [] };
+  }
+
+  function floodS(start) {
+    const st = nbrs(start).filter(nb => G.board[nb] === 7);
+    const seen = new Set(st), out = [];
+    while (st.length) {
+      const u = st.pop(); out.push(u);
+      for (const v of nbrs(u)) if (G.board[v] === 7 && !seen.has(v)) { seen.add(v); st.push(v); }
+    }
+    return out;
+  }
+
+  function payBonuses(cid, sz) {
+    const pr = price(cid, sz); if (!pr) return;
+    const maj = 10 * pr, min = 5 * pr;
+    const hs = [0, 1, 2].filter(p => G.stocks[p][cid] > 0);
+    if (!hs.length) return;
+    const mx = Math.max(...hs.map(p => G.stocks[p][cid]));
+    const first = hs.filter(p => G.stocks[p][cid] === mx);
+    if (first.length === 1) {
+      const p1 = first[0], rest = hs.filter(p => p !== p1);
+      if (!rest.length) G.cash[p1] += maj + min;
+      else {
+        G.cash[p1] += maj;
+        const mx2 = Math.max(...rest.map(p => G.stocks[p][cid]));
+        const sec = rest.filter(p => G.stocks[p][cid] === mx2);
+        const sh = round100(min / sec.length);
+        sec.forEach(p => { G.cash[p] += sh; });
+      }
+    } else {
+      const sh = round100((maj + min) / first.length);
+      first.forEach(p => { G.cash[p] += sh; });
+    }
+  }
+
+  function canEnd() {
+    const act = G.sizes.filter(s => s > 0);
+    return act.length > 0 && (act.some(s => s >= 41) || act.every(s => s >= 11));
+  }
+
+  function netWorths() {
+    const nw = G.cash.slice();
+    for (let c = 0; c < 7; c++) if (G.sizes[c] > 0) {
+      const pr = price(c, G.sizes[c]);
+      const hs = [0, 1, 2].filter(p => G.stocks[p][c] > 0);
+      if (hs.length) {
+        const mx = Math.max(...hs.map(p => G.stocks[p][c]));
+        const first = hs.filter(p => G.stocks[p][c] === mx);
+        const maj = 10 * pr, min = 5 * pr;
+        if (first.length === 1) {
+          const rest = hs.filter(p => p !== first[0]);
+          if (!rest.length) nw[first[0]] += maj + min;
+          else {
+            nw[first[0]] += maj;
+            const mx2 = Math.max(...rest.map(p => G.stocks[p][c]));
+            const sec = rest.filter(p => G.stocks[p][c] === mx2);
+            const sh = round100(min / sec.length);
+            sec.forEach(p => { nw[p] += sh; });
+          }
+        } else {
+          const sh = round100((maj + min) / first.length);
+          first.forEach(p => { nw[p] += sh; });
+        }
+      }
+      for (let p = 0; p < 3; p++) nw[p] += G.stocks[p][c] * pr;
+    }
+    return nw;
+  }
+
+  function log(msg) { G.logs.push(msg); }
+
+  function newGame() {
+    const deck = Array.from({ length: N_TILES }, (_, i) => i);
+    for (let i = deck.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [deck[i], deck[j]] = [deck[j], deck[i]]; }
+    G = {
+      deck, ptr: 18, board: new Array(N_TILES).fill(-1), sizes: new Array(7).fill(0),
+      bank: new Array(7).fill(25), stocks: [new Array(7).fill(0), new Array(7).fill(0), new Array(7).fill(0)],
+      cash: [6000, 6000, 6000], hands: [deck.slice(0, 6), deck.slice(6, 12), deck.slice(12, 18)],
+      phase: 'TILE', pending: null, buysLeft: 3, over: false, logs: ['New 3P Acquire match started! Play a gold-highlighted tile.']
+    };
+    render();
+  }
+
+  function playTileHuman(t) {
+    if (G.over || G.phase !== 'TILE') return;
+    const info = tileKind(t);
+    if (info.kind === 'DEAD' || info.kind === 'TEMP') return;
+    G.hands[0] = G.hands[0].filter(x => x !== t);
+    if (info.kind === 'SINGLE') {
+      G.board[t] = 7; log(`You placed singleton ${label(t)}.`); enterBuyPhase();
+    } else if (info.kind === 'GROW') {
+      const c = info.adj[0], s = floodS(t);
+      G.board[t] = c; s.forEach(x => { G.board[x] = c; }); G.sizes[c] += 1 + s.length;
+      log(`You grew ${CHAINS[c].name} to ${G.sizes[c]} via ${label(t)}.`); enterBuyPhase();
+    } else if (info.kind === 'FOUND') {
+      G.phase = 'FOUND'; G.pending = { tile: t }; render();
+    } else if (info.kind === 'MERGER') {
+      const mx = Math.max(...info.adj.map(c => G.sizes[c]));
+      const tied = info.adj.filter(c => G.sizes[c] === mx);
+      if (tied.length === 1) resolveMerger(0, t, tied[0], info.adj.filter(c => c !== tied[0]));
+      else { G.phase = 'SURV'; G.pending = { tile: t, tied, adj: info.adj }; render(); }
+    }
+  }
+
+  function resolveMerger(actor, tile, surv, defuncts) {
+    defuncts.sort((a, b) => G.sizes[b] - G.sizes[a] || a - b);
+    defuncts.forEach(dc => {
+      const sz = G.sizes[dc], pr = price(dc, sz);
+      payBonuses(dc, sz);
+      log(`MERGER! ${CHAINS[surv].name} acquires ${CHAINS[dc].name} (size ${sz}, $${pr}/sh).`);
+      // Auto-resolve AI dispositions & human quick-sell/trade
+      for (let p = 0; p < 3; p++) {
+        const q = G.stocks[p][dc]; if (!q) continue;
+        const trades = Math.min(Math.floor(q / 2), G.bank[surv]);
+        const sells = q - 2 * trades;
+        G.stocks[p][dc] -= (sells + 2 * trades);
+        G.bank[dc] += (sells + 2 * trades);
+        G.bank[surv] -= trades; G.stocks[p][surv] += trades;
+        G.cash[p] += sells * pr;
+        if (p === 0) log(`  You traded ${2*trades}→${trades} ${CHAINS[surv].name} & sold ${sells} (+$${sells*pr}).`);
+      }
+    });
+    const s = floodS(tile);
+    G.board[tile] = surv; s.forEach(x => { G.board[x] = surv; });
+    let add = 1 + s.length;
+    const dset = new Set(defuncts);
+    for (let i = 0; i < N_TILES; i++) if (dset.has(G.board[i])) G.board[i] = surv;
+    defuncts.forEach(dc => { add += G.sizes[dc]; G.sizes[dc] = 0; });
+    G.sizes[surv] += add;
+    if (actor === 0) enterBuyPhase();
+  }
+
+  function enterBuyPhase() {
+    G.phase = 'BUY'; G.buysLeft = 3;
+    const canBuy = G.sizes.some((sz, c) => sz > 0 && G.bank[c] > 0 && price(c, sz) <= G.cash[0]);
+    if (!canBuy) endHumanTurn(false); else render();
+  }
+
+  function endHumanTurn(declareEnd) {
+    if (declareEnd && canEnd()) { finishGame(); return; }
+    replenish(0);
+    // Run AI 1 and AI 2 turns
+    for (let ai = 1; ai <= 2; ai++) {
+      if (G.over) break;
+      runAITurn(ai);
+    }
+    if (!G.over) {
+      G.phase = 'TILE';
+      const hasLegal = G.hands[0].some(t => { const k = tileKind(t).kind; return k !== 'DEAD' && k !== 'TEMP'; });
+      if (!hasLegal) { log('No playable tiles in hand — skipping to buy phase.'); enterBuyPhase(); return; }
+    }
+    render();
+  }
+
+  function replenish(p) {
+    G.hands[p] = G.hands[p].filter(t => tileKind(t).kind !== 'DEAD');
+    while (G.hands[p].length < 6 && G.ptr < N_TILES) G.hands[p].push(G.deck[G.ptr++]);
+  }
+
+  function runAITurn(p) {
+    const leg = G.hands[p].filter(t => { const k = tileKind(t).kind; return k !== 'DEAD' && k !== 'TEMP'; });
+    if (leg.length) {
+      let best = leg[0], bs = -1e9;
+      for (const t of leg) {
+        const info = tileKind(t);
+        let sc = info.kind === 'FOUND' ? 9 : (info.kind === 'MERGER' ? 6 : (info.kind === 'GROW' ? 2 + G.stocks[p][info.adj[0]] : 0.5));
+        if (sc > bs) { bs = sc; best = t; }
+      }
+      G.hands[p] = G.hands[p].filter(x => x !== best);
+      const info = tileKind(best);
+      if (info.kind === 'SINGLE') G.board[best] = 7;
+      else if (info.kind === 'GROW') {
+        const c = info.adj[0], s = floodS(best);
+        G.board[best] = c; s.forEach(x => { G.board[x] = c; }); G.sizes[c] += 1 + s.length;
+      } else if (info.kind === 'FOUND') {
+        const inact = [0,1,2,3,4,5,6].filter(c => G.sizes[c] === 0);
+        const c = G.cash[p] >= 4000 ? inact[inact.length - 1] : inact[0];
+        const s = floodS(best); G.board[best] = c; s.forEach(x => { G.board[x] = c; }); G.sizes[c] = 1 + s.length;
+        if (G.bank[c] > 0) { G.bank[c]--; G.stocks[p][c]++; }
+        log(`AI ${p} founded ${CHAINS[c].name} at ${label(best)}.`);
+      } else if (info.kind === 'MERGER') {
+        const mx = Math.max(...info.adj.map(c => G.sizes[c]));
+        const surv = info.adj.find(c => G.sizes[c] === mx);
+        resolveMerger(p, best, surv, info.adj.filter(c => c !== surv));
+      }
+    }
+    for (let k = 0; k < 3; k++) {
+      let bc = -1, bv = -1e9;
+      for (let c = 0; c < 7; c++) {
+        if (G.sizes[c] <= 0 || G.bank[c] <= 0) continue;
+        const pr = price(c, G.sizes[c]); if (pr > G.cash[p]) continue;
+        const v = 1400 / (pr + 200) + (G.stocks[p][c] >= Math.max(...[0,1,2].filter(q => q !== p).map(q => G.stocks[q][c])) ? 4 : 1);
+        if (v > bv) { bv = v; bc = c; }
+      }
+      if (bc === -1) break;
+      G.cash[p] -= price(bc, G.sizes[bc]); G.bank[bc]--; G.stocks[p][bc]++;
+    }
+    if (canEnd()) {
+      const nw = netWorths();
+      if (nw[p] > Math.max(...nw.filter((_, i) => i !== p))) { finishGame(); return; }
+    }
+    replenish(p);
+  }
+
+  function finishGame() {
+    G.over = true; G.phase = 'OVER';
+    for (let c = 0; c < 7; c++) if (G.sizes[c] > 0) {
+      payBonuses(c, G.sizes[c]);
+      const pr = price(c, G.sizes[c]);
+      for (let p = 0; p < 3; p++) { G.cash[p] += G.stocks[p][c] * pr; G.stocks[p][c] = 0; }
+    }
+    const best = Math.max(...G.cash), win = G.cash.indexOf(best);
+    log(`GAME OVER! Winner: ${win === 0 ? 'YOU' : 'AI ' + win} with $${best.toLocaleString()}!`);
+    render();
+  }
+
+  function render() {
+    const bEl = document.getElementById('board'); bEl.innerHTML = '';
+    const handSet = new Set(G.hands[0]);
+    for (let t = 0; t < N_TILES; t++) {
+      const div = document.createElement('div');
+      div.className = 'cell'; div.textContent = label(t);
+      const v = G.board[t];
+      if (v >= 0 && v < 7) { div.style.background = CHAINS[v].col; div.style.color = '#020617'; div.style.borderColor = '#fff'; }
+      else if (v === 7) div.classList.add('single');
+      else if (handSet.has(t) && G.phase === 'TILE' && !G.over) {
+        const k = tileKind(t).kind;
+        if (k !== 'DEAD' && k !== 'TEMP') {
+          div.classList.add('inhand');
+          div.addEventListener('click', () => playTileHuman(t));
+        }
+      }
+      bEl.appendChild(div);
+    }
+
+    const hEl = document.getElementById('hand'); hEl.innerHTML = '';
+    G.hands[0].forEach(t => {
+      const k = tileKind(t).kind;
+      const b = document.createElement('button');
+      b.textContent = `${label(t)} (${k})`;
+      b.disabled = G.phase !== 'TILE' || k === 'DEAD' || k === 'TEMP' || G.over;
+      b.addEventListener('click', () => playTileHuman(t));
+      hEl.appendChild(b);
+    });
+
+    const aEl = document.getElementById('action-box'); aEl.innerHTML = '';
+    document.getElementById('phase-lbl').textContent = G.over ? 'MATCH COMPLETE' : (G.phase === 'TILE' ? 'PLAY A TILE' : (G.phase === 'BUY' ? `BUY STOCKS (${G.buysLeft} LEFT)` : 'CHOOSE CHAIN'));
+    if (G.phase === 'FOUND') {
+      aEl.innerHTML = '<div style="color:#fbbf24;font-weight:700">Found a Hotel Chain (+1 Free Share!):</div>';
+      const row = document.createElement('div'); row.className = 'hand';
+      CHAINS.forEach((ch, cid) => {
+        if (G.sizes[cid] !== 0) return;
+        const b = document.createElement('button'); b.textContent = `${ch.name} ($${price(cid, 2)})`;
+        b.style.borderColor = ch.col;
+        b.addEventListener('click', () => {
+          const t = G.pending.tile, s = floodS(t);
+          G.board[t] = cid; s.forEach(x => { G.board[x] = cid; }); G.sizes[cid] = 1 + s.length;
+          if (G.bank[cid] > 0) { G.bank[cid]--; G.stocks[0][cid]++; }
+          log(`You founded ${ch.name} (+1 free share!).`); enterBuyPhase();
+        });
+        row.appendChild(b);
+      });
+      aEl.appendChild(row);
+    } else if (G.phase === 'SURV') {
+      aEl.innerHTML = '<div style="color:#fbbf24;font-weight:700">Tied Merger — Choose Surviving Chain:</div>';
+      const row = document.createElement('div'); row.className = 'hand';
+      G.pending.tied.forEach(cid => {
+        const b = document.createElement('button'); b.textContent = CHAINS[cid].name;
+        b.addEventListener('click', () => resolveMerger(0, G.pending.tile, cid, G.pending.adj.filter(x => x !== cid)));
+        row.appendChild(b);
+      });
+      aEl.appendChild(row);
+    } else if (G.phase === 'BUY') {
+      aEl.innerHTML = `<div style="color:#34d399;font-weight:700">Stock Market (${G.buysLeft} buys left · Cash $${G.cash[0].toLocaleString()}):</div>`;
+      const row = document.createElement('div'); row.className = 'hand';
+      CHAINS.forEach((ch, cid) => {
+        if (G.sizes[cid] <= 0 || G.bank[cid] <= 0) return;
+        const pr = price(cid, G.sizes[cid]);
+        const b = document.createElement('button'); b.textContent = `+1 ${ch.name} ($${pr})`;
+        b.style.borderColor = ch.col; b.disabled = G.buysLeft <= 0 || pr > G.cash[0];
+        b.addEventListener('click', () => { G.cash[0] -= pr; G.bank[cid]--; G.stocks[0][cid]++; G.buysLeft--; render(); });
+        row.appendChild(b);
+      });
+      const done = document.createElement('button'); done.textContent = 'End Turn ▶'; done.style.background = '#0284c7';
+      done.addEventListener('click', () => endHumanTurn(false)); row.appendChild(done);
+      if (canEnd()) {
+        const endB = document.createElement('button'); endB.textContent = 'Declare Game End!'; endB.style.background = '#059669';
+        endB.addEventListener('click', () => endHumanTurn(true)); row.appendChild(endB);
+      }
+      aEl.appendChild(row);
+    } else {
+      aEl.innerHTML = `<div style="color:#94a3b8">${G.over ? 'Click New Match to play again!' : 'Select any gold-bordered tile in your hand to expand the board.'}</div>`;
+    }
+
+    const tb = document.getElementById('chain-body'); tb.innerHTML = '';
+    CHAINS.forEach((ch, c) => {
+      const sz = G.sizes[c], pr = price(c, sz);
+      tb.innerHTML += `<tr><td><span class="dot" style="background:${ch.col}"></span>${ch.name}${sz >= 11 ? ' ★' : ''}</td><td>${sz || '—'}</td><td>${pr ? '$' + pr : '—'}</td><td>${G.bank[c]}</td><td style="color:#34d399">${G.stocks[0][c]}</td><td>${G.stocks[1][c]}</td><td>${G.stocks[2][c]}</td></tr>`;
+    });
+
+    const nw = netWorths();
+    document.getElementById('players-box').innerHTML = [0, 1, 2].map(p =>
+      `<div style="display:flex;justify-content:space-between;font-family:Consolas"><span><strong style="color:${p===0?'#34d399':'#38bdf8'}">${p===0?'YOU':'AI '+p}</strong> Cash: $${G.cash[p].toLocaleString()}</span><span style="color:#fbbf24">Est NW: $${nw[p].toLocaleString()}</span></div>`
+    ).join('');
+    const lg = document.getElementById('log-box');
+    lg.innerHTML = G.logs.slice(-10).map(s => `<div>${s}</div>`).join('');
+    lg.scrollTop = lg.scrollHeight;
+  }
+
+  document.getElementById('btn-new').addEventListener('click', newGame);
+  newGame();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,363 — Bowyer-Watson Delaunay Triangulation & Orthogonal Voronoi Dual Studio</title>
+<style>
+  :root {
+    --bg: #0a0e16; --panel: #131a28; --border: #25334a;
+    --text: #e6edf7; --muted: #93a4be; --gold: #f5c542;
+    --cyan: #38bdf8; --mint: #34d399; --rose: #fb7185;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; }
+  .wrap { max-width: 1080px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px; }
+  h1 { font-size: 1.32rem; color: var(--gold); }
+  .sub { font-size: 0.87rem; color: var(--muted); }
+  .bar {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 14px; margin-bottom: 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+  }
+  button {
+    background: #1d283b; color: var(--text); border: 1px solid var(--border);
+    padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 0.84rem;
+  }
+  button:hover { border-color: var(--gold); color: var(--gold); }
+  button.on { border-color: var(--cyan); color: var(--cyan); background: #15293c; }
+  canvas {
+    width: 100%; height: 550px; display: block; background: #070b12;
+    border: 1px solid var(--border); border-radius: 10px; cursor: crosshair;
+  }
+  .foot { display: flex; justify-content: space-between; flex-wrap: wrap; margin-top: 10px; font-size: 0.83rem; color: var(--muted); }
+  .foot b { color: var(--gold); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,363 — Bowyer–Watson Delaunay Triangulation &amp; Voronoi Dual Studio</h1>
+      <div class="sub">Click to insert sites · Drag sites live · Hover any triangle to inspect its strictly empty circumcircle!</div>
+    </div>
+    <div class="sub" id="eulerBadge">Euler V − E + F = 1</div>
+  </header>
+
+  <div class="bar">
+    <button id="btnDel" class="on">Delaunay Mesh (Cyan)</button>
+    <button id="btnVor" class="on">Voronoi Dual (Gold)</button>
+    <button id="btnCirc">All Circumcircles</button>
+    <button id="btnDrift">Drift Sites</button>
+    <button id="btnLloyd">Lloyd Relaxation Step</button>
+    <button id="btnRand">Random 32 Sites</button>
+  </div>
+
+  <canvas id="cv" width="980" height="550"></canvas>
+  <div class="foot">
+    <span id="statTxt">Sites V=0 | Edges E=0 | Triangles F=0</span>
+    <span>Every dual Voronoi segment (gold) crosses its Delaunay edge (cyan) at an exact 90° angle!</span>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+let pts = [];
+let showDel = true, showVor = true, showAllCirc = false, driftOn = false;
+let dragIdx = -1, hoverX = -999, hoverY = -999;
+
+function cc(a, b, c) {
+  const d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
+  if (Math.abs(d) < 1e-9) return { x: 0, y: 0, r2: 1e18 };
+  const a2 = a.x * a.x + a.y * a.y;
+  const b2 = b.x * b.x + b.y * b.y;
+  const c2 = c.x * c.x + c.y * c.y;
+  const ux = (a2 * (b.y - c.y) + b2 * (c.y - a.y) + c2 * (a.y - b.y)) / d;
+  const uy = (a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / d;
+  return { x: ux, y: uy, r2: (ux - a.x) ** 2 + (uy - a.y) ** 2 };
+}
+
+function triangulate(sites) {
+  const n = sites.length;
+  if (n < 3) return [];
+  const all = sites.slice();
+  all.push({ x: -3000, y: -2000 }, { x: 5000, y: -2000 }, { x: 500, y: 6000 });
+  let tris = [[n, n + 1, n + 2]];
+  for (let i = 0; i < n; i++) {
+    const p = all[i];
+    const bad = [], good = [];
+    for (const t of tris) {
+      const c = cc(all[t[0]], all[t[1]], all[t[2]]);
+      if ((p.x - c.x) ** 2 + (p.y - c.y) ** 2 < c.r2) bad.push(t);
+      else good.push(t);
+    }
+    const counts = new Map();
+    for (const [a, b, c] of bad) {
+      for (const [u, v] of [[a, b], [b, c], [c, a]]) {
+        const k = u < v ? u + ',' + v : v + ',' + u;
+        counts.set(k, (counts.get(k) || 0) + 1);
+      }
+    }
+    tris = good;
+    for (const [k, cnt] of counts.entries()) {
+      if (cnt === 1) {
+        const [u, v] = k.split(',').map(Number);
+        tris.push([u, v, i]);
+      }
+    }
+  }
+  return tris.filter(t => t[0] < n && t[1] < n && t[2] < n);
+}
+
+function pointInTri(px, py, a, b, c) {
+  const s1 = (b.x - a.x) * (py - a.y) - (b.y - a.y) * (px - a.x);
+  const s2 = (c.x - b.x) * (py - b.y) - (c.y - b.y) * (px - b.x);
+  const s3 = (a.x - c.x) * (py - c.y) - (a.y - c.y) * (px - c.x);
+  const hasNeg = s1 < 0 || s2 < 0 || s3 < 0;
+  const hasPos = s1 > 0 || s2 > 0 || s3 > 0;
+  return !(hasNeg && hasPos);
+}
+
+function seedRandom() {
+  pts = [];
+  for (let i = 0; i < 32; i++) {
+    pts.push({
+      x: 70 + Math.random() * (cv.width - 140),
+      y: 60 + Math.random() * (cv.height - 120),
+      vx: (Math.random() - 0.5) * 0.9,
+      vy: (Math.random() - 0.5) * 0.9
+    });
+  }
+}
+
+function lloydStep() {
+  const tris = triangulate(pts);
+  const sumX = new Float64Array(pts.length);
+  const sumY = new Float64Array(pts.length);
+  const cnt = new Int32Array(pts.length);
+  for (const [a, b, c] of tris) {
+    const circ = cc(pts[a], pts[b], pts[c]);
+    const cx = Math.max(20, Math.min(cv.width - 20, circ.x));
+    const cy = Math.max(20, Math.min(cv.height - 20, circ.y));
+    for (const u of [a, b, c]) { sumX[u] += cx; sumY[u] += cy; cnt[u]++; }
+  }
+  for (let i = 0; i < pts.length; i++) {
+    if (cnt[i] > 0) {
+      pts[i].x = pts[i].x * 0.55 + (sumX[i] / cnt[i]) * 0.45;
+      pts[i].y = pts[i].y * 0.55 + (sumY[i] / cnt[i]) * 0.45;
+    }
+  }
+}
+
+function render() {
+  if (driftOn) {
+    for (const p of pts) {
+      p.x += p.vx; p.y += p.vy;
+      if (p.x < 30 || p.x > cv.width - 30) p.vx *= -1;
+      if (p.y < 30 || p.y > cv.height - 30) p.vy *= -1;
+    }
+  }
+
+  ctx.fillStyle = '#070b12';
+  ctx.fillRect(0, 0, cv.width, cv.height);
+
+  const tris = triangulate(pts);
+  const circs = tris.map(t => cc(pts[t[0]], pts[t[1]], pts[t[2]]));
+  const edgeMap = new Map();
+  let hoverTri = -1;
+
+  for (let i = 0; i < tris.length; i++) {
+    const [a, b, c] = tris[i];
+    if (hoverTri === -1 && pointInTri(hoverX, hoverY, pts[a], pts[b], pts[c])) hoverTri = i;
+    for (const [u, v] of [[a, b], [b, c], [c, a]]) {
+      const k = u < v ? u + ',' + v : v + ',' + u;
+      if (!edgeMap.has(k)) edgeMap.set(k, []);
+      edgeMap.get(k).push(i);
+    }
+  }
+
+  if (showAllCirc) {
+    ctx.strokeStyle = 'rgba(251,113,133,0.16)';
+    ctx.lineWidth = 1;
+    for (const c of circs) {
+      ctx.beginPath(); ctx.arc(c.x, c.y, Math.sqrt(c.r2), 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+
+  if (showDel) {
+    ctx.strokeStyle = 'rgba(56,189,248,0.55)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    for (const k of edgeMap.keys()) {
+      const [u, v] = k.split(',').map(Number);
+      ctx.moveTo(pts[u].x, pts[u].y);
+      ctx.lineTo(pts[v].x, pts[v].y);
+    }
+    ctx.stroke();
+  }
+
+  if (showVor) {
+    ctx.strokeStyle = 'rgba(245,197,66,0.72)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (const list of edgeMap.values()) {
+      if (list.length === 2) {
+        const c1 = circs[list[0]], c2 = circs[list[1]];
+        ctx.moveTo(c1.x, c1.y); ctx.lineTo(c2.x, c2.y);
+      }
+    }
+    ctx.stroke();
+  }
+
+  if (hoverTri !== -1) {
+    const [a, b, c] = tris[hoverTri];
+    const circ = circs[hoverTri];
+    ctx.fillStyle = 'rgba(52,211,153,0.16)';
+    ctx.beginPath();
+    ctx.moveTo(pts[a].x, pts[a].y); ctx.lineTo(pts[b].x, pts[b].y); ctx.lineTo(pts[c].x, pts[c].y);
+    ctx.closePath(); ctx.fill();
+
+    ctx.strokeStyle = '#fb7185';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(circ.x, circ.y, Math.sqrt(circ.r2), 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#fb7185';
+    ctx.beginPath(); ctx.arc(circ.x, circ.y, 4, 0, Math.PI * 2); ctx.fill();
+  }
+
+  for (const p of pts) {
+    ctx.fillStyle = '#edf3fa';
+    ctx.beginPath(); ctx.arc(p.x, p.y, 4.2, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#070b12'; ctx.lineWidth = 1.4; ctx.stroke();
+  }
+
+  const V = pts.length, E = edgeMap.size, F = tris.length;
+  document.getElementById('statTxt').textContent = 'Sites V=' + V + ' | Edges E=' + E + ' | Triangles F=' + F;
+  document.getElementById('eulerBadge').textContent = 'Euler V − E + F = ' + (V - E + F);
+  requestAnimationFrame(render);
+}
+
+function getPos(e) {
+  const r = cv.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * (cv.width / r.width), y: (e.clientY - r.top) * (cv.height / r.height) };
+}
+cv.addEventListener('mousedown', (e) => {
+  const p = getPos(e);
+  dragIdx = pts.findIndex(q => Math.hypot(q.x - p.x, q.y - p.y) < 12);
+  if (dragIdx === -1) { pts.push({ x: p.x, y: p.y, vx: (Math.random() - 0.5) * 0.9, vy: (Math.random() - 0.5) * 0.9 }); dragIdx = pts.length - 1; }
+});
+cv.addEventListener('mousemove', (e) => {
+  const p = getPos(e);
+  hoverX = p.x; hoverY = p.y;
+  if (dragIdx !== -1) { pts[dragIdx].x = p.x; pts[dragIdx].y = p.y; }
+});
+window.addEventListener('mouseup', () => { dragIdx = -1; });
+
+document.getElementById('btnDel').addEventListener('click', (e) => { showDel = !showDel; e.target.classList.toggle('on', showDel); });
+document.getElementById('btnVor').addEventListener('click', (e) => { showVor = !showVor; e.target.classList.toggle('on', showVor); });
+document.getElementById('btnCirc').addEventListener('click', (e) => { showAllCirc = !showAllCirc; e.target.classList.toggle('on', showAllCirc); });
+document.getElementById('btnDrift').addEventListener('click', (e) => { driftOn = !driftOn; e.target.classList.toggle('on', driftOn); });
+document.getElementById('btnLloyd').addEventListener('click', lloydStep);
+document.getElementById('btnRand').addEventListener('click', seedRandom);
+
+seedRandom();
+requestAnimationFrame(render);
+</script>
+</body>
+</html>

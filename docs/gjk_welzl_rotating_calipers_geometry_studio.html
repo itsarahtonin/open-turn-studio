@@ -1,0 +1,552 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 1,640: Computational Geometry Studio (Welzl, Calipers &amp; GJK)</title>
+<style>
+  :root {
+    --bg: #0c1018;
+    --panel: #141b27;
+    --border: #263247;
+    --text: #e6eef8;
+    --muted: #93a6c2;
+    --gold: #f5b942;
+    --cyan: #38d9f5;
+    --rose: #ff5c7c;
+    --mint: #3be8a0;
+    --violet: #a78bfa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    background: radial-gradient(circle at top, #172033 0%, var(--bg) 65%);
+    color: var(--text);
+    padding: 18px;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  header {
+    display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap;
+    gap: 12px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 16px;
+  }
+  h1 { margin: 0; font-size: 1.45rem; letter-spacing: 0.02em; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 0.92rem; }
+  .grid { display: grid; grid-template-columns: 1.45fr 1fr; gap: 16px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 14px; box-shadow: 0 10px 28px rgba(0,0,0,0.35);
+  }
+  canvas {
+    width: 100%; height: auto; display: block; border-radius: 8px;
+    background: #090d14; border: 1px solid #1f2b3e; cursor: grab;
+  }
+  canvas:active { cursor: grabbing; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
+  button {
+    background: #1f2c42; color: var(--text); border: 1px solid #354a6b;
+    padding: 7px 12px; border-radius: 8px; font-size: 0.85rem; cursor: pointer;
+    transition: background 0.15s;
+  }
+  button:hover { background: #2a3c59; }
+  button.active { background: #2c4a3e; border-color: var(--mint); color: #d8ffef; }
+  .metrics {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 12px;
+  }
+  .metric {
+    background: #0e1420; border: 1px solid #202d42; border-radius: 8px; padding: 9px 11px;
+  }
+  .metric .lbl { font-size: 0.74rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .metric .val { font-size: 1.08rem; font-weight: 700; margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .legend {
+    display: flex; flex-wrap: wrap; gap: 12px; font-size: 0.82rem; color: var(--muted); margin-top: 10px;
+  }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
+  .note { margin-top: 10px; font-size: 0.84rem; color: var(--muted); line-height: 1.45; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,640: Computational Geometry Studio</h1>
+      <div class="sub">Interactive Convex Hull, Welzl Minidisk, Rotating Calipers OBB &amp; Live 2D GJK Minkowski Distance</div>
+    </div>
+    <div class="sub">Drag cyan cloud vertices or the rose probe polygon!</div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <canvas id="mainCanvas" width="720" height="500"></canvas>
+      <div class="controls">
+        <button id="btnToggleWelzl" class="active">Welzl Circle</button>
+        <button id="btnToggleOBB" class="active">Min-Area OBB</button>
+        <button id="btnToggleDiam" class="active">Diameter</button>
+        <button id="btnToggleProbe" class="active">GJK Probe</button>
+        <button id="btnAddPt">+ Add Cloud Point</button>
+        <button id="btnShuffle">New Random Cloud</button>
+      </div>
+      <div class="legend">
+        <span><i class="dot" style="background:#38d9f5"></i>Convex Hull A</span>
+        <span><i class="dot" style="background:#f5b942"></i>Welzl Minidisk &amp; Support</span>
+        <span><i class="dot" style="background:#3be8a0"></i>Minimum-Area OBB</span>
+        <span><i class="dot" style="background:#a78bfa"></i>Antipodal Diameter</span>
+        <span><i class="dot" style="background:#ff5c7c"></i>Draggable Polygon B / GJK</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="font-weight:600;color:var(--cyan);margin-bottom:8px;">Minkowski Difference (A - B) &amp; Origin Test</div>
+      <canvas id="minkCanvas" width="420" height="290"></canvas>
+      <div class="metrics">
+        <div class="metric"><div class="lbl">Welzl Radius (Support)</div><div class="val" id="mWelzl" style="color:var(--gold)">-</div></div>
+        <div class="metric"><div class="lbl">Antipodal Diameter</div><div class="val" id="mDiam" style="color:var(--violet)">-</div></div>
+        <div class="metric"><div class="lbl">Min OBB Area / AABB</div><div class="val" id="mOBB" style="color:var(--mint)">-</div></div>
+        <div class="metric"><div class="lbl">GJK Status / Distance</div><div class="val" id="mGJK" style="color:var(--rose)">-</div></div>
+      </div>
+      <div class="note">
+        <strong>Exact Theorems Demonstrated:</strong><br>
+        1. <strong>Welzl (1991):</strong> The unique smallest enclosing circle is determined by either 2 diametral points or 3 acute-triangle support points.<br>
+        2. <strong>Freeman-Shapira (1975):</strong> A minimum-area oriented bounding box always shares at least one edge with the convex hull.<br>
+        3. <strong>GJK (1988):</strong> Convex shapes A and B intersect if and only if the origin (0, 0) lies inside the Minkowski difference A - B.
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const mainCanvas = document.getElementById("mainCanvas");
+const ctx = mainCanvas.getContext("2d");
+const minkCanvas = document.getElementById("minkCanvas");
+const mctx = minkCanvas.getContext("2d");
+
+let showWelzl = true, showOBB = true, showDiam = true, showProbe = true;
+let points = [];
+let probeCenter = { x: 540, y: 245 };
+let probeAngle = 0.35;
+const probeLocal = [
+  { x: -46, y: -28 },
+  { x: 42, y: -36 },
+  { x: 58, y: 12 },
+  { x: 10, y: 44 },
+  { x: -42, y: 24 }
+];
+let dragTarget = null;
+let dragOffset = { x: 0, y: 0 };
+
+function seedCloud() {
+  points = [];
+  const cx = 275, cy = 250;
+  const ang = (Math.random() - 0.5) * 1.4;
+  const ca = Math.cos(ang), sa = Math.sin(ang);
+  for (let i = 0; i < 16; i++) {
+    const rx = (Math.random() * 2 - 1) * 130;
+    const ry = (Math.random() * 2 - 1) * 65;
+    points.push({
+      x: cx + rx * ca - ry * sa,
+      y: cy + rx * sa + ry * ca
+    });
+  }
+}
+
+function getProbePoly() {
+  const c = Math.cos(probeAngle), s = Math.sin(probeAngle);
+  return probeLocal.map(p => ({
+    x: probeCenter.x + p.x * c - p.y * s,
+    y: probeCenter.y + p.x * s + p.y * c
+  }));
+}
+
+function cross(o, a, b) {
+  return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+}
+
+function dist(a, b) {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function convexHull(pts) {
+  if (pts.length <= 2) return pts.slice();
+  const s = pts.slice().sort((a, b) => a.x === b.x ? a.y - b.y : a.x - b.x);
+  const lower = [];
+  for (const p of s) {
+    while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 1e-9) lower.pop();
+    lower.push(p);
+  }
+  const upper = [];
+  for (let i = s.length - 1; i >= 0; i--) {
+    const p = s[i];
+    while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 1e-9) upper.pop();
+    upper.push(p);
+  }
+  lower.pop(); upper.pop();
+  return lower.concat(upper);
+}
+
+function circle2(a, b) {
+  return { cx: 0.5 * (a.x + b.x), cy: 0.5 * (a.y + b.y), r: 0.5 * dist(a, b), sup: [a, b] };
+}
+
+function circle3(a, b, c) {
+  const ax = a.x, ay = a.y, bx = b.x, by = b.y, cx = c.x, cy = c.y;
+  const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+  if (Math.abs(d) < 1e-9) {
+    const cands = [circle2(a, b), circle2(b, c), circle2(c, a)];
+    cands.sort((u, v) => v.r - u.r);
+    return cands[0];
+  }
+  const a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+  const ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d;
+  const uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d;
+  return { cx: ux, cy: uy, r: Math.hypot(ux - ax, uy - ay), sup: [a, b, c] };
+}
+
+function inCircle(c, p) {
+  return Math.hypot(p.x - c.cx, p.y - c.cy) <= c.r + 1e-6;
+}
+
+function welzlMEC(pts) {
+  const P = pts.slice();
+  let c = { cx: P[0].x, cy: P[0].y, r: 0, sup: [P[0]] };
+  for (let i = 1; i < P.length; i++) {
+    if (!inCircle(c, P[i])) {
+      c = { cx: P[i].x, cy: P[i].y, r: 0, sup: [P[i]] };
+      for (let j = 0; j < i; j++) {
+        if (!inCircle(c, P[j])) {
+          c = circle2(P[i], P[j]);
+          for (let k = 0; k < j; k++) {
+            if (!inCircle(c, P[k])) {
+              c = circle3(P[i], P[j], P[k]);
+            }
+          }
+        }
+      }
+    }
+  }
+  return c;
+}
+
+function computeCalipers(H) {
+  const m = H.length;
+  let bestD = 0, pair = [H[0], H[0]];
+  for (let i = 0; i < m; i++) {
+    for (let j = i + 1; j < m; j++) {
+      const d = dist(H[i], H[j]);
+      if (d > bestD) { bestD = d; pair = [H[i], H[j]]; }
+    }
+  }
+  let bestOBB = { area: Infinity, corners: [] };
+  for (let i = 0; i < m; i++) {
+    const a = H[i], b = H[(i + 1) % m];
+    const len = dist(a, b);
+    if (len < 1e-9) continue;
+    const ux = (b.x - a.x) / len, uy = (b.y - a.y) / len;
+    const nx = -uy, ny = ux;
+    let minU = Infinity, maxU = -Infinity, minN = Infinity, maxN = -Infinity;
+    for (const p of H) {
+      const pu = p.x * ux + p.y * uy;
+      const pn = p.x * nx + p.y * ny;
+      if (pu < minU) minU = pu;
+      if (pu > maxU) maxU = pu;
+      if (pn < minN) minN = pn;
+      if (pn > maxN) maxN = pn;
+    }
+    const area = (maxU - minU) * (maxN - minN);
+    if (area < bestOBB.area) {
+      bestOBB = {
+        area,
+        corners: [
+          { x: ux * minU + nx * minN, y: uy * minU + ny * minN },
+          { x: ux * maxU + nx * minN, y: uy * maxU + ny * minN },
+          { x: ux * maxU + nx * maxN, y: uy * maxU + ny * maxN },
+          { x: ux * minU + nx * maxN, y: uy * minU + ny * maxN }
+        ]
+      };
+    }
+  }
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const p of H) {
+    if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+  }
+  const aabbArea = Math.max(1e-6, (maxX - minX) * (maxY - minY));
+  return { diam: bestD, pair, obb: bestOBB, aabbArea };
+}
+
+function pointInConvexPoly(pt, poly) {
+  let sign = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const c = cross(poly[i], poly[(i + 1) % poly.length], pt);
+    if (Math.abs(c) < 1e-9) continue;
+    const s = c > 0 ? 1 : -1;
+    if (sign === 0) sign = s;
+    else if (sign !== s) return false;
+  }
+  return true;
+}
+
+function closestPointOnSeg(p, a, b) {
+  const vx = b.x - a.x, vy = b.y - a.y;
+  const l2 = vx * vx + vy * vy;
+  if (l2 < 1e-12) return { x: a.x, y: a.y };
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * vx + (p.y - a.y) * vy) / l2));
+  return { x: a.x + t * vx, y: a.y + t * vy };
+}
+
+function computeMinkowskiAndDistance(A, B) {
+  const diffPts = [];
+  for (const a of A) {
+    for (const b of B) {
+      diffPts.push({ x: a.x - b.x, y: a.y - b.y });
+    }
+  }
+  const M = convexHull(diffPts);
+  const origin = { x: 0, y: 0 };
+  const hit = pointInConvexPoly(origin, M);
+  let minD = Infinity, bestA = A[0], bestB = B[0], bestM = M[0];
+  if (!hit) {
+    for (let i = 0; i < M.length; i++) {
+      const q = closestPointOnSeg(origin, M[i], M[(i + 1) % M.length]);
+      const d = Math.hypot(q.x, q.y);
+      if (d < minD) { minD = d; bestM = q; }
+    }
+    let bestPairD = Infinity;
+    for (let i = 0; i < A.length; i++) {
+      for (let j = 0; j < B.length; j++) {
+        const qa = closestPointOnSeg(B[j], A[i], A[(i + 1) % A.length]);
+        const d1 = dist(qa, B[j]);
+        if (d1 < bestPairD) { bestPairD = d1; bestA = qa; bestB = B[j]; }
+        const qb = closestPointOnSeg(A[i], B[j], B[(j + 1) % B.length]);
+        const d2 = dist(A[i], qb);
+        if (d2 < bestPairD) { bestPairD = d2; bestA = A[i]; bestB = qb; }
+      }
+    }
+  } else {
+    minD = 0;
+  }
+  return { M, hit, dist: minD, bestA, bestB, bestM };
+}
+
+function render() {
+  const H = convexHull(points);
+  const mec = welzlMEC(H);
+  const cal = computeCalipers(H);
+  const B = getProbePoly();
+  const gjk = computeMinkowskiAndDistance(H, B);
+
+  ctx.clearRect(0, 0, mainCanvas.width, mainCanvas.height);
+
+  // Subtle grid
+  ctx.strokeStyle = "#141d2c";
+  ctx.lineWidth = 1;
+  for (let x = 40; x < mainCanvas.width; x += 40) {
+    ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, mainCanvas.height); ctx.stroke();
+  }
+  for (let y = 40; y < mainCanvas.height; y += 40) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(mainCanvas.width, y); ctx.stroke();
+  }
+
+  // Min-Area OBB
+  if (showOBB && cal.obb.corners.length === 4) {
+    ctx.beginPath();
+    ctx.moveTo(cal.obb.corners[0].x, cal.obb.corners[0].y);
+    for (let i = 1; i < 4; i++) ctx.lineTo(cal.obb.corners[i].x, cal.obb.corners[i].y);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(59, 232, 160, 0.08)";
+    ctx.fill();
+    ctx.strokeStyle = "#3be8a0";
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([6, 4]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Welzl Circle
+  if (showWelzl) {
+    ctx.beginPath();
+    ctx.arc(mec.cx, mec.cy, mec.r, 0, Math.PI * 2);
+    ctx.fillStyle = "rgba(245, 185, 66, 0.07)";
+    ctx.fill();
+    ctx.strokeStyle = "#f5b942";
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    ctx.fillStyle = "#f5b942";
+    ctx.beginPath(); ctx.arc(mec.cx, mec.cy, 3.2, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Convex Hull A
+  ctx.beginPath();
+  ctx.moveTo(H[0].x, H[0].y);
+  for (let i = 1; i < H.length; i++) ctx.lineTo(H[i].x, H[i].y);
+  ctx.closePath();
+  ctx.fillStyle = "rgba(56, 217, 245, 0.14)";
+  ctx.fill();
+  ctx.strokeStyle = "#38d9f5";
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  // Antipodal Diameter
+  if (showDiam) {
+    ctx.beginPath();
+    ctx.moveTo(cal.pair[0].x, cal.pair[0].y);
+    ctx.lineTo(cal.pair[1].x, cal.pair[1].y);
+    ctx.strokeStyle = "#a78bfa";
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+  }
+
+  // Cloud points
+  for (const p of points) {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = "#38d9f5";
+    ctx.fill();
+  }
+  if (showWelzl) {
+    for (const s of mec.sup) {
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 7.2, 0, Math.PI * 2);
+      ctx.strokeStyle = "#f5b942";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+  }
+
+  // Probe Polygon B + GJK witness segment
+  if (showProbe) {
+    ctx.beginPath();
+    ctx.moveTo(B[0].x, B[0].y);
+    for (let i = 1; i < B.length; i++) ctx.lineTo(B[i].x, B[i].y);
+    ctx.closePath();
+    ctx.fillStyle = gjk.hit ? "rgba(255, 92, 124, 0.34)" : "rgba(255, 92, 124, 0.14)";
+    ctx.fill();
+    ctx.strokeStyle = "#ff5c7c";
+    ctx.lineWidth = 2.3;
+    ctx.stroke();
+
+    if (!gjk.hit) {
+      ctx.beginPath();
+      ctx.moveTo(gjk.bestA.x, gjk.bestA.y);
+      ctx.lineTo(gjk.bestB.x, gjk.bestB.y);
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 3]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  // Render Minkowski Difference Panel
+  mctx.clearRect(0, 0, minkCanvas.width, minkCanvas.height);
+  const ox = minkCanvas.width / 2, oy = minkCanvas.height / 2;
+  const scale = 0.44;
+  mctx.strokeStyle = "#22314a";
+  mctx.lineWidth = 1;
+  mctx.beginPath(); mctx.moveTo(0, oy); mctx.lineTo(minkCanvas.width, oy); mctx.stroke();
+  mctx.beginPath(); mctx.moveTo(ox, 0); mctx.lineTo(ox, minkCanvas.height); mctx.stroke();
+
+  if (showProbe && gjk.M.length >= 3) {
+    mctx.beginPath();
+    mctx.moveTo(ox + gjk.M[0].x * scale, oy + gjk.M[0].y * scale);
+    for (let i = 1; i < gjk.M.length; i++) {
+      mctx.lineTo(ox + gjk.M[i].x * scale, oy + gjk.M[i].y * scale);
+    }
+    mctx.closePath();
+    mctx.fillStyle = gjk.hit ? "rgba(255, 92, 124, 0.28)" : "rgba(56, 217, 245, 0.16)";
+    mctx.fill();
+    mctx.strokeStyle = gjk.hit ? "#ff5c7c" : "#38d9f5";
+    mctx.lineWidth = 2;
+    mctx.stroke();
+
+    if (!gjk.hit) {
+      mctx.beginPath();
+      mctx.moveTo(ox, oy);
+      mctx.lineTo(ox + gjk.bestM.x * scale, oy + gjk.bestM.y * scale);
+      mctx.strokeStyle = "#ffffff";
+      mctx.lineWidth = 2;
+      mctx.stroke();
+    }
+  }
+  // Origin marker
+  mctx.beginPath();
+  mctx.arc(ox, oy, 4.5, 0, Math.PI * 2);
+  mctx.fillStyle = gjk.hit ? "#ff5c7c" : "#f5b942";
+  mctx.fill();
+
+  document.getElementById("mWelzl").textContent = mec.r.toFixed(1) + " px (" + mec.sup.length + " pts)";
+  document.getElementById("mDiam").textContent = cal.diam.toFixed(1) + " px";
+  document.getElementById("mOBB").textContent = ((cal.obb.area / cal.aabbArea) * 100).toFixed(1) + "% of AABB";
+  document.getElementById("mGJK").textContent = !showProbe ? "Hidden" : (gjk.hit ? "COLLIDING (0 in A-B)" : gjk.dist.toFixed(1) + " px");
+}
+
+function canvasPos(evt) {
+  const r = mainCanvas.getBoundingClientRect();
+  return {
+    x: (evt.clientX - r.left) * (mainCanvas.width / r.width),
+    y: (evt.clientY - r.top) * (mainCanvas.height / r.height)
+  };
+}
+
+mainCanvas.addEventListener("mousedown", evt => {
+  const pos = canvasPos(evt);
+  for (let i = 0; i < points.length; i++) {
+    if (dist(pos, points[i]) < 12) {
+      dragTarget = { type: "pt", idx: i };
+      return;
+    }
+  }
+  if (showProbe && pointInConvexPoly(pos, getProbePoly())) {
+    dragTarget = { type: "probe" };
+    dragOffset = { x: pos.x - probeCenter.x, y: pos.y - probeCenter.y };
+  }
+});
+
+window.addEventListener("mousemove", evt => {
+  if (!dragTarget) return;
+  const pos = canvasPos(evt);
+  if (dragTarget.type === "pt") {
+    points[dragTarget.idx].x = Math.max(20, Math.min(mainCanvas.width - 20, pos.x));
+    points[dragTarget.idx].y = Math.max(20, Math.min(mainCanvas.height - 20, pos.y));
+  } else if (dragTarget.type === "probe") {
+    probeCenter.x = Math.max(40, Math.min(mainCanvas.width - 40, pos.x - dragOffset.x));
+    probeCenter.y = Math.max(40, Math.min(mainCanvas.height - 40, pos.y - dragOffset.y));
+  }
+  render();
+});
+
+window.addEventListener("mouseup", () => { dragTarget = null; });
+mainCanvas.addEventListener("wheel", evt => {
+  if (!showProbe) return;
+  evt.preventDefault();
+  probeAngle += evt.deltaY * 0.0012;
+  render();
+}, { passive: false });
+
+function bindToggle(id, getter, setter) {
+  const el = document.getElementById(id);
+  el.addEventListener("click", () => {
+    setter(!getter());
+    el.classList.toggle("active", getter());
+    render();
+  });
+}
+bindToggle("btnToggleWelzl", () => showWelzl, v => { showWelzl = v; });
+bindToggle("btnToggleOBB", () => showOBB, v => { showOBB = v; });
+bindToggle("btnToggleDiam", () => showDiam, v => { showDiam = v; });
+bindToggle("btnToggleProbe", () => showProbe, v => { showProbe = v; });
+
+document.getElementById("btnAddPt").addEventListener("click", () => {
+  points.push({ x: 160 + Math.random() * 240, y: 120 + Math.random() * 260 });
+  render();
+});
+document.getElementById("btnShuffle").addEventListener("click", () => {
+  seedCloud();
+  render();
+});
+
+seedCloud();
+render();
+</script>
+</body>
+</html>

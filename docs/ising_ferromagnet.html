@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Onsager 2D Ising Ferromagnet — Open Turn Studio Act LXX</title>
+<style>
+  :root {
+    --fg: var(--foreground, #e8edf8);
+    --muted: var(--muted-foreground, #94a3b8);
+    --panel: var(--card, rgba(17, 24, 39, 0.74));
+    --border: var(--card-border, rgba(148, 163, 184, 0.22));
+    --accent: var(--primary, #38bdf8);
+    --amber: #f59e0b;
+    --coral: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--fg);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.35;
+    overflow: hidden;
+  }
+  .shell {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    display: grid;
+    grid-template-columns: 268px 1fr;
+    gap: 12px;
+    align-items: center;
+    content-visibility: auto;
+    contain-intrinsic-size: 320px;
+  }
+  @media (max-width: 560px) {
+    .shell { grid-template-columns: 1fr; }
+  }
+  .lat-box {
+    width: 268px;
+    height: 268px;
+    margin: 0 auto;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #070b16;
+  }
+  #lattice {
+    width: 100%;
+    height: 100%;
+    display: block;
+    image-rendering: pixelated;
+  }
+  .panel {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .top-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; }
+  .badge {
+    font-size: 12px;
+    color: var(--amber);
+    font-variant-numeric: tabular-nums;
+  }
+  .btn-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  button {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: rgba(148, 163, 184, 0.10);
+    color: var(--fg);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  button:hover {
+    background: rgba(148, 163, 184, 0.22);
+    border-color: var(--accent);
+  }
+  button.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--accent);
+  }
+  .slider-row {
+    display: grid;
+    grid-template-columns: 96px 1fr 48px;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  input[type="range"] {
+    width: 100%;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .plot-box {
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #070b16;
+  }
+  #curve {
+    width: 100%;
+    height: 112px;
+    display: block;
+  }
+  .foot {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .foot strong { color: var(--fg); }
+</style>
+</head>
+<body>
+<div class="shell" id="widgetRoot">
+  <div class="lat-box">
+    <canvas id="lattice" width="96" height="96" aria-label="96x96 2D Ising ferromagnet spin lattice"></canvas>
+  </div>
+
+  <div class="panel">
+    <div class="top-row">
+      <h1>Onsager 2D Ising Ferromagnet</h1>
+      <span class="badge">T_c = 2.2692</span>
+    </div>
+
+    <div class="btn-row">
+      <button id="bCold" type="button">Ferro (T=1.7)</button>
+      <button id="bCrit" type="button" class="active">Critical (2.269)</button>
+      <button id="bHot" type="button">Para (T=3.2)</button>
+      <button id="bFieldUp" type="button">Pulse +h</button>
+      <button id="bPause" type="button">Pause</button>
+    </div>
+
+    <div class="slider-row">
+      <span>Temp T / J</span>
+      <input id="slT" type="range" min="1.20" max="3.60" step="0.01" value="2.27" />
+      <span id="valT">2.27</span>
+    </div>
+
+    <div class="plot-box">
+      <canvas id="curve" width="380" height="112" aria-label="Onsager exact magnetization curve with live marker"></canvas>
+    </div>
+
+    <div class="foot" id="statLine">
+      |M| = <strong>0.000</strong> · Phase: <strong>Critical Opalescence</strong>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const lat = document.getElementById("lattice");
+  const lctx = lat.getContext("2d");
+  const crv = document.getElementById("curve");
+  const cctx = crv.getContext("2d");
+  const root = document.getElementById("widgetRoot");
+  const statLine = document.getElementById("statLine");
+  const slT = document.getElementById("slT");
+  const valT = document.getElementById("valT");
+
+  const bCold = document.getElementById("bCold");
+  const bCrit = document.getElementById("bCrit");
+  const bHot = document.getElementById("bHot");
+  const bFieldUp = document.getElementById("bFieldUp");
+  const bPause = document.getElementById("bPause");
+
+  const L = lat.width; // 96x96 = 9,216 spins
+  const N = L * L;
+  const TC = 2 / Math.log(1 + Math.SQRT2); // 2.2691853...
+  const spins = new Int8Array(N);
+
+  for (let i = 0; i < N; i++) spins[i] = Math.random() < 0.5 ? 1 : -1;
+
+  let temp = 2.27;
+  let fieldH = 0;
+  let fieldFrames = 0;
+  const prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let running = !prefersReduced;
+  let isVisible = true;
+
+  // Fast xorshift32 PRNG for silky 60fps Metropolis sweeps
+  let rngState = 0x9e3779b9;
+  function rand() {
+    let x = rngState;
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    rngState = x >>> 0;
+    return rngState / 4294967296;
+  }
+
+  function metropolisSweep() {
+    const beta = 1 / temp;
+    // Precompute acceptance probabilities for dE = 2*s*(sum_nb + h) when dE > 0
+    for (let k = 0; k < N; k++) {
+      const idx = (rand() * N) | 0;
+      const x = idx % L;
+      const y = (idx / L) | 0;
+      const up = spins[((y + L - 1) % L) * L + x];
+      const dn = spins[((y + 1) % L) * L + x];
+      const lf = spins[y * L + ((x + L - 1) % L)];
+      const rt = spins[y * L + ((x + 1) % L)];
+      const s = spins[idx];
+      const dE = 2 * s * (up + dn + lf + rt + fieldH);
+      if (dE <= 0 || rand() < Math.exp(-beta * dE)) {
+        spins[idx] = -s;
+      }
+    }
+    if (fieldFrames > 0) {
+      fieldFrames--;
+      if (fieldFrames === 0) fieldH = 0;
+    }
+  }
+
+  function onsagerM(T) {
+    if (T >= TC) return 0;
+    const s = Math.sinh(2 / T);
+    const term = 1 - 1 / (s * s * s * s);
+    return term > 0 ? Math.pow(term, 0.125) : 0;
+  }
+
+  function isLightTheme() {
+    const bg = getComputedStyle(document.documentElement).getPropertyValue("--background").trim();
+    const m = bg && bg.match(/#([0-9a-f]{6})/i);
+    if (!m) return false;
+    const n = parseInt(m[1], 16);
+    return (((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114) > 150;
+  }
+
+  const img = lctx.createImageData(L, L);
+  function render() {
+    const d = img.data;
+    let sumS = 0;
+    for (let i = 0; i < N; i++) {
+      const s = spins[i];
+      sumS += s;
+      const p = i * 4;
+      if (s > 0) {
+        d[p] = 56; d[p + 1] = 205; d[p + 2] = 248; d[p + 3] = 255;
+      } else {
+        d[p] = 17; d[p + 1] = 24; d[p + 2] = 48; d[p + 3] = 255;
+      }
+    }
+    lctx.putImageData(img, 0, 0);
+    const absM = Math.abs(sumS) / N;
+
+    // Draw Onsager curve + live (T, |M|) dot
+    const cw = crv.width, ch = crv.height;
+    const light = isLightTheme();
+    cctx.clearRect(0, 0, cw, ch);
+    cctx.fillStyle = light ? "#f8fafc" : "#070b16";
+    cctx.fillRect(0, 0, cw, ch);
+
+    const tMin = 1.2, tMax = 3.6;
+    const padL = 26, padR = 12, padT = 12, padB = 18;
+    const pw = cw - padL - padR, ph = ch - padT - padB;
+    const toX = (t) => padL + ((t - tMin) / (tMax - tMin)) * pw;
+    const toY = (m) => padT + (1 - m) * ph;
+
+    // Critical line Tc
+    const xTc = toX(TC);
+    cctx.beginPath();
+    cctx.setLineDash([4, 3]);
+    cctx.moveTo(xTc, padT);
+    cctx.lineTo(xTc, padT + ph);
+    cctx.strokeStyle = "rgba(251, 113, 133, 0.7)";
+    cctx.lineWidth = 1.2;
+    cctx.stroke();
+    cctx.setLineDash([]);
+
+    // Exact Onsager spontaneous magnetization curve
+    cctx.beginPath();
+    for (let i = 0; i <= 140; i++) {
+      const t = tMin + (i / 140) * (tMax - tMin);
+      const px = toX(t), py = toY(onsagerM(t));
+      if (i === 0) cctx.moveTo(px, py);
+      else cctx.lineTo(px, py);
+    }
+    cctx.strokeStyle = "#38bdf8";
+    cctx.lineWidth = 2;
+    cctx.stroke();
+
+    // Live simulation point
+    const lx = toX(temp), ly = toY(absM);
+    cctx.beginPath();
+    cctx.arc(lx, ly, 5, 0, Math.PI * 2);
+    cctx.fillStyle = "#f59e0b";
+    cctx.fill();
+    cctx.strokeStyle = "#ffffff";
+    cctx.lineWidth = 1.4;
+    cctx.stroke();
+
+    cctx.fillStyle = light ? "#475569" : "#94a3b8";
+    cctx.font = "11px ui-sans-serif, system-ui, sans-serif";
+    cctx.fillText("1.0", 4, padT + 4);
+    cctx.fillText("0.0", 4, padT + ph + 3);
+    cctx.fillText("T_c", xTc + 4, padT + 11);
+    cctx.fillText("Onsager |M(T)| vs. Live Lattice", padL + 4, ch - 4);
+
+    const phase = Math.abs(temp - TC) < 0.14
+      ? "Critical Opalescence (fractal domains!)"
+      : temp < TC ? "Ferromagnetic Order" : "Paramagnetic Noise";
+    statLine.innerHTML = `|M| = <strong>${absM.toFixed(3)}</strong> (exact ${onsagerM(temp).toFixed(3)}) · <strong>${phase}</strong>`;
+  }
+
+  function setTemp(t) {
+    temp = t;
+    slT.value = t.toFixed(2);
+    valT.textContent = t.toFixed(2);
+    bCold.classList.toggle("active", Math.abs(t - 1.7) < 0.05);
+    bCrit.classList.toggle("active", Math.abs(t - 2.27) < 0.03);
+    bHot.classList.toggle("active", Math.abs(t - 3.2) < 0.05);
+  }
+
+  bCold.addEventListener("click", () => setTemp(1.70));
+  bCrit.addEventListener("click", () => setTemp(2.27));
+  bHot.addEventListener("click", () => setTemp(3.20));
+  bFieldUp.addEventListener("click", () => { fieldH = 0.65; fieldFrames = 24; });
+  bPause.addEventListener("click", () => { running = !running; bPause.textContent = running ? "Pause" : "Play"; });
+  slT.addEventListener("input", () => setTemp(Number(slT.value)));
+
+  function loop() {
+    if (isVisible && running) {
+      metropolisSweep();
+      metropolisSweep();
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+
+  root.addEventListener("contentvisibilityautostatechange", (e) => { isVisible = !e.skipped; });
+  if (typeof IntersectionObserver !== "undefined") {
+    new IntersectionObserver((entries) => { if (entries[0]) isVisible = entries[0].isIntersecting; }).observe(root);
+  }
+  window.addEventListener("themechange", () => render());
+  // Pre-warm 45 sweeps at critical point so fractal clusters already shimmer on first paint!
+  for (let k = 0; k < 45; k++) metropolisSweep();
+  render();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

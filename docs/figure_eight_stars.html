@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Figure-Eight Three-Body Choreography & KAM Archipelago</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .stage-wrap {
+      content-visibility: auto;
+      contain-intrinsic-size: auto none auto 272px;
+    }
+    .star-canvas {
+      display: block;
+      width: 100%;
+      height: 272px;
+    }
+    .f-btn {
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0 select-none">
+  <div class="py-1.5 space-y-2">
+    <!-- Top bar -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
+      <div class="flex flex-wrap items-center gap-1" role="tablist" aria-label="Three-body stability regimes">
+        <button data-e="0" role="tab" aria-selected="true" class="f-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Exact ∞ (0.00)</button>
+        <button data-e="0.03" role="tab" aria-selected="false" class="f-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">KAM Braid (0.03)</button>
+        <button data-e="0.08" role="tab" aria-selected="false" class="f-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Gap Shatter (0.08)</button>
+        <button data-e="0.12" role="tab" aria-selected="false" class="f-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">2nd Island (0.12)</button>
+      </div>
+
+      <div class="flex items-center gap-1.5 text-xs">
+        <button id="btn-toggle" type="button" class="f-btn px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)]">Pause</button>
+        <button id="btn-reset" type="button" class="f-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Reset</button>
+      </div>
+    </div>
+
+    <!-- Canvas -->
+    <div id="stage-wrap" class="stage-wrap relative rounded-md overflow-hidden border border-[var(--card-border)]">
+      <canvas id="stars" class="star-canvas" aria-label="Three equal-mass stars chasing each other along the Chenciner-Montgomery figure-eight gravitational orbit."></canvas>
+      <div id="hud-pill" class="pointer-events-none absolute top-2 left-2 px-2 py-0.5 rounded text-xs font-mono tabular-nums border border-[var(--card-border)] bg-[var(--card)]/85 text-[var(--foreground)] backdrop-blur-sm">
+        ε = 0.000 · t = 0.0 · max r = 1.00
+      </div>
+    </div>
+
+    <!-- Perturbation slider -->
+    <div class="flex flex-wrap items-center justify-between gap-3 text-xs">
+      <label class="flex items-center gap-2 text-[var(--muted-foreground)] flex-1 min-w-[200px]">
+        <span class="shrink-0">Kick ε on Star 3</span>
+        <input id="eps-slider" type="range" min="0" max="220" value="0" class="w-full accent-[var(--primary)]" />
+        <span id="eps-val" class="font-mono tabular-nums text-[var(--foreground)] w-11 text-right">0.000</span>
+      </label>
+      <span id="energy-stat" class="font-mono tabular-nums text-[var(--muted-foreground)] shrink-0">Yoshida-4 symplectic</span>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      // 4th-order symplectic Yoshida coefficients
+      const CBRT2 = Math.cbrt(2);
+      const W1 = 1 / (2 - CBRT2);
+      const W0 = -CBRT2 * W1;
+      const CY = [0.5 * W1, 0.5 * (W0 + W1), 0.5 * (W0 + W1), 0.5 * W1];
+      const DY = [W1, W0, W1];
+
+      const COLS_DARK = ['#F5B951', '#52D1DC', '#F26B5B'];
+      const COLS_LIGHT = ['#C98212', '#0D8F9C', '#D64538'];
+
+      const canvas = document.getElementById('stars');
+      const stage = document.getElementById('stage-wrap');
+      const ctx = canvas.getContext('2d');
+      const hud = document.getElementById('hud-pill');
+      const energyStat = document.getElementById('energy-stat');
+      const slider = document.getElementById('eps-slider');
+      const epsVal = document.getElementById('eps-val');
+      const tabBtns = Array.from(document.querySelectorAll('.f-btn[data-e]'));
+      const btnToggle = document.getElementById('btn-toggle');
+      const btnReset = document.getElementById('btn-reset');
+
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+      let width = 620;
+      const height = 272;
+      let isLight = false;
+      let eps = 0.0;
+      let userPaused = reducedMotion.matches;
+      let offscreenPaused = false;
+      let rafId = null;
+
+      let px = new Float64Array(3), py = new Float64Array(3);
+      let vx = new Float64Array(3), vy = new Float64Array(3);
+      let ax = new Float64Array(3), ay = new Float64Array(3);
+      let trails = [[], [], []];
+      let simTime = 0;
+      let H0 = 0;
+      let maxR = 1.0;
+      let camScale = 140;
+
+      function detectLight() {
+        if (document.documentElement.classList.contains('light')) return true;
+        if (document.documentElement.classList.contains('dark')) return false;
+        const bg = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+        const m = bg.match(/\d+/g);
+        if (m && m.length >= 3) return (0.2126 * +m[0] + 0.7152 * +m[1] + 0.0722 * +m[2]) > 140;
+        return window.matchMedia('(prefers-color-scheme: light)').matches;
+      }
+
+      function computeAccel() {
+        ax[0] = ax[1] = ax[2] = 0;
+        ay[0] = ay[1] = ay[2] = 0;
+        for (let i = 0; i < 3; i++) {
+          for (let j = i + 1; j < 3; j++) {
+            const dx = px[j] - px[i];
+            const dy = py[j] - py[i];
+            const r2 = dx * dx + dy * dy + 1e-12;
+            const invR3 = 1 / (r2 * Math.sqrt(r2));
+            const fx = dx * invR3, fy = dy * invR3;
+            ax[i] += fx; ay[i] += fy;
+            ax[j] -= fx; ay[j] -= fy;
+          }
+        }
+      }
+
+      function totalEnergy() {
+        let ke = 0, pe = 0;
+        for (let i = 0; i < 3; i++) ke += 0.5 * (vx[i] * vx[i] + vy[i] * vy[i]);
+        for (let i = 0; i < 3; i++) {
+          for (let j = i + 1; j < 3; j++) {
+            pe -= 1 / Math.hypot(px[j] - px[i], py[j] - py[i]);
+          }
+        }
+        return ke + pe;
+      }
+
+      function stepYoshida(dt) {
+        for (let s = 0; s < 3; s++) {
+          const c = CY[s] * dt;
+          for (let i = 0; i < 3; i++) { px[i] += c * vx[i]; py[i] += c * vy[i]; }
+          computeAccel();
+          const d = DY[s] * dt;
+          for (let i = 0; i < 3; i++) { vx[i] += d * ax[i]; vy[i] += d * ay[i]; }
+        }
+        const c3 = CY[3] * dt;
+        for (let i = 0; i < 3; i++) { px[i] += c3 * vx[i]; py[i] += c3 * vy[i]; }
+        simTime += dt;
+      }
+
+      function initOrbit() {
+        px[0] =  0.97000436; py[0] = -0.24308753;
+        px[1] = -0.97000436; py[1] =  0.24308753;
+        px[2] =  0.0;        py[2] =  0.0;
+
+        const v3x = -0.93240737, v3y = -0.86473146;
+        vx[0] = -0.5 * v3x - 0.5 * eps; vy[0] = -0.5 * v3y;
+        vx[1] = -0.5 * v3x - 0.5 * eps; vy[1] = -0.5 * v3y;
+        vx[2] =  1.0 * v3x + 1.0 * eps; vy[2] =  1.0 * v3y;
+
+        trails = [[], [], []];
+        simTime = 0;
+        H0 = totalEnergy();
+        maxR = 1.0;
+
+        // Pre-trace one short arc so the infinity curve is visible immediately!
+        const pre = reducedMotion.matches ? 750 : 120;
+        for (let k = 0; k < pre; k++) {
+          stepYoshida(0.005);
+          if (k % 3 === 0) pushTrails();
+        }
+        draw();
+      }
+
+      function pushTrails() {
+        for (let i = 0; i < 3; i++) {
+          const r = Math.hypot(px[i], py[i]);
+          if (r > maxR) maxR = r;
+          trails[i].push([px[i], py[i]]);
+          if (trails[i].length > 260) trails[i].shift();
+        }
+      }
+
+      function draw() {
+        isLight = detectLight();
+        ctx.fillStyle = isLight ? '#F6F4EE' : '#0B101C';
+        ctx.fillRect(0, 0, width, height);
+
+        // Smooth camera auto-fit if a star starts escaping!
+        const curMax = Math.max(1.25, Math.min(4.2, Math.max(
+          Math.hypot(px[0], py[0]), Math.hypot(px[1], py[1]), Math.hypot(px[2], py[2])
+        ) * 1.15));
+        const targetScale = Math.min((width * 0.42) / curMax, (height * 0.40) / Math.min(curMax, 1.8));
+        camScale += (targetScale - camScale) * 0.08;
+
+        const cx = width * 0.5;
+        const cy = height * 0.52;
+
+        // Subtle coordinate crosshair
+        ctx.strokeStyle = isLight ? 'rgba(120, 102, 68, 0.12)' : 'rgba(205, 176, 118, 0.10)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, cy); ctx.lineTo(width, cy);
+        ctx.moveTo(cx, 0); ctx.lineTo(cx, height);
+        ctx.stroke();
+
+        const cols = isLight ? COLS_LIGHT : COLS_DARK;
+
+        // Glowing orbital ribbons
+        for (let i = 0; i < 3; i++) {
+          const tr = trails[i];
+          if (tr.length < 2) continue;
+          ctx.strokeStyle = cols[i];
+          ctx.lineWidth = 1.8;
+          for (let k = 1; k < tr.length; k++) {
+            ctx.globalAlpha = (k / tr.length) * (isLight ? 0.72 : 0.78);
+            ctx.beginPath();
+            ctx.moveTo(cx + tr[k - 1][0] * camScale, cy - tr[k - 1][1] * camScale);
+            ctx.lineTo(cx + tr[k][0] * camScale, cy - tr[k][1] * camScale);
+            ctx.stroke();
+          }
+        }
+        ctx.globalAlpha = 1.0;
+
+        // Three star bodies with subtle halo
+        for (let i = 0; i < 3; i++) {
+          const sx = cx + px[i] * camScale;
+          const sy = cy - py[i] * camScale;
+          if (!isLight) {
+            ctx.globalAlpha = 0.28;
+            ctx.fillStyle = cols[i];
+            ctx.beginPath();
+            ctx.arc(sx, sy, 10, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.globalAlpha = 1.0;
+          ctx.fillStyle = cols[i];
+          ctx.beginPath();
+          ctx.arc(sx, sy, 5.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        const dH = Math.abs(totalEnergy() - H0);
+        const escaped = maxR > 3.2;
+        hud.textContent = `ε = ${eps.toFixed(3)} · t = ${simTime.toFixed(1)} · ${escaped ? 'EJECTED!' : `max r = ${maxR.toFixed(2)}`}`;
+        energyStat.textContent = `|ΔH| = ${dH.toExponential(1)}`;
+      }
+
+      function tick() {
+        if (userPaused || offscreenPaused) { rafId = null; return; }
+        // Advance 10 symplectic sub-steps per animation frame for snappy smooth motion
+        const dt = 0.005;
+        for (let s = 0; s < 10; s++) {
+          stepYoshida(dt);
+          if (s === 4 || s === 9) pushTrails();
+        }
+        draw();
+        // Auto-pause if a star has escaped far off-screen
+        if (maxR > 12.0) {
+          rafId = null;
+          return;
+        }
+        rafId = requestAnimationFrame(tick);
+      }
+
+      function ensureLoop() {
+        if (!userPaused && !offscreenPaused && rafId === null) rafId = requestAnimationFrame(tick);
+      }
+
+      function stopLoop() {
+        if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+      }
+
+      function setEps(val) {
+        eps = Math.max(0, Math.min(0.22, val));
+        slider.value = String(Math.round(eps * 1000));
+        epsVal.textContent = eps.toFixed(3);
+        tabBtns.forEach(btn => {
+          const active = Math.abs(Number(btn.dataset.e) - eps) < 0.002;
+          btn.setAttribute('aria-selected', String(active));
+          btn.className = active
+            ? 'f-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium'
+            : 'f-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]';
+        });
+        initOrbit();
+        ensureLoop();
+      }
+
+      tabBtns.forEach(btn => btn.addEventListener('click', () => setEps(Number(btn.dataset.e))));
+      slider.addEventListener('input', () => setEps(Number(slider.value) / 1000));
+      btnReset.addEventListener('click', () => { initOrbit(); ensureLoop(); });
+      btnToggle.addEventListener('click', () => {
+        userPaused = !userPaused;
+        btnToggle.textContent = userPaused ? 'Play' : 'Pause';
+        if (userPaused) stopLoop();
+        else ensureLoop();
+      });
+
+      function resize() {
+        const rect = stage.getBoundingClientRect();
+        width = Math.max(280, Math.floor(rect.width || 620));
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        draw();
+      }
+
+      if ('contentVisibility' in document.documentElement.style) {
+        stage.addEventListener('contentvisibilityautostatechange', (e) => {
+          offscreenPaused = Boolean(e.skipped);
+          if (offscreenPaused) stopLoop();
+          else ensureLoop();
+        });
+      } else if ('IntersectionObserver' in window) {
+        const io = new IntersectionObserver((entries) => {
+          entries.forEach(entry => {
+            offscreenPaused = !entry.isIntersecting;
+            if (offscreenPaused) stopLoop();
+            else ensureLoop();
+          });
+        }, { rootMargin: '160px' });
+        io.observe(stage);
+      }
+
+      window.addEventListener('themechange', draw);
+      window.addEventListener('resize', resize);
+
+      btnToggle.textContent = userPaused ? 'Play' : 'Pause';
+      resize();
+      setEps(0.0);
+    })();
+  </script>
+</body>
+</html>

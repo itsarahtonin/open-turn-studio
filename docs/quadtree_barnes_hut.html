@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Barnes–Hut Quadtree Galaxy Simulator</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #38bdf8;
+    --gold: #f6ad55;
+    --good: #34d399;
+    --canvas-bg: #05080d;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #0284c7;
+      --gold: #d97706;
+      --good: #059669;
+      --canvas-bg: #080c14;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--good); }
+  button.active {
+    background: color-mix(in srgb, var(--good) 20%, transparent);
+    border-color: var(--good);
+    color: var(--good);
+  }
+  canvas {
+    width: 100%;
+    height: 274px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    cursor: crosshair;
+  }
+  .controls {
+    display: grid;
+    grid-template-columns: 1.4fr 1fr;
+    gap: 10px;
+    margin-top: 8px;
+    align-items: center;
+  }
+  .ctrl { font-size: 11px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; }
+  .ctrl-top { display: flex; justify-content: space-between; color: var(--text); font-weight: 600; }
+  input[type=range] { width: 100%; accent-color: var(--good); }
+  .footer {
+    margin-top: 6px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">Barnes–Hut Quadtree Galaxy Simulator (O(N log N) Gravity)</div>
+      <div class="sub">Click anywhere to drop a 20-star cluster · distant Quadtree cells collapse into a single center-of-mass multipole!</div>
+    </div>
+    <div class="btns">
+      <button id="btnMerger" class="active">Twin-Galaxy Merger</button>
+      <button id="btnDisk">Spiral Disk</button>
+      <button id="btnTree" class="active">Quadtree Grid</button>
+      <button id="btnPause">Pause</button>
+    </div>
+  </div>
+
+  <canvas id="cv" width="756" height="274" aria-label="Barnes-Hut quadtree gravity galaxy simulation"></canvas>
+
+  <div class="controls">
+    <div class="ctrl">
+      <div class="ctrl-top"><span>Barnes–Hut Opening Angle (θ = s / d)</span><span id="vTheta">0.75</span></div>
+      <input id="slTheta" type="range" min="0.00" max="1.40" step="0.05" value="0.75">
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-top"><span>Force Calls Saved vs. Exact O(N²)</span><span id="vSave">0.0×</span></div>
+      <div style="font-size:10.5px;color:var(--muted);">θ = 0.00 is exact pairwise O(N²); θ ≈ 0.75 gives huge speedup!</div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span>Dense cores subdivide deeply while empty voids stay giant squares — turning N² pairwise forces into O(N log N) tree walks!</span>
+    <span class="badge" id="stats">Stars: 220 · Tree Nodes: 0 · Force Calls: 0 / 48,180</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const btnMerger = document.getElementById('btnMerger');
+  const btnDisk = document.getElementById('btnDisk');
+  const btnTree = document.getElementById('btnTree');
+  const btnPause = document.getElementById('btnPause');
+  const slTheta = document.getElementById('slTheta');
+  const vTheta = document.getElementById('vTheta');
+  const vSave = document.getElementById('vSave');
+  const stats = document.getElementById('stats');
+
+  const W = cv.width, H = cv.height;
+  const G = 26.0;
+  const SOFT2 = 28.0;
+
+  let stars = [];
+  let theta = 0.75;
+  let showTree = true;
+  let paused = false;
+  let visible = true;
+  let lastNodes = 0, lastCalls = 0;
+  let rootTree = null;
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function addGalaxy(cx, cy, vx0, vy0, count, coreMass, radius, spin, hue) {
+    // Central heavy core
+    stars.push({ x: cx, y: cy, vx: vx0, vy: vy0, m: coreMass, hue: 42, core: true });
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 14 + Math.pow(Math.random(), 0.7) * radius;
+      const vCirc = Math.sqrt((G * (coreMass + count * 0.45 * (r / radius))) / (r + 5));
+      stars.push({
+        x: cx + Math.cos(a) * r,
+        y: cy + Math.sin(a) * r,
+        vx: vx0 - spin * Math.sin(a) * vCirc,
+        vy: vy0 + spin * Math.cos(a) * vCirc,
+        m: 1.0,
+        hue: hue + (Math.random() - 0.5) * 28,
+        core: false
+      });
+    }
+  }
+
+  function loadScene(kind) {
+    stars = [];
+    btnMerger.classList.toggle('active', kind === 'merger');
+    btnDisk.classList.toggle('active', kind === 'disk');
+    if (kind === 'merger') {
+      addGalaxy(W * 0.34, H * 0.44, 15, 6, 108, 95, 76, 1, 200);
+      addGalaxy(W * 0.66, H * 0.56, -15, -6, 108, 95, 76, -1, 325);
+    } else {
+      addGalaxy(W * 0.50, H * 0.50, 0, 0, 220, 140, 114, 1, 195);
+    }
+  }
+
+  class QNode {
+    constructor(x, y, s) {
+      this.x = x; this.y = y; this.s = s;
+      this.mass = 0; this.cx = 0; this.cy = 0;
+      this.body = null;
+      this.kids = null;
+    }
+    insert(b, depth = 0) {
+      if (this.mass === 0) {
+        this.body = b;
+        this.mass = b.m;
+        this.cx = b.x;
+        this.cy = b.y;
+        return;
+      }
+      if (depth > 14) {
+        const tot = this.mass + b.m;
+        this.cx = (this.cx * this.mass + b.x * b.m) / tot;
+        this.cy = (this.cy * this.mass + b.y * b.m) / tot;
+        this.mass = tot;
+        return;
+      }
+      if (!this.kids) {
+        const hs = this.s * 0.5;
+        this.kids = [
+          new QNode(this.x, this.y, hs),
+          new QNode(this.x + hs, this.y, hs),
+          new QNode(this.x, this.y + hs, hs),
+          new QNode(this.x + hs, this.y + hs, hs)
+        ];
+        const old = this.body;
+        this.body = null;
+        this.insertChild(old, depth + 1);
+      }
+      this.insertChild(b, depth + 1);
+      const tot = this.mass + b.m;
+      this.cx = (this.cx * this.mass + b.x * b.m) / tot;
+      this.cy = (this.cy * this.mass + b.y * b.m) / tot;
+      this.mass = tot;
+    }
+    insertChild(b, depth) {
+      const hs = this.s * 0.5;
+      const idx = (b.x >= this.x + hs ? 1 : 0) + (b.y >= this.y + hs ? 2 : 0);
+      this.kids[idx].insert(b, depth);
+    }
+  }
+
+  function buildTree() {
+    let minX = 0, maxX = W, minY = 0, maxY = H;
+    for (const b of stars) {
+      if (b.x < minX) minX = b.x;
+      if (b.x > maxX) maxX = b.x;
+      if (b.y < minY) minY = b.y;
+      if (b.y > maxY) maxY = b.y;
+    }
+    const size = Math.max(maxX - minX, maxY - minY) + 8;
+    const root = new QNode(minX - 4, minY - 4, size);
+    for (const b of stars) root.insert(b);
+    return root;
+  }
+
+  function countNodes(node) {
+    if (!node || node.mass === 0) return 0;
+    if (!node.kids) return 1;
+    return 1 + countNodes(node.kids[0]) + countNodes(node.kids[1]) + countNodes(node.kids[2]) + countNodes(node.kids[3]);
+  }
+
+  function accelFromNode(b, node, out) {
+    if (!node || node.mass === 0 || node.body === b) return;
+    const dx = node.cx - b.x;
+    const dy = node.cy - b.y;
+    const d2 = dx * dx + dy * dy + SOFT2;
+    if (!node.kids || (node.s * node.s < theta * theta * d2)) {
+      const invD = 1 / Math.sqrt(d2);
+      const f = G * node.mass * invD * invD * invD;
+      out.ax += dx * f;
+      out.ay += dy * f;
+      lastCalls++;
+    } else {
+      for (let i = 0; i < 4; i++) accelFromNode(b, node.kids[i], out);
+    }
+  }
+
+  function step(dt) {
+    rootTree = buildTree();
+    lastCalls = 0;
+    lastNodes = countNodes(rootTree);
+    const acc = { ax: 0, ay: 0 };
+    for (const b of stars) {
+      acc.ax = 0; acc.ay = 0;
+      accelFromNode(b, rootTree, acc);
+      b.vx += acc.ax * dt;
+      b.vy += acc.ay * dt;
+    }
+    for (const b of stars) {
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+    }
+  }
+
+  function drawTree(node, depth = 0) {
+    if (!node || node.mass === 0) return;
+    const a = Math.max(0.05, 0.28 - depth * 0.028);
+    ctx.strokeStyle = `rgba(52, 211, 153, ${a.toFixed(3)})`;
+    ctx.lineWidth = depth < 3 ? 1.0 : 0.65;
+    ctx.strokeRect(node.x, node.y, node.s, node.s);
+    if (node.kids) {
+      for (let i = 0; i < 4; i++) drawTree(node.kids[i], depth + 1);
+    }
+  }
+
+  function render() {
+    ctx.fillStyle = '#05080d';
+    ctx.fillRect(0, 0, W, H);
+
+    if (showTree && rootTree) drawTree(rootTree);
+
+    for (const b of stars) {
+      if (b.core) {
+        const g = ctx.createRadialGradient(b.x, b.y, 1, b.x, b.y, 12);
+        g.addColorStop(0, '#fef08a'); g.addColorStop(0.5, '#f59e0b'); g.addColorStop(1, 'rgba(245,158,11,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(b.x, b.y, 12, 0, Math.PI * 2); ctx.fill();
+      } else {
+        ctx.fillStyle = `hsl(${b.hue.toFixed(0)}, 88%, 72%)`;
+        ctx.beginPath(); ctx.arc(b.x, b.y, 2.0, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    const exactPairs = stars.length * (stars.length - 1);
+    const speedup = exactPairs / Math.max(1, lastCalls);
+    vSave.textContent = `${speedup.toFixed(1)}× fewer calls`;
+    stats.textContent = `Stars: ${stars.length} · Tree Cells: ${lastNodes} · Force Calls: ${lastCalls.toLocaleString()} vs ${exactPairs.toLocaleString()} O(N²)`;
+  }
+
+  cv.addEventListener('click', (e) => {
+    if (stars.length > 360) return;
+    const r = cv.getBoundingClientRect();
+    const mx = (e.clientX - r.left) * (W / r.width);
+    const my = (e.clientY - r.top) * (H / r.height);
+    addGalaxy(mx, my, 0, 0, 20, 22, 26, 1, 145);
+    render();
+  });
+
+  btnMerger.addEventListener('click', () => { loadScene('merger'); step(0.01); render(); });
+  btnDisk.addEventListener('click', () => { loadScene('disk'); step(0.01); render(); });
+  btnTree.addEventListener('click', () => {
+    showTree = !showTree;
+    btnTree.classList.toggle('active', showTree);
+    render();
+  });
+  btnPause.addEventListener('click', () => {
+    paused = !paused;
+    btnPause.textContent = paused ? 'Resume' : 'Pause';
+    btnPause.classList.toggle('active', paused);
+  });
+  slTheta.addEventListener('input', () => {
+    theta = parseFloat(slTheta.value);
+    vTheta.textContent = theta.toFixed(2);
+  });
+
+  function loop() {
+    if (visible && !paused && !reducedMotion) {
+      step(0.045);
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; }).observe(cv);
+  }
+
+  loadScene('merger');
+  step(0.02);
+  render();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

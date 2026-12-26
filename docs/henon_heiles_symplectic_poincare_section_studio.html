@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Act 2,016 - Henon-Heiles Symplectic IRK4 vs RK4 &amp; Poincare Section Studio</title>
+<style>
+:root{--bg:#070b14;--card:#111827;--bd:#304160;--gold:#f0c25c;--sky:#38bdf8;--rose:#f472b6;--text:#f1f5f9;--mut:#94a3b8;}
+*{box-sizing:border-box;}
+body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:radial-gradient(circle at top,#16233d,var(--bg) 68%);color:var(--text);padding:18px;}
+.wrap{max-width:1060px;margin:0 auto;}
+h1{margin:0 0 6px;font-family:Georgia,serif;color:#fef3c7;font-size:25px;}
+.sub{color:var(--mut);font-size:13px;margin:0 0 14px;}
+.ctrl{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:14px;background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px;}
+button{background:#1e293b;color:var(--text);border:1px solid var(--bd);border-radius:8px;padding:7px 12px;font-weight:700;cursor:pointer;}
+button:hover{border-color:var(--gold);}
+button.pri{background:linear-gradient(135deg,#c98a3b,#f0c25c);color:#070b14;border-color:var(--gold);}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;}
+@media(max-width:820px){.grid{grid-template-columns:1fr;}}
+.panel{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:12px;}
+canvas{width:100%;height:auto;display:block;background:#050810;border:1px solid #26344d;border-radius:10px;}
+.stat{margin-top:10px;font-size:12.5px;color:var(--mut);display:flex;flex-wrap:wrap;gap:12px;}
+.stat strong{color:var(--gold);}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Henon-Heiles Galactic Potential: Symplectic IRK4 vs RK4 &amp; Poincare Section</h1>
+  <p class="sub">Act 2,016 (Millennium III): Compare 4th-order Gauss-Legendre Symplectic IRK4 (cyan, zero secular energy drift!) against classical explicit RK4 (rose, monotonic drift!) across regular (E=1/12) and chaotic (E=1/8..1/6) orbits.</p>
+  <div class="ctrl">
+    <label>Energy E: <strong id="eLbl">0.125</strong> <input id="eSl" type="range" min="0.06" max="0.162" step="0.002" value="0.125" oninput="restart()"></label>
+    <label>Step h: <strong id="hLbl">0.08</strong> <input id="hSl" type="range" min="0.04" max="0.16" step="0.01" value="0.08" oninput="restart()"></label>
+    <button class="pri" onclick="toggleRun()" id="runBtn">Pause</button>
+    <button onclick="addOrbit()">Add Poincare Orbit</button>
+    <button onclick="restart()">Reset</button>
+  </div>
+  <div class="grid">
+    <div class="panel">
+      <div style="font-size:13px;font-weight:700;margin-bottom:6px;color:#cbd5e1;">Configuration Orbit (q1, q2) &amp; Zero-Velocity Triangle</div>
+      <canvas id="cvOrb" width="480" height="360"></canvas>
+    </div>
+    <div class="panel">
+      <div style="font-size:13px;font-weight:700;margin-bottom:6px;color:#cbd5e1;">Poincare Surface of Section (q1 = 0, p1 &gt; 0) &amp; Energy Drift</div>
+      <canvas id="cvPoi" width="480" height="360"></canvas>
+    </div>
+  </div>
+  <div class="stat" id="stat"></div>
+</div>
+<script>
+const SQ3=Math.sqrt(3),A11=0.25,A12=0.25-SQ3/6,A21=0.25+SQ3/6,A22=0.25;
+function H_E(y){return 0.5*(y[2]*y[2]+y[3]*y[3]+y[0]*y[0]+y[1]*y[1])+y[0]*y[0]*y[1]-(y[1]**3)/3;}
+function rhs(y){return [y[2],y[3],-(y[0]+2*y[0]*y[1]),-(y[1]+y[0]*y[0]-y[1]*y[1])];}
+function rk4(y,h){
+  const k1=rhs(y);
+  const k2=rhs([y[0]+.5*h*k1[0],y[1]+.5*h*k1[1],y[2]+.5*h*k1[2],y[3]+.5*h*k1[3]]);
+  const k3=rhs([y[0]+.5*h*k2[0],y[1]+.5*h*k2[1],y[2]+.5*h*k2[2],y[3]+.5*h*k2[3]]);
+  const k4=rhs([y[0]+h*k3[0],y[1]+h*k3[1],y[2]+h*k3[2],y[3]+h*k3[3]]);
+  return [0,1,2,3].map(i=>y[i]+(h/6)*(k1[i]+2*k2[i]+2*k3[i]+k4[i]));
+}
+function irk4(y,h){
+  let k1=rhs(y),k2=k1.slice();
+  for(let it=0;it<10;it++){
+    const z1=[0,1,2,3].map(i=>y[i]+h*(A11*k1[i]+A12*k2[i]));
+    const z2=[0,1,2,3].map(i=>y[i]+h*(A21*k1[i]+A22*k2[i]));
+    k1=rhs(z1);k2=rhs(z2);
+  }
+  return [0,1,2,3].map(i=>y[i]+0.5*h*(k1[i]+k2[i]));
+}
+
+let running=true,E=0.125,h=0.08,t=0,yIr,yRk,E0,trailIr=[],trailRk=[],poiPts=[],dEir=0,dErk=0,orbIdx=0;
+const PAL=['#38bdf8','#f0c25c','#34d399','#c084fc','#fb7185'];
+function initOrbit(q2,p2){
+  const rad=2*(E-0.5*(q2*q2+p2*p2)+(q2**3)/3);
+  const p1=Math.sqrt(Math.max(1e-6,rad));
+  yIr=[0,q2,p1,p2];yRk=yIr.slice();E0=H_E(yIr);t=0;trailIr=[[0,q2]];trailRk=[[0,q2]];
+}
+function restart(){
+  E=parseFloat(document.getElementById('eSl').value);
+  h=parseFloat(document.getElementById('hSl').value);
+  document.getElementById('eLbl').textContent=E.toFixed(3);
+  document.getElementById('hLbl').textContent=h.toFixed(2);
+  poiPts=[];orbIdx=0;
+  initOrbit(0.20,0.16);
+}
+function addOrbit(){
+  orbIdx=(orbIdx+1)%PAL.length;
+  const q2=(Math.random()-0.45)*0.6,p2=(Math.random()-0.5)*0.4;
+  initOrbit(q2,p2);
+}
+function toggleRun(){running=!running;document.getElementById('runBtn').textContent=running?'Pause':'Resume';}
+function step(){
+  if(running){
+    for(let k=0;k<6;k++){
+      const prev=yIr;
+      yIr=irk4(yIr,h);yRk=rk4(yRk,h);t+=h;
+      if(trailIr.length>700){trailIr.shift();trailRk.shift();}
+      trailIr.push([yIr[0],yIr[1]]);trailRk.push([yRk[0],yRk[1]]);
+      if(prev[0]<0&&yIr[0]>=0&&yIr[2]>0){
+        const s=-prev[0]/(yIr[0]-prev[0]);
+        poiPts.push([prev[1]+s*(yIr[1]-prev[1]),prev[3]+s*(yIr[3]-prev[3]),PAL[orbIdx]]);
+        if(poiPts.length>1200)poiPts.shift();
+      }
+    }
+    dEir=Math.abs(H_E(yIr)-E0);dErk=Math.abs(H_E(yRk)-E0);
+    draw();
+  }
+  requestAnimationFrame(step);
+}
+function draw(){
+  const c1=document.getElementById('cvOrb'),g1=c1.getContext('2d');
+  g1.clearRect(0,0,c1.width,c1.height);
+  const cx=240,cy=195,sc=210;
+  // Equipotential V=E boundary hints
+  g1.strokeStyle='rgba(148,163,184,0.22)';g1.lineWidth=1;
+  g1.beginPath();g1.arc(cx,cy,Math.sqrt(2*E)*sc,0,Math.PI*2);g1.stroke();
+  // RK4 trail
+  g1.strokeStyle='rgba(244,114,182,0.5)';g1.lineWidth=1.2;g1.beginPath();
+  trailRk.forEach((p,i)=>{const x=cx+p[0]*sc,y=cy-p[1]*sc;if(i===0)g1.moveTo(x,y);else g1.lineTo(x,y);});g1.stroke();
+  // IRK4 trail
+  g1.strokeStyle='#38bdf8';g1.lineWidth=1.6;g1.beginPath();
+  trailIr.forEach((p,i)=>{const x=cx+p[0]*sc,y=cy-p[1]*sc;if(i===0)g1.moveTo(x,y);else g1.lineTo(x,y);});g1.stroke();
+  g1.fillStyle='#f0c25c';g1.beginPath();g1.arc(cx+yIr[0]*sc,cy-yIr[1]*sc,4.5,0,Math.PI*2);g1.fill();
+
+  const c2=document.getElementById('cvPoi'),g2=c2.getContext('2d');
+  g2.clearRect(0,0,c2.width,c2.height);
+  const px=240,py=180,ps=250;
+  g2.strokeStyle='#26344d';g2.beginPath();g2.moveTo(20,py);g2.lineTo(460,py);g2.moveTo(px,20);g2.lineTo(px,340);g2.stroke();
+  for(const pt of poiPts){
+    g2.fillStyle=pt[2];g2.fillRect(px+pt[0]*ps-1.5,py-pt[1]*ps-1.5,3,3);
+  }
+  const ratio=dErk/Math.max(dEir,1e-16);
+  document.getElementById('stat').innerHTML=
+    '<span>Time t=<strong>'+t.toFixed(1)+'</strong></span>'+
+    '<span>Symplectic IRK4 |dE|=<strong>'+dEir.toExponential(2)+'</strong></span>'+
+    '<span>Explicit RK4 |dE|=<strong>'+dErk.toExponential(2)+'</strong></span>'+
+    '<span>IRK4 Sharper: <strong>'+ratio.toFixed(1)+'x</strong></span>'+
+    '<span>Poincare Crossings: <strong>'+poiPts.length+'</strong></span>';
+}
+restart();
+requestAnimationFrame(step);
+</script>
+</body>
+</html>

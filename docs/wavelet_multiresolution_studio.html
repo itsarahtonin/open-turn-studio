@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act CMXCII (992) — Daubechies-4 vs. Haar Wavelet &amp; Fourier Compression Studio</title>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --gold:#f0b94a; --cyan:#58a6ff; --green:#3fb950; --pink:#f778ba; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; }
+  body { background:var(--bg); color:var(--text); padding:18px; }
+  h1 { font-size:1.22rem; color:var(--gold); margin-bottom:4px; }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .bar { display:flex; gap:14px; flex-wrap:wrap; align-items:center; background:var(--card); border:1px solid var(--border); padding:12px; border-radius:10px; margin-bottom:14px; }
+  select { background:#21262d; color:var(--text); border:1px solid var(--border); padding:7px 11px; border-radius:6px; font-size:0.82rem; }
+  label { font-size:0.83rem; color:var(--muted); display:flex; align-items:center; gap:8px; }
+  .grid { display:grid; grid-template-columns: 1.35fr 1fr; gap:14px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; }
+  .card h2 { font-size:0.82rem; text-transform:uppercase; letter-spacing:0.07em; color:var(--muted); margin-bottom:10px; }
+  canvas { width:100%; height:330px; display:block; background:#090d12; border-radius:8px; border:1px solid #21262d; }
+  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:10px; }
+  .stat { background:#0d1117; border:1px solid var(--border); border-radius:7px; padding:9px; text-align:center; }
+  .stat .v { font-size:1.05rem; font-weight:700; }
+  .stat .k { font-size:0.72rem; color:var(--muted); }
+</style>
+</head>
+<body>
+<h1>Act CMXCII (992) — Daubechies-4 vs. Haar Wavelet &amp; Fourier Compression Studio</h1>
+<div class="sub">Slide the compression budget down to 8% of coefficients — watch Daubechies-4 (db4, 2 vanishing moments) preserve BOTH smooth waves AND razor-sharp cliffs with zero global Gibbs ringing!</div>
+<div class="bar">
+  <label>Signal Preset:
+    <select id="sigSel">
+      <option value="mix">Sine + Cliff Discontinuity + Pulse</option>
+      <option value="ramp">Piecewise Linear Ramp (db4 Vanishing-Moment Triumph!)</option>
+      <option value="chirp">Localized Chirp + Step</option>
+    </select>
+  </label>
+  <label>Keep Top Coefficients: <strong id="kLbl" style="color:var(--gold)">10%</strong>
+    <input id="kSl" type="range" min="3" max="40" step="1" value="10" style="width:180px">
+  </label>
+</div>
+<div class="grid">
+  <div class="card">
+    <h2>Original (White) vs. Daubechies-4 (Green) vs. Haar (Cyan) vs. Fourier DFT (Pink)</h2>
+    <canvas id="sigCanvas" width="580" height="330"></canvas>
+    <div class="stats">
+      <div class="stat"><div class="v" id="rDb4" style="color:var(--green)">—</div><div class="k">Daubechies-4 RMSE</div></div>
+      <div class="stat"><div class="v" id="rHaar" style="color:var(--cyan)">—</div><div class="k">Haar Wavelet RMSE</div></div>
+      <div class="stat"><div class="v" id="rFft" style="color:var(--pink)">—</div><div class="k">Fourier DFT RMSE</div></div>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Sorted |Wavelet Coefficient| Energy Decay (Log10 Magnitude)</h2>
+    <canvas id="coefCanvas" width="400" height="330"></canvas>
+    <div style="margin-top:10px;font-size:0.8rem;color:var(--muted);line-height:1.5;">
+      Notice how Wavelet detail coefficients collapse almost to zero everywhere except at the exact jump location (localized time–frequency support!), while Fourier sine waves ring across the entire domain!
+    </div>
+  </div>
+</div>
+<script>
+const N = 128;
+const S3 = Math.sqrt(3), D4 = 4 * Math.SQRT2;
+const H_HAAR = [Math.SQRT1_2, Math.SQRT1_2];
+const H_DB4 = [(1+S3)/D4, (3+S3)/D4, (3-S3)/D4, (1-S3)/D4];
+const qmf = h => h.map((_, k) => (k % 2 ? -1 : 1) * h[h.length - 1 - k]);
+
+function dwt(x, h, lvls) {
+  const g = qmf(h);
+  let a = [...x], dets = [];
+  for (let l = 0; l < lvls; l++) {
+    const n = a.length, half = n >> 1, L = h.length;
+    const na = new Array(half).fill(0), nd = new Array(half).fill(0);
+    for (let i = 0; i < half; i++) {
+      for (let k = 0; k < L; k++) {
+        const v = a[(2*i + k) % n];
+        na[i] += h[k] * v; nd[i] += g[k] * v;
+      }
+    }
+    a = na; dets.push(nd);
+  }
+  return [a, dets];
+}
+
+function idwt(a, dets, h) {
+  const g = qmf(h);
+  let cur = [...a];
+  for (let l = dets.length - 1; l >= 0; l--) {
+    const d = dets[l], half = cur.length, n = half * 2, L = h.length;
+    const out = new Array(n).fill(0);
+    for (let i = 0; i < half; i++) {
+      for (let k = 0; k < L; k++) out[(2*i + k) % n] += h[k]*cur[i] + g[k]*d[i];
+    }
+    cur = out;
+  }
+  return cur;
+}
+
+function compressWavelet(x, h, keep) {
+  const lvls = 5;
+  const [a, dets] = dwt(x, h, lvls);
+  const flat = [...a, ...dets.slice().reverse().flat()];
+  const idxs = flat.map((v, i) => [Math.abs(v), i]).sort((u, v) => v[0] - u[0]);
+  const kept = new Array(flat.length).fill(0);
+  for (let i = 0; i < keep; i++) kept[idxs[i][1]] = flat[idxs[i][1]];
+  let pos = a.length;
+  const a2 = kept.slice(0, pos), dRev = [];
+  let sz = pos;
+  for (let l = 0; l < lvls; l++) { dRev.push(kept.slice(pos, pos + sz)); pos += sz; sz *= 2; }
+  return { rec: idwt(a2, dRev.reverse(), h), sorted: idxs.map(u => u[0]) };
+}
+
+function compressDFT(x, keep) {
+  const re = new Float64Array(N), im = new Float64Array(N);
+  for (let k = 0; k < N; k++) {
+    let sr = 0, si = 0;
+    for (let n = 0; n < N; n++) {
+      const ang = -2 * Math.PI * k * n / N;
+      sr += x[n] * Math.cos(ang); si += x[n] * Math.sin(ang);
+    }
+    re[k] = sr; im[k] = si;
+  }
+  const mags = [];
+  for (let k = 0; k <= N/2; k++) mags.push([Math.hypot(re[k], im[k]), k]);
+  mags.sort((a, b) => b[0] - a[0]);
+  const keepSet = new Set();
+  let used = 0;
+  for (const [, k] of mags) {
+    const cost = (k === 0 || k === N/2) ? 1 : 2;
+    if (used + cost <= keep) { keepSet.add(k); used += cost; }
+  }
+  const rec = new Array(N).fill(0);
+  for (let n = 0; n < N; n++) {
+    let s = 0;
+    for (let k = 0; k < N; k++) {
+      const kk = k <= N/2 ? k : N - k;
+      if (!keepSet.has(kk)) continue;
+      const ang = 2 * Math.PI * k * n / N;
+      s += re[k] * Math.cos(ang) - im[k] * Math.sin(ang);
+    }
+    rec[n] = s / N;
+  }
+  return rec;
+}
+
+function makeSignal(kind) {
+  return Array.from({length: N}, (_, i) => {
+    const t = i / N;
+    if (kind === "ramp") return (t < 0.5 ? 3.2 * t - 0.6 : 1.9 - 2.6 * (t - 0.5));
+    if (kind === "chirp") return Math.sin(24 * Math.PI * t * t) * Math.exp(-Math.pow((t-0.35)/0.16,2)) + (t > 0.62 ? 1.4 : -0.4);
+    return 0.7 * Math.sin(4*Math.PI*t) + (t >= 0.35 ? 1.5 : 0) - (t >= 0.72 ? 1.1 : 0) + 1.9 * Math.exp(-0.5*Math.pow((t-0.54)/0.015,2));
+  });
+}
+
+const rmse = (a, b) => Math.sqrt(a.reduce((s, v, i) => s + (v - b[i])*(v - b[i]), 0) / a.length);
+
+function render() {
+  const pct = Number(document.getElementById("kSl").value);
+  document.getElementById("kLbl").textContent = pct + "% (" + Math.max(2, Math.round(N*pct/100)) + "/" + N + ")";
+  const keep = Math.max(2, Math.round(N * pct / 100));
+  const sig = makeSignal(document.getElementById("sigSel").value);
+  const wDb4 = compressWavelet(sig, H_DB4, keep);
+  const wHaar = compressWavelet(sig, H_HAAR, keep);
+  const rF = compressDFT(sig, keep);
+
+  document.getElementById("rDb4").textContent = rmse(sig, wDb4.rec).toFixed(4);
+  document.getElementById("rHaar").textContent = rmse(sig, wHaar.rec).toFixed(4);
+  document.getElementById("rFft").textContent = rmse(sig, rF).toFixed(4);
+
+  const sc = document.getElementById("sigCanvas"), ctx = sc.getContext("2d");
+  ctx.clearRect(0, 0, sc.width, sc.height);
+  const allV = [...sig, ...wDb4.rec, ...rF];
+  const mn = Math.min(...allV) - 0.3, mx = Math.max(...allV) + 0.3;
+  const draw = (arr, col, lw, dash=[]) => {
+    ctx.save(); ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.setLineDash(dash);
+    ctx.beginPath();
+    arr.forEach((v, i) => {
+      const x = 16 + (i / (N - 1)) * (sc.width - 32);
+      const y = sc.height - 20 - ((v - mn) / (mx - mn)) * (sc.height - 40);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke(); ctx.restore();
+  };
+  draw(sig, "rgba(230,237,243,0.45)", 3.0);
+  draw(rF, "#f778ba", 1.7, [5,3]);
+  draw(wHaar.rec, "#58a6ff", 1.6);
+  draw(wDb4.rec, "#3fb950", 2.4);
+
+  // Coefficient decay plot
+  const cc = document.getElementById("coefCanvas"), cctx = cc.getContext("2d");
+  cctx.clearRect(0, 0, cc.width, cc.height);
+  const drawDec = (arr, col) => {
+    cctx.strokeStyle = col; cctx.lineWidth = 2.2; cctx.beginPath();
+    arr.forEach((v, i) => {
+      const x = 22 + (i / (N - 1)) * (cc.width - 36);
+      const lg = Math.max(-5, Math.min(1.5, Math.log10(v + 1e-8)));
+      const y = cc.height - 24 - ((lg + 5) / 6.5) * (cc.height - 42);
+      if (i === 0) cctx.moveTo(x, y); else cctx.lineTo(x, y);
+    });
+    cctx.stroke();
+  };
+  drawDec(wHaar.sorted, "#58a6ff");
+  drawDec(wDb4.sorted, "#3fb950");
+  // Cutoff vertical line
+  const kx = 22 + (keep / (N - 1)) * (cc.width - 36);
+  cctx.strokeStyle = "#f0b94a"; cctx.setLineDash([4,4]); cctx.beginPath(); cctx.moveTo(kx, 10); cctx.lineTo(kx, cc.height-16); cctx.stroke();
+  cctx.setLineDash([]);
+}
+
+document.getElementById("sigSel").onchange = render;
+document.getElementById("kSl").oninput = render;
+render();
+</script>
+</body>
+</html>

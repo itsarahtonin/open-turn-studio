@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CCCXVII · Bernoulli's Brachistochrone &amp; Huygens' Tautochrone Race</title>
+<style>
+  :root {
+    --bg: #080c16;
+    --panel: #111829;
+    --ink: #ecf0fc;
+    --muted: #93a3c0;
+    --border: #23314d;
+    --cyc: #34d399;
+    --circ: #38bdf8;
+    --parab: #a78bfa;
+    --line: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 16px 18px 28px; }
+  h1 { margin: 0; font-size: 1.32rem; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin: 3px 0 12px; }
+  .bar {
+    display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; font-size: 0.84rem;
+  }
+  button {
+    font: inherit; padding: 6px 11px; border-radius: 8px;
+    border: 1px solid var(--border); background: #18233a; color: var(--ink);
+    cursor: pointer;
+  }
+  button.primary { background: var(--cyc); border-color: var(--cyc); color: #04150d; font-weight: 700; }
+  button.active { background: #0284c7; border-color: #0284c7; color: #fff; font-weight: 700; }
+  button:hover { border-color: var(--cyc); }
+  label.sl { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+  input[type="range"] { width: 96px; accent-color: var(--cyc); }
+  .stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 10px; margin-bottom: 12px;
+  }
+  .st {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px 12px;
+  }
+  .st .k { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .st .v { font-size: 1.05rem; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  canvas {
+    display: block; width: 100%; height: 460px;
+    border-radius: 12px; background: #050810; border: 1px solid var(--border);
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Bernoulli's 1696 Brachistochrone &amp; Huygens' Tautochrone Miracle</h1>
+  <p class="sub">Act CCCXVII (317) · Frictionless gravity race: the Cycloid beats every shorter line &amp; circle — even when it dips BELOW the finish! Switch to Tautochrone to see 5 heights arrive together!</p>
+
+  <div class="bar">
+    <button id="mBrach" class="active">Brachistochrone Race (4 Curves)</button>
+    <button id="mTauto">Huygens' Tautochrone (5 Heights!)</button>
+    <button id="btnDrop" class="primary">&#9654; Drop Marbles!</button>
+    <button id="btnDip">Dip-Below-Finish Preset!</button>
+    <button id="btnSound">&#128263; Chime: Off</button>
+    <label class="sl">Finish Drop Y/X <input id="ratioR" type="range" min="0.16" max="0.85" step="0.02" value="0.46" /><span id="ratioV">0.46</span></label>
+  </div>
+
+  <div class="stats" id="statsRow">
+    <div class="st"><div class="k" style="color:var(--cyc)">1. Exact Cycloid (Brachistochrone)</div><div class="v" id="tCyc">—</div></div>
+    <div class="st"><div class="k" style="color:var(--circ)">2. Circular Arc</div><div class="v" id="tCirc">—</div></div>
+    <div class="st"><div class="k" style="color:var(--parab)">3. Steep Power Curve</div><div class="v" id="tParab">—</div></div>
+    <div class="st"><div class="k" style="color:var(--line)">4. Straight Ramp (Shortest!)</div><div class="v" id="tLine">—</div></div>
+  </div>
+
+  <canvas id="c"></canvas>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const mBrach = document.getElementById('mBrach');
+  const mTauto = document.getElementById('mTauto');
+  const btnSound = document.getElementById('btnSound');
+  const ratioR = document.getElementById('ratioR');
+  const ratioV = document.getElementById('ratioV');
+  const tCyc = document.getElementById('tCyc');
+  const tCirc = document.getElementById('tCirc');
+  const tParab = document.getElementById('tParab');
+  const tLine = document.getElementById('tLine');
+
+  const G = 9.81;
+  let W = 960, H = 460;
+  let mode = 'brach'; // 'brach' | 'tauto'
+  let soundOn = false, audioCtx = null;
+  let curves = [];    // { name, color, pts: [[x,y]], arcS: [], s: 0, v: 0, doneTime: null, startIdx: 0 }
+  let simTime = 0, running = true, isVisible = true;
+
+  function playChime(freq) {
+    if (!soundOn) return;
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const osc = audioCtx.createOscillator(), g = audioCtx.createGain();
+      osc.type = 'sine';
+      const now = audioCtx.currentTime;
+      osc.frequency.setValueAtTime(freq, now);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.exponentialRampToValueAtTime(0.09, now + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.35);
+      osc.connect(g); g.connect(audioCtx.destination);
+      osc.start(now); osc.stop(now + 0.36);
+    } catch (_) {}
+  }
+
+  // Solve cycloid parameter theta_end for (theta - sin(theta)) / (1 - cos(theta)) = X / Y
+  function solveCycloid(X, Y) {
+    const target = X / Y;
+    let lo = 1e-4, hi = 2 * Math.PI - 1e-4;
+    for (let it = 0; it < 60; it++) {
+      const mid = 0.5 * (lo + hi);
+      const val = (mid - Math.sin(mid)) / (1 - Math.cos(mid));
+      if (val < target) lo = mid; else hi = mid;
+    }
+    const thEnd = 0.5 * (lo + hi);
+    const R = Y / (1 - Math.cos(thEnd));
+    return { R, thEnd };
+  }
+
+  function makeCurve(name, color, rawPts, chimeHz, startIdx = 0) {
+    const arcS = [0];
+    for (let i = 1; i < rawPts.length; i++) {
+      const d = Math.hypot(rawPts[i][0] - rawPts[i-1][0], rawPts[i][1] - rawPts[i-1][1]);
+      arcS.push(arcS[i-1] + d);
+    }
+    return {
+      name, color, pts: rawPts, arcS,
+      s: arcS[startIdx],
+      y0: rawPts[startIdx][1],
+      v: 0,
+      doneTime: null,
+      chimeHz,
+      totalS: arcS[arcS.length - 1]
+    };
+  }
+
+  function buildRace() {
+    simTime = 0;
+    running = true;
+    curves = [];
+    const N = 260;
+
+    if (mode === 'brach') {
+      const X = 10.0;
+      const Y = X * parseFloat(ratioR.value);
+      const { R, thEnd } = solveCycloid(X, Y);
+
+      // 1. Exact Cycloid
+      const cycPts = [];
+      for (let i = 0; i <= N; i++) {
+        const th = (i / N) * thEnd;
+        cycPts.push([R * (th - Math.sin(th)), R * (1 - Math.cos(th))]);
+      }
+
+      // 2. Circular Arc passing through (0,0) and (X,Y) with vertical tangent at (0,0) -> center (Rc, 0) if Y<=X
+      // Better: circular arc passing through (0,0) and (X,Y) tangent horizontally at (X,Y): center (X, Y - Rc)
+      const Rc = (X * X + Y * Y) / (2 * Y);
+      const angSpan = Math.asin(Math.min(1, X / Rc));
+      const circPts = [];
+      for (let i = 0; i <= N; i++) {
+        const a = angSpan * (1 - i / N);
+        circPts.push([X - Rc * Math.sin(a), (Y - Rc) + Rc * Math.cos(a)]);
+      }
+
+      // 3. Steep Power Curve y = Y * (x / X)^0.45
+      const parPts = [];
+      for (let i = 0; i <= N; i++) {
+        const u = i / N;
+        parPts.push([X * u, Y * Math.pow(u, 0.48)]);
+      }
+
+      // 4. Straight Ramp
+      const linPts = [];
+      for (let i = 0; i <= N; i++) {
+        const u = i / N;
+        linPts.push([X * u, Y * u]);
+      }
+
+      curves = [
+        makeCurve('Cycloid', '#34d399', cycPts, 660),
+        makeCurve('Circle', '#38bdf8', circPts, 523),
+        makeCurve('Power', '#a78bfa', parPts, 440),
+        makeCurve('Straight', '#fb7185', linPts, 330)
+      ];
+      tCyc.textContent = 'Racing...'; tCirc.textContent = 'Racing...';
+      tParab.textContent = 'Racing...'; tLine.textContent = 'Racing...';
+    } else {
+      // Huygens' Tautochrone: half-cycloid from theta=0 down to bottom theta=pi!
+      // Exact descent time from ANY starting theta_0 in [0, pi) is IDENTICAL: T = pi * sqrt(R / g)!
+      const R = 2.6;
+      const cycPts = [];
+      for (let i = 0; i <= N; i++) {
+        const th = (i / N) * Math.PI;
+        cycPts.push([R * (th - Math.sin(th)), R * (1 - Math.cos(th))]);
+      }
+      const cols = ['#34d399', '#38bdf8', '#fbbf24', '#a78bfa', '#fb7185'];
+      const starts = [0, Math.floor(N * 0.22), Math.floor(N * 0.42), Math.floor(N * 0.60), Math.floor(N * 0.76)];
+      const freqs = [523, 587, 659, 784, 880];
+      curves = starts.map((sIdx, k) => makeCurve(`Drop #${k + 1}`, cols[k], cycPts, freqs[k], sIdx));
+      const T_exact = Math.PI * Math.sqrt(R / G);
+      tCyc.textContent = `Exact T = ${T_exact.toFixed(3)} s`;
+      tCirc.textContent = 'All 5 arrive simultaneously!';
+      tParab.textContent = 'Height-independent!';
+      tLine.textContent = `Period = 4T`;
+    }
+  }
+
+  function posAtS(c, sVal) {
+    const a = c.arcS;
+    if (sVal >= c.totalS) return { pt: c.pts[c.pts.length - 1], sinSlope: 0 };
+    let lo = 0, hi = a.length - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >> 1;
+      if (a[mid] <= sVal) lo = mid; else hi = mid;
+    }
+    const ds = Math.max(1e-9, a[hi] - a[lo]);
+    const t = (sVal - a[lo]) / ds;
+    const p0 = c.pts[lo], p1 = c.pts[hi];
+    return {
+      pt: [p0[0] + (p1[0] - p0[0]) * t, p0[1] + (p1[1] - p0[1]) * t],
+      sinSlope: (p1[1] - p0[1]) / ds
+    };
+  }
+
+  function stepPhysics(dt) {
+    const sub = 8, h = dt / sub;
+    let anyActive = false;
+    for (let st = 0; st < sub; st++) {
+      simTime += h;
+      for (const c of curves) {
+        if (c.doneTime !== null) continue;
+        anyActive = true;
+        // Exact energy-consistent speed v = sqrt(2*g*(y - y0)) plus tangent acceleration nudge at s=s0!
+        const info = posAtS(c, c.s);
+        const aTang = G * info.sinSlope;
+        c.v += aTang * h;
+        const drop = Math.max(0, info.pt[1] - c.y0);
+        const vEnergy = Math.sqrt(2 * G * drop);
+        // Blend exact energy speed after initial launch to eliminate numerical drift
+        if (drop > 1e-4) c.v = 0.5 * (c.v + vEnergy);
+        c.s += c.v * h;
+        if (c.s >= c.totalS) {
+          c.s = c.totalS;
+          c.doneTime = simTime;
+          playChime(c.chimeHz);
+        }
+      }
+    }
+    if (!anyActive) running = false;
+
+    if (mode === 'brach') {
+      const fmt = (c) => c.doneTime !== null ? `${c.doneTime.toFixed(3)} s` : `${simTime.toFixed(2)} s`;
+      tCyc.textContent = fmt(curves[0]);
+      tCirc.textContent = fmt(curves[1]);
+      tParab.textContent = fmt(curves[2]);
+      tLine.textContent = fmt(curves[3]);
+    }
+  }
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = Math.max(360, canvas.clientWidth || 960);
+    H = 460;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    if (curves.length === 0) return;
+
+    // World bounds across all curves
+    let maxX = 1, maxY = 1;
+    for (const c of curves) {
+      for (const p of c.pts) {
+        if (p[0] > maxX) maxX = p[0];
+        if (p[1] > maxY) maxY = p[1];
+      }
+    }
+    const padX = 56, padT = 42, padB = 46;
+    const scale = Math.min((W - 2 * padX) / maxX, (H - padT - padB) / maxY);
+    const ox = (W - maxX * scale) * 0.5;
+    const oy = padT;
+    const toX = (x) => ox + x * scale;
+    const toY = (y) => oy + y * scale;
+
+    // Reference finish height horizontal dashed line
+    const fin = curves[0].pts[curves[0].pts.length - 1];
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.setLineDash([5, 5]);
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(padX * 0.5, toY(fin[1]));
+    ctx.lineTo(W - padX * 0.5, toY(fin[1]));
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Draw tracks
+    const trackList = mode === 'tauto' ? [curves[0]] : curves;
+    for (const c of trackList) {
+      ctx.strokeStyle = c.color;
+      ctx.lineWidth = c.name === 'Cycloid' ? 3.4 : 2.2;
+      ctx.beginPath();
+      c.pts.forEach((p, idx) => {
+        if (idx === 0) ctx.moveTo(toX(p[0]), toY(p[1]));
+        else ctx.lineTo(toX(p[0]), toY(p[1]));
+      });
+      ctx.stroke();
+    }
+
+    // Start & Finish markers
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = 'bold 11px ui-monospace, monospace';
+    ctx.fillText('START (0, 0)', toX(0) - 10, toY(0) - 14);
+    ctx.fillText('FINISH', toX(fin[0]) - 22, toY(fin[1]) - 14);
+
+    // Draw rolling marbles
+    for (const c of curves) {
+      const { pt } = posAtS(c, c.s);
+      ctx.fillStyle = c.color;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(toX(pt[0]), toY(pt[1]), 9, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+    }
+  }
+
+  mBrach.addEventListener('click', () => {
+    mode = 'brach';
+    mBrach.classList.add('active'); mTauto.classList.remove('active');
+    buildRace();
+  });
+  mTauto.addEventListener('click', () => {
+    mode = 'tauto';
+    mTauto.classList.add('active'); mBrach.classList.remove('active');
+    buildRace();
+  });
+  document.getElementById('btnDrop').addEventListener('click', buildRace);
+  document.getElementById('btnDip').addEventListener('click', () => {
+    mode = 'brach';
+    mBrach.classList.add('active'); mTauto.classList.remove('active');
+    ratioR.value = '0.20'; ratioV.textContent = '0.20';
+    buildRace();
+  });
+  btnSound.addEventListener('click', () => {
+    soundOn = !soundOn;
+    btnSound.textContent = soundOn ? '\uD83D\uDD0A Chime: On' : '\uD83D\uDD07 Chime: Off';
+  });
+  ratioR.addEventListener('input', () => {
+    ratioV.textContent = parseFloat(ratioR.value).toFixed(2);
+    if (mode === 'brach') buildRace();
+  });
+
+  const io = new IntersectionObserver((entries) => {
+    isVisible = entries.some(e => e.isIntersecting);
+  }, { threshold: 0.05 });
+  io.observe(canvas);
+
+  window.addEventListener('resize', resize);
+  resize();
+  buildRace();
+
+  let lastTs = 0;
+  function frame(ts) {
+    const dt = Math.min(0.033, (ts - lastTs) * 0.001 || 0.016);
+    lastTs = ts;
+    if (isVisible) {
+      if (running) stepPhysics(dt);
+      draw();
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

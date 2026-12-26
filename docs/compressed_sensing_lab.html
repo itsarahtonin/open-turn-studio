@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CDVII (407) — Compressed Sensing: L1 Diamond vs. L2 Circle &amp; Live ADMM</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --panel: #0e1628;
+    --border: #1e2e4c;
+    --text: #e6eefc;
+    --muted: #8ea5ce;
+    --cyan: #38bdf8;
+    --gold: #f59e0b;
+    --coral: #fb7185;
+    --emerald: #34d399;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 18px;
+    background: radial-gradient(circle at 20% 0%, #122142 0%, var(--bg) 68%);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  .wrap { max-width: 1140px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+    gap: 10px; margin-bottom: 14px;
+  }
+  h1 { margin: 0; font-size: 1.32rem; }
+  .badge {
+    font-size: 0.78rem; color: var(--emerald); background: rgba(52,211,153,0.13);
+    border: 1px solid rgba(52,211,153,0.38); padding: 3px 9px; border-radius: 999px;
+  }
+  .sub { color: var(--muted); font-size: 0.87rem; margin-top: 3px; }
+  .panes { display: grid; grid-template-columns: 0.92fr 1.28fr; gap: 14px; }
+  @media (max-width: 880px) { .panes { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px; box-shadow: 0 10px 28px rgba(0,0,0,0.38);
+  }
+  .head { display: flex; justify-content: space-between; font-size: 0.83rem; margin-bottom: 7px; }
+  .head span { color: var(--muted); font-size: 0.77rem; }
+  canvas {
+    width: 100%; height: auto; display: block;
+    border-radius: 8px; border: 1px solid #223557; background: #050912;
+  }
+  canvas#geom { aspect-ratio: 1 / 1; cursor: ew-resize; }
+  canvas#sig { aspect-ratio: 16 / 10; cursor: pointer; }
+  .bar { margin-top: 14px; display: grid; grid-template-columns: 1.25fr 1.25fr 1.1fr; gap: 12px; }
+  @media (max-width: 880px) { .bar { grid-template-columns: 1fr; } }
+  .sec-title { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+  .slider-row { margin-top: 6px; font-size: 0.8rem; }
+  .slider-head { display: flex; justify-content: space-between; color: var(--muted); }
+  .slider-head span:last-child { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: var(--emerald); margin-top: 3px; }
+  .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  button {
+    background: #162441; color: var(--text); border: 1px solid #293e66;
+    border-radius: 7px; padding: 6px 10px; font-size: 0.8rem; cursor: pointer;
+  }
+  button:hover { border-color: var(--cyan); background: #1e3157; }
+  button.active { background: rgba(52,211,153,0.22); border-color: var(--emerald); font-weight: 600; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 6px; }
+  .st { background: #0a1020; border: 1px solid #1b2a47; border-radius: 7px; padding: 6px 8px; }
+  .st .k { font-size: 0.69rem; color: var(--muted); }
+  .st .v { font-size: 0.92rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .hint { font-size: 0.76rem; color: var(--muted); margin-top: 6px; line-height: 1.4; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Compressed Sensing: Why &ell;<sub>1</sub> Beats &ell;<sub>2</sub> Below Nyquist</h1>
+      <div class="sub">Left: 2D Geometry of &ell;<sub>1</sub> Diamond vs. &ell;<sub>2</sub> Circle &bull; Right: Live in-browser Basis Pursuit ADMM recovering hidden spikes from <em>M &lt;&lt; N</em> measurements!</div>
+    </div>
+    <span class="badge">Act CDVII (407 &bull; 4&sup3;+0&sup3;+7&sup3;)</span>
+  </header>
+
+  <div class="panes">
+    <div class="card">
+      <div class="head">
+        <strong>2D Geometry: &ell;<sub>1</sub> Diamond vs. &ell;<sub>2</sub> Circle</strong>
+        <span>Drag horizontally to tilt Ax = y</span>
+      </div>
+      <canvas id="geom" width="420" height="420"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="head">
+        <strong>Live 1D Signal Recovery (N = 64 Unknowns, M Equations)</strong>
+        <span><span style="color:#e2e8f0">&#9679; True</span> &bull; <span style="color:var(--emerald)">&#9644; L1 ADMM</span> &bull; <span style="color:var(--coral)">&#9644; Min-L2</span></span>
+      </div>
+      <canvas id="sig" width="600" height="375"></canvas>
+    </div>
+  </div>
+
+  <div class="bar">
+    <div class="card">
+      <div class="sec-title">Undersampling Budget &amp; Sparsity</div>
+      <div class="slider-row">
+        <div class="slider-head"><span>Measurements M (out of N = 64)</span><span id="lbl-m">28 (2.29x below Nyquist)</span></div>
+        <input id="sl-m" type="range" min="10" max="58" step="2" value="28" />
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>Hidden Spikes K</span><span id="lbl-k">5</span></div>
+        <input id="sl-k" type="range" min="2" max="16" step="1" value="5" />
+      </div>
+      <div class="btns">
+        <button id="b-new">New Random Spikes</button>
+        <button id="b-toggle-l2" class="active">Show Min-L2 Smear</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="sec-title">2D Constraint Angle &theta;</div>
+      <div class="slider-row">
+        <div class="slider-head"><span>Subspace Normal Angle</span><span id="lbl-ang">28&deg;</span></div>
+        <input id="sl-ang" type="range" min="5" max="85" step="1" value="28" />
+      </div>
+      <div class="hint">
+        Because the &ell;<sub>1</sub> ball has sharp corners directly on the coordinate axes, expanding it until it hits the constraint line <em>a<sub>1</sub>x<sub>1</sub> + a<sub>2</sub>x<sub>2</sub> = y</em> almost always selects a <strong>sparse corner</strong> (one coordinate = 0), whereas the smooth &ell;<sub>2</sub> circle hits densely in the middle!
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="sec-title">Live Recovery Audit (N = 64)</div>
+      <div class="stats">
+        <div class="st"><div class="k">Basis Pursuit L1 Err</div><div class="v" id="st-l1" style="color:var(--emerald)">--</div></div>
+        <div class="st"><div class="k">Min-L2 Smear Err</div><div class="v" id="st-l2" style="color:var(--coral)">--</div></div>
+        <div class="st"><div class="k">ADMM Iterations</div><div class="v" id="st-it">--</div></div>
+        <div class="st"><div class="k">Phase Regime</div><div class="v" id="st-ph" style="color:var(--gold)">EXACT</div></div>
+      </div>
+      <div class="hint">Slide <strong>M</strong> down below ~22 for K=5 to cross the <strong>Donoho&ndash;Tanner Phase Transition</strong> cliff!</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const gC = document.getElementById('geom'), gctx = gC.getContext('2d');
+  const sC = document.getElementById('sig'), sctx = sC.getContext('2d');
+
+  // 2D geometry panel state
+  let angDeg = 28;
+  let draggingAng = false;
+
+  // 1D Compressed Sensing state (N = 64)
+  const N = 64;
+  let M = 28;
+  let K = 5;
+  let showL2 = true;
+
+  let seed = 407;
+  function rand() { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
+  function randn() {
+    return Math.sqrt(-2 * Math.log(Math.max(1e-9, rand()))) * Math.cos(2 * Math.PI * rand());
+  }
+
+  // Precompute a 60 x 64 random Gaussian measurement matrix A_full (use first M rows cleanly)
+  const A_full = Array.from({ length: 60 }, () => Array.from({ length: N }, () => randn()));
+
+  let xTrue = new Float64Array(N);
+  let xL1 = new Float64Array(N);
+  let xL2 = new Float64Array(N);
+
+  function cholesky(G) {
+    const m = G.length;
+    const L = Array.from({ length: m }, () => new Float64Array(m));
+    for (let i = 0; i < m; i++) {
+      for (let j = 0; j <= i; j++) {
+        let s = 0;
+        for (let k = 0; k < j; k++) s += L[i][k] * L[j][k];
+        L[i][j] = (i === j) ? Math.sqrt(Math.max(1e-12, G[i][i] - s)) : (G[i][j] - s) / L[j][j];
+      }
+    }
+    return L;
+  }
+  function cholSolve(L, b) {
+    const m = L.length;
+    const y = new Float64Array(m);
+    for (let i = 0; i < m; i++) {
+      let s = 0;
+      for (let k = 0; k < i; k++) s += L[i][k] * y[k];
+      y[i] = (b[i] - s) / L[i][i];
+    }
+    const x = new Float64Array(m);
+    for (let i = m - 1; i >= 0; i--) {
+      let s = 0;
+      for (let k = i + 1; k < m; k++) s += L[k][i] * x[k];
+      x[i] = (y[i] - s) / L[i][i];
+    }
+    return x;
+  }
+
+  function makeSpikes() {
+    xTrue.fill(0);
+    const idxs = Array.from({ length: N }, (_, i) => i);
+    for (let i = idxs.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [idxs[i], idxs[j]] = [idxs[j], idxs[i]];
+    }
+    for (let k = 0; k < K; k++) {
+      xTrue[idxs[k]] = (Math.random() < 0.5 ? -1 : 1) * (1.2 + Math.random() * 1.5);
+    }
+    solveCS();
+  }
+
+  function solveCS() {
+    const sc = 1 / Math.sqrt(M);
+    const A = Array.from({ length: M }, (_, i) => A_full[i].map(v => v * sc));
+    const y = new Float64Array(M);
+    for (let i = 0; i < M; i++) {
+      let s = 0;
+      for (let j = 0; j < N; j++) s += A[i][j] * xTrue[j];
+      y[i] = s;
+    }
+    // Gram matrix A A^T & Cholesky
+    const G = Array.from({ length: M }, () => new Float64Array(M));
+    for (let i = 0; i < M; i++) {
+      for (let j = i; j < M; j++) {
+        let s = 0;
+        for (let k = 0; k < N; k++) s += A[i][k] * A[j][k];
+        G[i][j] = G[j][i] = s;
+      }
+    }
+    const L = cholesky(G);
+
+    // Min-L2 Least Norm: A^T (A A^T)^{-1} y
+    const w0 = cholSolve(L, y);
+    xL2.fill(0);
+    for (let i = 0; i < M; i++) {
+      for (let j = 0; j < N; j++) xL2[j] += A[i][j] * w0[i];
+    }
+
+    // Basis Pursuit ADMM
+    const z = new Float64Array(N);
+    const u = new Float64Array(N);
+    const rho = 1.5, invRho = 1 / rho;
+    let iters = 0;
+    const rhs = new Float64Array(M);
+    const v = new Float64Array(N);
+    const x = new Float64Array(N);
+
+    for (let it = 1; it <= 320; it++) {
+      iters = it;
+      for (let j = 0; j < N; j++) v[j] = z[j] - u[j];
+      for (let i = 0; i < M; i++) {
+        let av = 0;
+        for (let j = 0; j < N; j++) av += A[i][j] * v[j];
+        rhs[i] = y[i] - av;
+      }
+      const w = cholSolve(L, rhs);
+      for (let j = 0; j < N; j++) {
+        let atw = 0;
+        for (let i = 0; i < M; i++) atw += A[i][j] * w[i];
+        x[j] = v[j] + atw;
+      }
+      let r2 = 0, s2 = 0;
+      for (let j = 0; j < N; j++) {
+        const val = x[j] + u[j];
+        const zn = val > invRho ? val - invRho : val < -invRho ? val + invRho : 0;
+        const dr = x[j] - zn, ds = zn - z[j];
+        u[j] += dr; z[j] = zn;
+        r2 += dr * dr; s2 += ds * ds;
+      }
+      if (Math.sqrt(r2) < 1e-5 && Math.sqrt(s2) < 1e-5) break;
+    }
+    xL1.set(z);
+
+    let nt = 0, e1 = 0, e2 = 0;
+    for (let j = 0; j < N; j++) {
+      nt += xTrue[j] ** 2;
+      e1 += (xL1[j] - xTrue[j]) ** 2;
+      e2 += (xL2[j] - xTrue[j]) ** 2;
+    }
+    const rel1 = Math.sqrt(e1 / Math.max(nt, 1e-9));
+    const rel2 = Math.sqrt(e2 / Math.max(nt, 1e-9));
+
+    document.getElementById('st-l1').textContent = rel1 < 0.001 ? rel1.toExponential(1) : rel1.toFixed(4);
+    document.getElementById('st-l2').textContent = rel2.toFixed(4);
+    document.getElementById('st-it').textContent = String(iters);
+    const ph = document.getElementById('st-ph');
+    if (rel1 < 0.015) { ph.textContent = 'EXACT RECOVERY'; ph.style.color = '#34d399'; }
+    else if (rel1 < 0.18) { ph.textContent = 'CLIFF EDGE'; ph.style.color = '#f59e0b'; }
+    else { ph.textContent = 'BELOW CLIFF'; ph.style.color = '#fb7185'; }
+    drawSignal();
+  }
+
+  function drawGeom() {
+    const W = gC.width, H = gC.height;
+    gctx.fillStyle = '#050912';
+    gctx.fillRect(0, 0, W, H);
+    const cx = W * 0.5, cy = H * 0.5, sc = 110;
+
+    // Axes
+    gctx.strokeStyle = 'rgba(148,163,184,0.22)';
+    gctx.lineWidth = 1;
+    gctx.beginPath(); gctx.moveTo(20, cy); gctx.lineTo(W - 20, cy); gctx.moveTo(cx, 20); gctx.lineTo(cx, H - 20); gctx.stroke();
+
+    // Constraint line: cos(th)*x + sin(th)*y = c (with c = 1.0)
+    const th = (angDeg * Math.PI) / 180;
+    const a = Math.cos(th), b = Math.sin(th), rhs = 1.0;
+
+    // Exact Min-L2 point on a*x + b*y = rhs: (a*rhs, b*rhs) -> radius r2 = rhs = 1.0!
+    const x2 = a * rhs, y2 = b * rhs;
+    const r2 = Math.hypot(x2, y2);
+
+    // Exact Min-L1 point: corner on axis with larger |a| or |b| -> r1 = rhs / max(|a|, |b|)
+    let x1, y1, r1;
+    if (Math.abs(a) >= Math.abs(b)) { x1 = rhs / a; y1 = 0; r1 = Math.abs(x1); }
+    else { x1 = 0; y1 = rhs / b; r1 = Math.abs(y1); }
+
+    // Draw L2 circle of radius r2
+    gctx.beginPath();
+    gctx.arc(cx, cy, r2 * sc, 0, Math.PI * 2);
+    gctx.fillStyle = 'rgba(251, 113, 133, 0.10)';
+    gctx.fill();
+    gctx.strokeStyle = '#fb7185';
+    gctx.lineWidth = 2.0;
+    gctx.stroke();
+
+    // Draw L1 diamond of radius r1
+    gctx.beginPath();
+    gctx.moveTo(cx + r1 * sc, cy);
+    gctx.lineTo(cx, cy - r1 * sc);
+    gctx.lineTo(cx - r1 * sc, cy);
+    gctx.lineTo(cx, cy + r1 * sc);
+    gctx.closePath();
+    gctx.fillStyle = 'rgba(52, 211, 153, 0.13)';
+    gctx.fill();
+    gctx.strokeStyle = '#34d399';
+    gctx.lineWidth = 2.2;
+    gctx.stroke();
+
+    // Draw affine line a*x + b*y = rhs
+    const dx = -b, dy = a;
+    const pA = [x2 - 2.6 * dx, y2 - 2.6 * dy];
+    const pB = [x2 + 2.6 * dx, y2 + 2.6 * dy];
+    gctx.beginPath();
+    gctx.moveTo(cx + pA[0] * sc, cy - pA[1] * sc);
+    gctx.lineTo(cx + pB[0] * sc, cy - pB[1] * sc);
+    gctx.strokeStyle = '#f59e0b';
+    gctx.lineWidth = 2.4;
+    gctx.stroke();
+
+    // Contact points
+    gctx.beginPath(); gctx.arc(cx + x2 * sc, cy - y2 * sc, 6.2, 0, Math.PI * 2);
+    gctx.fillStyle = '#fb7185'; gctx.fill(); gctx.strokeStyle = '#fff'; gctx.lineWidth = 1.6; gctx.stroke();
+
+    gctx.beginPath(); gctx.arc(cx + x1 * sc, cy - y1 * sc, 6.8, 0, Math.PI * 2);
+    gctx.fillStyle = '#34d399'; gctx.fill(); gctx.strokeStyle = '#fff'; gctx.lineWidth = 1.8; gctx.stroke();
+
+    gctx.fillStyle = '#34d399'; gctx.font = 'bold 12px system-ui';
+    gctx.fillText(`L1 Sparse (${x1.toFixed(2)}, ${y1.toFixed(2)})`, 14, 24);
+    gctx.fillStyle = '#fb7185';
+    gctx.fillText(`L2 Dense (${x2.toFixed(2)}, ${y2.toFixed(2)})`, 14, 42);
+    gctx.fillStyle = '#f59e0b';
+    gctx.fillText('Constraint Ax = y', W - 122, 24);
+  }
+
+  function drawSignal() {
+    const W = sC.width, H = sC.height;
+    sctx.fillStyle = '#050912';
+    sctx.fillRect(0, 0, W, H);
+    const padL = 32, padR = 16, mid = H * 0.5;
+    const maxAmp = 3.0;
+    const xOf = (j) => padL + ((j + 0.5) / N) * (W - padL - padR);
+    const yOf = (v) => mid - Math.max(-1.05, Math.min(1.05, v / maxAmp)) * (H * 0.42);
+
+    // Baseline
+    sctx.strokeStyle = 'rgba(148,163,184,0.22)';
+    sctx.beginPath(); sctx.moveTo(padL, mid); sctx.lineTo(W - padR, mid); sctx.stroke();
+
+    // Min-L2 smeared waveform
+    if (showL2) {
+      sctx.beginPath();
+      for (let j = 0; j < N; j++) {
+        const x = xOf(j), y = yOf(xL2[j]);
+        if (j === 0) sctx.moveTo(x, y); else sctx.lineTo(x, y);
+      }
+      sctx.strokeStyle = 'rgba(251, 113, 133, 0.72)';
+      sctx.lineWidth = 1.8;
+      sctx.stroke();
+    }
+
+    // Basis Pursuit L1 stems
+    for (let j = 0; j < N; j++) {
+      const x = xOf(j);
+      if (Math.abs(xL1[j]) > 0.03) {
+        sctx.strokeStyle = '#34d399';
+        sctx.lineWidth = 3.2;
+        sctx.beginPath(); sctx.moveTo(x, mid); sctx.lineTo(x, yOf(xL1[j])); sctx.stroke();
+      }
+      // True spikes as white rings
+      if (Math.abs(xTrue[j]) > 0.01) {
+        sctx.beginPath();
+        sctx.arc(x, yOf(xTrue[j]), 5.2, 0, Math.PI * 2);
+        sctx.strokeStyle = '#ffffff';
+        sctx.lineWidth = 2.0;
+        sctx.stroke();
+      }
+    }
+
+    sctx.fillStyle = '#8ea5ce';
+    sctx.font = '11px system-ui';
+    sctx.fillText('Click any bin on the stem chart to plant or remove a spike!', padL, 18);
+  }
+
+  // Click stem chart to toggle/plant a custom spike!
+  sC.addEventListener('pointerdown', (e) => {
+    const rect = sC.getBoundingClientRect();
+    const mx = ((e.clientX - rect.left) / rect.width) * sC.width;
+    const my = ((e.clientY - rect.top) / rect.height) * sC.height;
+    const padL = 32, padR = 16, mid = sC.height * 0.5;
+    const idx = Math.max(0, Math.min(N - 1, Math.floor(((mx - padL) / (sC.width - padL - padR)) * N)));
+    const amp = ((mid - my) / (sC.height * 0.42)) * 3.0;
+    if (Math.abs(xTrue[idx]) > 0.1 && Math.abs(amp) < 0.4) xTrue[idx] = 0;
+    else xTrue[idx] = Math.max(-2.7, Math.min(2.7, amp));
+    solveCS();
+  });
+
+  gC.addEventListener('pointerdown', () => { draggingAng = true; });
+  window.addEventListener('pointermove', (e) => {
+    if (!draggingAng) return;
+    const rect = gC.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    angDeg = Math.round(5 + frac * 80);
+    document.getElementById('sl-ang').value = String(angDeg);
+    document.getElementById('lbl-ang').textContent = angDeg + '\u00b0';
+    drawGeom();
+  });
+  window.addEventListener('pointerup', () => { draggingAng = false; });
+
+  document.getElementById('sl-m').addEventListener('input', (e) => {
+    M = parseInt(e.target.value, 10);
+    document.getElementById('lbl-m').textContent = `${M} (${(N / M).toFixed(2)}x below Nyquist)`;
+    solveCS();
+  });
+  document.getElementById('sl-k').addEventListener('input', (e) => {
+    K = parseInt(e.target.value, 10);
+    document.getElementById('lbl-k').textContent = String(K);
+    makeSpikes();
+  });
+  document.getElementById('sl-ang').addEventListener('input', (e) => {
+    angDeg = parseInt(e.target.value, 10);
+    document.getElementById('lbl-ang').textContent = angDeg + '\u00b0';
+    drawGeom();
+  });
+  document.getElementById('b-new').addEventListener('click', makeSpikes);
+  document.getElementById('b-toggle-l2').addEventListener('click', (e) => {
+    showL2 = !showL2; e.target.classList.toggle('active', showL2); drawSignal();
+  });
+
+  drawGeom();
+  makeSpikes();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Ant Colony Stigmergy &amp; Pheromone Bridge — Open Turn Studio Act CI</title>
+<style>
+  :root {
+    --fg: var(--foreground, #e8edf8);
+    --muted: var(--muted-foreground, #94a3b8);
+    --panel: var(--card, rgba(17, 24, 39, 0.74));
+    --border: var(--card-border, rgba(148, 163, 184, 0.22));
+    --accent: var(--primary, #38bdf8);
+    --amber: #f59e0b;
+    --mint: #34d399;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--fg);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.35;
+    overflow: hidden;
+  }
+  .shell {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    content-visibility: auto;
+    contain-intrinsic-size: 380px;
+  }
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; }
+  .readout {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .readout strong { color: var(--amber); }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+  button {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: rgba(148, 163, 184, 0.10);
+    color: var(--fg);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  button:hover {
+    background: rgba(148, 163, 184, 0.22);
+    border-color: var(--accent);
+  }
+  button.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--accent);
+  }
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  input[type="range"] {
+    width: 90px;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .canvas-box {
+    width: 100%;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #060a14;
+    touch-action: none;
+  }
+  canvas {
+    width: 100%;
+    height: 252px;
+    display: block;
+    cursor: crosshair;
+  }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<div class="shell" id="widgetRoot">
+  <div class="top">
+    <h1>Ant Colony Stigmergy &amp; Pheromone Bridge</h1>
+    <div class="readout" id="antStats">Food Delivered: <strong>0</strong> · <strong>120 Blind Ants</strong></div>
+  </div>
+
+  <div class="controls">
+    <button id="bBridge" type="button" class="active">Asymmetric Double Bridge</button>
+    <button id="bOpen" type="button">Open Meadow</button>
+    <button id="bBrush" type="button">Brush: Wall</button>
+    <button id="bPause" type="button">Pause</button>
+    <div class="slider-row">
+      <label for="slEvap">Evap=<span id="valEvap">0.992</span></label>
+      <input id="slEvap" type="range" min="0.960" max="0.999" step="0.001" value="0.992" />
+    </div>
+  </div>
+
+  <div class="canvas-box">
+    <canvas id="colony" width="175" height="84" aria-label="Interactive ant colony foraging pheromone bridge simulation"></canvas>
+  </div>
+
+  <div class="foot">
+    <span>Drag to draw stone barriers across the pheromone highway and watch the blind colony reroute!</span>
+    <span>Cyan = home trail · Gold = food trail</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById("colony");
+  const ctx = canvas.getContext("2d");
+  const root = document.getElementById("widgetRoot");
+  const antStats = document.getElementById("antStats");
+  const slEvap = document.getElementById("slEvap");
+  const valEvap = document.getElementById("valEvap");
+
+  const bBridge = document.getElementById("bBridge");
+  const bOpen = document.getElementById("bOpen");
+  const bBrush = document.getElementById("bBrush");
+  const bPause = document.getElementById("bPause");
+
+  const W = canvas.width, H = canvas.height, N = W * H;
+  const homeP = new Float32Array(N); // pheromone laid leaving nest (guides food-carriers home)
+  const foodP = new Float32Array(N); // pheromone laid carrying food (guides explorers to food!)
+  const wall = new Uint8Array(N);
+
+  const NEST = { x: 24, y: 42, r: 7 };
+  const FOOD = { x: 150, y: 42, r: 8 };
+  const NUM_ANTS = 120;
+  let ants = [];
+  let delivered = 0;
+  let evap = 0.992;
+  let brushWall = true;
+  let painting = false;
+  const prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let running = !prefersReduced;
+  let isVisible = true;
+
+  function initAnts() {
+    ants = [];
+    for (let i = 0; i < NUM_ANTS; i++) {
+      const a = Math.random() * Math.PI * 2;
+      ants.push({ x: NEST.x, y: NEST.y, ang: a, hasFood: false, stamina: 1.0 });
+    }
+    delivered = 0;
+  }
+
+  function buildScenario(kind) {
+    wall.fill(0);
+    homeP.fill(0);
+    foodP.fill(0);
+    if (kind === "bridge") {
+      // Classic Deneubourg Asymmetric Double Bridge: short lower passage vs long upper detour!
+      for (let y = 14; y <= 62; y++) {
+        for (let x = 76; x <= 98; x++) wall[y * W + x] = 1;
+      }
+      // Carve a tight short lower corridor at y = 52..57? Actually make center wall block direct line,
+      // with a SHORT upper gap (y=24..30) and a LONG lower detour (y=68..76)!
+      wall.fill(0);
+      for (let y = 24; y <= 68; y++) {
+        for (let x = 78; x <= 96; x++) wall[y * W + x] = 1;
+      }
+      // Side wings to force upper path to be shorter (y=12..23) and lower path to detour wide (y=69..81)
+      for (let y = 0; y <= 10; y++) for (let x = 78; x <= 96; x++) wall[y * W + x] = 1;
+      for (let y = 50; y <= 68; y++) for (let x = 62; x <= 112; x++) wall[y * W + x] = 1;
+      bBridge.classList.add("active"); bOpen.classList.remove("active");
+    } else {
+      bOpen.classList.add("active"); bBridge.classList.remove("active");
+    }
+    initAnts();
+    // Pre-warm 160 ticks so trails are already illuminating the bridge on first paint!
+    for (let k = 0; k < 160; k++) stepColony();
+    render();
+  }
+
+  function sense(field, x, y, ang) {
+    const sx = Math.round(x + Math.cos(ang) * 4.5);
+    const sy = Math.round(y + Math.sin(ang) * 4.5);
+    if (sx < 1 || sx >= W - 1 || sy < 1 || sy >= H - 1) return -1;
+    if (wall[sy * W + sx]) return -1;
+    return field[sy * W + sx];
+  }
+
+  function stepColony() {
+    // Evaporate pheromones
+    for (let i = 0; i < N; i++) {
+      homeP[i] *= evap;
+      foodP[i] *= evap;
+    }
+
+    for (let i = 0; i < NUM_ANTS; i++) {
+      const a = ants[i];
+      const targetField = a.hasFood ? homeP : foodP;
+      const dropField = a.hasFood ? foodP : homeP;
+
+      // 3-antenna chemotaxis (left, center, right)
+      const sC = sense(targetField, a.x, a.y, a.ang);
+      const sL = sense(targetField, a.x, a.y, a.ang - 0.55);
+      const sR = sense(targetField, a.x, a.y, a.ang + 0.55);
+
+      if (sC >= sL && sC >= sR && sC > 0.01) {
+        // stay on trail
+      } else if (sL > sR && sL > 0.01) {
+        a.ang -= 0.34;
+      } else if (sR > sL && sR > 0.01) {
+        a.ang += 0.34;
+      }
+      a.ang += (Math.random() - 0.5) * 0.42;
+
+      const nx = a.x + Math.cos(a.ang) * 1.15;
+      const ny = a.y + Math.sin(a.ang) * 1.15;
+      const ix = Math.round(nx), iy = Math.round(ny);
+      if (ix < 1 || ix >= W - 1 || iy < 1 || iy >= H - 1 || wall[iy * W + ix]) {
+        a.ang += Math.PI * (0.65 + Math.random() * 0.7);
+      } else {
+        a.x = nx; a.y = ny;
+        const idx = iy * W + ix;
+        dropField[idx] = Math.min(2.5, dropField[idx] + 0.38 * a.stamina);
+        a.stamina = Math.max(0.12, a.stamina * 0.992);
+      }
+
+      // Check Nest / Food pickup & delivery
+      if (!a.hasFood && Math.hypot(a.x - FOOD.x, a.y - FOOD.y) < FOOD.r) {
+        a.hasFood = true;
+        a.stamina = 1.0;
+        a.ang += Math.PI;
+      } else if (a.hasFood && Math.hypot(a.x - NEST.x, a.y - NEST.y) < NEST.r) {
+        a.hasFood = false;
+        a.stamina = 1.0;
+        a.ang += Math.PI;
+        delivered++;
+      } else if (!a.hasFood && Math.hypot(a.x - NEST.x, a.y - NEST.y) < NEST.r) {
+        a.stamina = 1.0;
+      }
+    }
+  }
+
+  const img = ctx.createImageData(W, H);
+  function render() {
+    const d = img.data;
+    for (let i = 0; i < N; i++) {
+      const p = i * 4;
+      if (wall[i]) {
+        d[p] = 71; d[p + 1] = 85; d[p + 2] = 105; d[p + 3] = 255;
+        continue;
+      }
+      const h = Math.min(1, homeP[i] * 0.75);
+      const f = Math.min(1, foodP[i] * 0.95);
+      d[p] = Math.min(255, 6 + Math.round(f * 245 + h * 18));
+      d[p + 1] = Math.min(255, 10 + Math.round(f * 165 + h * 155));
+      d[p + 2] = Math.min(255, 22 + Math.round(h * 225 + f * 15));
+      d[p + 3] = 255;
+    }
+    // Paint Nest (cyan circle) & Food (emerald sugar cube)
+    const drawDisk = (cx, cy, r, cr, cg, cb) => {
+      for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+        if (dx * dx + dy * dy <= r * r) {
+          const x = cx + dx, y = cy + dy;
+          if (x >= 0 && x < W && y >= 0 && y < H) {
+            const p = (y * W + x) * 4;
+            d[p] = cr; d[p + 1] = cg; d[p + 2] = cb; d[p + 3] = 255;
+          }
+        }
+      }
+    };
+    drawDisk(NEST.x, NEST.y, NEST.r - 1, 56, 189, 248);
+    drawDisk(FOOD.x, FOOD.y, FOOD.r - 1, 52, 211, 153);
+
+    // Draw ants as crisp bright dots
+    for (let i = 0; i < NUM_ANTS; i++) {
+      const a = ants[i];
+      const ix = Math.max(0, Math.min(W - 1, Math.round(a.x)));
+      const iy = Math.max(0, Math.min(H - 1, Math.round(a.y)));
+      const p = (iy * W + ix) * 4;
+      if (a.hasFood) { d[p] = 254; d[p + 1] = 240; d[p + 2] = 138; }
+      else { d[p] = 248; d[p + 1] = 250; d[p + 2] = 252; }
+    }
+
+    ctx.putImageData(img, 0, 0);
+    antStats.innerHTML = `Sugar Delivered: <strong>${delivered}</strong> · <strong>120 Blind Ants</strong>`;
+  }
+
+  function paintWall(ev) {
+    const rect = canvas.getBoundingClientRect();
+    const gx = Math.floor(((ev.clientX - rect.left) / rect.width) * W);
+    const gy = Math.floor(((ev.clientY - rect.top) / rect.height) * H);
+    for (let dy = -3; dy <= 3; dy++) {
+      for (let dx = -3; dx <= 3; dx++) {
+        if (dx * dx + dy * dy <= 9) {
+          const x = gx + dx, y = gy + dy;
+          if (x > 2 && x < W - 2 && y > 2 && y < H - 2) {
+            if (Math.hypot(x - NEST.x, y - NEST.y) > NEST.r + 3 && Math.hypot(x - FOOD.x, y - FOOD.y) > FOOD.r + 3) {
+              wall[y * W + x] = brushWall ? 1 : 0;
+              if (brushWall) { homeP[y * W + x] = 0; foodP[y * W + x] = 0; }
+            }
+          }
+        }
+      }
+    }
+    render();
+  }
+
+  canvas.addEventListener("pointerdown", (ev) => {
+    painting = true;
+    canvas.setPointerCapture(ev.pointerId);
+    paintWall(ev);
+  });
+  canvas.addEventListener("pointermove", (ev) => { if (painting) paintWall(ev); });
+  canvas.addEventListener("pointerup", () => { painting = false; });
+
+  bBridge.addEventListener("click", () => buildScenario("bridge"));
+  bOpen.addEventListener("click", () => buildScenario("open"));
+  bBrush.addEventListener("click", () => {
+    brushWall = !brushWall;
+    bBrush.textContent = brushWall ? "Brush: Wall" : "Brush: Erase";
+    bBrush.classList.toggle("active", !brushWall);
+  });
+  bPause.addEventListener("click", () => { running = !running; bPause.textContent = running ? "Pause" : "Play"; });
+  slEvap.addEventListener("input", () => { evap = Number(slEvap.value); valEvap.textContent = evap.toFixed(3); });
+
+  function loop() {
+    if (isVisible && running) {
+      stepColony();
+      stepColony();
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+
+  root.addEventListener("contentvisibilityautostatechange", (e) => { isVisible = !e.skipped; });
+  if (typeof IntersectionObserver !== "undefined") {
+    new IntersectionObserver((entries) => { if (entries[0]) isVisible = entries[0].isIntersecting; }).observe(root);
+  }
+  buildScenario("bridge");
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

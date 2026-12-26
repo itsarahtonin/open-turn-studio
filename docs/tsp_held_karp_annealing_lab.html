@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 870 — TSP Exact Held-Karp vs. 2-Opt &amp; Simulated Annealing Studio</title>
+<style>
+  :root { --bg: #070b14; --panel: #0f172a; --border: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --gold: #fbbf24; --cyan: #38bdf8; --emerald: #34d399; --rose: #fb7185; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  header { text-align: center; max-width: 960px; }
+  h1 { font-size: 1.42rem; background: linear-gradient(90deg, #34d399, #38bdf8, #fbbf24); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin-top: 4px; }
+  .grid { display: grid; grid-template-columns: 520px 380px; gap: 16px; max-width: 920px; width: 100%; }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .card h2 { font-size: 0.9rem; color: var(--emerald); text-transform: uppercase; letter-spacing: 0.08em; }
+  canvas { width: 100%; background: #020617; border: 1px solid #1e293b; border-radius: 10px; display: block; cursor: crosshair; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { background: #1e293b; color: var(--text); border: 1px solid #334155; padding: 6px 11px; border-radius: 8px; cursor: pointer; font-size: 0.81rem; font-weight: 600; }
+  button:hover { border-color: var(--emerald); }
+  button.active { background: #059669; border-color: #34d399; color: #fff; }
+  .table { width: 100%; border-collapse: collapse; font-family: Consolas, monospace; font-size: 0.82rem; }
+  .table th, .table td { text-align: left; padding: 7px 8px; border-bottom: 1px solid #1e293b; }
+  .table th { color: var(--muted); font-size: 0.72rem; text-transform: uppercase; }
+  .hint { font-size: 0.78rem; color: var(--muted); line-height: 1.48; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DCCCLXX (870) — TSP Exact Held-Karp DP vs. 2-Opt &amp; Simulated Annealing</h1>
+  <div class="sub">Click Canvas to Add Cities (up to 15 = 43.6 Billion Tours!) · Drag Any City · Live Exact O(n²2ⁿ) Global Optimum vs. Heuristics</div>
+</header>
+<div class="grid">
+  <div class="card">
+    <h2>Interactive Euclidean Tour Plane</h2>
+    <canvas id="tspCanvas" width="490" height="410"></canvas>
+    <div class="controls">
+      <button id="m-hk" class="active">Exact Held-Karp</button>
+      <button id="m-2opt">2-Opt Uncross</button>
+      <button id="m-nn">Greedy NN</button>
+      <button id="m-sa">Run Annealing</button>
+      <button id="btn-rand">Random 14</button>
+      <button id="btn-ring">Double Ring 14</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Live Optimality Audit (<span id="n-lbl">14</span> Cities)</h2>
+    <table class="table">
+      <thead><tr><th>Solver</th><th>Length</th><th>Gap vs L*</th></tr></thead>
+      <tbody>
+        <tr><td style="color:#94a3b8">Prim MST (Lower Bd)</td><td id="len-mst">—</td><td id="gap-mst">—</td></tr>
+        <tr><td style="color:#fb7185">Nearest Neighbor</td><td id="len-nn">—</td><td id="gap-nn">—</td></tr>
+        <tr><td style="color:#38bdf8">2-Opt Local Search</td><td id="len-2o">—</td><td id="gap-2o">—</td></tr>
+        <tr><td style="color:#fbbf24">Simulated Annealing</td><td id="len-sa">—</td><td id="gap-sa">—</td></tr>
+        <tr><td style="color:#34d399;font-weight:700">Held-Karp Exact L*</td><td id="len-hk" style="color:#34d399;font-weight:700">—</td><td style="color:#34d399">0.00%</td></tr>
+      </tbody>
+    </table>
+    <div class="hint" id="meta-info"></div>
+    <div class="hint">
+      <strong>Why Held-Karp beats Brute Force:</strong> For 15 cities, there are <code>14!/2 = 43,589,145,600</code> distinct tours, yet Held-Karp's subset DP tracks only <code>(mask, last_city)</code>—just <code>14 × 2¹⁴ = 229,376</code> states—certifying the <strong>exact global optimum</strong> right in your browser in milliseconds!
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+  let pts = [];
+  let mode = 'hk';
+  let tours = { nn: [], twoOpt: [], sa: [], hk: [] };
+  let mstEdges = [];
+  let lens = { mst: 0, nn: 0, twoOpt: 0, sa: 0, hk: 0 };
+  let saState = null;
+
+  const canvas = document.getElementById('tspCanvas');
+  const ctx = canvas.getContext('2d');
+
+  function distMat(ps) {
+    const n = ps.length;
+    return Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => Math.hypot(ps[i].x - ps[j].x, ps[i].y - ps[j].y)));
+  }
+  function tLen(t, D) {
+    let s = 0;
+    for (let i = 0; i < t.length; i++) s += D[t[i]][t[(i + 1) % t.length]];
+    return s;
+  }
+
+  function primMST(D) {
+    const n = D.length;
+    const inM = new Uint8Array(n);
+    const key = new Float64Array(n).fill(1e18);
+    const par = new Int32Array(n).fill(-1);
+    key[0] = 0;
+    let tot = 0;
+    const edges = [];
+    for (let it = 0; it < n; it++) {
+      let u = -1;
+      for (let i = 0; i < n; i++) if (!inM[i] && (u === -1 || key[i] < key[u])) u = i;
+      inM[u] = 1; tot += key[u];
+      if (par[u] !== -1) edges.push([par[u], u]);
+      for (let v = 0; v < n; v++) if (!inM[v] && D[u][v] < key[v]) { key[v] = D[u][v]; par[v] = u; }
+    }
+    return { len: tot, edges };
+  }
+
+  function solveNN(D) {
+    const n = D.length, vis = new Uint8Array(n), t = [0]; vis[0] = 1;
+    for (let k = 1; k < n; k++) {
+      const u = t[t.length - 1];
+      let best = -1;
+      for (let i = 0; i < n; i++) if (!vis[i] && (best === -1 || D[u][i] < D[u][best])) best = i;
+      vis[best] = 1; t.push(best);
+    }
+    return t;
+  }
+
+  function solve2Opt(t0, D) {
+    const t = t0.slice(), n = t.length;
+    let imp = true;
+    while (imp) {
+      imp = false;
+      for (let i = 0; i < n - 1; i++) {
+        for (let j = i + 2; j < n; j++) {
+          if (i === 0 && j === n - 1) continue;
+          const a = t[i], b = t[i + 1], c = t[j], d = t[(j + 1) % n];
+          if (D[a][c] + D[b][d] + 1e-9 < D[a][b] + D[c][d]) {
+            for (let l = i + 1, r = j; l < r; l++, r--) { const tmp = t[l]; t[l] = t[r]; t[r] = tmp; }
+            imp = true;
+          }
+        }
+      }
+    }
+    return t;
+  }
+
+  function solveHeldKarp(D) {
+    const n = D.length, m = n - 1, full = (1 << m) - 1;
+    const size = (1 << m) * m;
+    const dp = new Float64Array(size).fill(1e18);
+    const par = new Int8Array(size).fill(-1);
+    for (let i = 0; i < m; i++) dp[(1 << i) * m + i] = D[0][i + 1];
+    for (let mask = 1; mask <= full; mask++) {
+      const base = mask * m;
+      for (let u = 0; u < m; u++) {
+        if (!(mask & (1 << u))) continue;
+        const cur = dp[base + u];
+        if (cur >= 1e17) continue;
+        const Du = D[u + 1];
+        for (let v = 0; v < m; v++) {
+          if (mask & (1 << v)) continue;
+          const nidx = (mask | (1 << v)) * m + v;
+          const nc = cur + Du[v + 1];
+          if (nc < dp[nidx]) { dp[nidx] = nc; par[nidx] = u; }
+        }
+      }
+    }
+    let best = 1e18, last = 0;
+    for (let i = 0; i < m; i++) {
+      const c = dp[full * m + i] + D[i + 1][0];
+      if (c < best) { best = c; last = i; }
+    }
+    const rev = [];
+    let mask = full, cur = last;
+    while (cur !== -1) {
+      rev.push(cur + 1);
+      const p = par[mask * m + cur];
+      mask ^= (1 << cur); cur = p;
+    }
+    rev.reverse();
+    return { len: best, tour: [0, ...rev] };
+  }
+
+  function recomputeAll() {
+    saState = null;
+    const D = distMat(pts);
+    const mst = primMST(D);
+    mstEdges = mst.edges; lens.mst = mst.len;
+    tours.nn = solveNN(D); lens.nn = tLen(tours.nn, D);
+    tours.twoOpt = solve2Opt(tours.nn, D); lens.twoOpt = tLen(tours.twoOpt, D);
+    const t0 = performance.now();
+    const hk = solveHeldKarp(D);
+    const hkMs = performance.now() - t0;
+    tours.hk = hk.tour; lens.hk = hk.len;
+    tours.sa = tours.nn.slice(); lens.sa = lens.nn;
+
+    document.getElementById('n-lbl').textContent = pts.length;
+    document.getElementById('len-mst').textContent = lens.mst.toFixed(1);
+    document.getElementById('gap-mst').textContent = ((lens.mst / lens.hk - 1) * 100).toFixed(2) + '%';
+    document.getElementById('len-nn').textContent = lens.nn.toFixed(1);
+    document.getElementById('gap-nn').textContent = '+' + ((lens.nn / lens.hk - 1) * 100).toFixed(2) + '%';
+    document.getElementById('len-2o').textContent = lens.twoOpt.toFixed(1);
+    document.getElementById('gap-2o').textContent = '+' + ((lens.twoOpt / lens.hk - 1) * 100).toFixed(2) + '%';
+    document.getElementById('len-hk').textContent = lens.hk.toFixed(1);
+    updateSAScore();
+    let fact = 1; for (let k = 2; k < pts.length; k++) fact *= k;
+    document.getElementById('meta-info').textContent = `Search space: ${(fact / 2).toLocaleString()} undirected tours · Held-Karp exact solve: ${hkMs.toFixed(1)} ms`;
+    draw();
+  }
+
+  function updateSAScore() {
+    document.getElementById('len-sa').textContent = lens.sa.toFixed(1);
+    document.getElementById('gap-sa').textContent = '+' + (Math.max(0, lens.sa / lens.hk - 1) * 100).toFixed(2) + '%';
+  }
+
+  function startSA() {
+    mode = 'sa'; setActive('m-sa');
+    const D = distMat(pts);
+    const t = Array.from({ length: pts.length }, (_, i) => i);
+    for (let i = t.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [t[i], t[j]] = [t[j], t[i]]; }
+    const l = tLen(t, D);
+    saState = { D, t, cur: l, bestT: t.slice(), bestL: l, step: 0, maxSteps: 2800 };
+  }
+
+  function stepSA() {
+    if (!saState) return;
+    const { D, t, maxSteps } = saState;
+    const n = t.length;
+    for (let batch = 0; batch < 45 && saState.step < maxSteps; batch++, saState.step++) {
+      const T = 140 * Math.pow(0.05 / 140, saState.step / maxSteps);
+      const i = Math.floor(Math.random() * (n - 1));
+      const j = i + 1 + Math.floor(Math.random() * (n - 1 - i));
+      if (i === 0 && j === n - 1) continue;
+      const a = t[i], b = t[(i + 1) % n], c = t[j], d = t[(j + 1) % n];
+      const delta = (D[a][c] + D[b][d]) - (D[a][b] + D[c][d]);
+      if (delta < 0 || Math.random() < Math.exp(-delta / T)) {
+        for (let l = i + 1, r = j; l < r; l++, r--) { const tmp = t[l]; t[l] = t[r]; t[r] = tmp; }
+        saState.cur += delta;
+        if (saState.cur < saState.bestL) { saState.bestL = saState.cur; saState.bestT = t.slice(); }
+      }
+    }
+    tours.sa = saState.step >= maxSteps ? saState.bestT : saState.t;
+    lens.sa = saState.step >= maxSteps ? saState.bestL : saState.cur;
+    updateSAScore();
+    draw();
+    if (saState.step >= maxSteps) saState = null;
+  }
+
+  function draw() {
+    const W = canvas.width, H = canvas.height;
+    ctx.fillStyle = '#020617'; ctx.fillRect(0, 0, W, H);
+    // Faint MST backdrop
+    ctx.strokeStyle = 'rgba(148,163,184,0.16)'; ctx.lineWidth = 1.2; ctx.setLineDash([4, 4]);
+    mstEdges.forEach(([u, v]) => {
+      ctx.beginPath(); ctx.moveTo(pts[u].x, pts[u].y); ctx.lineTo(pts[v].x, pts[v].y); ctx.stroke();
+    });
+    ctx.setLineDash([]);
+
+    const activeTour = mode === 'hk' ? tours.hk : mode === '2opt' ? tours.twoOpt : mode === 'nn' ? tours.nn : tours.sa;
+    const col = mode === 'hk' ? '#34d399' : mode === '2opt' ? '#38bdf8' : mode === 'nn' ? '#fb7185' : '#fbbf24';
+    if (activeTour.length > 1) {
+      ctx.strokeStyle = col; ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      for (let i = 0; i <= activeTour.length; i++) {
+        const p = pts[activeTour[i % activeTour.length]];
+        if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+      }
+      ctx.stroke();
+    }
+    pts.forEach((p, idx) => {
+      ctx.fillStyle = idx === 0 ? '#fbbf24' : '#f8fafc';
+      ctx.beginPath(); ctx.arc(p.x, p.y, idx === 0 ? 7 : 5.5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#020617'; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.fillStyle = '#94a3b8'; ctx.font = '10px Consolas'; ctx.fillText(String(idx), p.x + 8, p.y - 6);
+    });
+  }
+
+  function setActive(id) {
+    ['m-hk', 'm-2opt', 'm-nn', 'm-sa'].forEach(k => document.getElementById(k).classList.remove('active'));
+    document.getElementById(id).classList.add('active');
+  }
+  function loadRandom(n) {
+    pts = [];
+    for (let i = 0; i < n; i++) pts.push({ x: 38 + Math.random() * 414, y: 36 + Math.random() * 338 });
+    recomputeAll();
+  }
+  function loadRing() {
+    pts = [];
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2;
+      pts.push({ x: 245 + 165 * Math.cos(a), y: 205 + 145 * Math.sin(a) });
+      pts.push({ x: 245 + 82 * Math.cos(a + 0.45), y: 205 + 72 * Math.sin(a + 0.45) });
+    }
+    recomputeAll();
+  }
+
+  document.getElementById('m-hk').addEventListener('click', () => { mode = 'hk'; setActive('m-hk'); draw(); });
+  document.getElementById('m-2opt').addEventListener('click', () => { mode = '2opt'; setActive('m-2opt'); draw(); });
+  document.getElementById('m-nn').addEventListener('click', () => { mode = 'nn'; setActive('m-nn'); draw(); });
+  document.getElementById('m-sa').addEventListener('click', startSA);
+  document.getElementById('btn-rand').addEventListener('click', () => loadRandom(14));
+  document.getElementById('btn-ring').addEventListener('click', loadRing);
+
+  let dragIdx = -1;
+  canvas.addEventListener('mousedown', e => {
+    const r = canvas.getBoundingClientRect();
+    const x = (e.clientX - r.left) * (canvas.width / r.width);
+    const y = (e.clientY - r.top) * (canvas.height / r.height);
+    for (let i = 0; i < pts.length; i++) {
+      if (Math.hypot(pts[i].x - x, pts[i].y - y) < 12) { dragIdx = i; return; }
+    }
+    if (pts.length < 15) { pts.push({ x, y }); recomputeAll(); }
+  });
+  canvas.addEventListener('mousemove', e => {
+    if (dragIdx === -1) return;
+    const r = canvas.getBoundingClientRect();
+    pts[dragIdx].x = Math.max(18, Math.min(canvas.width - 18, (e.clientX - r.left) * (canvas.width / r.width)));
+    pts[dragIdx].y = Math.max(18, Math.min(canvas.height - 18, (e.clientY - r.top) * (canvas.height / r.height)));
+    recomputeAll();
+  });
+  window.addEventListener('mouseup', () => { dragIdx = -1; });
+
+  loadRandom(14);
+  function loop() { if (saState) stepSA(); requestAnimationFrame(loop); }
+  loop();
+})();
+</script>
+</body>
+</html>

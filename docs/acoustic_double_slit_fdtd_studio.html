@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>2D Acoustic FDTD &amp; Double-Slit Diffraction Studio (Act 1,158)</title>
+<style>
+  :root {
+    --bg: #080d14;
+    --panel: #101926;
+    --border: #22344d;
+    --cyan: #38bdf8;
+    --amber: #f59e0b;
+    --ink: #e6f0fa;
+    --muted: #8ea7c4;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: 'Segoe UI', system-ui, sans-serif;
+    background: var(--bg); color: var(--ink); padding: 16px;
+  }
+  header {
+    display: flex; justify-content: space-between; align-items: center;
+    flex-wrap: wrap; gap: 10px; border-bottom: 1px solid var(--border);
+    padding-bottom: 10px; margin-bottom: 14px;
+  }
+  h1 { margin: 0; font-size: 1.35rem; color: var(--cyan); }
+  .sub { color: var(--muted); font-size: 0.85rem; }
+  .layout { display: grid; grid-template-columns: 1.55fr 1fr; gap: 14px; }
+  @media (max-width: 920px) { .layout { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 14px;
+  }
+  canvas { width: 100%; height: auto; display: block; border-radius: 8px; background: #05080d; }
+  .ctrls { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; align-items: center; }
+  button, select {
+    background: #18273a; color: var(--ink); border: 1px solid var(--border);
+    padding: 7px 12px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 0.84rem;
+  }
+  button:hover { border-color: var(--cyan); color: var(--cyan); }
+  .slider-grp { display: flex; flex-direction: column; gap: 3px; font-size: 0.8rem; color: var(--muted); }
+  input[type="range"] { accent-color: var(--cyan); width: 130px; }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 10px; }
+  .sbox { background: #0b121c; border: 1px solid #1c2c42; border-radius: 8px; padding: 8px; }
+  .slbl { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; }
+  .sval { font-size: 1rem; font-weight: 700; color: var(--amber); margin-top: 2px; font-family: monospace; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>2D Acoustic Wave FDTD &amp; Young Double-Slit Studio (Act 1,158)</h1>
+    <div class="sub">Real-time leapfrog wave solver with 1st-order Mur Absorbing Boundaries · Click canvas to drop a radial ripple</div>
+  </div>
+  <div class="ctrls" style="margin:0;">
+    <select id="selMode">
+      <option value="double">Double-Slit Diffraction</option>
+      <option value="single">Single-Slit Diffraction</option>
+      <option value="point">Dual Coherent Point Sources</option>
+      <option value="cavity">Closed Cavity (Energy Conserving)</option>
+    </select>
+    <button id="btnPause">Pause</button>
+    <button id="btnReset">Reset Tank</button>
+  </div>
+</header>
+
+<div class="layout">
+  <div class="card">
+    <canvas id="waveCanvas" width="560" height="420"></canvas>
+    <div class="ctrls">
+      <div class="slider-grp">
+        <label>Wavelength λ: <span id="lblLam">10</span> cells</label>
+        <input type="range" id="rngLam" min="6" max="18" step="1" value="10">
+      </div>
+      <div class="slider-grp">
+        <label>Slit Spacing d: <span id="lblSep">24</span> cells</label>
+        <input type="range" id="rngSep" min="12" max="42" step="2" value="24">
+      </div>
+      <div class="slider-grp">
+        <label>Courant S: <span id="lblS">0.55</span></label>
+        <input type="range" id="rngS" min="0.30" max="0.68" step="0.01" value="0.55">
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div style="font-weight:700;color:var(--cyan);margin-bottom:8px;">Far-Field Detector Screen Intensity I(y)</div>
+    <canvas id="screenCanvas" width="360" height="300"></canvas>
+    <div class="stats">
+      <div class="sbox"><div class="slbl">Step</div><div class="sval" id="stStep">0</div></div>
+      <div class="sbox"><div class="slbl">Predicted Fringe y₁</div><div class="sval" id="stFringe">31.5</div></div>
+      <div class="sbox"><div class="slbl">Boundary Mode</div><div class="sval" id="stBC">Mur ABC</div></div>
+      <div class="sbox"><div class="slbl">Max |u|</div><div class="sval" id="stMax">0.000</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const NX = 140, NY = 105;
+const WALL_X = 36, SCREEN_X = 114;
+let uPrev = new Float32Array(NX * NY);
+let uCurr = new Float32Array(NX * NY);
+let uNext = new Float32Array(NX * NY);
+let wall = new Uint8Array(NX * NY);
+let intensity = new Float32Array(NY);
+let stepCount = 0;
+let paused = false;
+
+const waveCanvas = document.getElementById("waveCanvas");
+const wctx = waveCanvas.getContext("2d");
+const off = document.createElement("canvas");
+off.width = NX; off.height = NY;
+const octx = off.getContext("2d");
+const imgData = octx.createImageData(NX, NY);
+
+const screenCanvas = document.getElementById("screenCanvas");
+const sctx = screenCanvas.getContext("2d");
+
+function idx(x, y) { return y * NX + x; }
+
+function rebuildGeometry() {
+  wall.fill(0);
+  const mode = document.getElementById("selMode").value;
+  const sep = Number(document.getElementById("rngSep").value);
+  const cy = Math.floor(NY / 2);
+  if (mode === "double" || mode === "single") {
+    for (let y = 0; y < NY; y++) {
+      wall[idx(WALL_X, y)] = 1;
+      wall[idx(WALL_X + 1, y)] = 1;
+    }
+    if (mode === "double") {
+      const s1 = cy - Math.floor(sep / 2);
+      const s2 = cy + Math.floor(sep / 2);
+      for (let dy = -2; dy <= 2; dy++) {
+        if (s1 + dy >= 0 && s1 + dy < NY) { wall[idx(WALL_X, s1 + dy)] = 0; wall[idx(WALL_X + 1, s1 + dy)] = 0; }
+        if (s2 + dy >= 0 && s2 + dy < NY) { wall[idx(WALL_X, s2 + dy)] = 0; wall[idx(WALL_X + 1, s2 + dy)] = 0; }
+      }
+    } else {
+      for (let dy = -3; dy <= 3; dy++) {
+        wall[idx(WALL_X, cy + dy)] = 0;
+        wall[idx(WALL_X + 1, cy + dy)] = 0;
+      }
+    }
+  }
+  document.getElementById("stBC").textContent = mode === "cavity" ? "Neumann Box" : "Mur ABC";
+}
+
+function resetTank() {
+  uPrev.fill(0); uCurr.fill(0); uNext.fill(0);
+  intensity.fill(0);
+  stepCount = 0;
+  rebuildGeometry();
+  if (document.getElementById("selMode").value === "cavity") {
+    for (let y = 0; y < NY; y++) {
+      for (let x = 0; x < NX; x++) {
+        const r2 = (x - 52) * (x - 52) + (y - 52) * (y - 52);
+        const v = Math.exp(-r2 / 36.0);
+        uPrev[idx(x, y)] = v;
+        uCurr[idx(x, y)] = v;
+      }
+    }
+  }
+}
+
+function stepFDTD() {
+  const mode = document.getElementById("selMode").value;
+  const lam = Number(document.getElementById("rngLam").value);
+  const sep = Number(document.getElementById("rngSep").value);
+  const S = Number(document.getElementById("rngS").value);
+  const S2 = S * S;
+  const mur = (S - 1) / (S + 1);
+  const omega = 2 * Math.PI * S / lam;
+  const cy = Math.floor(NY / 2);
+
+  for (let y = 1; y < NY - 1; y++) {
+    const row = y * NX;
+    for (let x = 1; x < NX - 1; x++) {
+      const k = row + x;
+      if (wall[k]) { uNext[k] = 0; continue; }
+      const lap = uCurr[k - 1] + uCurr[k + 1] + uCurr[k - NX] + uCurr[k + NX] - 4 * uCurr[k];
+      uNext[k] = 2 * uCurr[k] - uPrev[k] + S2 * lap;
+    }
+  }
+
+  // Sources
+  const srcVal = 0.55 * Math.sin(omega * stepCount);
+  if (mode === "double" || mode === "single") {
+    for (let y = 6; y < NY - 6; y++) uNext[idx(8, y)] += 0.45 * srcVal;
+  } else if (mode === "point") {
+    const s1 = Math.max(4, cy - Math.floor(sep / 2));
+    const s2 = Math.min(NY - 5, cy + Math.floor(sep / 2));
+    uNext[idx(28, s1)] += 2.2 * srcVal;
+    uNext[idx(28, s2)] += 2.2 * srcVal;
+  }
+
+  // Outer Boundary Conditions
+  if (mode === "cavity") {
+    for (let x = 0; x < NX; x++) {
+      uNext[idx(x, 0)] = uNext[idx(x, 1)];
+      uNext[idx(x, NY - 1)] = uNext[idx(x, NY - 2)];
+    }
+    for (let y = 0; y < NY; y++) {
+      uNext[idx(0, y)] = uNext[idx(1, y)];
+      uNext[idx(NX - 1, y)] = uNext[idx(NX - 2, y)];
+    }
+  } else {
+    for (let x = 0; x < NX; x++) {
+      uNext[idx(x, 0)] = uCurr[idx(x, 1)] + mur * (uNext[idx(x, 1)] - uCurr[idx(x, 0)]);
+      uNext[idx(x, NY - 1)] = uCurr[idx(x, NY - 2)] + mur * (uNext[idx(x, NY - 2)] - uCurr[idx(x, NY - 1)]);
+    }
+    for (let y = 0; y < NY; y++) {
+      uNext[idx(0, y)] = uCurr[idx(1, y)] + mur * (uNext[idx(1, y)] - uCurr[idx(0, y)]);
+      uNext[idx(NX - 1, y)] = uCurr[idx(NX - 2, y)] + mur * (uNext[idx(NX - 2, y)] - uCurr[idx(NX - 1, y)]);
+    }
+  }
+
+  // Rotate buffers
+  const tmp = uPrev; uPrev = uCurr; uCurr = uNext; uNext = tmp;
+  stepCount++;
+
+  // Accumulate far-field detector intensity with exponential smoothing
+  for (let y = 0; y < NY; y++) {
+    const val = uCurr[idx(SCREEN_X, y)];
+    intensity[y] = 0.985 * intensity[y] + 0.015 * val * val;
+  }
+}
+
+function draw() {
+  const data = imgData.data;
+  let maxAbs = 0;
+  for (let i = 0; i < NX * NY; i++) {
+    const p = i * 4;
+    if (wall[i]) {
+      data[p] = 220; data[p + 1] = 175; data[p + 2] = 75; data[p + 3] = 255;
+      continue;
+    }
+    const v = uCurr[i];
+    const av = Math.abs(v);
+    if (av > maxAbs) maxAbs = av;
+    const s = Math.max(-1, Math.min(1, v * 1.8));
+    if (s >= 0) {
+      data[p] = Math.floor(20 + 60 * s);
+      data[p + 1] = Math.floor(35 + 185 * s);
+      data[p + 2] = Math.floor(55 + 200 * s);
+    } else {
+      const n = -s;
+      data[p] = Math.floor(20 + 235 * n);
+      data[p + 1] = Math.floor(35 + 95 * n);
+      data[p + 2] = Math.floor(55 + 10 * n);
+    }
+    data[p + 3] = 255;
+  }
+  octx.putImageData(imgData, 0, 0);
+  wctx.imageSmoothingEnabled = false;
+  wctx.drawImage(off, 0, 0, waveCanvas.width, waveCanvas.height);
+
+  // Draw detector screen line
+  const sx = (SCREEN_X / NX) * waveCanvas.width;
+  wctx.strokeStyle = "rgba(245, 158, 11, 0.7)";
+  wctx.setLineDash([5, 4]);
+  wctx.beginPath(); wctx.moveTo(sx, 0); wctx.lineTo(sx, waveCanvas.height); wctx.stroke();
+  wctx.setLineDash([]);
+
+  // Draw detector screen graph
+  sctx.clearRect(0, 0, screenCanvas.width, screenCanvas.height);
+  let maxI = 1e-6;
+  for (let y = 0; y < NY; y++) if (intensity[y] > maxI) maxI = intensity[y];
+
+  sctx.fillStyle = "rgba(56, 189, 248, 0.25)";
+  sctx.strokeStyle = "#38bdf8";
+  sctx.lineWidth = 2;
+  sctx.beginPath();
+  sctx.moveTo(20, 0);
+  for (let y = 0; y < NY; y++) {
+    const py = (y / (NY - 1)) * screenCanvas.height;
+    const px = 20 + (intensity[y] / maxI) * (screenCanvas.width - 42);
+    sctx.lineTo(px, py);
+  }
+  sctx.lineTo(20, screenCanvas.height);
+  sctx.closePath();
+  sctx.fill();
+  sctx.stroke();
+
+  // Stats
+  const lam = Number(document.getElementById("rngLam").value);
+  const sep = Number(document.getElementById("rngSep").value);
+  const L = SCREEN_X - WALL_X;
+  const y1 = sep > lam ? (0.5 * Math.sqrt(lam * lam * (1 + 4 * L * L / (sep * sep - lam * lam)))).toFixed(1) : "N/A";
+  document.getElementById("stStep").textContent = String(stepCount);
+  document.getElementById("stFringe").textContent = y1 + " cells";
+  document.getElementById("stMax").textContent = maxAbs.toFixed(3);
+}
+
+function tick() {
+  if (!paused) {
+    stepFDTD();
+    stepFDTD();
+  }
+  draw();
+  requestAnimationFrame(tick);
+}
+
+waveCanvas.addEventListener("click", (ev) => {
+  const r = waveCanvas.getBoundingClientRect();
+  const gx = Math.floor(((ev.clientX - r.left) / r.width) * NX);
+  const gy = Math.floor(((ev.clientY - r.top) / r.height) * NY);
+  for (let dy = -6; dy <= 6; dy++) {
+    for (let dx = -6; dx <= 6; dx++) {
+      const x = gx + dx, y = gy + dy;
+      if (x > 1 && x < NX - 1 && y > 1 && y < NY - 1 && !wall[idx(x, y)]) {
+        uCurr[idx(x, y)] += 1.6 * Math.exp(-(dx * dx + dy * dy) / 8.0);
+      }
+    }
+  }
+});
+
+["rngLam", "rngSep", "rngS"].forEach(id => {
+  document.getElementById(id).addEventListener("input", () => {
+    document.getElementById("lblLam").textContent = document.getElementById("rngLam").value;
+    document.getElementById("lblSep").textContent = document.getElementById("rngSep").value;
+    document.getElementById("lblS").textContent = Number(document.getElementById("rngS").value).toFixed(2);
+    if (id === "rngSep") { intensity.fill(0); rebuildGeometry(); }
+  });
+});
+document.getElementById("selMode").addEventListener("change", resetTank);
+document.getElementById("btnReset").addEventListener("click", resetTank);
+document.getElementById("btnPause").addEventListener("click", (ev) => {
+  paused = !paused;
+  ev.currentTarget.textContent = paused ? "Resume" : "Pause";
+});
+
+resetTank();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

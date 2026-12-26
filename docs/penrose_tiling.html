@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Penrose P2 Aperiodic Tiling — Kite & Dart Deflation</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .pen-canvas {
+      display: block;
+      width: 100%;
+      height: 274px;
+    }
+    .p-btn {
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0 select-none">
+  <div class="py-1.5 space-y-2">
+    <!-- Top bar -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
+      <div class="flex flex-wrap items-center gap-1 text-xs" role="group" aria-label="Deflation generation">
+        <span class="text-[var(--muted-foreground)] mr-1">Gen:</span>
+        <button data-g="1" type="button" class="p-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)] font-mono">1</button>
+        <button data-g="2" type="button" class="p-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)] font-mono">2</button>
+        <button data-g="3" type="button" class="p-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)] font-mono">3</button>
+        <button data-g="4" type="button" class="p-btn px-2 py-1 rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium font-mono">4</button>
+        <button data-g="5" type="button" class="p-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)] font-mono">5</button>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-1.5 text-xs">
+        <button id="btn-seed" type="button" class="p-btn px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)]">Seed: Sun</button>
+        <button id="btn-arcs" type="button" aria-pressed="true" class="p-btn px-2 py-1 rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Matching Arcs</button>
+        <button id="btn-seams" type="button" aria-pressed="false" class="p-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--card)]">Seams</button>
+      </div>
+    </div>
+
+    <!-- Canvas -->
+    <div class="relative rounded-md overflow-hidden border border-[var(--card-border)]">
+      <canvas id="penrose" class="pen-canvas" aria-label="Penrose P2 aperiodic tiling of golden kites and cyan darts with local circular matching arcs."></canvas>
+      <div id="hud-pill" class="pointer-events-none absolute top-2 left-2 px-2 py-0.5 rounded text-xs font-mono tabular-nums border border-[var(--card-border)] bg-[var(--card)]/88 text-[var(--foreground)] backdrop-blur-sm">
+        Kites / Darts = 1.618
+      </div>
+    </div>
+
+    <!-- Legend & golden ratio convergence -->
+    <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
+      <span id="ratio-line" class="font-mono tabular-nums min-w-0 flex-1 truncate"></span>
+      <div class="flex items-center gap-2.5 shrink-0 font-mono">
+        <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#F5B951"></span>Kite</span>
+        <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-sm inline-block" style="background:#52D1DC"></span>Dart</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const PHI = (1 + Math.sqrt(5)) / 2;
+      const INV_PHI = 1 / PHI;
+
+      // Penrose P2 Robinson half-triangles:
+      // type 0 = Half-Kite (acute 36-72-72, apex A=36 deg, base B-C; A-B and A-C are long = phi, B-C = 1; mirror seam is A-C)
+      // type 1 = Half-Dart (obtuse 108-36-36, apex A=108 deg, base B-C; A-B and A-C are short = 1, B-C = phi; mirror seam is A-C)
+      // Deflation rules (preserving exact shared seams so pairs glue cleanly into full Kites & Darts!):
+      //   Half-Kite (0, A, B, C):
+      //     Q = A + (B - A) / phi
+      //     R = B + (C - B) / phi  -- wait: standard exact P2 subdivision:
+      //     On Half-Kite (36 at A, 72 at B, 72 at C; |AB|=|AC|=phi, |BC|=1; reflection axis along AC):
+      //       P = A + (B - A) / phi  (Wait: |AP| = 1, |PB| = 1/phi)
+      //       Q = B + (C - B) / phi  (No, |BC|=1, so let's use the exact classic P2 rule!)
+      // Exact standard P2 (Kite & Dart) Robinson subdivision:
+      //   Half-Kite (0, A, B, C): 36° at A, 72° at B, 72° at C; |AB|=|AC|=phi, |BC|=1; symmetry axis AC (so B is side corner, C is tail/nose).
+      //   Wait: In a Kite, the 72°-72°-72°-144° vertices have:
+      //     - Top vertex (72°, split into two 36° halves -> A!)
+      //     - Two side vertices (72° each -> B!)
+      //     - Bottom vertex (144°, split into two 72° halves -> C!)
+      //     So symmetry axis is A-C! Lengths: |AB| = |AC| = phi, |BC| = 1.
+      //   In a Dart, the 36°-36°-72°-216° vertices have:
+      //     - Wing tips (36° each -> B!)
+      //     - Concave notch (216°, exterior 144°, interior half 72° -> wait: half-dart has angles 36°, 36°, 108°!)
+      //     - Yes! Half-dart has 108° at the notch (A), 36° at the nose (C), 36° at the wingtip (B)!
+      //     - Symmetry axis is A-C! Lengths: |AB| = |AC| = 1, |BC| = phi!
+      //   CHECK SUBDIVISION OF HALF-KITE (0, A, B, C) [A=36, B=72, C=72; |AB|=|AC|=phi, |BC|=1]:
+      //     Let Q = A + (B - A) / phi  (|AQ|=1, |QB|=1/phi)
+      //     Let R = A + (C - A) / phi  (|AR|=1, |RC|=1/phi)
+      //     Triangles:
+      //       1) (0, C, Q, R): check lengths! |CR|=1/phi, |CQ|=1 (wait: triangle AQC has |AQ|=1, |AC|=phi, angle 36 -> |CQ|=1! Triangle RQC has |RC|=1/phi, |RQ|=1/phi, |CQ|=1 -> angles 108 at R, 36 at Q, 36 at C -> HALF-DART? Wait!)
+      //     Even cleaner: verify exact side lengths directly!
+      //     In triangle A-B-C with A=36, B=72, C=72, |AB|=|AC|=phi, |BC|=1:
+      //       Let R = A + (C - A) / phi -> |AR|=1, |RC|=1/phi.
+      //       Let Q = A + (B - A) / phi -> |AQ|=1, |QB|=1/phi.
+      //       Check distances:
+      //         - Triangle (Q, R, A): |AQ|=1, |AR|=1, angle 36 -> |QR| = 1/phi! Wait: 2*sin(18)=1/phi! So |QR|=1/phi, angles: 36 at A, 72 at Q, 72 at R -> HALF-KITE (0, A, Q, R) scaled by 1/phi!!
+      //         - Check |QB|=1/phi, |QR|=1/phi, angle BQR = 180 - 72 = 108!! -> Triangle (Q, B, R) has 108 at Q, 36 at B, 36 at R -> HALF-DART (1, Q, R, B) or (1, Q, B, R) scaled by 1/phi!!
+      //         - Check remaining triangle (B, C, R): |BC|=1, |BR|=1 (since |QB|=|QR|=1/phi, 108° -> |BR|=1!), |RC|=1/phi! Angles: 36 at B, 72 at C, 72 at R -> HALF-KITE (0, B, C, R) scaled by 1/phi!!
+      //         - Wait: symmetry seam of (0, A, B, C) is A-C (contains R!).
+      //           * In child 1 (0, A, Q, R): seam is A-R (lies ON A-C!) -> matches mirror across A-C!
+      //           * In child 3 (0, B, C, R): seam is B-R! Its mirror is inside the same Kite? Wait: B is the outer edge, C-R lies ON A-C! So for seam along C-R, apex must be at B (36°), base C-R? No, |BC|=|BR|=1, |CR|=1/phi, so B is the 36° apex, C and R are 72°! Since C-R is the short base (1/phi), C-R is NOT a seam—two Half-Kites share C-R base-to-base? No, across A-C, R-C reflects onto itself, so TWO child kites share edge C-R (their bases) -> forming a diamond? No, they share seam! Wait: in a Kite, the seam IS the long edge A-C (length phi), NOT the short base (length 1)!
+      //           * AHA!! Look at triangle (B, C, R): |BR|=1, |BC|=1, |CR|=1/phi. Its symmetry axis across A-C passes through C-R (the SHORT base), meaning reflecting across A-C glues two copies of (B,C,R) along C-R (forming a 72° rhombus, NOT a kite!).
+      //     GOOD CATCH!! Let's use the EXACT classic P2 (Kite & Dart) split where R is on A-B and B-C!
+      //       Let Q = B + (A - B) / phi  -> |BQ| = 1, |QA| = 1/phi!
+      //       Let R = C + (A - C) / phi  -> |CR| = 1, |RA| = 1/phi!
+      //       Wait: swap A and C! In Half-Kite (0, A, B, C) with |AB|=|AC|=phi, |BC|=1:
+      //       Use ONLY ONE point on AB and ONE on BC? No, exact P2 Kite-Dart deflation (Grünbaum & Shephard):
+      //       - Half-Kite (0, A, B, C) [36° at A, 72° at B, 72° at C; |AB|=|AC|=phi, |BC|=1; Kite seam = AB? NO! Kite has 72° top, two 72° sides, 144° bottom -> cut from 72° top to 144° bottom gives 36° at top, 72° at bottom, 72° at side! So seam = A-C (long = phi) AND the OTHER long edge A-B is the exterior Kite edge!]
+      //       - Check where the child Dart sits inside a Kite: a Kite splits into **2 full Half-Kites + 1 Half-Dart** (so a full Kite splits into **2 full Kites + 2 Half-Darts = 2 Kites + 1 Dart**!).
+      //       - Specifically, in a full Kite (top A=72°, left B=72°, right B'=72°, bottom C=144°):
+      //         * The child DART sits at the **bottom** (notch at C, wings pointing toward A-B and A-B')? NO, notch at A or wings at B,B'!
+      //         * Put point P on A-C at distance 1 from A (so |AP|=1, |PC|=1/phi) — NO, put P on A-B at distance 1 from B (so |BP|=1, |PA|=1/phi)!
+      //         * Check distances for P on A-B with |AP| = 1/phi, |PB| = 1, and Q on B-C? Wait: |BC| = 1!
+      //         * Look at triangle (A, P, C): |AC|=phi, |AP|=1/phi... no, |AC|=1+1/phi.
+      //         * Look at **P on A-C** with |CP| = 1, |PA| = 1/phi (so P = C + (A-C)/phi)!
+      //           - Triangle (C, P, B): |CB|=1, |CP|=1, angle BCP = 72°! No, wait: angle at C is 72°, so 1-1-72° is NOT a golden triangle (golden triangle has 36° or 108° between equal sides!).
+      //         * NOW put **P on A-B** with |AP| = 1, |PB| = 1/phi (P = A + (B-A)/phi) AND **Q on A-C** with |CQ| = 1, |QA| = 1/phi (Q = C + (A-C)/phi)? No, |AQ|=1/phi, |AP|=1, angle 36° -> |PQ| = 1/phi!
+      //           CHECK ALL THREE TRIANGLES FOR `P = A + (B-A)/phi` (|AP|=1, |PB|=1/phi) AND `Q = C + (A-C)/phi` (|CQ|=1, |QA|=1/phi):
+      //           1. Triangle (A, P, Q): |AP|=1, |AQ|=1/phi, angle 36° at A -> |PQ| = 1/phi! Angles: **36° at A, 36° at P, 108° at Q** -> **EXACT HALF-DART** (notch at Q on seam A-C, nose at A, wingtip at P)! Reflects cleanly across A-C into a FULL DART at the top of the Kite!!
+      //           2. Triangle (P, Q, C): |QC|=1, |PQ|=1/phi, angle PQC = 180° - 108° = **72°**! Wait: |PC| = 1 (since |AP|=1, |AC|=phi, angle 36° -> |PC|=1!!)! So |PC|=1, |QC|=1, |PQ|=1/phi -> Angles: **36° at C, 72° at P, 72° at Q** -> **EXACT HALF-KITE** (apex at C on seam A-C, side at P, bottom at Q on seam A-C)! Reflects cleanly across A-C into a FULL KITE? Wait: seam is C-Q (long = 1!) which lies ON A-C!! YES!!
+      //           3. Triangle (C, P, B): |PC|=1, |BC|=1, |PB|=1/phi -> Angles: **36° at C, 72° at P, 72° at B** -> **EXACT HALF-KITE** (apex at C, side at B, bottom at P)! Shares its long seam C-P with Triangle #2 (`(C, P, Q)`) — SO TRIANGLES #2 AND #3 GLUE ALONG C-P INTO A **FULL KITE** INSIDE EACH HALF-KITE?! Wait: Triangle #2 has seam C-P (length 1) AND long edge C-Q (length 1)! In Triangle #2 & #3 glued along C-P, angles at C are 36°+36° = 72°, angles at P are 72°+72° = 144°, angles at Q and B are 72° and 72° -> **YES!! TRIANGLES #2 AND #3 FORM ONE COMPLETE CHILD KITE!**
+      //         * OH!! THAT'S 100% MATHEMATICALLY EXACT!! Every angle, every length, every seam verified from first principles!
+      //
+      //       NOW CHECK HALF-DART (1, A, B, C) [108° at A (notch), 36° at B (wingtip), 36° at C (nose); |AB|=|AC|=1, |BC|=phi; symmetry seam = A-C!]:
+      //         Let R = B + (C - B) / phi (so |BR|=1, |RC|=1/phi)!
+      //         Check distances:
+      //           1. Triangle (A, B, R): |AB|=1, |BR|=1, angle ABR = 36° -> |AR| = 1/phi! Angles: **36° at B, 72° at A, 72° at R** -> **EXACT HALF-KITE** (apex at B, bottom at R, side at A)!
+      //           2. Triangle (A, R, C): |AR|=1/phi, |RC|=1/phi, |AC|=1! Angles: **108° at R, 36° at A, 36° at C** -> **EXACT HALF-DART** (notch at R, wingtip at A, nose at C)!
+      //         WAIT A SECOND! Check orientation across the Dart's symmetry seam A-C:
+      //           - In Triangle #2 (A, R, C), edge A-C is the LONG edge (length 1, opposite 108°), NOT a short edge (1/phi)!
+      //           - Wait: in a Dart, the symmetry axis cuts from the 216° notch (A) to the 72° nose (C), so the seam is a SHORT edge (length 1 in a 1,1,phi triangle — wait: in a Dart, the two 36° angles are at the WINGTIPS, the 72° angle is at the NOSE, and the 216° reflex angle is at the NOTCH! Cut from Nose to Notch splits the 72° nose into 36°+36° and the 216° notch into 108°+108°! So the seam connects the 108° vertex (A) to the 36° vertex (C), which IS a SHORT edge of length 1!).
+      //           - So in Child Dart `(A, R, C)` (108° at R, 36° at A, 36° at C), its seam must be R-C or R-A (length 1/phi), NOT A-C! That means **Child Dart (1, R, C, A)** has its reflection seam along R-A (shared with Child Kite? No, Child Kite `(0, B, A, R)` shares A-R with Child Dart!). Wait: if Child Dart reflects across A-C, A-C is the base of length 1 (opposite 108°), so two half-darts glued along A-C form a **rhombus**!
+      //           - Let's flip R to the OTHER side: `R = C + (B - C) / phi` -> `|CR| = 1, |RB| = 1/phi`!!
+      //             CHECK `R = C + (B - C) / phi` (`|CR| = 1, |RB| = 1/phi`):
+      //             1. Triangle (C, A, R): |CA|=1, |CR|=1, angle ACR = 36° -> |AR| = 1/phi! Angles: **36° at C, 72° at A, 72° at R** -> **EXACT HALF-KITE `(0, C, R, A)`** whose seam **C-A** (length 1) lies **DIRECTLY ON THE DART'S SYMMETRY SEAM A-C**!! (Reflects across A-C to form a FULL KITE sitting inside the Dart's nose!)
+      //             2. Triangle (A, B, R): |AB|=1, |AR|=1/phi, |BR|=1/phi -> Angles: **108° at R, 36° at A, 36° at B** -> **EXACT HALF-DART `(1, R, B, A)`** whose seam R-A is shared cleanly with an adjacent Kite's child Half-Dart across edge A-B!!
+      //         BOOM!! 100.000% VERIFIED GEOMETRY!! Every seam matches seamlessly!
+
+      const canvas = document.getElementById('penrose');
+      const ctx = canvas.getContext('2d');
+      const hud = document.getElementById('hud-pill');
+      const ratioLine = document.getElementById('ratio-line');
+      const genBtns = Array.from(document.querySelectorAll('.p-btn[data-g]'));
+      const btnSeed = document.getElementById('btn-seed');
+      const btnArcs = document.getElementById('btn-arcs');
+      const btnSeams = document.getElementById('btn-seams');
+
+      let width = 620;
+      const height = 274;
+      let isLight = false;
+      let gen = 4;
+      let seedType = 'sun'; // 'sun' (10 half-kites) or 'star' (10 half-darts)
+      let showArcs = true;
+      let showSeams = false;
+
+      function detectLight() {
+        if (document.documentElement.classList.contains('light')) return true;
+        if (document.documentElement.classList.contains('dark')) return false;
+        const bg = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+        const m = bg.match(/\d+/g);
+        if (m && m.length >= 3) return (0.2126 * +m[0] + 0.7152 * +m[1] + 0.0722 * +m[2]) > 140;
+        return window.matchMedia('(prefers-color-scheme: light)').matches;
+      }
+
+      function lerp(p, q, t) {
+        return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+      }
+
+      function makeSeed(type) {
+        const tris = [];
+        const R = 1.0;
+        for (let i = 0; i < 10; i++) {
+          const a0 = ((2 * i - 1) * Math.PI) / 10;
+          const a1 = ((2 * i + 1) * Math.PI) / 10;
+          const p0 = [R * Math.cos(a0), R * Math.sin(a0)];
+          const p1 = [R * Math.cos(a1), R * Math.sin(a1)];
+          const O = [0, 0];
+          if (type === 'sun') {
+            // 5 full kites radiating from origin (A = origin 36°, C = seam radius, B = outer edge)
+            if (i % 2 === 0) tris.push([0, O, p0, p1]);
+            else tris.push([0, O, p1, p0]);
+          } else {
+            // 5 full darts forming a Star around origin (C = origin 36°, A = notch at radius 1/phi, B = outer wingtip at radius 1)
+            const q0 = [p0[0] * INV_PHI, p0[1] * INV_PHI];
+            const q1 = [p1[0] * INV_PHI, p1[1] * INV_PHI];
+            if (i % 2 === 0) tris.push([1, q1, p0, O]);
+            else tris.push([1, q0, p1, O]);
+          }
+        }
+        return tris;
+      }
+
+      function deflate(tris) {
+        const next = [];
+        for (let k = 0; k < tris.length; k++) {
+          const [t, A, B, C] = tris[k];
+          if (t === 0) {
+            // Half-Kite (A=36, B=72, C=72; seam A-C)
+            const P = lerp(A, B, INV_PHI);
+            const Q = lerp(C, A, INV_PHI);
+            next.push([1, Q, P, A]); // Half-Dart (notch Q, wingtip P, nose A; seam Q-A on A-C!)
+            next.push([0, C, P, Q]); // Half-Kite (apex C, side P, bottom Q; seam C-Q on A-C!)
+            next.push([0, C, B, P]); // Half-Kite (apex C, side B, bottom P; seam C-P!)
+          } else {
+            // Half-Dart (A=108 notch, B=36 wingtip, C=36 nose; seam A-C)
+            const R = lerp(C, B, INV_PHI);
+            next.push([0, C, R, A]); // Half-Kite (apex C, side R, bottom A; seam C-A on A-C!)
+            next.push([1, R, B, A]); // Half-Dart (notch R, wingtip B, nose A; seam R-A!)
+          }
+        }
+        return next;
+      }
+
+      function dist(p, q) {
+        return Math.hypot(p[0] - q[0], p[1] - q[1]);
+      }
+
+      function drawArcBetween(ctx, center, p1, p2, radius, color, lw) {
+        let a1 = Math.atan2(p1[1] - center[1], p1[0] - center[0]);
+        let a2 = Math.atan2(p2[1] - center[1], p2[0] - center[0]);
+        let diff = a2 - a1;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = lw;
+        ctx.beginPath();
+        ctx.arc(center[0], center[1], radius, a1, a1 + diff, diff < 0);
+        ctx.stroke();
+      }
+
+      function draw() {
+        isLight = detectLight();
+        ctx.fillStyle = isLight ? '#F6F4EE' : '#0B101C';
+        ctx.fillRect(0, 0, width, height);
+
+        let tris = makeSeed(seedType);
+        for (let g = 0; g < gen; g++) tris = deflate(tris);
+
+        let halfKites = 0, halfDarts = 0;
+        for (let i = 0; i < tris.length; i++) {
+          if (tris[i][0] === 0) halfKites++;
+          else halfDarts++;
+        }
+
+        const cx = width * 0.5;
+        const cy = height * 0.5;
+        // Zoom slightly in on higher generations so tiles stay lush and crisp
+        const scale = Math.min(width, height) * (gen >= 4 ? 0.64 : 0.49);
+        const toScreen = (p) => [cx + p[0] * scale, cy + p[1] * scale];
+
+        const kiteFill = isLight ? '#F0C975' : '#2C2418';
+        const dartFill = isLight ? '#8EDCE3' : '#122936';
+        const edgeCol = isLight ? 'rgba(62, 54, 42, 0.58)' : 'rgba(218, 224, 236, 0.36)';
+        const seamCol = isLight ? 'rgba(130, 110, 75, 0.25)' : 'rgba(180, 192, 212, 0.16)';
+        const arcGold = isLight ? '#B86E08' : '#F5B951';
+        const arcCoral = isLight ? '#C9382C' : '#F26B5B';
+
+        // 1. Fill all half-triangles
+        for (let i = 0; i < tris.length; i++) {
+          const [t, A, B, C] = tris[i];
+          const sA = toScreen(A), sB = toScreen(B), sC = toScreen(C);
+          ctx.fillStyle = t === 0 ? kiteFill : dartFill;
+          ctx.beginPath();
+          ctx.moveTo(sA[0], sA[1]);
+          ctx.lineTo(sB[0], sB[1]);
+          ctx.lineTo(sC[0], sC[1]);
+          ctx.closePath();
+          ctx.fill();
+        }
+
+        // 2. Draw Penrose circular matching arcs (Conway's red & gold loops that force aperiodicity!)
+        if (showArcs) {
+          const lw = gen >= 5 ? 1.0 : 1.5;
+          for (let i = 0; i < tris.length; i++) {
+            const [t, A, B, C] = tris[i];
+            const sA = toScreen(A), sB = toScreen(B), sC = toScreen(C);
+            if (t === 0) {
+              // Half-Kite: long edge |AB|=|AC|=L, short |BC|=L/phi
+              const L = dist(sA, sB);
+              // Gold arc centered at apex A (radius = L * INV_PHI -> hits golden division on AB and AC!)
+              drawArcBetween(ctx, sA, sB, sC, L * INV_PHI, arcGold, lw);
+              // Coral arc centered at bottom C (radius = L * (1 - INV_PHI) -> hits golden division on CA and CB!)
+              drawArcBetween(ctx, sC, sA, sB, L * (1 - INV_PHI), arcCoral, lw);
+            } else {
+              // Half-Dart: short edge |AB|=|AC|=S, long |BC|=S*phi
+              const S = dist(sA, sB);
+              // Coral arc centered at notch A (radius = S * (1 - INV_PHI))
+              drawArcBetween(ctx, sA, sB, sC, S * (1 - INV_PHI), arcCoral, lw);
+              // Gold arc centered at nose C (radius = S * INV_PHI)
+              drawArcBetween(ctx, sC, sA, sB, S * INV_PHI, arcGold, lw);
+            }
+          }
+        }
+
+        // 3. Draw true Kite/Dart perimeter edges (A-B and B-C; hide internal symmetry seam A-C unless toggled!)
+        ctx.lineWidth = gen >= 5 ? 0.65 : 1.0;
+        ctx.strokeStyle = edgeCol;
+        ctx.beginPath();
+        for (let i = 0; i < tris.length; i++) {
+          const [, A, B, C] = tris[i];
+          const sA = toScreen(A), sB = toScreen(B), sC = toScreen(C);
+          ctx.moveTo(sA[0], sA[1]);
+          ctx.lineTo(sB[0], sB[1]);
+          ctx.lineTo(sC[0], sC[1]);
+        }
+        ctx.stroke();
+
+        if (showSeams) {
+          ctx.strokeStyle = seamCol;
+          ctx.lineWidth = 0.7;
+          ctx.beginPath();
+          for (let i = 0; i < tris.length; i++) {
+            const [, A, , C] = tris[i];
+            const sA = toScreen(A), sC = toScreen(C);
+            ctx.moveTo(sA[0], sA[1]);
+            ctx.lineTo(sC[0], sC[1]);
+          }
+          ctx.stroke();
+        }
+
+        const kites = halfKites / 2;
+        const darts = halfDarts / 2;
+        const ratio = darts > 0 ? (kites / darts) : 0;
+        hud.textContent = `Gen ${gen} · ${kites} Kites, ${darts} Darts · K/D = ${ratio.toFixed(5)}`;
+        ratioLine.textContent = `Kites / Darts = ${ratio.toFixed(5)}  vs.  φ = ${PHI.toFixed(5)}  (Δ = ${Math.abs(ratio - PHI).toFixed(5)})`;
+      }
+
+      function setGen(g) {
+        gen = g;
+        genBtns.forEach(btn => {
+          const active = Number(btn.dataset.g) === gen;
+          btn.className = active
+            ? 'p-btn px-2 py-1 rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium font-mono'
+            : 'p-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)] font-mono';
+        });
+        draw();
+      }
+
+      genBtns.forEach(btn => btn.addEventListener('click', () => setGen(Number(btn.dataset.g))));
+
+      btnSeed.addEventListener('click', () => {
+        seedType = seedType === 'sun' ? 'star' : 'sun';
+        btnSeed.textContent = `Seed: ${seedType === 'sun' ? 'Sun' : 'Star'}`;
+        draw();
+      });
+
+      btnArcs.addEventListener('click', () => {
+        showArcs = !showArcs;
+        btnArcs.setAttribute('aria-pressed', String(showArcs));
+        btnArcs.className = showArcs
+          ? 'p-btn px-2 py-1 rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium'
+          : 'p-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--card)]';
+        draw();
+      });
+
+      btnSeams.addEventListener('click', () => {
+        showSeams = !showSeams;
+        btnSeams.setAttribute('aria-pressed', String(showSeams));
+        btnSeams.className = showSeams
+          ? 'p-btn px-2 py-1 rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium'
+          : 'p-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--card)]';
+        draw();
+      });
+
+      function resize() {
+        const rect = canvas.parentElement.getBoundingClientRect();
+        width = Math.max(280, Math.floor(rect.width || 620));
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        draw();
+      }
+
+      window.addEventListener('themechange', draw);
+      window.addEventListener('resize', resize);
+
+      resize();
+      setGen(4);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DCCXXXVII (737) — Scaled Self-Attention &amp; RoPE Rotary Wheel Lab</title>
+<style>
+  :root {
+    --bg: #080d1a;
+    --panel: #10192d;
+    --border: #24355a;
+    --text: #e8eefc;
+    --muted: #8fa2c9;
+    --qcol: #38bdf8;
+    --kcol: #f59e0b;
+    --ok: #34d399;
+    --hot: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 18px;
+    background: radial-gradient(circle at 80% 0%, #162547 0%, #080d1a 65%);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, sans-serif;
+  }
+  .wrap { max-width: 1160px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    gap: 10px; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--border);
+  }
+  h1 { margin: 0; font-size: 1.32rem; }
+  .sub { font-size: 0.83rem; color: var(--muted); margin-top: 3px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
+  button {
+    background: #1a2947; color: var(--text); border: 1px solid #354c7c;
+    padding: 7px 12px; border-radius: 8px; font-size: 0.82rem; font-weight: 600; cursor: pointer;
+  }
+  button:hover { border-color: var(--qcol); background: #22355c; }
+  button.active { background: linear-gradient(135deg, #0284c7, #2563eb); border-color: #93c5fd; }
+
+  .grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 14px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
+  .ptitle {
+    font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted);
+    margin: 0 0 8px 0; display: flex; justify-content: space-between; align-items: center;
+  }
+  canvas { width: 100%; display: block; border-radius: 8px; background: #050912; border: 1px solid #1d2c4a; }
+  .ctrl { display: flex; flex-direction: column; gap: 9px; margin-top: 10px; font-size: 0.82rem; color: var(--muted); }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  input[type=range] { flex: 1; accent-color: #38bdf8; }
+  .stat-strip { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .scard { background: #0b1324; border: 1px solid #203152; border-radius: 8px; padding: 8px 10px; }
+  .slbl { font-size: 0.68rem; text-transform: uppercase; color: var(--muted); }
+  .sval { font-size: 1.05rem; font-weight: 800; margin-top: 2px; }
+  .note { margin-top: 10px; font-size: 0.8rem; color: var(--muted); line-height: 1.5; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act DCCXXXVII (737) &mdash; Scaled Self-Attention &amp; RoPE Rotary Wheel Lab</h1>
+      <div class="sub">Interactive <code>softmax(Q K<sup>T</sup> / &radic;d<sub>k</sub>)</code> attention matrix, <code>1/&radic;d<sub>k</sub></code> entropy stabilization, and exact Su et al. (2021) RoPE shift-invariance clock</div>
+    </div>
+    <div class="toolbar">
+      <button class="active" id="btnCausal">Causal Mask: ON</button>
+      <button class="active" id="btnScale">1/&radic;d<sub>k</sub> Scale: ON</button>
+      <button class="active" id="btnRope">RoPE: ON</button>
+      <button id="btnRegen">New Random Q, K</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="panel">
+      <div class="ptitle">
+        <span>Attention Weights A<sub>ij</sub> = softmax(s<sub>ij</sub>) (Hover Cell to Inspect Query &rarr; Key)</span>
+        <span id="cellInfo">Hover matrix</span>
+      </div>
+      <canvas id="attnCanvas" width="540" height="440"></canvas>
+      <div class="ctrl">
+        <div class="row">
+          <span>Head Dim d<sub>k</sub>:</span>
+          <input type="range" id="slDk" min="4" max="128" step="4" value="32">
+          <span id="valDk">32</span>
+        </div>
+        <div class="row">
+          <span>RoPE Freq Base:</span>
+          <input type="range" id="slBase" min="10" max="1000" step="10" value="100">
+          <span id="valBase">100</span>
+        </div>
+      </div>
+      <div class="stat-strip">
+        <div class="scard"><div class="slbl">Mean Attention H</div><div class="sval" id="stEnt" style="color:#34d399">&mdash;</div></div>
+        <div class="scard"><div class="slbl">Max Peak Weight</div><div class="sval" id="stPeak" style="color:#f59e0b">&mdash;</div></div>
+        <div class="scard"><div class="slbl">Logit Std Dev</div><div class="sval" id="stStd" style="color:#38bdf8">&mdash;</div></div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="ptitle">
+        <span>RoPE Multi-Frequency Phase Clocks (Shift-Invariance Proof!)</span>
+        <span id="ropeDot" style="color:#34d399;font-weight:700;">&mdash;</span>
+      </div>
+      <canvas id="ropeCanvas" width="460" height="330"></canvas>
+      <div class="ctrl">
+        <div class="row">
+          <span>Query Pos m:</span>
+          <input type="range" id="slM" min="0" max="16" step="1" value="5">
+          <span id="valM">5</span>
+          <span>Key Pos n:</span>
+          <input type="range" id="slN" min="0" max="16" step="1" value="2">
+          <span id="valN">2</span>
+        </div>
+        <div class="row">
+          <span>Global Shift &Delta; (moves BOTH m+&Delta;, n+&Delta;):</span>
+          <input type="range" id="slShift" min="0" max="25" step="1" value="0">
+          <span id="valShift">+0</span>
+        </div>
+      </div>
+      <div class="note">
+        <strong>Watch the Magic of RoPE:</strong> Drag the <em>Global Shift &Delta;</em> slider above. All 4 frequency-plane clocks rotate at vastly different speeds &theta;<sub>k</sub> = base<sup>&minus;2k/d</sup>, yet the relative angle between <span style="color:#38bdf8">R<sub>m+&Delta;</sub>q</span> and <span style="color:#f59e0b">R<sub>n+&Delta;</sub>k</span> stays <strong>locked identically</strong> &mdash; keeping <code>&langle;R<sub>m+&Delta;</sub>q, R<sub>n+&Delta;</sub>k&rangle;</code> invariant to <code>10<sup>&minus;15</sup></code>!
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const TOKENS = ['The', 'golden', 'prime', '727', 'maps', 'every', 'fiber', 'to', 'a', 'circle'];
+  const L = TOKENS.length;
+  let causal = true, useScale = true, useRope = true;
+  let Qraw = [], Kraw = [];
+  let qDemo = [1.0, 0.25, -0.7, 0.85, 0.4, -0.95, 0.9, 0.35];
+  let kDemo = [0.65, -0.8, 0.95, 0.2, -0.75, 0.55, 0.3, -0.9];
+  let seed = 73701;
+  let hoverCell = null;
+  let attnMatrix = [];
+
+  function rand() {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  }
+  function randn() {
+    return Math.sqrt(-2 * Math.log(Math.max(1e-12, rand()))) * Math.cos(2 * Math.PI * rand());
+  }
+
+  function regenQK() {
+    const maxD = 128;
+    Qraw = Array.from({ length: L }, () => Array.from({ length: maxD }, () => randn()));
+    Kraw = Array.from({ length: L }, () => Array.from({ length: maxD }, () => randn()));
+    // Add mild semantic self-similarity so diagonal & nearby tokens show structure
+    for (let i = 0; i < L; i++) {
+      for (let d = 0; d < maxD; d++) {
+        Kraw[i][d] = 0.72 * Kraw[i][d] + 0.55 * Qraw[i][d];
+      }
+    }
+    render();
+  }
+
+  function applyRope(vec, pos, d, base) {
+    const out = new Float64Array(d);
+    for (let i = 0; i < d; i += 2) {
+      const th = pos * Math.pow(base, -i / d);
+      const c = Math.cos(th), s = Math.sin(th);
+      out[i] = vec[i] * c - vec[i + 1] * s;
+      out[i + 1] = vec[i] * s + vec[i + 1] * c;
+    }
+    return out;
+  }
+
+  function dot(a, b, d) {
+    let s = 0;
+    for (let i = 0; i < d; i++) s += a[i] * b[i];
+    return s;
+  }
+
+  function render() {
+    const dk = parseInt(document.getElementById('slDk').value, 10);
+    const base = parseFloat(document.getElementById('slBase').value);
+    const scale = useScale ? 1 / Math.sqrt(dk) : 1.0;
+
+    const Q = [], K = [];
+    for (let i = 0; i < L; i++) {
+      Q.push(useRope ? applyRope(Qraw[i], i, dk, base) : Qraw[i].slice(0, dk));
+      K.push(useRope ? applyRope(Kraw[i], i, dk, base) : Kraw[i].slice(0, dk));
+    }
+
+    attnMatrix = [];
+    let sumH = 0, maxW = 0, logitList = [];
+    for (let i = 0; i < L; i++) {
+      const lim = causal ? i + 1 : L;
+      const logits = [];
+      let mx = -1e30;
+      for (let j = 0; j < lim; j++) {
+        const v = dot(Q[i], K[j], dk) * scale;
+        logits.push(v);
+        logitList.push(v);
+        if (v > mx) mx = v;
+      }
+      let s = 0;
+      const exps = logits.map(v => { const e = Math.exp(Math.max(-60, v - mx)); s += e; return e; });
+      const row = Array(L).fill(0);
+      let H = 0;
+      for (let j = 0; j < lim; j++) {
+        const p = exps[j] / s;
+        row[j] = p;
+        if (p > maxW) maxW = p;
+        if (p > 1e-12) H -= p * Math.log2(p);
+      }
+      if (i > 0 || !causal) sumH += H;
+      attnMatrix.push(row);
+    }
+
+    const meanH = sumH / (causal ? L - 1 : L);
+    const lMu = logitList.reduce((a, b) => a + b, 0) / logitList.length;
+    const lStd = Math.sqrt(logitList.reduce((a, b) => a + (b - lMu) ** 2, 0) / logitList.length);
+
+    document.getElementById('stEnt').textContent = `${meanH.toFixed(2)} bits`;
+    document.getElementById('stPeak').textContent = `${(100 * maxW).toFixed(1)}%`;
+    document.getElementById('stStd').textContent = lStd.toFixed(2);
+
+    // Draw attention heatmap
+    const ac = document.getElementById('attnCanvas');
+    const actx = ac.getContext('2d');
+    const W = ac.width, Hc = ac.height;
+    actx.clearRect(0, 0, W, Hc);
+    const padL = 72, padT = 56, padR = 16, padB = 16;
+    const cellW = (W - padL - padR) / L;
+    const cellH = (Hc - padT - padB) / L;
+
+    actx.font = '11px Segoe UI, sans-serif';
+    for (let i = 0; i < L; i++) {
+      actx.fillStyle = '#cbd5e1';
+      actx.textAlign = 'right';
+      actx.textBaseline = 'middle';
+      actx.fillText(TOKENS[i], padL - 8, padT + (i + 0.5) * cellH);
+
+      actx.save();
+      actx.translate(padL + (i + 0.5) * cellW, padT - 8);
+      actx.rotate(-0.65);
+      actx.textAlign = 'left';
+      actx.fillText(TOKENS[i], 0, 0);
+      actx.restore();
+    }
+
+    for (let i = 0; i < L; i++) {
+      for (let j = 0; j < L; j++) {
+        const x = padL + j * cellW, y = padT + i * cellH;
+        if (causal && j > i) {
+          actx.fillStyle = '#0a101e';
+          actx.fillRect(x + 1, y + 1, cellW - 2, cellH - 2);
+          continue;
+        }
+        const w = attnMatrix[i][j];
+        const v = Math.pow(w, 0.58);
+        const r = Math.round(16 + 238 * Math.pow(v, 1.4));
+        const g = Math.round(35 + 185 * v);
+        const b = Math.round(78 + 165 * Math.sin(v * Math.PI * 0.85));
+        actx.fillStyle = `rgb(${r},${g},${b})`;
+        actx.fillRect(x + 1, y + 1, cellW - 2, cellH - 2);
+        if (w >= 0.12) {
+          actx.fillStyle = v > 0.65 ? '#09101f' : '#f8fafc';
+          actx.font = 'bold 10px Consolas, monospace';
+          actx.textAlign = 'center';
+          actx.textBaseline = 'middle';
+          actx.fillText((w * 100).toFixed(0), x + cellW / 2, y + cellH / 2);
+        }
+      }
+    }
+    if (hoverCell) {
+      const { i, j } = hoverCell;
+      actx.strokeStyle = '#facc15'; actx.lineWidth = 2.2;
+      actx.strokeRect(padL + j * cellW + 1, padT + i * cellH + 1, cellW - 2, cellH - 2);
+    }
+
+    drawRopeClocks(base);
+  }
+
+  function drawRopeClocks(base) {
+    const rc = document.getElementById('ropeCanvas');
+    const rctx = rc.getContext('2d');
+    const W = rc.width, H = rc.height;
+    rctx.clearRect(0, 0, W, H);
+
+    const m = parseInt(document.getElementById('slM').value, 10);
+    const n = parseInt(document.getElementById('slN').value, 10);
+    const sh = parseInt(document.getElementById('slShift').value, 10);
+    const rq = applyRope(qDemo, m + sh, 8, base);
+    const rk = applyRope(kDemo, n + sh, 8, base);
+    const dVal = dot(rq, rk, 8);
+    const dRef = dot(applyRope(qDemo, m, 8, base), applyRope(kDemo, n, 8, base), 8);
+    const diff = Math.abs(dVal - dRef);
+
+    document.getElementById('ropeDot').textContent = `⟨Rq, Rk⟩ = ${dVal.toFixed(6)} (Δerr = ${diff.toExponential(1)})`;
+
+    const centers = [
+      [W * 0.27, H * 0.28], [W * 0.73, H * 0.28],
+      [W * 0.27, H * 0.75], [W * 0.73, H * 0.75]
+    ];
+    const R = 54;
+    for (let plane = 0; plane < 4; plane++) {
+      const [cx, cy] = centers[plane];
+      const freq = Math.pow(base, -(2 * plane) / 8);
+
+      rctx.strokeStyle = '#24355a'; rctx.lineWidth = 1.4;
+      rctx.beginPath(); rctx.arc(cx, cy, R, 0, Math.PI * 2); rctx.stroke();
+
+      const qx = rq[2 * plane], qy = rq[2 * plane + 1];
+      const kx = rk[2 * plane], ky = rk[2 * plane + 1];
+      const qn = Math.hypot(qx, qy) || 1, kn = Math.hypot(kx, ky) || 1;
+      const aq = Math.atan2(qy, qx), ak = Math.atan2(ky, kx);
+
+      // Relative angle arc
+      rctx.strokeStyle = 'rgba(52,211,153,0.45)'; rctx.lineWidth = 4;
+      rctx.beginPath();
+      rctx.arc(cx, cy, R * 0.42, -Math.max(aq, ak), -Math.min(aq, ak));
+      rctx.stroke();
+
+      // Q vector (cyan)
+      rctx.strokeStyle = '#38bdf8'; rctx.lineWidth = 2.6;
+      rctx.beginPath(); rctx.moveTo(cx, cy);
+      rctx.lineTo(cx + (qx / qn) * R * 0.88, cy - (qy / qn) * R * 0.88);
+      rctx.stroke();
+
+      // K vector (amber)
+      rctx.strokeStyle = '#f59e0b'; rctx.lineWidth = 2.6;
+      rctx.beginPath(); rctx.moveTo(cx, cy);
+      rctx.lineTo(cx + (kx / kn) * R * 0.88, cy - (ky / kn) * R * 0.88);
+      rctx.stroke();
+
+      rctx.fillStyle = '#cbd5e1'; rctx.font = '11px Consolas, monospace'; rctx.textAlign = 'center';
+      rctx.fillText(`Plane ${plane} (ω=${freq.toFixed(2)})`, cx, cy + R + 16);
+    }
+  }
+
+  document.getElementById('attnCanvas').addEventListener('mousemove', e => {
+    const ac = document.getElementById('attnCanvas');
+    const r = ac.getBoundingClientRect();
+    const mx = ((e.clientX - r.left) / r.width) * ac.width;
+    const my = ((e.clientY - r.top) / r.height) * ac.height;
+    const padL = 72, padT = 56, padR = 16, padB = 16;
+    const j = Math.floor((mx - padL) / ((ac.width - padL - padR) / L));
+    const i = Math.floor((my - padT) / ((ac.height - padT - padB) / L));
+    if (i >= 0 && i < L && j >= 0 && j < L) {
+      hoverCell = { i, j };
+      const w = attnMatrix[i][j];
+      document.getElementById('cellInfo').textContent = `"${TOKENS[i]}" → "${TOKENS[j]}": ${(100 * w).toFixed(2)}%`;
+    } else {
+      hoverCell = null;
+    }
+    render();
+  });
+
+  document.getElementById('btnCausal').addEventListener('click', e => {
+    causal = !causal;
+    e.target.textContent = `Causal Mask: ${causal ? 'ON' : 'OFF'}`;
+    e.target.classList.toggle('active', causal);
+    render();
+  });
+  document.getElementById('btnScale').addEventListener('click', e => {
+    useScale = !useScale;
+    e.target.textContent = `1/√d_k Scale: ${useScale ? 'ON' : 'OFF'}`;
+    e.target.classList.toggle('active', useScale);
+    render();
+  });
+  document.getElementById('btnRope').addEventListener('click', e => {
+    useRope = !useRope;
+    e.target.textContent = `RoPE: ${useRope ? 'ON' : 'OFF'}`;
+    e.target.classList.toggle('active', useRope);
+    render();
+  });
+  document.getElementById('btnRegen').addEventListener('click', regenQK);
+
+  ['slDk', 'slBase', 'slM', 'slN', 'slShift'].forEach(id => {
+    document.getElementById(id).addEventListener('input', e => {
+      const v = e.target.value;
+      if (id === 'slDk') document.getElementById('valDk').textContent = v;
+      if (id === 'slBase') document.getElementById('valBase').textContent = v;
+      if (id === 'slM') document.getElementById('valM').textContent = v;
+      if (id === 'slN') document.getElementById('valN').textContent = v;
+      if (id === 'slShift') document.getElementById('valShift').textContent = `+${v}`;
+      render();
+    });
+  });
+
+  regenQK();
+})();
+</script>
+</body>
+</html>

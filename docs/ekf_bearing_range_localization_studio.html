@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,339 — 2D Extended Kalman Filter (EKF) Bearing-Range Localization Studio</title>
+<style>
+  :root {
+    --bg: #0a0f18; --panel: #131b29; --border: #243248;
+    --text: #e6edf7; --muted: #93a4be; --gold: #f5c542;
+    --cyan: #38bdf8; --mint: #34d399; --rose: #fb7185;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; }
+  .wrap { max-width: 1080px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px; }
+  h1 { font-size: 1.3rem; color: var(--gold); }
+  .sub { font-size: 0.88rem; color: var(--muted); }
+  .bar {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 14px; margin-bottom: 14px; display: flex; flex-wrap: wrap; gap: 14px; align-items: center;
+  }
+  .ctrl { display: flex; align-items: center; gap: 8px; font-size: 0.86rem; }
+  input[type=range] { width: 120px; accent-color: var(--gold); }
+  button {
+    background: #1c273b; color: var(--text); border: 1px solid var(--border);
+    padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 0.84rem;
+  }
+  button:hover { border-color: var(--gold); color: var(--gold); }
+  button.on { border-color: var(--mint); color: var(--mint); }
+  .main { display: grid; grid-template-columns: 1fr 270px; gap: 14px; }
+  canvas {
+    width: 100%; height: 540px; display: block; background: #070b12;
+    border: 1px solid var(--border); border-radius: 10px; cursor: crosshair;
+  }
+  .side {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 14px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .m { background: #0c121c; border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; }
+  .m .k { font-size: 0.76rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; }
+  .m .v { font-size: 1.12rem; font-weight: 700; margin-top: 2px; }
+  .note { font-size: 0.81rem; color: var(--muted); line-height: 1.48; }
+  @media (max-width: 820px) { .main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,339 — 2D Bearing-Range Extended Kalman Filter (EKF) Studio</h1>
+      <div class="sub">Click anywhere on the arena to place extra radar beacons · Toggle GPS-denied blackouts to watch the 95% ellipse grow & snap shut</div>
+    </div>
+    <div class="sub">Joseph-Form PSD Covariance</div>
+  </header>
+
+  <div class="bar">
+    <div class="ctrl">Odometry Noise <input id="sOdom" type="range" min="0.04" max="0.45" step="0.01" value="0.16"><b id="vOdom">0.16</b></div>
+    <div class="ctrl">Radar Range <input id="sRange" type="range" min="4" max="18" step="0.5" value="10.5"><b id="vRange">10.5m</b></div>
+    <button id="btnRadar" class="on">Radar Beacons: ON</button>
+    <button id="btnReset">Reset Rover</button>
+    <button id="btnBeacons">Reset Beacons</button>
+  </div>
+
+  <div class="main">
+    <canvas id="cv" width="760" height="540"></canvas>
+    <div class="side">
+      <div class="m"><div class="k">EKF Live Error</div><div class="v" id="eEkf" style="color:var(--mint);">0.00 m</div></div>
+      <div class="m"><div class="k">Dead-Reckoning Drift</div><div class="v" id="eDr" style="color:var(--rose);">0.00 m</div></div>
+      <div class="m"><div class="k">95% Ellipse Semi-Major</div><div class="v" id="eEll" style="color:var(--gold);">0.00 m</div></div>
+      <div class="m"><div class="k">Active Radar Locks</div><div class="v" id="eLock" style="color:var(--cyan);">0</div></div>
+      <div class="note">
+        <span style="color:#e6edf7;">━ White Trail:</span> Ground-Truth Rover<br>
+        <span style="color:var(--mint);">━ Emerald Trail + Ellipse:</span> EKF Estimate & 95% Covariance<br>
+        <span style="color:var(--rose);">╌ Rose Trail:</span> Open-Loop Dead Reckoning<br>
+        <span style="color:var(--gold);">◆ Gold Diamonds:</span> Range-Bearing Beacons (click map to add!)<br><br>
+        Try turning <b>Radar Beacons OFF</b> briefly to watch uncertainty inflate, then flip back <b>ON</b> to see Joseph-form Kalman fusion collapse the ellipse!
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const SCALE = 28;
+const CX = cv.width / 2, CY = cv.height / 2;
+
+let radarOn = true;
+let sigOdom = 0.16;
+let maxRange = 10.5;
+let landmarks = [];
+let tSim = 0;
+let xTrue, xDr, xEst, P;
+let trTrue = [], trEst = [], trDr = [];
+let activeRays = [];
+
+function randn() {
+  let u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+function wrap(a) {
+  let r = (a + Math.PI) % (2 * Math.PI);
+  if (r < 0) r += 2 * Math.PI;
+  return r - Math.PI;
+}
+function toScreen(wx, wy) { return [CX + wx * SCALE, CY - wy * SCALE]; }
+function toWorld(sx, sy) { return [(sx - CX) / SCALE, (CY - sy) / SCALE]; }
+
+function resetBeacons() {
+  landmarks = [[-8, 5], [8, 5], [0, 0], [-7, -5], [7, -5]];
+}
+
+function resetRover() {
+  tSim = 0;
+  xTrue = [0, -4.5, 0];
+  xDr = [0, -4.5, 0];
+  xEst = [0.3, -4.2, 0.05];
+  P = [[0.25, 0, 0], [0, 0.25, 0], [0, 0, 0.04]];
+  trTrue = []; trEst = []; trDr = [];
+  activeRays = [];
+}
+
+function mul3(A, B) {
+  const C = [[0,0,0],[0,0,0],[0,0,0]];
+  for (let i = 0; i < 3; i++)
+    for (let j = 0; j < 3; j++)
+      for (let k = 0; k < 3; k++) C[i][j] += A[i][k] * B[k][j];
+  return C;
+}
+function trans3(A) {
+  return [[A[0][0], A[1][0], A[2][0]], [A[0][1], A[1][1], A[2][1]], [A[0][2], A[1][2], A[2][2]]];
+}
+
+function stepSim() {
+  const dt = 0.06;
+  tSim += dt;
+  const vCmd = 2.4;
+  const wCmd = 0.72 * Math.sin(0.45 * tSim);
+
+  // True motion
+  xTrue = [
+    xTrue[0] + vCmd * dt * Math.cos(xTrue[2]),
+    xTrue[1] + vCmd * dt * Math.sin(xTrue[2]),
+    wrap(xTrue[2] + wCmd * dt)
+  ];
+
+  // Noisy odometry
+  const sv = sigOdom;
+  const sw = sigOdom * 0.45;
+  const vO = vCmd + randn() * sv;
+  const wO = wCmd + randn() * sw;
+
+  xDr = [
+    xDr[0] + vO * dt * Math.cos(xDr[2]),
+    xDr[1] + vO * dt * Math.sin(xDr[2]),
+    wrap(xDr[2] + wO * dt)
+  ];
+
+  // EKF Predict
+  const th = xEst[2];
+  const F = [[1, 0, -vO * dt * Math.sin(th)], [0, 1, vO * dt * Math.cos(th)], [0, 0, 1]];
+  const c = Math.cos(th), s = Math.sin(th);
+  const qv = (sv * dt) * (sv * dt), qw = (sw * dt) * (sw * dt);
+  const Q = [[qv * c * c, qv * c * s, 0], [qv * c * s, qv * s * s, 0], [0, 0, qw]];
+  xEst = [xEst[0] + vO * dt * c, xEst[1] + vO * dt * s, wrap(th + wO * dt)];
+  const FP = mul3(F, P);
+  const Ppred = mul3(FP, trans3(F));
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) P[i][j] = Ppred[i][j] + Q[i][j];
+
+  // EKF Range-Bearing Update
+  activeRays = [];
+  const sigR = 0.22, sigB = 0.06;
+  if (radarOn) {
+    for (const lm of landmarks) {
+      const tdx = lm[0] - xTrue[0], tdy = lm[1] - xTrue[1];
+      const trueR = Math.hypot(tdx, tdy);
+      if (trueR > maxRange || trueR < 0.25) continue;
+      activeRays.push(lm);
+      const zR = trueR + randn() * sigR;
+      const zB = wrap(Math.atan2(tdy, tdx) - xTrue[2] + randn() * sigB);
+
+      const dx = lm[0] - xEst[0], dy = lm[1] - xEst[1];
+      const q = Math.max(0.04, dx * dx + dy * dy);
+      const r = Math.sqrt(q);
+      const y0 = zR - r;
+      const y1 = wrap(zB - wrap(Math.atan2(dy, dx) - xEst[2]));
+
+      const H = [[-dx / r, -dy / r, 0], [dy / q, -dx / q, -1]];
+      // PH^T (3x2)
+      const PHt = [[0,0],[0,0],[0,0]];
+      for (let i = 0; i < 3; i++)
+        for (let j = 0; j < 2; j++)
+          PHt[i][j] = P[i][0]*H[j][0] + P[i][1]*H[j][1] + P[i][2]*H[j][2];
+      // S = H PHt + R (2x2)
+      const S00 = H[0][0]*PHt[0][0] + H[0][1]*PHt[1][0] + H[0][2]*PHt[2][0] + sigR*sigR;
+      const S01 = H[0][0]*PHt[0][1] + H[0][1]*PHt[1][1] + H[0][2]*PHt[2][1];
+      const S10 = H[1][0]*PHt[0][0] + H[1][1]*PHt[1][0] + H[1][2]*PHt[2][0];
+      const S11 = H[1][0]*PHt[0][1] + H[1][1]*PHt[1][1] + H[1][2]*PHt[2][1] + sigB*sigB;
+      const det = S00 * S11 - S01 * S10;
+      const invS = [[S11 / det, -S01 / det], [-S10 / det, S00 / det]];
+      const K = [[0,0],[0,0],[0,0]];
+      for (let i = 0; i < 3; i++) {
+        K[i][0] = PHt[i][0] * invS[0][0] + PHt[i][1] * invS[1][0];
+        K[i][1] = PHt[i][0] * invS[0][1] + PHt[i][1] * invS[1][1];
+      }
+      xEst[0] += K[0][0] * y0 + K[0][1] * y1;
+      xEst[1] += K[1][0] * y0 + K[1][1] * y1;
+      xEst[2] = wrap(xEst[2] + K[2][0] * y0 + K[2][1] * y1);
+
+      const IKH = [[1,0,0],[0,1,0],[0,0,1]];
+      for (let i = 0; i < 3; i++)
+        for (let j = 0; j < 3; j++)
+          IKH[i][j] -= K[i][0] * H[0][j] + K[i][1] * H[1][j];
+      const P1 = mul3(mul3(IKH, P), trans3(IKH));
+      for (let i = 0; i < 3; i++)
+        for (let j = 0; j < 3; j++)
+          P[i][j] = P1[i][j] + K[i][0]*K[j][0]*sigR*sigR + K[i][1]*K[j][1]*sigB*sigB;
+    }
+  }
+
+  trTrue.push([xTrue[0], xTrue[1]]);
+  trEst.push([xEst[0], xEst[1]]);
+  trDr.push([xDr[0], xDr[1]]);
+  if (trTrue.length > 260) { trTrue.shift(); trEst.shift(); trDr.shift(); }
+}
+
+function drawTrail(arr, color, dash) {
+  if (arr.length < 2) return;
+  ctx.save();
+  ctx.setLineDash(dash);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  const [sx0, sy0] = toScreen(arr[0][0], arr[0][1]);
+  ctx.moveTo(sx0, sy0);
+  for (let i = 1; i < arr.length; i++) {
+    const [sx, sy] = toScreen(arr[i][0], arr[i][1]);
+    ctx.lineTo(sx, sy);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+function draw() {
+  stepSim();
+  ctx.fillStyle = '#070b12';
+  ctx.fillRect(0, 0, cv.width, cv.height);
+
+  // Subtle meter grid
+  ctx.strokeStyle = '#141e2e';
+  ctx.lineWidth = 1;
+  for (let gx = -14; gx <= 14; gx += 2) {
+    const [sx] = toScreen(gx, 0);
+    ctx.beginPath(); ctx.moveTo(sx, 0); ctx.lineTo(sx, cv.height); ctx.stroke();
+  }
+  for (let gy = -10; gy <= 10; gy += 2) {
+    const [, sy] = toScreen(0, gy);
+    ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(cv.width, sy); ctx.stroke();
+  }
+
+  // Active radar beams
+  const [ex, ey] = toScreen(xEst[0], xEst[1]);
+  ctx.strokeStyle = 'rgba(56,189,248,0.28)';
+  ctx.lineWidth = 1.4;
+  for (const lm of activeRays) {
+    const [lx, ly] = toScreen(lm[0], lm[1]);
+    ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(lx, ly); ctx.stroke();
+  }
+
+  // Trails
+  drawTrail(trDr, 'rgba(251,113,133,0.75)', [5, 4]);
+  drawTrail(trTrue, 'rgba(230,237,247,0.85)', []);
+  drawTrail(trEst, '#34d399', []);
+
+  // 95% confidence ellipse from 2x2 position block of P (chi^2_2(0.95) = 5.991)
+  const a = P[0][0], b = P[0][1], d = P[1][1];
+  const tr = a + d, det = Math.max(0, (a - d) * (a - d) + 4 * b * b);
+  const l1 = Math.max(1e-6, 0.5 * (tr + Math.sqrt(det)));
+  const l2 = Math.max(1e-6, 0.5 * (tr - Math.sqrt(det)));
+  const ang = 0.5 * Math.atan2(2 * b, a - d);
+  const r1 = Math.sqrt(5.991 * l1), r2 = Math.sqrt(5.991 * l2);
+
+  ctx.save();
+  ctx.translate(ex, ey);
+  ctx.rotate(-ang);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, r1 * SCALE, r2 * SCALE, 0, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(52,211,153,0.14)';
+  ctx.fill();
+  ctx.strokeStyle = '#f5c542';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.restore();
+
+  // Beacons
+  for (const lm of landmarks) {
+    const [lx, ly] = toScreen(lm[0], lm[1]);
+    ctx.fillStyle = '#f5c542';
+    ctx.beginPath();
+    ctx.moveTo(lx, ly - 7); ctx.lineTo(lx + 7, ly); ctx.lineTo(lx, ly + 7); ctx.lineTo(lx - 7, ly);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // True rover dot
+  const [tx, ty] = toScreen(xTrue[0], xTrue[1]);
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(tx, ty, 5, 0, Math.PI * 2); ctx.fill();
+
+  const errEkf = Math.hypot(xTrue[0] - xEst[0], xTrue[1] - xEst[1]);
+  const errDr = Math.hypot(xTrue[0] - xDr[0], xTrue[1] - xDr[1]);
+  document.getElementById('eEkf').textContent = errEkf.toFixed(2) + ' m';
+  document.getElementById('eDr').textContent = errDr.toFixed(2) + ' m';
+  document.getElementById('eEll').textContent = r1.toFixed(2) + ' m';
+  document.getElementById('eLock').textContent = activeRays.length + ' / ' + landmarks.length;
+
+  requestAnimationFrame(draw);
+}
+
+cv.addEventListener('click', (e) => {
+  const r = cv.getBoundingClientRect();
+  const sx = (e.clientX - r.left) * (cv.width / r.width);
+  const sy = (e.clientY - r.top) * (cv.height / r.height);
+  landmarks.push(toWorld(sx, sy));
+});
+document.getElementById('sOdom').addEventListener('input', (e) => {
+  sigOdom = parseFloat(e.target.value);
+  document.getElementById('vOdom').textContent = sigOdom.toFixed(2);
+});
+document.getElementById('sRange').addEventListener('input', (e) => {
+  maxRange = parseFloat(e.target.value);
+  document.getElementById('vRange').textContent = maxRange.toFixed(1) + 'm';
+});
+document.getElementById('btnRadar').addEventListener('click', (e) => {
+  radarOn = !radarOn;
+  e.target.textContent = radarOn ? 'Radar Beacons: ON' : 'Radar Beacons: BLACKOUT';
+  e.target.classList.toggle('on', radarOn);
+});
+document.getElementById('btnReset').addEventListener('click', resetRover);
+document.getElementById('btnBeacons').addEventListener('click', resetBeacons);
+
+resetBeacons();
+resetRover();
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

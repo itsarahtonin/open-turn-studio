@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Act 2,030 - 3D Kabsch SO(3) Procrustes &amp; Chirality Guard Studio</title>
+<style>
+:root{--bg:#070b14;--card:#111827;--bd:#314364;--gold:#f0c25c;--sky:#38bdf8;--rose:#f472b6;--eme:#34d399;--text:#f1f5f9;--mut:#94a3b8;}
+*{box-sizing:border-box;}
+body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:radial-gradient(circle at top,#172440,var(--bg) 68%);color:var(--text);padding:18px;}
+.wrap{max-width:960px;margin:0 auto;}
+h1{margin:0 0 6px;font-family:Georgia,serif;color:#fef3c7;font-size:25px;}
+.sub{color:var(--mut);font-size:13px;margin:0 0 14px;}
+.panel{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:16px;}
+.ctrl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px;}
+button{background:#1e293b;color:var(--text);border:1px solid var(--bd);border-radius:8px;padding:7px 12px;font-weight:700;cursor:pointer;}
+button:hover{border-color:var(--gold);}
+button.pri{background:linear-gradient(135deg,#c98a3b,#f0c25c);color:#070b14;border-color:var(--gold);}
+canvas{width:100%;height:auto;display:block;background:#050912;border:1px solid #26344d;border-radius:10px;}
+.stat{margin-top:10px;display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:var(--mut);}
+.stat strong{color:var(--gold);}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>3D Kabsch SO(3) Procrustes Molecular Alignment &amp; Chirality Guard</h1>
+  <p class="sub">Act 2,030 (Millennium III): Scramble or mirror-reflect a 3D chiral molecule (cyan target vs rose mobile), then run exact SVD Kabsch alignment to snap them together with guaranteed det(R) = +1!</p>
+  <div class="panel">
+    <div class="ctrl">
+      <button onclick="scramble(false)">Random 3D Rotation + Noise</button>
+      <button onclick="scramble(true)">Mirror-Reflect (Chiral Trap!)</button>
+      <button class="pri" onclick="alignKabsch()">Run Exact Kabsch SO(3)</button>
+      <span class="sub" style="margin:0;">Drag canvas to orbit 3D view</span>
+    </div>
+    <canvas id="cv" width="880" height="420"></canvas>
+    <div class="stat" id="stat"></div>
+  </div>
+</div>
+<script>
+const BASE=[[0,0,0],[1.8,0,0],[0.3,1.5,0.2],[0.2,0.3,2.3],[-1.3,0.9,0.9],[-0.9,-1.2,0.5],[1.1,-1.1,-1.2],[-0.4,0.6,-1.6]];
+const BONDS=[[0,1],[0,2],[0,3],[0,4],[0,5],[1,6],[2,7],[4,5],[3,7]];
+let P=BASE.map(p=>p.slice()),Q=BASE.map(p=>p.slice()),isMirror=false,detR=1,rmsdVal=0;
+let yaw=0.6,pitch=0.35,drag=false,lx=0,ly=0;
+
+function mm3(A,B){return [0,1,2].map(i=>[0,1,2].map(j=>A[i][0]*B[0][j]+A[i][1]*B[1][j]+A[i][2]*B[2][j]));}
+function tr3(A){return [0,1,2].map(i=>[0,1,2].map(j=>A[j][i]));}
+function det3(A){return A[0][0]*(A[1][1]*A[2][2]-A[1][2]*A[2][1])-A[0][1]*(A[1][0]*A[2][2]-A[1][2]*A[2][0])+A[0][2]*(A[1][0]*A[2][1]-A[1][1]*A[2][0]);}
+function rotAxis(ax,th){
+  const n=Math.hypot(...ax)||1,x=ax[0]/n,y=ax[1]/n,z=ax[2]/n,c=Math.cos(th),s=Math.sin(th),o=1-c;
+  return [[c+x*x*o,x*y*o-z*s,x*z*o+y*s],[y*x*o+z*s,c+y*y*o,y*z*o-x*s],[z*x*o-y*s,z*y*o+x*s,c+z*z*o]];
+}
+function symEig3(Ain){
+  const A=Ain.map(r=>r.slice()),V=[[1,0,0],[0,1,0],[0,0,1]];
+  for(let it=0;it<35;it++)for(const [p,q] of [[0,1],[0,2],[1,2]]){
+    const apq=A[p][q];if(Math.abs(apq)<1e-14)continue;
+    const tau=(A[q][q]-A[p][p])/(2*apq);
+    const t=tau>=0?1/(tau+Math.hypot(1,tau)):-1/(-tau+Math.hypot(1,tau));
+    const c=1/Math.hypot(1,t),s=t*c,app=A[p][p],aqq=A[q][q];
+    A[p][p]=app-t*apq;A[q][q]=aqq+t*apq;A[p][q]=A[q][p]=0;
+    for(let r=0;r<3;r++)if(r!==p&&r!==q){const arp=A[r][p],arq=A[r][q];A[r][p]=A[p][r]=c*arp-s*arq;A[r][q]=A[q][r]=s*arp+c*arq;}
+    for(let r=0;r<3;r++){const vrp=V[r][p],vrq=V[r][q];V[r][p]=c*vrp-s*vrq;V[r][q]=s*vrp+c*vrq;}
+  }
+  const ord=[0,1,2].sort((a,b)=>A[b][b]-A[a][a]);
+  return [ord.map(i=>A[i][i]),[0,1,2].map(r=>ord.map(c=>V[r][c]))];
+}
+function calcRmsd(){
+  let s=0;for(let i=0;i<P.length;i++)for(let k=0;k<3;k++)s+=(P[i][k]-Q[i][k])**2;
+  return Math.sqrt(s/P.length);
+}
+function scramble(mirror){
+  isMirror=mirror;
+  const R=rotAxis([Math.random()-.5,Math.random()-.5,Math.random()-.5],0.8+Math.random()*2.2);
+  Q=BASE.map(p=>p.slice());
+  P=BASE.map(p=>{
+    const m=mirror?[-p[0],p[1],p[2]]:p;
+    return [0,1,2].map(r=>R[r][0]*m[0]+R[r][1]*m[1]+R[r][2]*m[2]+(mirror?0:(Math.random()-.5)*0.08));
+  });
+  detR=1;rmsdVal=calcRmsd();draw();
+}
+function alignKabsch(){
+  const n=P.length,cp=[0,0,0],cq=[0,0,0];
+  for(let i=0;i<n;i++)for(let k=0;k<3;k++){cp[k]+=P[i][k]/n;cq[k]+=Q[i][k]/n;}
+  const Pc=P.map(p=>[p[0]-cp[0],p[1]-cp[1],p[2]-cp[2]]);
+  const Qc=Q.map(q=>[q[0]-cq[0],q[1]-cq[1],q[2]-cq[2]]);
+  const H=[0,1,2].map(r=>[0,1,2].map(c=>Pc.reduce((acc,_,i)=>acc+Pc[i][r]*Qc[i][c],0)));
+  const [s2,V]=symEig3(mm3(tr3(H),H));
+  const HV=mm3(H,V),U=[[0,0,0],[0,0,0],[0,0,0]];
+  for(let j=0;j<3;j++){const sg=Math.sqrt(Math.max(s2[j],1e-12));for(let r=0;r<3;r++)U[r][j]=HV[r][j]/sg;}
+  const d=det3(mm3(V,tr3(U)))>=0?1:-1;
+  const R=mm3(mm3(V,[[1,0,0],[0,1,0],[0,0,d]]),tr3(U));
+  detR=det3(R);
+  P=Pc.map(p=>[0,1,2].map(r=>R[r][0]*p[0]+R[r][1]*p[1]+R[r][2]*p[2]+cq[r]));
+  rmsdVal=calcRmsd();draw();
+}
+function proj(p){
+  const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
+  const x1=cy*p[0]+sy*p[2],z1=-sy*p[0]+cy*p[2];
+  const y2=cp*p[1]-sp*z1,z2=sp*p[1]+cp*z1;
+  const s=95*(4.8/(4.8+z2));
+  return [440+x1*s,210-y2*s];
+}
+function draw(){
+  const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+  ctx.clearRect(0,0,cv.width,cv.height);
+  const drawMol=(pts,col,r)=>{
+    ctx.strokeStyle=col;ctx.lineWidth=2.4;
+    for(const [u,v] of BONDS){const a=proj(pts[u]),b=proj(pts[v]);ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();}
+    for(const p of pts){const a=proj(p);ctx.fillStyle=col;ctx.beginPath();ctx.arc(a[0],a[1],r,0,Math.PI*2);ctx.fill();}
+  };
+  // Residual tethers
+  ctx.strokeStyle='rgba(240,194,92,0.45)';ctx.lineWidth=1;ctx.setLineDash([4,4]);
+  for(let i=0;i<P.length;i++){const a=proj(P[i]),b=proj(Q[i]);ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();}
+  ctx.setLineDash([]);
+  drawMol(Q,'#38bdf8',6.5);
+  drawMol(P,'#f472b6',5.0);
+  document.getElementById('stat').innerHTML=
+    '<span>RMSD: <strong>'+rmsdVal.toFixed(5)+'</strong></span>'+
+    '<span>det(R): <strong style="color:var(--eme);">'+detR.toFixed(6)+' (Proper SO(3)!)</strong></span>'+
+    '<span>Mode: <strong>'+(isMirror?'Mirrored Chiral Trap (reflection blocked!)':'Proper 3D Rotation + Noise')+'</strong></span>';
+}
+const cv=document.getElementById('cv');
+cv.onmousedown=e=>{drag=true;lx=e.clientX;ly=e.clientY;};
+window.onmouseup=()=>drag=false;
+window.onmousemove=e=>{if(!drag)return;yaw+=(e.clientX-lx)*0.01;pitch+=(e.clientY-ly)*0.01;lx=e.clientX;ly=e.clientY;draw();};
+scramble(false);
+</script>
+</body>
+</html>

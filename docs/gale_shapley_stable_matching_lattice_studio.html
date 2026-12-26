@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Act 1,940 - Gale-Shapley Stable Matching &amp; Lattice Polarity Studio</title>
+<style>
+:root{--bg:#080d14;--panel:#101927;--border:#263750;--gold:#f0c05a;--cyan:#38bdf8;--emerald:#4ade80;--rose:#fb7185;--text:#eef4fa;--muted:#94a3b8;}
+*{box-sizing:border-box;}
+body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:radial-gradient(circle at top,#14243b,var(--bg) 68%);color:var(--text);padding:18px;}
+.wrap{max-width:1040px;margin:0 auto;}
+h1{margin:0 0 4px;font-family:Georgia,serif;color:#fff4dc;font-size:25px;}
+.sub{color:var(--muted);font-size:13px;margin:0 0 12px;}
+.grid{display:grid;grid-template-columns:1.15fr 1fr;gap:16px;}
+@media(max-width:840px){.grid{grid-template-columns:1fr;}}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:14px;}
+.ctrls{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;}
+button{background:#18273c;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 11px;font-size:12.5px;font-weight:700;cursor:pointer;}
+button:hover{border-color:var(--gold);}
+button.on{background:#163329;border-color:var(--emerald);color:#bbf7d0;}
+canvas{width:100%;height:auto;display:block;border-radius:10px;background:#08101a;border:1px solid #1f3047;}
+table{width:100%;border-collapse:collapse;font-size:12.5px;}
+th,td{padding:5px 7px;border-bottom:1px solid rgba(255,255,255,0.08);text-align:left;}
+th{color:var(--cyan);font-size:11px;text-transform:uppercase;}
+.kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:10px;}
+.kpi{background:#152236;border:1px solid var(--border);border-radius:9px;padding:8px;text-align:center;}
+.kpi .l{font-size:10px;text-transform:uppercase;color:var(--muted);}
+.kpi .v{font-size:17px;font-weight:800;color:var(--gold);}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Gale-Shapley Deferred Acceptance &amp; Lattice Polarity Studio</h1>
+  <p class="sub">Compare the Proposer-Optimal (Left proposes) vs Receiver-Optimal (Right proposes) poles of the Birkhoff Stable-Matching Lattice, or scramble into a random matching to see glowing red Blocking Pairs erupt!</p>
+  <div class="grid">
+    <div class="card">
+      <div class="ctrls">
+        <button id="bLeft" class="on" onclick="setMode('left')">Left-Optimal DA</button>
+        <button id="bRight" onclick="setMode('right')">Right-Optimal DA</button>
+        <button id="bRand" onclick="setMode('rand')">Random Matching (Blocks!)</button>
+        <button onclick="newMarket()">New 6x6 Market</button>
+      </div>
+      <canvas id="cv" width="520" height="400"></canvas>
+      <div style="margin-top:8px;font-size:12px;color:var(--muted);">Emerald edges = Stable Matches | Rose dashed edges = Blocking Pairs (both prefer each other over current partners!)</div>
+    </div>
+    <div class="card">
+      <div class="kpis">
+        <div class="kpi"><div class="l">Blocking Pairs</div><div class="v" id="kBlk">0</div></div>
+        <div class="kpi"><div class="l">Left Avg Rank</div><div class="v" id="kLr">-</div></div>
+        <div class="kpi"><div class="l">Right Avg Rank</div><div class="v" id="kRr">-</div></div>
+      </div>
+      <div id="prefTbl"></div>
+    </div>
+  </div>
+</div>
+<script>
+const N = 6;
+const LNAMES = ['A1','A2','A3','A4','A5','A6'];
+const RNAMES = ['B1','B2','B3','B4','B5','B6'];
+let lPref = [], rPref = [], mode = 'left', randPerm = [0,1,2,3,4,5];
+
+function shuf(arr){
+  const a = arr.slice();
+  for(let i=a.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; }
+  return a;
+}
+function runDA(pPref, qPref){
+  const qRank = qPref.map(lst => { const m={}; lst.forEach((v,i)=>m[v]=i); return m; });
+  const nxt = Array(N).fill(0), mp = Array(N).fill(-1), mq = Array(N).fill(-1);
+  const free = Array.from({length:N},(_,i)=>i);
+  while(free.length){
+    const p = free.shift();
+    const q = pPref[p][nxt[p]++];
+    if(mq[q] === -1){ mq[q]=p; mp[p]=q; }
+    else if(qRank[q][p] < qRank[q][mq[q]]){ const old=mq[q]; mp[old]=-1; free.push(old); mq[q]=p; mp[p]=q; }
+    else free.push(p);
+  }
+  return {mp, mq};
+}
+
+function getBlockingPairs(mp, mq){
+  const lRk = lPref.map(lst => { const m={}; lst.forEach((v,i)=>m[v]=i); return m; });
+  const rRk = rPref.map(lst => { const m={}; lst.forEach((v,i)=>m[v]=i); return m; });
+  const blks = [];
+  for(let l=0;l<N;l++){
+    for(let r=0;r<N;r++){
+      if(lRk[l][r] < lRk[l][mp[l]] && rRk[r][l] < rRk[r][mq[r]]) blks.push([l, r]);
+    }
+  }
+  return blks;
+}
+
+function newMarket(){
+  // Bias until Left-Optimal and Right-Optimal differ so lattice polarity is immediately visible!
+  for(let tries=0; tries<40; tries++){
+    lPref = Array.from({length:N}, ()=>shuf([0,1,2,3,4,5]));
+    rPref = Array.from({length:N}, ()=>shuf([0,1,2,3,4,5]));
+    const d1 = runDA(lPref, rPref).mp;
+    const d2 = runDA(rPref, lPref).mq;
+    if(d1.some((v,i)=>v!==d2[i])) break;
+  }
+  randPerm = shuf([0,1,2,3,4,5]);
+  render();
+}
+
+function setMode(m){
+  mode = m;
+  ['bLeft','bRight','bRand'].forEach(id=>document.getElementById(id).className='');
+  document.getElementById(m==='left'?'bLeft':(m==='right'?'bRight':'bRand')).className='on';
+  if(m==='rand') randPerm = shuf([0,1,2,3,4,5]);
+  render();
+}
+
+function render(){
+  let mp, mq;
+  if(mode==='left'){ ({mp, mq} = runDA(lPref, rPref)); }
+  else if(mode==='right'){ const res = runDA(rPref, lPref); mp = res.mq; mq = res.mp; }
+  else { mp = randPerm.slice(); mq = Array(N).fill(0); mp.forEach((r,l)=>mq[r]=l); }
+
+  const blks = getBlockingPairs(mp, mq);
+  const avgL = mp.reduce((s,r,l)=>s + lPref[l].indexOf(r) + 1, 0) / N;
+  const avgR = mq.reduce((s,l,r)=>s + rPref[r].indexOf(l) + 1, 0) / N;
+
+  const kb = document.getElementById('kBlk');
+  kb.textContent = String(blks.length);
+  kb.style.color = blks.length === 0 ? '#4ade80' : '#fb7185';
+  document.getElementById('kLr').textContent = '#' + avgL.toFixed(2);
+  document.getElementById('kRr').textContent = '#' + avgR.toFixed(2);
+
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  ctx.clearRect(0,0,cv.width,cv.height);
+  const yOf = i => 48 + i*60;
+  // Blocking pairs
+  ctx.strokeStyle='#fb7185'; ctx.lineWidth=2; ctx.setLineDash([6,4]);
+  for(const [l,r] of blks){ ctx.beginPath(); ctx.moveTo(110, yOf(l)); ctx.lineTo(410, yOf(r)); ctx.stroke(); }
+  ctx.setLineDash([]);
+  // Match edges
+  for(let l=0;l<N;l++){
+    const r = mp[l];
+    ctx.strokeStyle = blks.length===0 ? '#4ade80' : '#38bdf8';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath(); ctx.moveTo(110, yOf(l)); ctx.lineTo(410, yOf(r)); ctx.stroke();
+  }
+  for(let i=0;i<N;i++){
+    const y = yOf(i);
+    ctx.beginPath(); ctx.arc(110, y, 20, 0, Math.PI*2); ctx.fillStyle='#1e3a5f'; ctx.fill(); ctx.strokeStyle='#38bdf8'; ctx.lineWidth=2; ctx.stroke();
+    ctx.fillStyle='#fff'; ctx.font='bold 12px sans-serif'; ctx.textAlign='center'; ctx.fillText(LNAMES[i], 110, y+4);
+    ctx.beginPath(); ctx.arc(410, y, 20, 0, Math.PI*2); ctx.fillStyle='#3b2714'; ctx.fill(); ctx.strokeStyle='#f0c05a'; ctx.stroke();
+    ctx.fillStyle='#fff4dc'; ctx.fillText(RNAMES[i], 410, y+4);
+  }
+
+  let html = '<table><thead><tr><th>Left</th><th>Preferences (Partner in Gold)</th><th>Right</th><th>Preferences</th></tr></thead><tbody>';
+  for(let i=0;i<N;i++){
+    const lp = lPref[i].map(r => r===mp[i] ? `<strong style="color:#f0c05a">${RNAMES[r]}</strong>` : RNAMES[r]).join(' > ');
+    const rp = rPref[i].map(l => l===mq[i] ? `<strong style="color:#4ade80">${LNAMES[l]}</strong>` : LNAMES[l]).join(' > ');
+    html += `<tr><td><strong>${LNAMES[i]}</strong></td><td>${lp}</td><td><strong>${RNAMES[i]}</strong></td><td>${rp}</td></tr>`;
+  }
+  html += '</tbody></table>';
+  document.getElementById('prefTbl').innerHTML = html;
+}
+newMarket();
+</script>
+</body>
+</html>

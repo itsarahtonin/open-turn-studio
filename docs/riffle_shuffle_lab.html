@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Act CCXXV — Bayer–Diaconis 7-Shuffle Cut-Off Observatory</title>
+<style>
+  :root {
+    --bg: #080d1a; --panel: #11182c; --border: #243356;
+    --text: #e6eefc; --muted: #8fa3c6; --accent: #38bdf8;
+    --gold: #fbbf24; --green: #34d399; --coral: #fb7185;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f4f7fb; --panel: #ffffff; --border: #d5dfee;
+      --text: #0f172a; --muted: #475569; --accent: #0284c7;
+      --gold: #d97706; --green: #059669; --coral: #e11d48;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 10px 12px; max-width: 920px; margin: 0 auto;
+    content-visibility: auto;
+  }
+  .hdr { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  h1 { font-size: 15px; font-weight: 700; }
+  .sub { font-size: 11.5px; color: var(--muted); }
+  .grid { display: grid; grid-template-columns: 1.3fr 1fr; gap: 10px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .ct { font-size: 11.5px; font-weight: 600; color: var(--muted); display: flex; justify-content: space-between; }
+  canvas { width: 100%; height: 245px; display: block; border-radius: 6px; }
+  .controls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    margin-top: 8px; padding: 7px 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  }
+  button {
+    background: transparent; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 5px 10px; font-size: 11.5px; cursor: pointer; font-weight: 600;
+  }
+  button:hover { border-color: var(--accent); }
+  button.go { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.good { background: var(--green); color: #052e16; border-color: var(--green); }
+  .stats {
+    display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .stats b { color: var(--text); font-variant-numeric: tabular-nums; }
+  @media (max-width: 680px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="hdr">
+  <h1>Act CCXXV — Bayer–Diaconis 7-Shuffle Cut-Off Observatory (52-Card Deck)</h1>
+  <div class="sub">Gilbert–Shannon–Reeds binomial riffle shuffles &middot; Watch rising sequences dissolve right at <b>k = 7</b>!</div>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <div class="ct">
+      <span>52-Card Deck Order (Rainbow = Sorted, Dots = Rising Chains)</span>
+      <span id="kBadge">k = 0 shuffles</span>
+    </div>
+    <canvas id="deckCv" width="480" height="245"></canvas>
+  </div>
+  <div class="card">
+    <div class="ct">
+      <span>Exact Bayer–Diaconis TVD(k) Cut-Off Cliff</span>
+      <span id="tvdBadge">TVD = 1.000</span>
+    </div>
+    <canvas id="tvdCv" width="350" height="245"></canvas>
+  </div>
+</div>
+
+<div class="controls">
+  <button id="btnRiffle" class="go">+1 GSR Riffle Shuffle</button>
+  <button id="btnSeven" class="good">Jump to 7 Shuffles</button>
+  <button id="btnReset">Fresh Sorted Deck (k=0)</button>
+  <button id="btnUniform">True Uniform Random</button>
+</div>
+
+<div class="stats">
+  <span>Shuffles <em>k</em>: <b id="stK">0</b></span>
+  <span>Exact TVD(<em>k</em>): <b id="stTvd">1.0000</b></span>
+  <span>Rising Sequences: <b id="stRise">1</b> (Uniform avg: <b>26.5</b>)</span>
+  <span>Card-Shark Hits: <b id="stShark">52</b> / 52 (Uniform: <b>4.5</b>)</span>
+</div>
+
+<script>
+(() => {
+  const deckCv = document.getElementById('deckCv');
+  const dCtx = deckCv.getContext('2d');
+  const tvdCv = document.getElementById('tvdCv');
+  const tCtx = tvdCv.getContext('2d');
+
+  const N = 52;
+  // Exact Bayer-Diaconis (1992) TVD values for N = 52, k = 0..12
+  const EXACT_TVD = [
+    1.00000, 1.00000, 1.00000, 1.00000, 0.99999,
+    0.92373, 0.61354, 0.33406, 0.16716, 0.08542,
+    0.04295, 0.02150, 0.01075
+  ];
+
+  let deck = Array.from({ length: N }, (_, i) => i);
+  let k = 0;
+  let isUniform = false;
+
+  function gsrOnce(arr) {
+    let cut = 0;
+    for (let i = 0; i < N; i++) if (Math.random() < 0.5) cut++;
+    const L = arr.slice(0, cut), R = arr.slice(cut);
+    let li = 0, ri = 0;
+    const out = [];
+    while (li < L.length || ri < R.length) {
+      const rl = L.length - li, rr = R.length - ri;
+      if (Math.random() * (rl + rr) < rl) out.push(L[li++]);
+      else out.push(R[ri++]);
+    }
+    return out;
+  }
+
+  function risingSeqCount(arr) {
+    const pos = new Int32Array(N);
+    for (let i = 0; i < N; i++) pos[arr[i]] = i;
+    let r = 1;
+    for (let c = 0; c < N - 1; c++) if (pos[c + 1] < pos[c]) r++;
+    return r;
+  }
+
+  function sharkHits(arr) {
+    const seen = new Uint8Array(N);
+    const heads = [0];
+    let hits = 0;
+    for (let i = 0; i < N; i++) {
+      const card = arr[i];
+      let guess = heads.length ? heads[0] : seen.indexOf(0);
+      if (card === guess) hits++;
+      seen[card] = 1;
+      const hi = heads.indexOf(card);
+      if (hi >= 0) heads.splice(hi, 1);
+      if (card + 1 < N && !seen[card + 1] && !heads.includes(card + 1)) heads.push(card + 1);
+    }
+    return hits;
+  }
+
+  function drawDeck() {
+    const dark = !window.matchMedia('(prefers-color-scheme: light)').matches;
+    const W = deckCv.width, H = deckCv.height;
+    dCtx.fillStyle = dark ? '#060b16' : '#f1f5f9';
+    dCtx.fillRect(0, 0, W, H);
+
+    const padL = 24, padR = 12, padT = 22, padB = 22;
+    const pw = W - padL - padR, ph = H - padT - padB;
+    const barW = pw / N;
+
+    // Top band: rainbow card-height bar chart (x = deck position, y = card rank 0..51)
+    for (let i = 0; i < N; i++) {
+      const card = deck[i];
+      const hue = (card / N) * 300;
+      const x = padL + i * barW;
+      const y = padT + ph - ((card + 1) / N) * ph;
+      dCtx.fillStyle = `hsl(${hue}, 82%, ${dark ? 58 : 48}%)`;
+      dCtx.fillRect(x + 0.8, y, Math.max(2, barW - 1.6), ((card + 1) / N) * ph * 0.12 + 5);
+      // Faint vertical stem
+      dCtx.fillStyle = `hsla(${hue}, 82%, ${dark ? 58 : 48}%, 0.22)`;
+      dCtx.fillRect(x + 1.5, y + 4, Math.max(1, barW - 3), padT + ph - y - 4);
+    }
+
+    // Highlight rising chains by connecting card c -> c+1 if pos(c) < pos(c+1)
+    const pos = new Int32Array(N);
+    for (let i = 0; i < N; i++) pos[deck[i]] = i;
+    dCtx.strokeStyle = dark ? 'rgba(255,255,255,0.48)' : 'rgba(15,23,42,0.4)';
+    dCtx.lineWidth = 1.1;
+    for (let c = 0; c < N - 1; c++) {
+      if (pos[c] < pos[c + 1]) {
+        const x1 = padL + (pos[c] + 0.5) * barW;
+        const y1 = padT + ph - ((c + 1) / N) * ph + 2;
+        const x2 = padL + (pos[c + 1] + 0.5) * barW;
+        const y2 = padT + ph - ((c + 2) / N) * ph + 2;
+        dCtx.beginPath(); dCtx.moveTo(x1, y1); dCtx.lineTo(x2, y2); dCtx.stroke();
+      }
+    }
+
+    dCtx.fillStyle = dark ? '#93a4c8' : '#475569';
+    dCtx.font = '600 10px system-ui, sans-serif';
+    dCtx.fillText('Card Value (1..52) vs. Deck Position — Notice diagonal rising streaks for k <= 5!', padL, 14);
+    dCtx.fillText('Top of Deck (1)', padL, H - 7);
+    dCtx.fillText('Bottom (52)', W - 70, H - 7);
+  }
+
+  function drawTvd() {
+    const dark = !window.matchMedia('(prefers-color-scheme: light)').matches;
+    const W = tvdCv.width, H = tvdCv.height;
+    tCtx.fillStyle = dark ? '#060b16' : '#f1f5f9';
+    tCtx.fillRect(0, 0, W, H);
+
+    const padL = 34, padR = 14, padT = 20, padB = 26;
+    const pw = W - padL - padR, ph = H - padT - padB;
+
+    // Axes + 0.50 threshold line
+    tCtx.strokeStyle = dark ? '#2a3a63' : '#cbd5e1';
+    tCtx.lineWidth = 1;
+    tCtx.beginPath(); tCtx.moveTo(padL, padT); tCtx.lineTo(padL, padT + ph); tCtx.lineTo(padL + pw, padT + ph); tCtx.stroke();
+
+    const y50 = padT + ph * 0.5;
+    tCtx.strokeStyle = 'rgba(251,191,36,0.45)';
+    tCtx.setLineDash([4, 3]);
+    tCtx.beginPath(); tCtx.moveTo(padL, y50); tCtx.lineTo(padL + pw, y50); tCtx.stroke();
+    tCtx.setLineDash([]);
+
+    // Vertical marker at k = 7
+    const x7 = padL + (7 / 12) * pw;
+    tCtx.strokeStyle = 'rgba(52,211,153,0.45)';
+    tCtx.beginPath(); tCtx.moveTo(x7, padT); tCtx.lineTo(x7, padT + ph); tCtx.stroke();
+
+    // Exact TVD curve
+    tCtx.strokeStyle = '#38bdf8';
+    tCtx.lineWidth = 2.4;
+    tCtx.beginPath();
+    for (let i = 0; i <= 12; i++) {
+      const x = padL + (i / 12) * pw;
+      const y = padT + ph * (1 - EXACT_TVD[i]);
+      if (i === 0) tCtx.moveTo(x, y); else tCtx.lineTo(x, y);
+    }
+    tCtx.stroke();
+
+    // Points
+    for (let i = 0; i <= 12; i++) {
+      const x = padL + (i / 12) * pw;
+      const y = padT + ph * (1 - EXACT_TVD[i]);
+      const active = !isUniform && i === Math.min(12, k);
+      tCtx.fillStyle = active ? '#fbbf24' : (i === 7 ? '#34d399' : '#38bdf8');
+      tCtx.beginPath(); tCtx.arc(x, y, active ? 5.8 : 3.2, 0, Math.PI * 2); tCtx.fill();
+    }
+
+    tCtx.fillStyle = dark ? '#93a4c8' : '#475569';
+    tCtx.font = '600 10px system-ui, sans-serif';
+    tCtx.fillText('1.0', 10, padT + 4);
+    tCtx.fillText('0.5', 10, y50 + 3);
+    tCtx.fillText('0.0', 10, padT + ph + 3);
+    tCtx.fillText('k=0', padL - 6, padT + ph + 15);
+    tCtx.fillStyle = '#34d399';
+    tCtx.fillText('k=7 Cliff!', x7 - 20, padT + 11);
+    tCtx.fillStyle = dark ? '#93a4c8' : '#475569';
+    tCtx.fillText('k=12', padL + pw - 20, padT + ph + 15);
+  }
+
+  function refresh() {
+    drawDeck();
+    drawTvd();
+    const rs = risingSeqCount(deck);
+    const sh = sharkHits(deck);
+    const tvd = isUniform ? 0 : (k <= 12 ? EXACT_TVD[k] : EXACT_TVD[12] / Math.pow(2, k - 12));
+    document.getElementById('kBadge').textContent = isUniform ? 'True Uniform Random' : `k = ${k} shuffles`;
+    document.getElementById('tvdBadge').textContent = `TVD = ${tvd.toFixed(4)}`;
+    document.getElementById('stK').textContent = isUniform ? '\u221E' : k;
+    document.getElementById('stTvd').textContent = tvd.toFixed(5);
+    document.getElementById('stRise').textContent = rs;
+    document.getElementById('stShark').textContent = sh;
+  }
+
+  document.getElementById('btnRiffle').onclick = () => {
+    isUniform = false;
+    deck = gsrOnce(deck);
+    k++;
+    refresh();
+  };
+  document.getElementById('btnSeven').onclick = () => {
+    isUniform = false;
+    deck = Array.from({ length: N }, (_, i) => i);
+    for (let i = 0; i < 7; i++) deck = gsrOnce(deck);
+    k = 7;
+    refresh();
+  };
+  document.getElementById('btnReset').onclick = () => {
+    isUniform = false;
+    deck = Array.from({ length: N }, (_, i) => i);
+    k = 0;
+    refresh();
+  };
+  document.getElementById('btnUniform').onclick = () => {
+    isUniform = true;
+    deck = Array.from({ length: N }, (_, i) => i);
+    for (let i = N - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const t = deck[i]; deck[i] = deck[j]; deck[j] = t;
+    }
+    refresh();
+  };
+
+  refresh();
+})();
+</script>
+</body>
+</html>

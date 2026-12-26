@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CCLXVIII · Metaballs &amp; Marching Squares Isoline Lab</title>
+<style>
+  :root {
+    --bg: #0a0d16;
+    --panel: #121828;
+    --ink: #eaf0fc;
+    --muted: #90a0bd;
+    --border: #24304a;
+    --accent: #f43f5e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 16px 18px 28px; }
+  h1 { margin: 0; font-size: 1.32rem; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin: 3px 0 12px; }
+  .bar {
+    display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px; margin-bottom: 10px;
+    font-size: 0.85rem;
+  }
+  button {
+    font: inherit; padding: 6px 11px; border-radius: 8px;
+    border: 1px solid var(--border); background: #1a2338; color: var(--ink);
+    cursor: pointer;
+  }
+  button.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button:hover { border-color: var(--accent); }
+  label.sl { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+  input[type="range"] { width: 88px; accent-color: var(--accent); }
+  .hud {
+    display: flex; flex-wrap: wrap; gap: 16px;
+    font-size: 0.82rem; color: var(--muted); margin-bottom: 8px;
+    font-variant-numeric: tabular-nums;
+  }
+  .hud strong { color: var(--ink); }
+  canvas {
+    display: block; width: 100%; height: 520px;
+    border-radius: 12px; background: #070a12;
+    border: 1px solid var(--border); cursor: crosshair;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Metaballs &amp; Linear-Interpolated Marching Squares</h1>
+  <p class="sub">Act CCLXVIII (268) · Scalar potential &Phi;(x,y) = &Sigma; r&sup2; / d&sup2; contoured in real time across 16 topological cell cases — move your cursor to fuse liquid droplets!</p>
+
+  <div class="bar">
+    <button id="btnInterp" class="active">Smooth Lerp: ON</button>
+    <button id="btnTopo" class="active">Multi-Isolines: ON</button>
+    <button id="btnGrid">Sample Grid: OFF</button>
+    <button id="btnLava">Lava Buoyancy: OFF</button>
+    <button id="btnAdd">+ Add Orb</button>
+    <button id="btnReset">Reset</button>
+    <label class="sl">Cell Size <input id="cellRange" type="range" min="8" max="28" step="2" value="12" /><span id="cellVal">12 px</span></label>
+    <label class="sl">Threshold <input id="isoRange" type="range" min="0.6" max="1.8" step="0.05" value="1.0" /><span id="isoVal">1.00</span></label>
+  </div>
+
+  <div class="hud">
+    <span>Grid: <strong id="stGrid">0 &times; 0</strong></span>
+    <span>Active Contour Segments: <strong id="stSegs">0</strong></span>
+    <span>Orbs: <strong id="stOrbs">9</strong></span>
+    <span>Tip: Click anywhere to spawn a new orb; toggle Smooth Lerp OFF to see blocky midpoint Marching Squares!</span>
+  </div>
+
+  <canvas id="c"></canvas>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const btnInterp = document.getElementById('btnInterp');
+  const btnTopo = document.getElementById('btnTopo');
+  const btnGrid = document.getElementById('btnGrid');
+  const btnLava = document.getElementById('btnLava');
+  const cellRange = document.getElementById('cellRange');
+  const isoRange = document.getElementById('isoRange');
+  const cellVal = document.getElementById('cellVal');
+  const isoVal = document.getElementById('isoVal');
+  const stGrid = document.getElementById('stGrid');
+  const stSegs = document.getElementById('stSegs');
+  const stOrbs = document.getElementById('stOrbs');
+
+  let W = 960, H = 520;
+  let orbs = [];
+  let smoothLerp = true;
+  let multiIso = true;
+  let showGrid = false;
+  let lavaMode = false;
+  let isVisible = true;
+  const cursor = { active: false, x: 0, y: 0, r: 58 };
+
+  // Marching squares edge pairs for all 16 corner bitmasks (TL=8, TR=4, BR=2, BL=1)
+  // Edges: 0=top, 1=right, 2=bottom, 3=left
+  const CASES = [
+    [],             // 0000
+    [[3, 2]],       // 0001
+    [[2, 1]],       // 0010
+    [[3, 1]],       // 0011
+    [[0, 1]],       // 0100
+    [[3, 0],[2, 1]],// 0101 saddle
+    [[0, 2]],       // 0110
+    [[3, 0]],       // 0111
+    [[0, 3]],       // 1000
+    [[0, 2]],       // 1001
+    [[0, 1],[3, 2]],// 1010 saddle
+    [[0, 1]],       // 1011
+    [[3, 1]],       // 1100
+    [[2, 1]],       // 1101
+    [[3, 2]],       // 1110
+    []              // 1111
+  ];
+
+  function spawnOrb(x, y) {
+    const ang = Math.random() * Math.PI * 2;
+    const spd = 48 + Math.random() * 72;
+    orbs.push({
+      x: x !== undefined ? x : 100 + Math.random() * (W - 200),
+      y: y !== undefined ? y : 80 + Math.random() * (H - 160),
+      vx: Math.cos(ang) * spd,
+      vy: Math.sin(ang) * spd,
+      r: 42 + Math.random() * 34,
+      temp: Math.random()
+    });
+  }
+
+  function resetOrbs() {
+    orbs = [];
+    for (let i = 0; i < 9; i++) spawnOrb();
+  }
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = Math.max(360, canvas.clientWidth || 960);
+    H = 520;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function stepOrbs(dt) {
+    for (const o of orbs) {
+      if (lavaMode) {
+        // Heated bottom rises, cool top sinks
+        const heat = (o.y / H);
+        o.temp += (heat - 0.5) * dt * 0.85;
+        o.temp = Math.max(0, Math.min(1, o.temp));
+        o.vy += (0.48 - o.temp) * 145 * dt;
+        o.vx *= 0.992;
+        o.vy *= 0.992;
+      }
+      o.x += o.vx * dt;
+      o.y += o.vy * dt;
+      const pad = o.r * 0.55;
+      if (o.x < pad) { o.x = pad; o.vx = Math.abs(o.vx); }
+      if (o.x > W - pad) { o.x = W - pad; o.vx = -Math.abs(o.vx); }
+      if (o.y < pad) { o.y = pad; o.vy = Math.abs(o.vy); }
+      if (o.y > H - pad) { o.y = H - pad; o.vy = -Math.abs(o.vy); }
+    }
+  }
+
+  function edgePoint(edge, x, y, step, tl, tr, br, bl, iso) {
+    const lerp = (a, b) => {
+      if (!smoothLerp) return 0.5;
+      const d = b - a;
+      if (Math.abs(d) < 1e-6) return 0.5;
+      return Math.max(0, Math.min(1, (iso - a) / d));
+    };
+    if (edge === 0) return [x + lerp(tl, tr) * step, y];
+    if (edge === 1) return [x + step, y + lerp(tr, br) * step];
+    if (edge === 2) return [x + lerp(bl, br) * step, y + step];
+    return [x, y + lerp(tl, bl) * step];
+  }
+
+  function render() {
+    ctx.clearRect(0, 0, W, H);
+    const step = parseInt(cellRange.value, 10);
+    const cols = Math.ceil(W / step);
+    const rows = Math.ceil(H / step);
+    const field = new Float32Array((rows + 1) * (cols + 1));
+
+    const active = cursor.active ? [...orbs, cursor] : orbs;
+    for (let r = 0; r <= rows; r++) {
+      const py = r * step;
+      for (let c = 0; c <= cols; c++) {
+        const px = c * step;
+        let sum = 0;
+        for (let i = 0; i < active.length; i++) {
+          const o = active[i];
+          const dx = px - o.x, dy = py - o.y;
+          sum += (o.r * o.r) / (dx * dx + dy * dy + 22);
+        }
+        field[r * (cols + 1) + c] = sum;
+      }
+    }
+
+    const baseIso = parseFloat(isoRange.value);
+
+    // Soft glowing interior fill for primary iso
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const v = field[r * (cols + 1) + c];
+        if (v >= baseIso) {
+          const glow = Math.min(1, (v - baseIso) * 0.65);
+          ctx.fillStyle = `rgba(244, 63, 94, ${0.14 + glow * 0.28})`;
+          ctx.fillRect(c * step, r * step, step, step);
+        }
+      }
+    }
+
+    // Optional sample grid overlay
+    if (showGrid) {
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      for (let c = 0; c <= cols; c++) { ctx.moveTo(c * step, 0); ctx.lineTo(c * step, H); }
+      for (let r = 0; r <= rows; r++) { ctx.moveTo(0, r * step); ctx.lineTo(W, r * step); }
+      ctx.stroke();
+    }
+
+    const levels = multiIso
+      ? [
+          { iso: baseIso * 0.45, color: 'rgba(56, 189, 248, 0.45)', lw: 1.2 },
+          { iso: baseIso * 0.70, color: 'rgba(168, 85, 247, 0.68)', lw: 1.6 },
+          { iso: baseIso,        color: '#fb7185', lw: 2.8 },
+          { iso: baseIso * 1.45, color: '#fbbf24', lw: 2.0 },
+          { iso: baseIso * 2.10, color: '#fef08a', lw: 1.5 }
+        ]
+      : [{ iso: baseIso, color: '#fb7185', lw: 2.8 }];
+
+    let totalSegs = 0;
+    for (const lv of levels) {
+      ctx.strokeStyle = lv.color;
+      ctx.lineWidth = lv.lw;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (let r = 0; r < rows; r++) {
+        const y = r * step;
+        const rowOff = r * (cols + 1);
+        const nxtOff = (r + 1) * (cols + 1);
+        for (let c = 0; c < cols; c++) {
+          const tl = field[rowOff + c];
+          const tr = field[rowOff + c + 1];
+          const br = field[nxtOff + c + 1];
+          const bl = field[nxtOff + c];
+          const mask = (tl >= lv.iso ? 8 : 0) | (tr >= lv.iso ? 4 : 0) | (br >= lv.iso ? 2 : 0) | (bl >= lv.iso ? 1 : 0);
+          const segs = CASES[mask];
+          if (segs.length === 0) continue;
+          const x = c * step;
+          for (let s = 0; s < segs.length; s++) {
+            const p0 = edgePoint(segs[s][0], x, y, step, tl, tr, br, bl, lv.iso);
+            const p1 = edgePoint(segs[s][1], x, y, step, tl, tr, br, bl, lv.iso);
+            ctx.moveTo(p0[0], p0[1]);
+            ctx.lineTo(p1[0], p1[1]);
+            totalSegs++;
+          }
+        }
+      }
+      ctx.stroke();
+    }
+
+    stGrid.textContent = `${cols} \u00D7 ${rows}`;
+    stSegs.textContent = totalSegs.toLocaleString();
+    stOrbs.textContent = String(orbs.length);
+  }
+
+  btnInterp.addEventListener('click', () => {
+    smoothLerp = !smoothLerp;
+    btnInterp.classList.toggle('active', smoothLerp);
+    btnInterp.textContent = smoothLerp ? 'Smooth Lerp: ON' : 'Smooth Lerp: OFF';
+  });
+  btnTopo.addEventListener('click', () => {
+    multiIso = !multiIso;
+    btnTopo.classList.toggle('active', multiIso);
+    btnTopo.textContent = multiIso ? 'Multi-Isolines: ON' : 'Multi-Isolines: OFF';
+  });
+  btnGrid.addEventListener('click', () => {
+    showGrid = !showGrid;
+    btnGrid.classList.toggle('active', showGrid);
+    btnGrid.textContent = showGrid ? 'Sample Grid: ON' : 'Sample Grid: OFF';
+  });
+  btnLava.addEventListener('click', () => {
+    lavaMode = !lavaMode;
+    btnLava.classList.toggle('active', lavaMode);
+    btnLava.textContent = lavaMode ? 'Lava Buoyancy: ON' : 'Lava Buoyancy: OFF';
+  });
+  document.getElementById('btnAdd').addEventListener('click', () => spawnOrb());
+  document.getElementById('btnReset').addEventListener('click', resetOrbs);
+  cellRange.addEventListener('input', () => { cellVal.textContent = `${cellRange.value} px`; });
+  isoRange.addEventListener('input', () => { isoVal.textContent = parseFloat(isoRange.value).toFixed(2); });
+
+  canvas.addEventListener('pointermove', (ev) => {
+    const r = canvas.getBoundingClientRect();
+    cursor.active = true;
+    cursor.x = ev.clientX - r.left;
+    cursor.y = ev.clientY - r.top;
+  });
+  canvas.addEventListener('pointerleave', () => { cursor.active = false; });
+  canvas.addEventListener('click', (ev) => {
+    const r = canvas.getBoundingClientRect();
+    spawnOrb(ev.clientX - r.left, ev.clientY - r.top);
+  });
+
+  const io = new IntersectionObserver((entries) => {
+    isVisible = entries.some(e => e.isIntersecting);
+  }, { threshold: 0.05 });
+  io.observe(canvas);
+
+  window.addEventListener('resize', resize);
+  resize();
+  resetOrbs();
+
+  let lastTs = 0;
+  function frame(ts) {
+    const dt = Math.min(0.04, (ts - lastTs) * 0.001 || 0.016);
+    lastTs = ts;
+    if (isVisible) {
+      stepOrbs(dt);
+      render();
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

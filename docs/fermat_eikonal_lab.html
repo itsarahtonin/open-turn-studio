@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Fermat Least-Time Eikonal Wavefront &amp; Mirage Lab — Act CCCLXX</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #080c15; color: #e6edf3;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 12px;
+  }
+  header { text-align: center; max-width: 960px; }
+  h1 { font-size: 1.42rem; color: #f8fafc; }
+  .sub { font-size: 0.84rem; color: #94a3b8; margin-top: 3px; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center;
+    background: #111827; border: 1px solid #24324a; border-radius: 10px; padding: 10px 14px;
+    max-width: 960px; width: 100%;
+  }
+  button, select {
+    background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
+    border-radius: 6px; padding: 6px 12px; font-size: 0.82rem; cursor: pointer;
+  }
+  button:hover, select:hover { background: #293852; border-color: #fbbf24; }
+  label { font-size: 0.8rem; color: #cbd5e1; display: flex; align-items: center; gap: 6px; }
+  input[type=range] { accent-color: #fbbf24; width: 100px; }
+  .stats {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+    max-width: 960px; width: 100%;
+  }
+  .card {
+    background: #111827; border: 1px solid #1f2937; border-radius: 8px;
+    padding: 8px 10px; text-align: center;
+  }
+  .card .k { font-size: 0.71rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.04em; }
+  .card .v { font-size: 1.0rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  canvas {
+    background: #0c1220; border: 1px solid #23314d; border-radius: 10px;
+    max-width: 960px; width: 100%; display: block; cursor: grab; touch-action: none;
+  }
+  canvas:active { cursor: grabbing; }
+  .note { font-size: 0.78rem; color: #94a3b8; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Fermat Least-Time Eikonal PDE (|&nabla;T| = n) &amp; Optical Mirage Lab</h1>
+  <div class="sub">Act CCCLXX &middot; Drag the Emerald Source or Gold Receiver &mdash; Sethian&rsquo;s Fast Marching Method solves wavefronts &amp; rediscovers bent Snell / Mirage rays in real time!</div>
+</header>
+
+<div class="controls">
+  <select id="selMedium">
+    <option value="snell">Air | Glass Slab (Snell's Law Refraction!)</option>
+    <option value="mirage">Desert Heat Mirage (Hot Fast Road at Bottom!)</option>
+    <option value="lens">Graded-Index Luneburg Focusing Lens</option>
+    <option value="canyon">Slow Mountain Barrier (Optimal Detour!)</option>
+  </select>
+  <label>Refractive Contrast <strong id="lblN" style="color:#fbbf24">1.80</strong>
+    <input type="range" id="rngN" min="1.1" max="2.8" step="0.1" value="1.8">
+  </label>
+  <button id="btnWave">Wavefront Contours: ON</button>
+</div>
+
+<div class="stats">
+  <div class="card"><div class="k" style="color:#fbbf24">Fermat Least Time T*</div><div class="v" style="color:#fbbf24" id="stFermat">-</div></div>
+  <div class="card"><div class="k" style="color:#f87171">Straight-Line Time</div><div class="v" style="color:#f87171" id="stStraight">-</div></div>
+  <div class="card"><div class="k" style="color:#34d399">Time Saved by Bending</div><div class="v" style="color:#34d399" id="stSaved">-</div></div>
+</div>
+
+<canvas id="cv" width="960" height="480"></canvas>
+<div class="note">White rings = equal travel-time wavefronts T(x, y) &middot; Gold curve = exact Fermat least-time ray (&minus;&nabla;T) &middot; Dashed coral = naive straight line!</div>
+
+<script>
+const NX = 120, NY = 60, N = NX * NY;
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const offCv = document.createElement('canvas');
+offCv.width = NX; offCv.height = NY;
+const offCtx = offCv.getContext('2d');
+const img = offCtx.createImageData(NX, NY);
+
+let medium = 'snell';
+let nMax = 1.8;
+let showWaves = true;
+let src = [16, 46]; // [gx, gy]
+let dst = [102, 14];
+let nField = new Float32Array(N);
+let TField = new Float32Array(N);
+
+function buildMedium() {
+  for (let y = 0; y < NY; y++) {
+    const fy = y / (NY - 1);
+    for (let x = 0; x < NX; x++) {
+      const fx = x / (NX - 1);
+      let v = 1.0;
+      if (medium === 'snell') {
+        v = fx >= 0.5 ? nMax : 1.0;
+      } else if (medium === 'mirage') {
+        // Bottom y = NY-1 is blazing hot fast air (n = 1.0), top is cool slower air (n = nMax)
+        v = 1.0 + (nMax - 1.0) * (1 - fy);
+      } else if (medium === 'lens') {
+        const d2 = (fx - 0.5)**2 * 2.2 + (fy - 0.5)**2;
+        v = d2 < 0.14 ? (1.0 + (nMax - 1.0) * (1 - d2 / 0.14)) : 1.0;
+      } else {
+        const d = Math.hypot((fx - 0.5) * 1.8, (fy - 0.5));
+        v = d < 0.28 ? nMax * 1.6 : 1.0;
+      }
+      nField[y * NX + x] = v;
+    }
+  }
+}
+
+// Fast Binary Min-Heap for Sethian FMM (< 4 ms on 120x60!)
+function solveFMM() {
+  const INF = 1e12;
+  TField.fill(INF);
+  const frozen = new Uint8Array(N);
+  const h = 1 / (NX - 1);
+  const sIdx = src[1] * NX + src[0];
+  TField[sIdx] = 0;
+
+  const heapT = [0], heapI = [sIdx];
+  function push(t, idx) {
+    heapT.push(t); heapI.push(idx);
+    let k = heapT.length - 1;
+    while (k > 0) {
+      const p = (k - 1) >> 1;
+      if (heapT[p] <= heapT[k]) break;
+      [heapT[p], heapT[k]] = [heapT[k], heapT[p]];
+      [heapI[p], heapI[k]] = [heapI[k], heapI[p]];
+      k = p;
+    }
+  }
+  function pop() {
+    const topI = heapI[0];
+    const lt = heapT.pop(), li = heapI.pop();
+    if (heapT.length > 0) {
+      heapT[0] = lt; heapI[0] = li;
+      let k = 0, len = heapT.length;
+      while (true) {
+        let l = 2 * k + 1, r = l + 1, sm = k;
+        if (l < len && heapT[l] < heapT[sm]) sm = l;
+        if (r < len && heapT[r] < heapT[sm]) sm = r;
+        if (sm === k) break;
+        [heapT[k], heapT[sm]] = [heapT[sm], heapT[k]];
+        [heapI[k], heapI[sm]] = [heapI[sm], heapI[k]];
+        k = sm;
+      }
+    }
+    return topI;
+  }
+
+  function upwind(x, y) {
+    const i = y * NX + x;
+    let tx = Math.min(x > 0 ? TField[i - 1] : INF, x + 1 < NX ? TField[i + 1] : INF);
+    let ty = Math.min(y > 0 ? TField[i - NX] : INF, y + 1 < NY ? TField[i + NX] : INF);
+    const f = h * nField[i];
+    if (tx > ty) { const tmp = tx; tx = ty; ty = tmp; }
+    if (tx + f <= ty) return tx + f;
+    const disc = 2 * f * f - (ty - tx) * (ty - tx);
+    return disc < 0 ? tx + f : 0.5 * (tx + ty + Math.sqrt(disc));
+  }
+
+  while (heapT.length > 0) {
+    const i = pop();
+    if (frozen[i]) continue;
+    frozen[i] = 1;
+    const x = i % NX, y = (i / NX) | 0;
+    const nbs = [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]];
+    for (const [nx, ny] of nbs) {
+      if (nx >= 0 && nx < NX && ny >= 0 && ny < NY) {
+        const ni = ny * NX + nx;
+        if (!frozen[ni]) {
+          const tn = upwind(nx, ny);
+          if (tn < TField[ni]) { TField[ni] = tn; push(tn, ni); }
+        }
+      }
+    }
+  }
+}
+
+function traceRay() {
+  let x = dst[0], y = dst[1];
+  const pts = [[x, y]];
+  for (let step = 0; step < 500; step++) {
+    if (Math.hypot(x - src[0], y - src[1]) < 1.3) { pts.push([src[0], src[1]]); break; }
+    const ix = Math.max(1, Math.min(NX - 2, Math.round(x)));
+    const iy = Math.max(1, Math.min(NY - 2, Math.round(y)));
+    const gx = TField[iy * NX + ix + 1] - TField[iy * NX + ix - 1];
+    const gy = TField[(iy + 1) * NX + ix] - TField[(iy - 1) * NX + ix];
+    const mag = Math.hypot(gx, gy);
+    if (mag < 1e-9) break;
+    x = Math.max(0.5, Math.min(NX - 1.5, x - 0.55 * gx / mag));
+    y = Math.max(0.5, Math.min(NY - 1.5, y - 0.55 * gy / mag));
+    pts.push([x, y]);
+  }
+  return pts;
+}
+
+function straightTime() {
+  const steps = 160;
+  const h = 1 / (NX - 1);
+  let tot = 0;
+  const dx = (dst[0] - src[0]) / steps, dy = (dst[1] - src[1]) / steps;
+  const segLen = Math.hypot(dx, dy) * h;
+  for (let k = 0; k < steps; k++) {
+    const gx = Math.max(0, Math.min(NX - 1, Math.round(src[0] + (k + 0.5) * dx)));
+    const gy = Math.max(0, Math.min(NY - 1, Math.round(src[1] + (k + 0.5) * dy)));
+    tot += segLen * nField[gy * NX + gx];
+  }
+  return tot;
+}
+
+function recomputeAndDraw() {
+  buildMedium();
+  solveFMM();
+  const ray = traceRay();
+  const tFerm = TField[dst[1] * NX + dst[0]];
+  const tStr = straightTime();
+  const savedPct = Math.max(0, 100 * (tStr - tFerm) / Math.max(tStr, 1e-9));
+
+  document.getElementById('stFermat').textContent = tFerm.toFixed(4);
+  document.getElementById('stStraight').textContent = tStr.toFixed(4);
+  document.getElementById('stSaved').textContent = `${savedPct.toFixed(2)}% faster`;
+
+  // Render refractive-index backdrop + equal-time wavefront contours
+  const d = img.data;
+  let ptr = 0;
+  for (let y = 0; y < NY; y++) {
+    for (let x = 0; x < NX; x++) {
+      const i = y * NX + x;
+      const nNorm = Math.min(1, (nField[i] - 1.0) / Math.max(0.1, nMax - 1.0));
+      let R = 14 + 36 * nNorm, G = 24 + 54 * nNorm, B = 48 + 92 * nNorm;
+      if (showWaves) {
+        const phase = (TField[i] * 18) % 1;
+        if (phase < 0.09) { R += 95; G += 110; B += 120; }
+      }
+      d[ptr++] = Math.min(255, R);
+      d[ptr++] = Math.min(255, G);
+      d[ptr++] = Math.min(255, B);
+      d[ptr++] = 255;
+    }
+  }
+  offCtx.putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(offCv, 0, 0, cv.width, cv.height);
+
+  const sx = cv.width / NX, sy = cv.height / NY;
+
+  // Dashed coral straight line comparison
+  ctx.save();
+  ctx.setLineDash([6, 5]);
+  ctx.strokeStyle = 'rgba(248, 113, 113, 0.72)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo((src[0] + 0.5) * sx, (src[1] + 0.5) * sy);
+  ctx.lineTo((dst[0] + 0.5) * sx, (dst[1] + 0.5) * sy);
+  ctx.stroke();
+  ctx.restore();
+
+  // Luminous golden Fermat least-time ray!
+  ctx.beginPath();
+  ctx.strokeStyle = '#fbbf24';
+  ctx.lineWidth = 3.4;
+  ray.forEach(([rx, ry], idx) => {
+    const px = (rx + 0.5) * sx, py = (ry + 0.5) * sy;
+    if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  });
+  ctx.stroke();
+
+  // Source (Emerald) and Receiver (Gold) pins
+  const drawPin = (pt, col, lbl) => {
+    const px = (pt[0] + 0.5) * sx, py = (pt[1] + 0.5) * sy;
+    ctx.beginPath(); ctx.arc(px, py, 9, 0, Math.PI * 2);
+    ctx.fillStyle = col; ctx.fill();
+    ctx.strokeStyle = '#080c15'; ctx.lineWidth = 2.2; ctx.stroke();
+    ctx.fillStyle = '#080c15'; ctx.font = '700 10px monospace'; ctx.textAlign = 'center';
+    ctx.fillText(lbl, px, py + 3.5); ctx.textAlign = 'left';
+  };
+  drawPin(src, '#34d399', 'S');
+  drawPin(dst, '#fbbf24', 'R');
+}
+
+let dragPin = null;
+cv.addEventListener('pointerdown', (e) => {
+  const rect = cv.getBoundingClientRect();
+  const gx = ((e.clientX - rect.left) / rect.width) * NX;
+  const gy = ((e.clientY - rect.top) / rect.height) * NY;
+  if (Math.hypot(gx - src[0], gy - src[1]) < 6) dragPin = 'src';
+  else if (Math.hypot(gx - dst[0], gy - dst[1]) < 6) dragPin = 'dst';
+  else {
+    // Click anywhere moves nearest pin!
+    dragPin = Math.hypot(gx - src[0], gy - src[1]) < Math.hypot(gx - dst[0], gy - dst[1]) ? 'src' : 'dst';
+    movePin(e);
+  }
+});
+function movePin(e) {
+  if (!dragPin) return;
+  const rect = cv.getBoundingClientRect();
+  const gx = Math.max(2, Math.min(NX - 3, Math.round(((e.clientX - rect.left) / rect.width) * NX)));
+  const gy = Math.max(2, Math.min(NY - 3, Math.round(((e.clientY - rect.top) / rect.height) * NY)));
+  if (dragPin === 'src') src = [gx, gy]; else dst = [gx, gy];
+  recomputeAndDraw();
+}
+window.addEventListener('pointermove', movePin);
+window.addEventListener('pointerup', () => { dragPin = null; });
+
+document.getElementById('selMedium').onchange = (e) => {
+  medium = e.target.value;
+  if (medium === 'mirage') { src = [14, 16]; dst = [106, 16]; }
+  else if (medium === 'snell') { src = [16, 46]; dst = [102, 14]; }
+  else { src = [14, 30]; dst = [106, 30]; }
+  recomputeAndDraw();
+};
+document.getElementById('rngN').oninput = (e) => {
+  nMax = parseFloat(e.target.value);
+  document.getElementById('lblN').textContent = nMax.toFixed(2);
+  recomputeAndDraw();
+};
+document.getElementById('btnWave').onclick = (e) => {
+  showWaves = !showWaves;
+  e.target.textContent = 'Wavefront Contours: ' + (showWaves ? 'ON' : 'OFF');
+  recomputeAndDraw();
+};
+
+recomputeAndDraw();
+</script>
+</body>
+</html>

@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act CMLXXXIX (989) — TSP 2-Opt &amp; Simulated Annealing Tour Optimizer Studio</title>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --gold:#f0b94a; --cyan:#58a6ff; --green:#3fb950; --pink:#f778ba; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; }
+  body { background:var(--bg); color:var(--text); padding:18px; }
+  h1 { font-size:1.22rem; color:var(--gold); margin-bottom:4px; }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .bar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; background:var(--card); border:1px solid var(--border); padding:12px; border-radius:10px; margin-bottom:14px; }
+  select, button { background:#21262d; color:var(--text); border:1px solid var(--border); padding:7px 11px; border-radius:6px; font-size:0.82rem; cursor:pointer; }
+  button:hover { border-color:var(--gold); }
+  button.primary { background:#238636; border-color:#2ea043; font-weight:600; }
+  .grid { display:grid; grid-template-columns: 1.45fr 1fr; gap:14px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; }
+  .card h2 { font-size:0.82rem; text-transform:uppercase; letter-spacing:0.07em; color:var(--muted); margin-bottom:10px; }
+  canvas { width:100%; display:block; background:#090d12; border-radius:8px; border:1px solid #21262d; }
+  .kv { display:flex; justify-content:space-between; padding:7px 0; border-bottom:1px solid #21262d; font-size:0.84rem; }
+  .kv span:last-child { font-family:monospace; font-weight:600; color:var(--cyan); }
+</style>
+</head>
+<body>
+<h1>Act CMLXXXIX (989) — TSP 2-Opt &amp; Simulated Annealing Tour Optimizer Studio</h1>
+<div class="sub">Click on the map to add new cities, or launch live Simulated Annealing + 2-Opt untangling to watch chaotic crossings melt into a razor-sharp zero-crossing Euclidean tour!</div>
+<div class="bar">
+  <label style="font-size:0.82rem;color:var(--muted)">Preset:
+    <select id="preset">
+      <option value="rand45">45 Random Cities</option>
+      <option value="clusters">48 Clustered Cities (4 Galaxies)</option>
+      <option value="ring2">40 Concentric Twin Rings</option>
+    </select>
+  </label>
+  <button id="btnSA" class="primary">Run Simulated Annealing + 2-Opt</button>
+  <button id="btn2Opt">Instant 2-Opt Untangle</button>
+  <button id="btnShuffle">Scramble Tour</button>
+</div>
+<div class="grid">
+  <div class="card">
+    <h2>Live Euclidean Tour Map (Click anywhere to drop a city!)</h2>
+    <canvas id="mapCanvas" width="620" height="420" style="height:420px;cursor:crosshair"></canvas>
+  </div>
+  <div class="card">
+    <h2>Annealing Energy &amp; Crossing Telemetry</h2>
+    <div class="kv"><span>Cities (N)</span><span id="stN">—</span></div>
+    <div class="kv"><span>Initial Random Length</span><span id="stInit" style="color:var(--pink)">—</span></div>
+    <div class="kv"><span>Current Tour Length</span><span id="stCur" style="color:var(--cyan)">—</span></div>
+    <div class="kv"><span>Best Found Length</span><span id="stBest" style="color:var(--green)">—</span></div>
+    <div class="kv"><span>Temperature T</span><span id="stTemp" style="color:var(--gold)">—</span></div>
+    <h2 style="margin-top:14px;">Tour Length Cooling Curve</h2>
+    <canvas id="histCanvas" width="380" height="190" style="height:190px"></canvas>
+  </div>
+</div>
+<script>
+let pts = [], tour = [], bestTour = [], bestLen = 0, initLen = 0, hist = [], temp = 0, running = false;
+
+function dist(i, j) { return Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]); }
+function tourLen(t) { let s = 0; for (let i = 0; i < t.length; i++) s += dist(t[i], t[(i + 1) % t.length]); return s; }
+
+function loadPreset() {
+  running = false;
+  const kind = document.getElementById("preset").value;
+  pts = [];
+  if (kind === "clusters") {
+    const centers = [[160, 120], [460, 115], [170, 315], [465, 310]];
+    for (const [cx, cy] of centers)
+      for (let i = 0; i < 12; i++) pts.push([cx + (Math.random()-0.5)*135, cy + (Math.random()-0.5)*110]);
+  } else if (kind === "ring2") {
+    for (let i = 0; i < 24; i++) {
+      const a = (2*Math.PI*i)/24; pts.push([310 + 175*Math.cos(a), 210 + 150*Math.sin(a)]);
+    }
+    for (let i = 0; i < 16; i++) {
+      const a = (2*Math.PI*i)/16 + 0.1; pts.push([310 + 82*Math.cos(a), 210 + 72*Math.sin(a)]);
+    }
+  } else {
+    for (let i = 0; i < 45; i++) pts.push([40 + Math.random()*540, 35 + Math.random()*350]);
+  }
+  scramble();
+}
+
+function scramble() {
+  running = false;
+  tour = pts.map((_, i) => i);
+  for (let i = tour.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [tour[i], tour[j]] = [tour[j], tour[i]];
+  }
+  initLen = tourLen(tour); bestLen = initLen; bestTour = [...tour];
+  hist = [initLen]; temp = 0;
+  render();
+}
+
+function twoOptPass() {
+  const n = tour.length;
+  let imp = true;
+  while (imp) {
+    imp = false;
+    for (let i = 0; i < n - 1; i++) {
+      for (let j = i + 2; j < n; j++) {
+        if (i === 0 && j === n - 1) continue;
+        const a = tour[i], b = tour[i+1], c = tour[j], d = tour[(j+1)%n];
+        if (dist(a, c) + dist(b, d) + 1e-9 < dist(a, b) + dist(c, d)) {
+          for (let l = i + 1, r = j; l < r; l++, r--) [tour[l], tour[r]] = [tour[r], tour[l]];
+          imp = true;
+        }
+      }
+    }
+  }
+  const L = tourLen(tour);
+  if (L < bestLen) { bestLen = L; bestTour = [...tour]; }
+  hist.push(L);
+  render();
+}
+
+function startSA() {
+  if (running) return;
+  temp = 120.0; running = true;
+  const stepFrame = () => {
+    if (!running) return;
+    const n = tour.length;
+    for (let k = 0; k < 220; k++) {
+      const i = Math.floor(Math.random() * (n - 1));
+      const j = i + 1 + Math.floor(Math.random() * (n - 1 - i));
+      if (i === 0 && j === n - 1) continue;
+      const a = tour[i], b = tour[i+1], c = tour[j], d = tour[(j+1)%n];
+      const delta = (dist(a, c) + dist(b, d)) - (dist(a, b) + dist(c, d));
+      if (delta < 0 || Math.random() < Math.exp(-delta / temp)) {
+        for (let l = i + 1, r = j; l < r; l++, r--) [tour[l], tour[r]] = [tour[r], tour[l]];
+      }
+      temp *= 0.9993;
+    }
+    const L = tourLen(tour);
+    if (L < bestLen) { bestLen = L; bestTour = [...tour]; }
+    hist.push(L); if (hist.length > 260) hist.shift();
+    render();
+    if (temp > 0.12) requestAnimationFrame(stepFrame);
+    else { running = false; tour = [...bestTour]; twoOptPass(); }
+  };
+  requestAnimationFrame(stepFrame);
+}
+
+function render() {
+  const curL = tourLen(tour);
+  document.getElementById("stN").textContent = pts.length;
+  document.getElementById("stInit").textContent = initLen.toFixed(1);
+  document.getElementById("stCur").textContent = curL.toFixed(1);
+  document.getElementById("stBest").textContent = bestLen.toFixed(1) + " (−" + (100*(initLen-bestLen)/initLen).toFixed(1) + "%)";
+  document.getElementById("stTemp").textContent = temp.toFixed(2);
+
+  const mc = document.getElementById("mapCanvas"), ctx = mc.getContext("2d");
+  ctx.clearRect(0, 0, mc.width, mc.height);
+  ctx.strokeStyle = running ? "#58a6ff" : "#3fb950";
+  ctx.lineWidth = 2.1;
+  ctx.beginPath();
+  for (let i = 0; i <= tour.length; i++) {
+    const p = pts[tour[i % tour.length]];
+    if (i === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]);
+  }
+  ctx.stroke();
+  for (let i = 0; i < pts.length; i++) {
+    ctx.fillStyle = i === 0 ? "#f778ba" : "#f0b94a";
+    ctx.beginPath(); ctx.arc(pts[i][0], pts[i][1], i === 0 ? 5.2 : 3.8, 0, Math.PI * 2); ctx.fill();
+  }
+
+  const hc = document.getElementById("histCanvas"), hctx = hc.getContext("2d");
+  hctx.clearRect(0, 0, hc.width, hc.height);
+  if (hist.length > 1) {
+    const mx = Math.max(...hist), mn = Math.min(...hist) * 0.92;
+    hctx.strokeStyle = "#f0b94a"; hctx.lineWidth = 2; hctx.beginPath();
+    hist.forEach((v, i) => {
+      const x = 10 + (i / (hist.length - 1)) * (hc.width - 20);
+      const y = hc.height - 14 - ((v - mn) / Math.max(1, mx - mn)) * (hc.height - 28);
+      if (i === 0) hctx.moveTo(x, y); else hctx.lineTo(x, y);
+    });
+    hctx.stroke();
+  }
+}
+
+document.getElementById("mapCanvas").addEventListener("click", e => {
+  const cv = e.currentTarget, r = cv.getBoundingClientRect();
+  pts.push([(e.clientX - r.left) * (cv.width / r.width), (e.clientY - r.top) * (cv.height / r.height)]);
+  tour.push(pts.length - 1);
+  initLen = Math.max(initLen, tourLen(tour)); bestLen = tourLen(tour); bestTour = [...tour];
+  render();
+});
+document.getElementById("preset").onchange = loadPreset;
+document.getElementById("btnSA").onclick = startSA;
+document.getElementById("btn2Opt").onclick = () => { running = false; twoOptPass(); };
+document.getElementById("btnShuffle").onclick = scramble;
+loadPreset();
+</script>
+</body>
+</html>

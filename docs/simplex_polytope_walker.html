@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DCII (602) — 2D Simplex LP Polytope &amp; Dual Shadow-Price Lab</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --panel: #131823;
+    --border: #252f42;
+    --gold: #f5bf5b;
+    --cyan: #5cc8ff;
+    --ok: #52d1a0;
+    --rose: #ff6b7a;
+    --text: #e6edf7;
+    --muted: #8a95aa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at 25% 10%, #172030 0%, var(--bg) 72%);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px 14px 28px;
+  }
+  header {
+    width: 100%;
+    max-width: 1160px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  h1 { margin: 0; font-size: 1.22rem; color: var(--ok); }
+  .sub { color: var(--muted); font-size: 0.85rem; }
+  .layout {
+    width: 100%;
+    max-width: 1160px;
+    display: grid;
+    grid-template-columns: minmax(320px, 640px) 1fr;
+    gap: 15px;
+    align-items: start;
+  }
+  @media (max-width: 920px) { .layout { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 14px;
+    box-shadow: 0 18px 40px rgba(0,0,0,0.45);
+  }
+  canvas#lp {
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    max-width: 610px;
+    border-radius: 10px;
+    background: #080c12;
+    cursor: crosshair;
+    display: block;
+  }
+  .sec { margin-bottom: 13px; }
+  .sec-title {
+    font-size: 0.76rem;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--cyan);
+    margin-bottom: 6px;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 7px; }
+  button {
+    background: #1d2536;
+    color: var(--text);
+    border: 1px solid #313d56;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 0.81rem;
+    cursor: pointer;
+  }
+  button:hover { background: #273248; border-color: var(--ok); }
+  button.active {
+    background: rgba(82,209,160,0.18);
+    border-color: var(--ok);
+    color: var(--ok);
+    font-weight: 600;
+  }
+  .ctrl { margin-bottom: 8px; }
+  .ctrl label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.8rem;
+    color: var(--muted);
+    margin-bottom: 2px;
+  }
+  .ctrl label span { color: var(--text); font-family: ui-monospace, monospace; }
+  input[type="range"] { width: 100%; accent-color: var(--ok); }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.76rem;
+  }
+  th, td {
+    padding: 5px 6px;
+    border-bottom: 1px solid #202838;
+    text-align: left;
+  }
+  th { color: var(--muted); }
+  .bind { color: var(--gold); font-weight: 700; }
+  .slack { color: #6e7b94; }
+  .dual-box {
+    background: #0a0f18;
+    border: 1px solid #222e42;
+    border-radius: 9px;
+    padding: 9px 11px;
+    font-family: ui-monospace, monospace;
+    font-size: 0.8rem;
+    line-height: 1.5;
+    color: #d6e2f5;
+  }
+  .dual-box b { color: var(--gold); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DCII (602) · 2D Simplex LP Polytope &amp; Dual Shadow-Price Observatory</h1>
+  <div class="sub">Click/drag anywhere on the plot to rotate objective vector c = (c₁, c₂) · Watch Simplex hop corners &amp; Complementary Slackness light up binding constraints!</div>
+</header>
+
+<div class="layout">
+  <div class="card">
+    <canvas id="lp" width="600" height="600"></canvas>
+  </div>
+
+  <div class="card">
+    <div class="sec">
+      <div class="sec-title">Polytope Presets</div>
+      <div class="row" id="presetBtns">
+        <button data-p="factory" class="active">Factory 5-Wall</button>
+        <button data-p="diamond">Octagon Gem</button>
+        <button data-p="degenerate">Degenerate 3-Way Vertex</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">Objective Direction c = (c₁, c₂) &amp; Constraint Caps</div>
+      <div class="ctrl">
+        <label>Objective Angle θ <span id="valAng">35°</span></label>
+        <input id="slAng" type="range" min="-180" max="180" step="1" value="35">
+      </div>
+      <div id="rhsSliders"></div>
+      <div class="row">
+        <button id="btnSpin">▶ Orbit Objective c</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">Strong Duality Certificate (cᵀx* == bᵀy*)</div>
+      <div id="dualBox" class="dual-box"></div>
+    </div>
+
+    <div class="sec" style="margin-bottom:0">
+      <div class="sec-title">Constraints, Slack &amp; Dual Shadow Prices yᵢ</div>
+      <table>
+        <thead>
+          <tr><th>Constraint</th><th>Slack sᵢ</th><th>Shadow yᵢ</th><th>Status</th></tr>
+        </thead>
+        <tbody id="conTable"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('lp');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+const PAD = 48, XMAX = 10.5, YMAX = 10.5;
+
+const PRESETS = {
+  factory: [
+    { name: 'Steel  x + 2y ≤ b₁',  a: 1.0, b: 2.0, rhs: 14.0, min: 4, max: 22 },
+    { name: 'Labor  2x + y ≤ b₂',  a: 2.0, b: 1.0, rhs: 15.0, min: 4, max: 22 },
+    { name: 'Power  x + y ≤ b₃',   a: 1.0, b: 1.0, rhs: 9.5,  min: 3, max: 16 },
+    { name: 'Cap-X  x ≤ b₄',       a: 1.0, b: 0.0, rhs: 6.5,  min: 2, max: 10 },
+    { name: 'Cap-Y  y ≤ b₅',       a: 0.0, b: 1.0, rhs: 6.2,  min: 2, max: 10 }
+  ],
+  diamond: [
+    { name: 'C1  x + 3y ≤ b₁',  a: 1.0, b: 3.0, rhs: 22.0, min: 8, max: 30 },
+    { name: 'C2  3x + y ≤ b₂',  a: 3.0, b: 1.0, rhs: 22.0, min: 8, max: 30 },
+    { name: 'C3  x + y ≤ b₃',   a: 1.0, b: 1.0, rhs: 11.2, min: 4, max: 16 },
+    { name: 'C4  2x − y ≤ b₄',  a: 2.0, b: -1.0, rhs: 11.0, min: 4, max: 16 },
+    { name: 'C5 −x + 2y ≤ b₅',  a: -1.0, b: 2.0, rhs: 11.0, min: 4, max: 16 }
+  ],
+  degenerate: [
+    { name: 'C1  x + y ≤ b₁',   a: 1.0, b: 1.0, rhs: 10.0, min: 4, max: 16 },
+    { name: 'C2  2x + y ≤ b₂',  a: 2.0, b: 1.0, rhs: 15.0, min: 6, max: 22 },
+    { name: 'C3  x + 2y ≤ b₃',  a: 1.0, b: 2.0, rhs: 15.0, min: 6, max: 22 },
+    { name: 'C4  x ≤ b₄',       a: 1.0, b: 0.0, rhs: 7.0,  min: 2, max: 10 },
+    { name: 'C5  y ≤ b₅',       a: 0.0, b: 1.0, rhs: 7.0,  min: 2, max: 10 }
+  ]
+};
+
+let cons = [];
+let objAng = 35 * Math.PI / 180;
+let spinning = false;
+
+function w2p(x, y) {
+  return [
+    PAD + (x / XMAX) * (W - 2 * PAD),
+    H - PAD - (y / YMAX) * (H - 2 * PAD)
+  ];
+}
+function p2w(px, py) {
+  return [
+    ((px - PAD) / (W - 2 * PAD)) * XMAX,
+    ((H - PAD - py) / (H - 2 * PAD)) * YMAX
+  ];
+}
+
+function loadPreset(key) {
+  cons = PRESETS[key].map(c => ({ ...c }));
+  const box = document.getElementById('rhsSliders');
+  box.innerHTML = '';
+  cons.forEach((c, idx) => {
+    const div = document.createElement('div');
+    div.className = 'ctrl';
+    div.innerHTML = `<label>${c.name} <span id="rhsV${idx}">${c.rhs.toFixed(1)}</span></label>` +
+      `<input type="range" min="${c.min}" max="${c.max}" step="0.2" value="${c.rhs}" data-i="${idx}">`;
+    div.querySelector('input').oninput = (e) => {
+      cons[idx].rhs = +e.target.value;
+      document.getElementById('rhsV' + idx).textContent = cons[idx].rhs.toFixed(1);
+      render();
+    };
+    box.appendChild(div);
+  });
+  render();
+}
+
+// Compute exact convex feasible polygon via Sutherland-Hodgman half-plane clipping on [0, XMAX] x [0, YMAX]
+function clipPolygon() {
+  let poly = [[0, 0], [XMAX, 0], [XMAX, YMAX], [0, YMAX]];
+  const allCons = [
+    ...cons,
+    { a: -1, b: 0, rhs: 0 }, // x >= 0
+    { a: 0, b: -1, rhs: 0 }  // y >= 0
+  ];
+  for (const c of allCons) {
+    if (poly.length === 0) break;
+    const out = [];
+    for (let i = 0; i < poly.length; i++) {
+      const p1 = poly[i], p2 = poly[(i + 1) % poly.length];
+      const d1 = c.a * p1[0] + c.b * p1[1] - c.rhs;
+      const d2 = c.a * p2[0] + c.b * p2[1] - c.rhs;
+      const in1 = d1 <= 1e-9, in2 = d2 <= 1e-9;
+      if (in1 && in2) out.push(p2);
+      else if (in1 && !in2) {
+        const t = d1 / (d1 - d2);
+        out.push([p1[0] + t * (p2[0] - p1[0]), p1[1] + t * (p2[1] - p1[1])]);
+      } else if (!in1 && in2) {
+        const t = d1 / (d1 - d2);
+        out.push([p1[0] + t * (p2[0] - p1[0]), p1[1] + t * (p2[1] - p1[1])]);
+        out.push(p2);
+      }
+    }
+    // Remove near-duplicate vertices
+    poly = [];
+    for (const pt of out) {
+      if (poly.length === 0 || Math.hypot(pt[0] - poly[poly.length - 1][0], pt[1] - poly[poly.length - 1][1]) > 1e-6) {
+        poly.push(pt);
+      }
+    }
+    if (poly.length > 1 && Math.hypot(poly[0][0] - poly[poly.length - 1][0], poly[0][1] - poly[poly.length - 1][1]) < 1e-6) {
+      poly.pop();
+    }
+  }
+  return poly;
+}
+
+// Simplex vertex-walk from origin (0,0) along improving polygon edges!
+function simplexWalk(poly, cx, cy) {
+  if (poly.length === 0) return { opt: [0, 0], z: 0, path: [] };
+  let curIdx = 0;
+  let bestDist = Infinity;
+  poly.forEach((p, i) => { const d = Math.hypot(p[0], p[1]); if (d < bestDist) { bestDist = d; curIdx = i; } });
+  const val = (i) => cx * poly[i][0] + cy * poly[i][1];
+  const path = [poly[curIdx]];
+  for (let step = 0; step < poly.length + 2; step++) {
+    const prev = (curIdx - 1 + poly.length) % poly.length;
+    const next = (curIdx + 1) % poly.length;
+    const vc = val(curIdx), vp = val(prev), vn = val(next);
+    if (vn >= vp && vn > vc + 1e-7) curIdx = next;
+    else if (vp > vc + 1e-7) curIdx = prev;
+    else break;
+    path.push(poly[curIdx]);
+  }
+  // Global best vertex guarantee
+  let bestI = 0, bestV = -Infinity;
+  poly.forEach((p, i) => { const v = cx * p[0] + cy * p[1]; if (v > bestV) { bestV = v; bestI = i; } });
+  return { opt: poly[bestI], z: bestV, path };
+}
+
+// Compute exact dual shadow prices y >= 0 at optimal vertex x* via 2x2 active constraint pairs!
+function solveDualShadowPrices(opt, cx, cy) {
+  // Include implicit x>=0 (id -1) and y>=0 (id -2)
+  const active = [];
+  cons.forEach((c, i) => {
+    if (Math.abs(c.a * opt[0] + c.b * opt[1] - c.rhs) < 1e-4) active.push({ idx: i, a: c.a, b: c.b });
+  });
+  if (opt[0] < 1e-4) active.push({ idx: -1, a: -1, b: 0 });
+  if (opt[1] < 1e-4) active.push({ idx: -2, a: 0, b: -1 });
+
+  const y = new Array(cons.length).fill(0);
+  // Find pair of active normals whose nonnegative linear combination equals (cx, cy)!
+  for (let i = 0; i < active.length; i++) {
+    // Check single constraint match first
+    const c1 = active[i];
+    if (Math.abs(c1.a * cy - c1.b * cx) < 1e-5) {
+      const lam = (Math.abs(c1.a) > Math.abs(c1.b)) ? cx / c1.a : cy / c1.b;
+      if (lam >= -1e-6) {
+        if (c1.idx >= 0) y[c1.idx] = Math.max(0, lam);
+        return y;
+      }
+    }
+    for (let j = i + 1; j < active.length; j++) {
+      const c2 = active[j];
+      const det = c1.a * c2.b - c2.a * c1.b;
+      if (Math.abs(det) < 1e-8) continue;
+      const y1 = (cx * c2.b - c2.a * cy) / det;
+      const y2 = (c1.a * cy - cx * c1.b) / det;
+      if (y1 >= -1e-6 && y2 >= -1e-6) {
+        if (c1.idx >= 0) y[c1.idx] = Math.max(0, y1);
+        if (c2.idx >= 0) y[c2.idx] = Math.max(0, y2);
+        return y;
+      }
+    }
+  }
+  return y;
+}
+
+function render() {
+  const cx = Math.cos(objAng) * 5.0;
+  const cy = Math.sin(objAng) * 5.0;
+  const poly = clipPolygon();
+  const { opt, z, path } = simplexWalk(poly, cx, cy);
+  const yDual = solveDualShadowPrices(opt, cx, cy);
+
+  ctx.fillStyle = '#080c12';
+  ctx.fillRect(0, 0, W, H);
+
+  // Coordinate grid
+  ctx.strokeStyle = '#151e2e'; ctx.lineWidth = 1;
+  ctx.font = '10px ui-monospace, monospace'; ctx.fillStyle = '#6c7a93';
+  for (let k = 0; k <= 10; k++) {
+    const [gx] = w2p(k, 0);
+    const [, gy] = w2p(0, k);
+    ctx.beginPath(); ctx.moveTo(gx, PAD); ctx.lineTo(gx, H - PAD); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(PAD, gy); ctx.lineTo(W - PAD, gy); ctx.stroke();
+    if (k % 2 === 0) {
+      ctx.fillText(k, gx - 4, H - PAD + 16);
+      ctx.fillText(k, PAD - 20, gy + 4);
+    }
+  }
+  // Axes
+  const [ox, oy] = w2p(0, 0);
+  ctx.strokeStyle = '#384660'; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.moveTo(PAD, oy); ctx.lineTo(W - PAD, oy); ctx.moveTo(ox, H - PAD); ctx.lineTo(ox, PAD); ctx.stroke();
+
+  // Draw Feasible Convex Polytope
+  if (poly.length >= 3) {
+    ctx.fillStyle = 'rgba(82, 209, 160, 0.16)';
+    ctx.strokeStyle = '#52d1a0';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    poly.forEach((pt, i) => {
+      const [px, py] = w2p(pt[0], pt[1]);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Draw Constraint Half-Plane Boundary Lines (highlight binding walls in gold!)
+  cons.forEach((c, idx) => {
+    const slack = c.rhs - (c.a * opt[0] + c.b * opt[1]);
+    const isBind = Math.abs(slack) < 1e-3 && yDual[idx] > 1e-4;
+    ctx.strokeStyle = isBind ? '#f5bf5b' : 'rgba(92, 200, 255, 0.35)';
+    ctx.lineWidth = isBind ? 2.6 : 1.2;
+    // Intersect a*x + b*y = rhs with bounding box [0, XMAX] x [0, YMAX]
+    const pts = [];
+    if (Math.abs(c.b) > 1e-6) {
+      for (const x of [0, XMAX]) {
+        const y = (c.rhs - c.a * x) / c.b;
+        if (y >= -0.2 && y <= YMAX + 0.2) pts.push([x, y]);
+      }
+    }
+    if (Math.abs(c.a) > 1e-6) {
+      for (const y of [0, YMAX]) {
+        const x = (c.rhs - c.b * y) / c.a;
+        if (x >= -0.2 && x <= XMAX + 0.2) pts.push([x, y]);
+      }
+    }
+    if (pts.length >= 2) {
+      const p0 = w2p(pts[0][0], pts[0][1]), p1 = w2p(pts[1][0], pts[1][1]);
+      ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.stroke();
+    }
+  });
+
+  // Draw iso-profit objective hyperplane sweeping through optimal vertex x*!
+  const [optX, optY] = w2p(opt[0], opt[1]);
+  const dirX = -cy, dirY = cx; // tangent to c^T x = z*
+  const mag = Math.hypot(dirX, dirY) || 1;
+  const tx = (dirX / mag) * 260, ty = -(dirY / mag) * 260;
+  ctx.strokeStyle = 'rgba(255, 107, 122, 0.85)';
+  ctx.lineWidth = 2.0;
+  ctx.setLineDash([7, 5]);
+  ctx.beginPath(); ctx.moveTo(optX - tx, optY - ty); ctx.lineTo(optX + tx, optY + ty); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Draw Objective Gradient Vector c from center of polytope or origin
+  const [vx, vy] = w2p(cx * 0.45 + 2.5, cy * 0.45 + 2.5);
+  const [sx, sy] = w2p(2.5, 2.5);
+  ctx.strokeStyle = '#ff6b7a'; ctx.lineWidth = 2.8;
+  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(vx, vy); ctx.stroke();
+  ctx.fillStyle = '#ff6b7a';
+  ctx.beginPath(); ctx.arc(vx, vy, 5, 0, Math.PI * 2); ctx.fill();
+  ctx.font = 'bold 12px ui-monospace, monospace';
+  ctx.fillText('∇z = c', vx + 8, vy - 6);
+
+  // Draw Simplex Vertex-Walking Path from (0,0) -> x*!
+  if (path.length >= 2) {
+    ctx.strokeStyle = '#f5bf5b'; ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    path.forEach((pt, i) => {
+      const [px, py] = w2p(pt[0], pt[1]);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+    path.forEach((pt, i) => {
+      const [px, py] = w2p(pt[0], pt[1]);
+      ctx.fillStyle = i === path.length - 1 ? '#f5bf5b' : '#ffffff';
+      ctx.beginPath(); ctx.arc(px, py, i === path.length - 1 ? 7.5 : 4.2, 0, Math.PI * 2); ctx.fill();
+    });
+  }
+
+  // Update Strong Duality & Shadow-Price Table!
+  let dualObj = 0;
+  cons.forEach((c, i) => { dualObj += c.rhs * yDual[i]; });
+  const gap = Math.abs(z - dualObj);
+  document.getElementById('dualBox').innerHTML =
+    `Primal Opt  x* = (<b>${opt[0].toFixed(2)}</b>, <b>${opt[1].toFixed(2)}</b>)<br>` +
+    `Primal Val  cᵀx* = <b>${z.toFixed(4)}</b> &nbsp;|&nbsp; Dual Val bᵀy* = <b>${dualObj.toFixed(4)}</b><br>` +
+    `Duality Gap |cᵀx* − bᵀy*| = <b style="color:#52d1a0">${gap.toExponential(1)}</b> &nbsp;(Simplex hops: ${Math.max(0, path.length - 1)})`;
+
+  document.getElementById('conTable').innerHTML = cons.map((c, i) => {
+    const slack = Math.max(0, c.rhs - (c.a * opt[0] + c.b * opt[1]));
+    const bind = slack < 1e-3;
+    return `<tr class="${bind ? 'bind' : 'slack'}">
+      <td>${c.name.split('≤')[0]}≤ ${c.rhs.toFixed(1)}</td>
+      <td>${slack.toFixed(2)}</td>
+      <td>${yDual[i].toFixed(3)}</td>
+      <td>${bind ? (yDual[i] > 1e-4 ? 'BINDING (y>0)' : 'TIGHT (y=0)') : 'SLACK (y=0)'}</td>
+    </tr>`;
+  }).join('');
+}
+
+let dragging = false;
+function updateAngleFromPointer(e) {
+  const r = canvas.getBoundingClientRect();
+  const [wx, wy] = p2w(((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H);
+  objAng = Math.atan2(wy - 2.5, wx - 2.5);
+  const deg = Math.round(objAng * 180 / Math.PI);
+  document.getElementById('slAng').value = deg;
+  document.getElementById('valAng').textContent = deg + '°';
+  render();
+}
+canvas.addEventListener('pointerdown', (e) => { dragging = true; updateAngleFromPointer(e); });
+canvas.addEventListener('pointermove', (e) => { if (dragging) updateAngleFromPointer(e); });
+window.addEventListener('pointerup', () => { dragging = false; });
+
+document.getElementById('slAng').oninput = (e) => {
+  objAng = (+e.target.value) * Math.PI / 180;
+  document.getElementById('valAng').textContent = e.target.value + '°';
+  render();
+};
+document.querySelectorAll('#presetBtns button').forEach(b => {
+  b.onclick = () => {
+    document.querySelectorAll('#presetBtns button').forEach(x => x.classList.toggle('active', x === b));
+    loadPreset(b.dataset.p);
+  };
+});
+document.getElementById('btnSpin').onclick = (e) => {
+  spinning = !spinning;
+  e.target.textContent = spinning ? '⏸ Stop Orbit' : '▶ Orbit Objective c';
+  e.target.classList.toggle('active', spinning);
+};
+
+function anim() {
+  if (spinning) {
+    objAng += 0.015;
+    if (objAng > Math.PI) objAng -= 2 * Math.PI;
+    const deg = Math.round(objAng * 180 / Math.PI);
+    document.getElementById('slAng').value = deg;
+    document.getElementById('valAng').textContent = deg + '°';
+    render();
+  }
+  requestAnimationFrame(anim);
+}
+
+loadPreset('factory');
+requestAnimationFrame(anim);
+</script>
+</body>
+</html>

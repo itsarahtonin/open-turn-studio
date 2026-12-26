@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,560: Traveling Salesperson 2-Opt &amp; Simulated Annealing Studio</title>
+<style>
+  :root {
+    --bg: #070c15; --panel: #10192a; --border: #1e2d48;
+    --text: #e2e8f0; --muted: #94a3b8;
+    --tour: #34d399; --swap: #fbbf24; --cross: #f43f5e; --city: #38bdf8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; padding: 18px; }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { font-size: 1.35rem; font-weight: 700; margin-bottom: 4px; color: #f8fafc; }
+  .sub { color: var(--muted); font-size: 0.88rem; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: 1fr 310px; gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  canvas { width: 100%; height: 485px; display: block; background: #050911; border-radius: 8px; border: 1px solid #162238; cursor: crosshair; }
+  .btns { display: flex; gap: 8px; margin-bottom: 10px; }
+  button { flex: 1; background: #1e293b; color: #f1f5f9; border: 1px solid #334155; border-radius: 6px; padding: 8px; cursor: pointer; font-weight: 600; font-size: 0.8rem; }
+  button:hover { background: #334155; }
+  button.primary { background: #10b981; color: #032016; border-color: #34d399; }
+  button.sa { background: #f59e0b; color: #1c1000; border-color: #fbbf24; }
+  .stat { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #17233a; font-size: 0.84rem; }
+  .stat:last-child { border-bottom: none; }
+  .hint { margin-top: 10px; font-size: 0.78rem; color: var(--muted); line-height: 1.45; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act 1,560: Traveling Salesperson 2-Opt &amp; Simulated Annealing Studio</h1>
+  <div class="sub">Click anywhere to add cities, compare Nearest Neighbor against animated 2-Opt uncrossing and Simulated Annealing, and watch every edge intersection vanish.</div>
+  <div class="grid">
+    <div class="card">
+      <canvas id="tsp" width="760" height="485"></canvas>
+    </div>
+    <div class="card">
+      <div class="btns">
+        <button id="optBtn" class="primary">Run 2-Opt Uncross</button>
+        <button id="saBtn" class="sa">Run Sim. Annealing</button>
+      </div>
+      <div class="btns">
+        <button id="nnBtn">Nearest Neighbor</button>
+        <button id="shufBtn">Scramble Tour</button>
+      </div>
+      <div class="btns">
+        <button id="newBtn">New 36 Cities</button>
+      </div>
+      <div class="stat"><span>Cities (N)</span><strong id="nOut">36</strong></div>
+      <div class="stat"><span>Initial Length</span><strong id="initOut">0</strong></div>
+      <div class="stat"><span>Current Length</span><strong id="curOut" style="color:var(--tour)">0</strong></div>
+      <div class="stat"><span>Best Found</span><strong id="bestOut" style="color:var(--swap)">0</strong></div>
+      <div class="stat"><span>Edge Crossings</span><strong id="crossOut" style="color:var(--cross)">0</strong></div>
+      <div class="stat"><span>SA Temperature</span><strong id="tempOut">0.00</strong></div>
+      <div class="hint" id="msgOut">Click canvas to drop extra cities. Any Euclidean TSP optimal tour is guaranteed to have zero intersecting edges.</div>
+    </div>
+  </div>
+</div>
+<script>
+const canvas = document.getElementById('tsp');
+const ctx = canvas.getContext('2d');
+let pts = [];
+let tour = [];
+let bestTour = [];
+let initLen = 0, bestLen = Infinity;
+let timer = null;
+let saTemp = 0;
+
+function dist(i, j) { return Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y); }
+function tourLen(tr) {
+  let s = 0;
+  for (let i = 0; i < tr.length; i++) s += dist(tr[i], tr[(i + 1) % tr.length]);
+  return s;
+}
+function orient(a, b, c) { return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x); }
+function intersects(a, b, c, d) {
+  return orient(a, b, c) * orient(a, b, d) < -1e-6 && orient(c, d, a) * orient(c, d, b) < -1e-6;
+}
+function findCrossings(tr) {
+  const hits = new Set();
+  const n = tr.length;
+  for (let i = 0; i < n; i++) {
+    const a = pts[tr[i]], b = pts[tr[(i + 1) % n]];
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue;
+      const c = pts[tr[j]], d = pts[tr[(j + 1) % n]];
+      if (intersects(a, b, c, d)) { hits.add(i); hits.add(j); }
+    }
+  }
+  return hits;
+}
+
+function stopAnim() {
+  if (timer) { clearInterval(timer); timer = null; }
+}
+
+function seedCities(count) {
+  stopAnim();
+  pts = [];
+  for (let i = 0; i < count; i++) {
+    pts.push({ x: 42 + Math.random() * (canvas.width - 84), y: 40 + Math.random() * (canvas.height - 80) });
+  }
+  tour = Array.from({length: count}, (_, i) => i);
+  initLen = tourLen(tour);
+  bestLen = initLen;
+  bestTour = tour.slice();
+  saTemp = 0;
+  render();
+}
+
+function runNearestNeighbor() {
+  stopAnim();
+  const n = pts.length;
+  const vis = new Set([0]);
+  tour = [0];
+  while (tour.length < n) {
+    const cur = tour[tour.length - 1];
+    let nxt = -1, bd = Infinity;
+    for (let i = 0; i < n; i++) {
+      if (!vis.has(i)) {
+        const d = dist(cur, i);
+        if (d < bd) { bd = d; nxt = i; }
+      }
+    }
+    vis.add(nxt); tour.push(nxt);
+  }
+  const l = tourLen(tour);
+  if (l < bestLen) { bestLen = l; bestTour = tour.slice(); }
+  render();
+}
+
+function runTwoOptAnim() {
+  stopAnim();
+  timer = setInterval(() => {
+    const n = tour.length;
+    let swapped = false;
+    for (let i = 0; i < n - 1 && !swapped; i++) {
+      for (let j = i + 2; j < n; j++) {
+        if (i === 0 && j === n - 1) continue;
+        const a = tour[i], b = tour[i + 1], c = tour[j], d = tour[(j + 1) % n];
+        if (dist(a, c) + dist(b, d) < dist(a, b) + dist(c, d) - 1e-6) {
+          const slice = tour.slice(i + 1, j + 1).reverse();
+          tour.splice(i + 1, j - i, ...slice);
+          swapped = true;
+          break;
+        }
+      }
+    }
+    const l = tourLen(tour);
+    if (l < bestLen) { bestLen = l; bestTour = tour.slice(); }
+    render();
+    if (!swapped) {
+      stopAnim();
+      document.getElementById('msgOut').textContent = '2-Opt converged to a crossing-free local optimum!';
+    }
+  }, 45);
+}
+
+function runSimAnneal() {
+  stopAnim();
+  saTemp = 120.0;
+  timer = setInterval(() => {
+    const n = tour.length;
+    for (let step = 0; step < 35; step++) {
+      let i = Math.floor(Math.random() * n);
+      let j = Math.floor(Math.random() * n);
+      if (i > j) [i, j] = [j, i];
+      if (j - i < 2 || (i === 0 && j === n - 1)) continue;
+      const a = tour[i], b = tour[i + 1], c = tour[j], d = tour[(j + 1) % n];
+      const delta = (dist(a, c) + dist(b, d)) - (dist(a, b) + dist(c, d));
+      if (delta < 0 || Math.random() < Math.exp(-delta / Math.max(1e-4, saTemp))) {
+        const slice = tour.slice(i + 1, j + 1).reverse();
+        tour.splice(i + 1, j - i, ...slice);
+      }
+    }
+    saTemp *= 0.965;
+    const l = tourLen(tour);
+    if (l < bestLen) { bestLen = l; bestTour = tour.slice(); }
+    render();
+    if (saTemp < 0.25) {
+      tour = bestTour.slice();
+      saTemp = 0;
+      stopAnim();
+      render();
+      document.getElementById('msgOut').textContent = 'Simulated Annealing cooled to best discovered tour!';
+    }
+  }, 35);
+}
+
+function render() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const crossSet = findCrossings(tour);
+  const n = tour.length;
+  for (let i = 0; i < n; i++) {
+    const a = pts[tour[i]], b = pts[tour[(i + 1) % n]];
+    ctx.strokeStyle = crossSet.has(i) ? '#f43f5e' : '#34d399';
+    ctx.lineWidth = crossSet.has(i) ? 2.6 : 2.1;
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  }
+  for (let i = 0; i < pts.length; i++) {
+    ctx.fillStyle = i === 0 ? '#fbbf24' : '#38bdf8';
+    ctx.beginPath(); ctx.arc(pts[i].x, pts[i].y, i === 0 ? 6 : 4.5, 0, Math.PI * 2); ctx.fill();
+  }
+  const curL = tourLen(tour);
+  document.getElementById('nOut').textContent = String(n);
+  document.getElementById('initOut').textContent = initLen.toFixed(1);
+  document.getElementById('curOut').textContent = curL.toFixed(1);
+  document.getElementById('bestOut').textContent = bestLen.toFixed(1);
+  document.getElementById('crossOut').textContent = String(crossSet.size);
+  document.getElementById('tempOut').textContent = saTemp.toFixed(2);
+}
+
+canvas.addEventListener('click', ev => {
+  stopAnim();
+  const rect = canvas.getBoundingClientRect();
+  pts.push({
+    x: (ev.clientX - rect.left) * (canvas.width / rect.width),
+    y: (ev.clientY - rect.top) * (canvas.height / rect.height)
+  });
+  tour.push(pts.length - 1);
+  initLen = tourLen(tour);
+  bestLen = initLen;
+  bestTour = tour.slice();
+  render();
+});
+
+document.getElementById('optBtn').onclick = runTwoOptAnim;
+document.getElementById('saBtn').onclick = runSimAnneal;
+document.getElementById('nnBtn').onclick = runNearestNeighbor;
+document.getElementById('shufBtn').onclick = () => {
+  stopAnim();
+  for (let i = tour.length - 1; i > 1; i--) {
+    const j = 1 + Math.floor(Math.random() * i);
+    [tour[i], tour[j]] = [tour[j], tour[i]];
+  }
+  initLen = tourLen(tour);
+  render();
+};
+document.getElementById('newBtn').onclick = () => seedCities(36);
+
+seedCities(36);
+</script>
+</body>
+</html>

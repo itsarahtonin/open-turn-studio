@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 952 — MUSIC Subspace Super-Resolution vs. Rayleigh FFT Studio</title>
+<style>
+  :root {
+    --bg: #080c15;
+    --panel: #111827;
+    --border: #23304a;
+    --text: #e6edf7;
+    --muted: #93a4c3;
+    --music: #10b981;
+    --fft: #f59e0b;
+    --true: #f43f5e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: radial-gradient(circle at 20% 0%, #152139 0%, var(--bg) 68%);
+    color: var(--text);
+    padding: 16px 20px 26px;
+  }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+    gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px;
+  }
+  h1 { margin: 0; font-size: 1.3rem; }
+  .sub { color: var(--muted); font-size: 0.85rem; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+    box-shadow: 0 10px 26px rgba(0,0,0,0.36); margin-bottom: 14px;
+  }
+  .card h2 {
+    margin: 0 0 9px; font-size: 0.94rem; color: #c7d6f0;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  canvas { width: 100%; display: block; border-radius: 8px; background: #070b13; border: 1px solid #1d2940; }
+  .controls { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 12px; font-size: 0.82rem; color: var(--muted); }
+  .ctrl { display: flex; flex-direction: column; gap: 3px; min-width: 150px; flex: 1; }
+  .ctrl label { display: flex; justify-content: space-between; }
+  .val { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  input[type=range] { accent-color: var(--music); cursor: pointer; }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  button {
+    background: #1a243a; color: var(--text); border: 1px solid #304266; border-radius: 7px;
+    padding: 6px 11px; font-size: 0.8rem; cursor: pointer;
+  }
+  button.active { background: #103c36; border-color: var(--music); color: #a7f3d0; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 0.8rem; margin-top: 8px; color: var(--muted); }
+  .leg { display: flex; align-items: center; gap: 5px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+  .sbox {
+    background: #0c1220; border: 1px solid #1e2a42; border-radius: 8px; padding: 8px 10px;
+    font-variant-numeric: tabular-nums; font-size: 0.83rem;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act 952 — MUSIC Subspace Super-Resolution vs. Rayleigh FFT Limit</h1>
+    <div class="sub">Pull two spectral emitters closer than 1/N (the Rayleigh barrier!) — FFT blurs into one mound while MUSIC's noise-subspace orthogonality splits them cleanly!</div>
+  </div>
+  <div class="sub" id="rayBadge">N = 28 &bull; Rayleigh 1/N = 0.0357</div>
+</header>
+
+<div class="card">
+  <h2>
+    <span>Normalized Power Spectrum (dB) in Frequency Window [0.12, 0.34]</span>
+    <span class="sub" id="statusTag">—</span>
+  </h2>
+  <canvas id="specCanvas" width="840" height="330"></canvas>
+  <div class="legend">
+    <div class="leg"><span class="dot" style="background:var(--true)"></span>True Emitters (f₁, f₂)</div>
+    <div class="leg"><span class="dot" style="background:var(--fft)"></span>Zero-Padded FFT Periodogram</div>
+    <div class="leg"><span class="dot" style="background:var(--music)"></span>MUSIC Pseudospectrum (1 / ||Eₙᴴ a(f)||²)</div>
+  </div>
+  <div class="controls">
+    <div class="ctrl">
+      <label>Separation (&times; Rayleigh 1/N) <span class="val" id="sepVal">0.45&times;</span></label>
+      <input id="sepSlider" type="range" min="0.25" max="1.80" step="0.05" value="0.45">
+    </div>
+    <div class="ctrl">
+      <label>SNR (dB) <span class="val" id="snrVal">24 dB</span></label>
+      <input id="snrSlider" type="range" min="10" max="40" step="1" value="24">
+    </div>
+    <div class="ctrl">
+      <label>Subspace Dim M <span class="val" id="mVal">12</span></label>
+      <input id="mSlider" type="range" min="6" max="16" step="1" value="12">
+    </div>
+  </div>
+  <div class="btn-row">
+    <button id="prSub" class="active">Sub-Rayleigh (0.45&times;)</button>
+    <button id="prUltra">Ultra-Close (0.30&times;)</button>
+    <button id="prAbove">Above Rayleigh (1.40&times;)</button>
+    <button id="btnSeed">New Noise Draw</button>
+  </div>
+  <div class="stats">
+    <div class="sbox"><div style="color:var(--true);font-weight:700;font-size:0.72rem">TRUE FREQUENCIES</div><div id="stTrue">—</div></div>
+    <div class="sbox"><div style="color:var(--fft);font-weight:700;font-size:0.72rem">FFT PERIODOGRAM</div><div id="stFft">—</div></div>
+    <div class="sbox"><div style="color:var(--music);font-weight:700;font-size:0.72rem">MUSIC SUPER-RES</div><div id="stMusic">—</div></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const can = document.getElementById("specCanvas");
+  const ctx = can.getContext("2d");
+  const N = 28;
+  const st = { sepRay: 0.45, snr: 24, M: 12, seed: 1 };
+
+  function makeRandn(seed) {
+    let s = (seed * 2654435761) >>> 0;
+    function u() { s = (s * 1664525 + 1013904223) >>> 0; return (s + 1) / 4294967297; }
+    return () => Math.sqrt(-2 * Math.log(u())) * Math.cos(2 * Math.PI * u());
+  }
+
+  // Real symmetric Jacobi eigensolver on 2M x 2M real block of Hermitian R = [[Re, -Im], [Im, Re]]!
+  // Eigenvalues appear in exact duplicate pairs; eigenvectors [u; v] give complex u + i v!
+  function hermitianEigh(Rr, Ri) {
+    const M = Rr.length;
+    const D = 2 * M;
+    const A = Array.from({ length: D }, () => new Float64Array(D));
+    for (let i = 0; i < M; i++) for (let j = 0; j < M; j++) {
+      A[i][j] = Rr[i][j];
+      A[i + M][j + M] = Rr[i][j];
+      A[i][j + M] = -Ri[i][j];
+      A[i + M][j] = Ri[i][j];
+    }
+    const V = Array.from({ length: D }, (_, i) => {
+      const r = new Float64Array(D); r[i] = 1; return r;
+    });
+    for (let sweep = 0; sweep < 16; sweep++) {
+      for (let p = 0; p < D; p++) for (let q = p + 1; q < D; q++) {
+        const apq = A[p][q];
+        if (Math.abs(apq) < 1e-12) continue;
+        const tau = (A[q][q] - A[p][p]) / (2 * apq);
+        const t = (tau >= 0 ? 1 : -1) / (Math.abs(tau) + Math.sqrt(1 + tau * tau));
+        const c = 1 / Math.sqrt(1 + t * t), s = t * c;
+        A[p][p] -= t * apq; A[q][q] += t * apq; A[p][q] = A[q][p] = 0;
+        for (let r = 0; r < D; r++) {
+          if (r !== p && r !== q) {
+            const arp = A[r][p], arq = A[r][q];
+            A[r][p] = A[p][r] = c * arp - s * arq;
+            A[r][q] = A[q][r] = s * arp + c * arq;
+          }
+          const vrp = V[r][p], vrq = V[r][q];
+          V[r][p] = c * vrp - s * vrq;
+          V[r][q] = s * vrp + c * vrq;
+        }
+      }
+    }
+    // Sort all 2M real eigenvectors descending; top 4 span the K=2 complex signal subspace!
+    const ord = Array.from({ length: D }, (_, i) => i).sort((a, b) => A[b][b] - A[a][a]);
+    // Noise subspace in R^{2M} = bottom 2*(M-2) eigenvectors!
+    const noiseIdx = ord.slice(4);
+    return { V, noiseIdx };
+  }
+
+  function countPeaks(arr, threshDb) {
+    const peaks = [];
+    for (let i = 1; i < arr.length - 1; i++) {
+      if (arr[i] > arr[i - 1] && arr[i] > arr[i + 1] && arr[i] > threshDb) peaks.push(i);
+    }
+    return peaks;
+  }
+
+  function render() {
+    const fMid = 0.23;
+    const df = st.sepRay / N;
+    const f1 = fMid - 0.5 * df, f2 = fMid + 0.5 * df;
+    const randn = makeRandn(st.seed + 952);
+    const sigN = Math.pow(10, -st.snr / 20) / Math.SQRT2;
+
+    const xr = new Float64Array(N), xi = new Float64Array(N);
+    for (let n = 0; n < N; n++) {
+      const a1 = 2 * Math.PI * f1 * n + 0.4;
+      const a2 = 2 * Math.PI * f2 * n - 0.7;
+      xr[n] = Math.cos(a1) + Math.cos(a2) + sigN * randn();
+      xi[n] = Math.sin(a1) + Math.sin(a2) + sigN * randn();
+    }
+
+    // Build Forward-Backward M x M Hermitian covariance
+    const M = st.M, L = N - M + 1;
+    const Rr = Array.from({ length: M }, () => new Float64Array(M));
+    const Ri = Array.from({ length: M }, () => new Float64Array(M));
+    for (let i = 0; i < M; i++) for (let j = 0; j < M; j++) {
+      let sr = 0, si = 0;
+      for (let k = 0; k < L; k++) {
+        const ar = xr[k + i], ai = xi[k + i], br = xr[k + j], bi = xi[k + j];
+        sr += ar * br + ai * bi;
+        si += ai * br - ar * bi;
+      }
+      Rr[i][j] = sr / L; Ri[i][j] = si / L;
+    }
+    // FB average
+    const FBr = Array.from({ length: M }, () => new Float64Array(M));
+    const FBi = Array.from({ length: M }, () => new Float64Array(M));
+    for (let i = 0; i < M; i++) for (let j = 0; j < M; j++) {
+      FBr[i][j] = 0.5 * (Rr[i][j] + Rr[M - 1 - i][M - 1 - j]);
+      FBi[i][j] = 0.5 * (Ri[i][j] - Ri[M - 1 - i][M - 1 - j]);
+    }
+    const { V, noiseIdx } = hermitianEigh(FBr, FBi);
+
+    // Evaluate FFT & MUSIC across [0.12, 0.34]
+    const G = 420;
+    const fMin = 0.12, fMax = 0.34;
+    const freqs = [], fftP = [], musP = [];
+    for (let g = 0; g < G; g++) {
+      const f = fMin + (g / (G - 1)) * (fMax - fMin);
+      freqs.push(f);
+      // Direct DFT at f
+      let fr = 0, fi = 0;
+      for (let n = 0; n < N; n++) {
+        const ang = -2 * Math.PI * f * n;
+        const c = Math.cos(ang), s = Math.sin(ang);
+        fr += xr[n] * c - xi[n] * s;
+        fi += xr[n] * s + xi[n] * c;
+      }
+      fftP.push(fr * fr + fi * fi);
+
+      // MUSIC real-block projection of [Re(a); Im(a)] onto noise subspace!
+      const ar = new Float64Array(M), ai = new Float64Array(M);
+      for (let m = 0; m < M; m++) {
+        const ang = 2 * Math.PI * f * m;
+        ar[m] = Math.cos(ang); ai[m] = Math.sin(ang);
+      }
+      let den = 0;
+      for (const col of noiseIdx) {
+        let dot = 0;
+        for (let m = 0; m < M; m++) dot += V[m][col] * ar[m] + V[m + M][col] * ai[m];
+        den += dot * dot;
+      }
+      musP.push(1.0 / Math.max(den, 1e-14));
+    }
+
+    const maxF = Math.max(...fftP), maxM = Math.max(...musP);
+    const fftDb = fftP.map(v => Math.max(-45, 10 * Math.log10(Math.max(v / maxF, 1e-6))));
+    const musDb = musP.map(v => Math.max(-45, 10 * Math.log10(Math.max(v / maxM, 1e-6))));
+
+    // Draw chart
+    const W = can.width, H = can.height;
+    ctx.clearRect(0, 0, W, H);
+    const pad = { l: 48, r: 18, t: 18, b: 30 };
+    const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+    const mX = f => pad.l + ((f - fMin) / (fMax - fMin)) * pw;
+    const mY = db => pad.t + (1 - (db + 45) / 47) * ph;
+
+    ctx.strokeStyle = "#1e2940"; ctx.fillStyle = "#7f93b5"; ctx.font = "11px ui-monospace"; ctx.textAlign = "right";
+    for (let db = 0; db >= -40; db -= 10) {
+      const y = mY(db);
+      ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(W - pad.r, y); ctx.stroke();
+      ctx.fillText(db + " dB", pad.l - 6, y + 3.5);
+    }
+    ctx.textAlign = "center";
+    for (let f = 0.14; f <= 0.34; f += 0.04) ctx.fillText(f.toFixed(2), mX(f), H - 10);
+
+    // True emitter vertical dashed lines
+    ctx.save(); ctx.strokeStyle = "rgba(244,63,94,0.65)"; ctx.lineWidth = 1.6; ctx.setLineDash([4, 4]);
+    [f1, f2].forEach(ft => { ctx.beginPath(); ctx.moveTo(mX(ft), pad.t); ctx.lineTo(mX(ft), H - pad.b); ctx.stroke(); });
+    ctx.restore();
+
+    function plot(arr, col, lw) {
+      ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.beginPath();
+      for (let i = 0; i < G; i++) {
+        const x = mX(freqs[i]), y = mY(arr[i]);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    plot(fftDb, "#f59e0b", 2.2);
+    plot(musDb, "#10b981", 2.8);
+
+    const fPeaks = countPeaks(fftDb, -6);
+    const mPeaks = countPeaks(musDb, -16);
+    const mTop = mPeaks.slice().sort((a, b) => musDb[b] - musDb[a]).slice(0, 2).sort((a, b) => a - b);
+    document.getElementById("stTrue").textContent = `${f1.toFixed(4)} & ${f2.toFixed(4)}`;
+    document.getElementById("stFft").textContent = fPeaks.length >= 2 ? "2 peaks resolved" : "1 merged lump (FAIL)";
+    document.getElementById("stMusic").textContent = mTop.length === 2
+      ? `${freqs[mTop[0]].toFixed(4)} & ${freqs[mTop[1]].toFixed(4)}`
+      : `${mTop.length} peak`;
+    document.getElementById("statusTag").textContent =
+      (fPeaks.length < 2 && mTop.length === 2) ? "SUPER-RESOLUTION ACHIEVED BELOW RAYLEIGH!" : `Δf = ${st.sepRay.toFixed(2)}× Rayleigh`;
+  }
+
+  function setPreset(sep, btnId) {
+    st.sepRay = sep;
+    document.getElementById("sepSlider").value = String(sep);
+    document.getElementById("sepVal").textContent = sep.toFixed(2) + "×";
+    ["prSub", "prUltra", "prAbove"].forEach(id => document.getElementById(id).classList.toggle("active", id === btnId));
+    render();
+  }
+  document.getElementById("prSub").onclick = () => setPreset(0.45, "prSub");
+  document.getElementById("prUltra").onclick = () => setPreset(0.30, "prUltra");
+  document.getElementById("prAbove").onclick = () => setPreset(1.40, "prAbove");
+  document.getElementById("btnSeed").onclick = () => { st.seed++; render(); };
+
+  document.getElementById("sepSlider").addEventListener("input", e => {
+    st.sepRay = parseFloat(e.target.value);
+    document.getElementById("sepVal").textContent = st.sepRay.toFixed(2) + "×";
+    render();
+  });
+  document.getElementById("snrSlider").addEventListener("input", e => {
+    st.snr = parseInt(e.target.value, 10);
+    document.getElementById("snrVal").textContent = st.snr + " dB";
+    render();
+  });
+  document.getElementById("mSlider").addEventListener("input", e => {
+    st.M = parseInt(e.target.value, 10);
+    document.getElementById("mVal").textContent = String(st.M);
+    render();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

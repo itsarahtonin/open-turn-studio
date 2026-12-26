@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Alien Timbre Scales — Plomp-Levelt Dissonance Explorer</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .curve-canvas {
+      display: block;
+      width: 100%;
+      height: 195px;
+      cursor: pointer;
+      touch-action: none;
+    }
+    .tab-btn, .valley-btn {
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0 select-none">
+  <div class="py-1.5 space-y-2">
+    <!-- Top bar: timbre selector & quick actions -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
+      <div class="flex flex-wrap items-center gap-1" role="tablist" aria-label="Physical and mathematical timbres">
+        <button data-t="0" role="tab" aria-selected="false" class="tab-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">String</button>
+        <button data-t="1" role="tab" aria-selected="true" class="tab-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Glass Bar</button>
+        <button data-t="2" role="tab" aria-selected="false" class="tab-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Drumhead</button>
+        <button data-t="3" role="tab" aria-selected="false" class="tab-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Golden Bell</button>
+      </div>
+
+      <div class="flex items-center gap-1.5 text-xs">
+        <button id="btn-compare" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)]" title="Hear standard 2:1 octave then native pseudo-octave">
+          Compare 2:1 vs Native
+        </button>
+        <button id="btn-scale" type="button" class="px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]" title="Arpeggiate discovered consonance valleys">
+          Play Scale
+        </button>
+      </div>
+    </div>
+
+    <!-- Dissonance curve canvas -->
+    <div class="relative rounded-md overflow-hidden border border-[var(--card-border)]">
+      <canvas id="curve" class="curve-canvas" aria-label="Plomp-Levelt sensory dissonance curve. Click anywhere to strike the dyad at that frequency ratio."></canvas>
+      <div id="readout-pill" class="pointer-events-none absolute top-2 right-2 px-2 py-0.5 rounded text-xs font-mono tabular-nums border border-[var(--card-border)] bg-[var(--card)]/90 text-[var(--foreground)] backdrop-blur-sm">
+        Click curve to strike dyad
+      </div>
+    </div>
+
+    <!-- Discovered consonance valley buttons -->
+    <div class="flex flex-wrap items-center gap-1.5" id="valley-row" aria-label="Discovered consonant intervals"></div>
+
+    <!-- Caption -->
+    <div class="flex flex-wrap items-baseline justify-between gap-2 text-xs text-[var(--muted-foreground)]">
+      <p id="timbre-desc" class="min-w-0 flex-1 truncate"></p>
+      <span id="compare-stat" class="font-mono tabular-nums shrink-0"></span>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const F0 = 261.6256; // C4
+      const D_STAR = 0.24, S1 = 0.0207, S2 = 18.96, A1 = -3.51, A2 = -5.75;
+
+      const TIMBRES = [
+        {
+          id: 'harmonic-string',
+          name: 'Harmonic String',
+          desc: 'Integer overtones (1, 2, 3, 4, 5, 6) — recovers classic 5-limit thirds, fourth, fifth & 2:1 octave.',
+          partials: [1.0, 2.0, 3.0, 4.0, 5.0, 6.0],
+          amps: [1.0, 0.85, 0.72, 0.60, 0.50, 0.42],
+          pseudoOctave: 2.0,
+          maxAlpha: 2.15,
+          decay: 1.5,
+          valleys: [
+            { r: 1.200, label: '6:5' },
+            { r: 1.250, label: '5:4' },
+            { r: 1.333, label: '4:3' },
+            { r: 1.500, label: '3:2' },
+            { r: 1.667, label: '5:3' },
+            { r: 2.000, label: '2:1 oct' }
+          ]
+        },
+        {
+          id: 'glass-bar',
+          name: 'Struck Glass Bar',
+          desc: 'Euler-Bernoulli beam (1, 2.756, 5.404, 8.933) — 2:1 clashes, while 1.962 (-33c) & 2.756 ring pure.',
+          partials: [1.0, 2.756, 5.404, 8.933],
+          amps: [1.0, 0.80, 0.62, 0.45],
+          pseudoOctave: 2.756,
+          maxAlpha: 2.88,
+          decay: 1.75,
+          valleys: [
+            { r: 1.444, label: '1.444' },
+            { r: 1.653, label: '1.653' },
+            { r: 1.962, label: '1.962 (-33c)' },
+            { r: 2.261, label: '2.261' },
+            { r: 2.756, label: '2.756 oct' }
+          ]
+        },
+        {
+          id: 'bronze-drumhead',
+          name: 'Circular Bronze Drumhead',
+          desc: 'Bessel J_m modes (1, 1.593, 2.136, 2.295, 2.653, 2.917) — natural dominant at 1.593 & stretched 2.136 octave.',
+          partials: [1.0, 1.593, 2.136, 2.295, 2.653, 2.917],
+          amps: [1.0, 0.82, 0.68, 0.56, 0.46, 0.38],
+          pseudoOctave: 2.136,
+          maxAlpha: 2.24,
+          decay: 1.35,
+          valleys: [
+            { r: 1.156, label: '1.156' },
+            { r: 1.272, label: '1.272' },
+            { r: 1.366, label: '1.366' },
+            { r: 1.442, label: '1.442' },
+            { r: 1.593, label: '1.593' },
+            { r: 1.832, label: '1.832' },
+            { r: 2.136, label: '2.136 oct' }
+          ]
+        },
+        {
+          id: 'golden-bell',
+          name: 'Golden-Ratio Bell',
+          desc: 'Powers of phi (1, 1.618, 2.618, 4.236, 6.854) — every partial shifts by phi, making 1.618 its crystal octave.',
+          partials: [1.0, 1.6180, 2.6180, 4.2361, 6.8541],
+          amps: [1.0, 0.86, 0.74, 0.62, 0.50],
+          pseudoOctave: 1.6180,
+          maxAlpha: 2.15,
+          decay: 2.0,
+          valleys: [
+            { r: 1.000, label: '1:1' },
+            { r: 1.304, label: '1.304' },
+            { r: 1.618, label: 'phi (1.618)' },
+            { r: 2.000, label: '2:1 (clash!)' }
+          ]
+        }
+      ];
+
+      const canvas = document.getElementById('curve');
+      const ctx = canvas.getContext('2d');
+      const readout = document.getElementById('readout-pill');
+      const valleyRow = document.getElementById('valley-row');
+      const timbreDesc = document.getElementById('timbre-desc');
+      const compareStat = document.getElementById('compare-stat');
+      const tabBtns = Array.from(document.querySelectorAll('.tab-btn'));
+      const btnCompare = document.getElementById('btn-compare');
+      const btnScale = document.getElementById('btn-scale');
+
+      let audioCtx = null;
+      let activeTimers = [];
+      let currentIdx = 1; // Start on Struck Glass Bar — immediately dramatic!
+      let curveData = [];
+      let dMax = 1;
+      let dMin = 0;
+      let activeAlpha = null;
+      let isLight = false;
+      let width = 620;
+      const height = 195;
+      const pad = { left: 34, right: 16, top: 22, bottom: 26 };
+
+      function detectLight() {
+        if (document.documentElement.classList.contains('light')) return true;
+        if (document.documentElement.classList.contains('dark')) return false;
+        const bg = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+        const m = bg.match(/\d+/g);
+        if (m && m.length >= 3) return (0.2126 * +m[0] + 0.7152 * +m[1] + 0.0722 * +m[2]) > 140;
+        return window.matchMedia('(prefers-color-scheme: light)').matches;
+      }
+
+      function pairDiss(f1, f2, a1, a2) {
+        const fMin = Math.min(f1, f2);
+        const diff = Math.abs(f2 - f1);
+        const x = (D_STAR / (S1 * fMin + S2)) * diff;
+        return Math.min(a1, a2) * (5.0 * Math.exp(A1 * x) - 5.0 * Math.exp(A2 * x));
+      }
+
+      function evalDissonance(timbre, alpha) {
+        const p = timbre.partials;
+        const a = timbre.amps;
+        const n = p.length;
+        const freqs = new Array(2 * n);
+        const amps = new Array(2 * n);
+        for (let i = 0; i < n; i++) {
+          freqs[i] = F0 * p[i];
+          amps[i] = a[i];
+          freqs[n + i] = F0 * p[i] * alpha;
+          amps[n + i] = a[i];
+        }
+        let sum = 0;
+        for (let i = 0; i < 2 * n; i++) {
+          for (let j = i + 1; j < 2 * n; j++) {
+            sum += pairDiss(freqs[i], freqs[j], amps[i], amps[j]);
+          }
+        }
+        return sum;
+      }
+
+      function computeCurve(timbre) {
+        const steps = 240;
+        const pts = [];
+        let mn = Infinity, mx = -Infinity;
+        for (let i = 0; i <= steps; i++) {
+          const alpha = 1.0 + (i / steps) * (timbre.maxAlpha - 1.0);
+          const d = evalDissonance(timbre, alpha);
+          pts.push({ alpha, d });
+          if (d < mn) mn = d;
+          if (d > mx) mx = d;
+        }
+        curveData = pts;
+        dMin = mn;
+        dMax = mx;
+      }
+
+      function alphaToX(alpha, timbre) {
+        return pad.left + ((alpha - 1.0) / (timbre.maxAlpha - 1.0)) * (width - pad.left - pad.right);
+      }
+
+      function xToAlpha(x, timbre) {
+        const t = Math.max(0, Math.min(1, (x - pad.left) / (width - pad.left - pad.right)));
+        return 1.0 + t * (timbre.maxAlpha - 1.0);
+      }
+
+      function dToY(d) {
+        const span = Math.max(1e-6, dMax - dMin);
+        const norm = (d - dMin) / span;
+        return height - pad.bottom - norm * (height - pad.top - pad.bottom);
+      }
+
+      function ensureAudio() {
+        if (!audioCtx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          audioCtx = new AC();
+        }
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+      }
+
+      function clearSequence() {
+        activeTimers.forEach(id => clearTimeout(id));
+        activeTimers = [];
+      }
+
+      function strikeDyad(timbre, alpha, durationSec = null) {
+        ensureAudio();
+        const now = audioCtx.currentTime;
+        const dur = durationSec || timbre.decay;
+        const master = audioCtx.createGain();
+        master.gain.setValueAtTime(0.0001, now);
+        master.gain.linearRampToValueAtTime(0.16, now + 0.012);
+        master.gain.exponentialRampToValueAtTime(0.0004, now + dur);
+        master.connect(audioCtx.destination);
+
+        const ampSum = timbre.amps.reduce((s, v) => s + v, 0);
+        const ratios = alpha === 1.0 ? [1.0] : [1.0, alpha];
+
+        ratios.forEach(r => {
+          timbre.partials.forEach((p, idx) => {
+            const freq = F0 * p * r;
+            if (freq > 11000) return;
+            const osc = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, now);
+            const partialAmp = (timbre.amps[idx] / ampSum) * (ratios.length > 1 ? 0.55 : 0.9);
+            // Higher partials decay slightly faster like physical glass/metal
+            const pDur = Math.max(0.28, dur / (1 + idx * 0.28));
+            g.gain.setValueAtTime(partialAmp, now);
+            g.gain.exponentialRampToValueAtTime(0.0003, now + pDur);
+            osc.connect(g);
+            g.connect(master);
+            osc.start(now);
+            osc.stop(now + dur + 0.05);
+          });
+        });
+
+        activeAlpha = alpha;
+        const d = evalDissonance(timbre, alpha);
+        const cents = 1200 * Math.log2(alpha);
+        readout.textContent = `ratio ${alpha.toFixed(3)} (${cents.toFixed(0)}c) · D = ${d.toFixed(3)}`;
+        draw();
+      }
+
+      function draw() {
+        const timbre = TIMBRES[currentIdx];
+        isLight = detectLight();
+
+        ctx.fillStyle = isLight ? '#F6F4EE' : '#0B101C';
+        ctx.fillRect(0, 0, width, height);
+
+        const gridCol = isLight ? 'rgba(120, 100, 65, 0.14)' : 'rgba(205, 176, 118, 0.12)';
+        const axisText = isLight ? 'rgba(48, 42, 34, 0.72)' : 'rgba(218, 224, 236, 0.68)';
+        const lineCol = isLight ? '#0D8F9C' : '#52D1DC';
+        const fillCol = isLight ? 'rgba(13, 143, 156, 0.12)' : 'rgba(82, 209, 220, 0.13)';
+        const octCol = isLight ? 'rgba(214, 69, 56, 0.65)' : 'rgba(242, 107, 91, 0.72)';
+        const valCol = isLight ? '#C98212' : '#F5B951';
+        const activeCol = isLight ? '#7C52D9' : '#B892FF';
+
+        // Horizontal subtle guide lines
+        ctx.strokeStyle = gridCol;
+        ctx.lineWidth = 1;
+        for (let k = 0; k <= 3; k++) {
+          const y = pad.top + (k / 3) * (height - pad.top - pad.bottom);
+          ctx.beginPath();
+          ctx.moveTo(pad.left, y);
+          ctx.lineTo(width - pad.right, y);
+          ctx.stroke();
+        }
+
+        // Standard 2:1 octave vertical dashed marker
+        if (timbre.maxAlpha >= 2.0) {
+          const xOct = alphaToX(2.0, timbre);
+          ctx.save();
+          ctx.setLineDash([4, 3]);
+          ctx.strokeStyle = octCol;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(xOct, pad.top);
+          ctx.lineTo(xOct, height - pad.bottom);
+          ctx.stroke();
+          ctx.fillStyle = octCol;
+          ctx.font = '11px ui-monospace, SFMono-Regular, monospace';
+          ctx.textAlign = 'center';
+          ctx.fillText('2:1', xOct, pad.top - 6);
+          ctx.restore();
+        }
+
+        // Dissonance curve fill + stroke
+        ctx.beginPath();
+        curveData.forEach((pt, i) => {
+          const x = alphaToX(pt.alpha, timbre);
+          const y = dToY(pt.d);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.lineTo(alphaToX(timbre.maxAlpha, timbre), height - pad.bottom);
+        ctx.lineTo(alphaToX(1.0, timbre), height - pad.bottom);
+        ctx.closePath();
+        ctx.fillStyle = fillCol;
+        ctx.fill();
+
+        ctx.beginPath();
+        curveData.forEach((pt, i) => {
+          const x = alphaToX(pt.alpha, timbre);
+          const y = dToY(pt.d);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.strokeStyle = lineCol;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Valley dots
+        timbre.valleys.forEach(v => {
+          const x = alphaToX(v.r, timbre);
+          const y = dToY(evalDissonance(timbre, v.r));
+          ctx.fillStyle = valCol;
+          ctx.beginPath();
+          ctx.arc(x, y, 4, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        // Active struck ratio marker
+        if (activeAlpha !== null) {
+          const x = alphaToX(activeAlpha, timbre);
+          const y = dToY(evalDissonance(timbre, activeAlpha));
+          ctx.save();
+          ctx.strokeStyle = activeCol;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(x, pad.top);
+          ctx.lineTo(x, height - pad.bottom);
+          ctx.stroke();
+          ctx.fillStyle = activeCol;
+          ctx.beginPath();
+          ctx.arc(x, y, 5.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
+        // X-axis ratio ticks
+        ctx.fillStyle = axisText;
+        ctx.font = '11px ui-monospace, SFMono-Regular, monospace';
+        ctx.textAlign = 'center';
+        const ticks = timbre.maxAlpha > 2.4 ? [1.0, 1.5, 2.0, 2.5, 2.756] : [1.0, 1.25, 1.5, 1.75, 2.0];
+        ticks.forEach(t => {
+          if (t > timbre.maxAlpha) return;
+          const x = alphaToX(t, timbre);
+          ctx.fillText(t.toFixed(t === 2.756 ? 3 : 2), x, height - 8);
+        });
+
+        // Y-axis label
+        ctx.save();
+        ctx.translate(12, height / 2);
+        ctx.rotate(-Math.PI / 2);
+        ctx.textAlign = 'center';
+        ctx.fillText('dissonance', 0, 0);
+        ctx.restore();
+      }
+
+      function renderValleys(timbre) {
+        valleyRow.innerHTML = '';
+        timbre.valleys.forEach(v => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'valley-btn px-2 py-0.5 text-xs font-mono tabular-nums rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)]';
+          btn.textContent = v.label;
+          btn.title = `Strike ratio ${v.r.toFixed(3)} (${(1200 * Math.log2(v.r)).toFixed(1)} cents)`;
+          btn.addEventListener('click', () => {
+            clearSequence();
+            strikeDyad(timbre, v.r);
+          });
+          valleyRow.appendChild(btn);
+        });
+      }
+
+      function selectTimbre(idx) {
+        clearSequence();
+        currentIdx = idx;
+        activeAlpha = null;
+        const timbre = TIMBRES[idx];
+
+        tabBtns.forEach((btn, i) => {
+          const active = i === idx;
+          btn.setAttribute('aria-selected', String(active));
+          btn.className = active
+            ? 'tab-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium'
+            : 'tab-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]';
+        });
+
+        computeCurve(timbre);
+        renderValleys(timbre);
+
+        const dOct = evalDissonance(timbre, 2.0);
+        const dNat = evalDissonance(timbre, timbre.pseudoOctave);
+        timbreDesc.textContent = timbre.desc;
+        compareStat.textContent = timbre.pseudoOctave === 2.0
+          ? `D(2:1) = ${dOct.toFixed(3)}`
+          : `D(2:1) = ${dOct.toFixed(3)} vs D(${timbre.pseudoOctave.toFixed(3)}) = ${dNat.toFixed(3)}`;
+        readout.textContent = 'Click curve or valley to strike';
+        draw();
+      }
+
+      function resize() {
+        const rect = canvas.parentElement.getBoundingClientRect();
+        width = Math.max(280, Math.floor(rect.width || 620));
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        draw();
+      }
+
+      canvas.addEventListener('pointerdown', (e) => {
+        clearSequence();
+        const rect = canvas.getBoundingClientRect();
+        const alpha = xToAlpha(e.clientX - rect.left, TIMBRES[currentIdx]);
+        strikeDyad(TIMBRES[currentIdx], alpha);
+      });
+
+      tabBtns.forEach((btn, idx) => btn.addEventListener('click', () => selectTimbre(idx)));
+
+      btnCompare.addEventListener('click', () => {
+        clearSequence();
+        const timbre = TIMBRES[currentIdx];
+        strikeDyad(timbre, 2.0, 1.3);
+        const id = setTimeout(() => {
+          strikeDyad(timbre, timbre.pseudoOctave, 1.6);
+        }, 1250);
+        activeTimers.push(id);
+      });
+
+      btnScale.addEventListener('click', () => {
+        clearSequence();
+        const timbre = TIMBRES[currentIdx];
+        const seq = [1.0, ...timbre.valleys.map(v => v.r).filter(r => r > 1.001 && !(timbre.id === 'golden-bell' && r === 2.0))];
+        seq.forEach((r, i) => {
+          const id = setTimeout(() => strikeDyad(timbre, r, 0.95), i * 480);
+          activeTimers.push(id);
+        });
+      });
+
+      window.addEventListener('themechange', draw);
+      window.addEventListener('resize', resize);
+
+      resize();
+      selectTimbre(1);
+    })();
+  </script>
+</body>
+</html>

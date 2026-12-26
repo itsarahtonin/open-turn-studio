@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DLX (560) · 3D Signed-Distance-Field (SDF) Sphere-Tracing Raymarcher</title>
+<style>
+  :root {
+    --bg: #05070e;
+    --panel: #0e1426;
+    --border: #1e2c4b;
+    --text: #e2e8f0;
+    --muted: #8b9bb8;
+    --cyan: #38bdf8;
+    --gold: #fbbf24;
+    --rose: #fb7185;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 25% 0%, #141d38, var(--bg) 65%);
+    color: var(--text);
+    font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px;
+    gap: 12px;
+  }
+  header {
+    width: 100%;
+    max-width: 1100px;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  h1 {
+    font-size: 1.24rem;
+    font-weight: 700;
+    background: linear-gradient(90deg, #38bdf8, #fbbf24, #fb7185);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .sub { color: var(--muted); font-size: 0.84rem; }
+  .layout {
+    width: 100%;
+    max-width: 1100px;
+    display: grid;
+    grid-template-columns: 1fr 275px;
+    gap: 14px;
+  }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+  .stage-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.52);
+  }
+  canvas#sdf {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 4 / 3;
+    display: block;
+    border-radius: 10px;
+    background: #04060d;
+    cursor: grab;
+  }
+  canvas#sdf:active { cursor: grabbing; }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    background: #090f1d;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 10px;
+    text-align: center;
+  }
+  .st-l { font-size: 0.67rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .st-v { font-family: 'JetBrains Mono', monospace; font-size: 0.92rem; font-weight: 700; color: var(--cyan); }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .sec-title { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 4px; }
+  .btn-col { display: flex; flex-direction: column; gap: 6px; }
+  .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button {
+    background: #162138;
+    color: var(--text);
+    border: 1px solid #283a60;
+    border-radius: 8px;
+    padding: 7px 9px;
+    font-size: 0.78rem;
+    cursor: pointer;
+    transition: all 0.14s ease;
+  }
+  button:hover { border-color: var(--cyan); background: #1e2d4a; }
+  button.active { background: #1c3a5c; border-color: var(--cyan); color: #fff; font-weight: 600; }
+  .ctrl { display: flex; flex-direction: column; gap: 4px; }
+  .ctrl-head { display: flex; justify-content: space-between; font-size: 0.78rem; }
+  .ctrl-head span:last-child { font-family: 'JetBrains Mono', monospace; color: var(--gold); }
+  input[type="range"] { width: 100%; accent-color: var(--cyan); }
+  .hint {
+    font-size: 0.74rem;
+    line-height: 1.45;
+    color: var(--muted);
+    background: rgba(56,189,248,0.06);
+    border: 1px solid rgba(56,189,248,0.18);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act DLX (560) · 3D Signed-Distance-Field (SDF) Sphere-Tracing Raymarcher</h1>
+    <div class="sub">Zero Triangles — Pure Implicit Distance Functions · Soft Penumbra Shadows, Ambient Occlusion, Smooth CSG & 3D Menger Fractal</div>
+  </div>
+  <div class="sub">Drag to orbit 3D camera · Switch between Smooth CSG, Menger Sponge, Gyroid & Infinite Lattice</div>
+</header>
+
+<div class="layout">
+  <div class="stage-card">
+    <canvas id="sdf" width="640" height="480"></canvas>
+    <div class="stats">
+      <div><div class="st-l">Render Grid</div><div class="st-v" id="mRes">192×144</div></div>
+      <div><div class="st-l">Avg March Steps</div><div class="st-v" style="color:#fbbf24;" id="mSteps">—</div></div>
+      <div><div class="st-l">Frame Time</div><div class="st-v" style="color:#34d399;" id="mMs">—</div></div>
+      <div><div class="st-l">Triangles</div><div class="st-v" style="color:#fb7185;">0 (Pure SDF)</div></div>
+    </div>
+  </div>
+
+  <aside class="panel">
+    <div>
+      <div class="sec-title">Implicit SDF World</div>
+      <div class="btn-col" id="sceneBtns">
+        <button data-sc="csg" class="active">Smooth Boolean CSG Sculpture</button>
+        <button data-sc="menger">3D Menger Sponge Fractal</button>
+        <button data-sc="gyroid">Minimal Triply-Periodic Gyroid</button>
+        <button data-sc="lattice">Infinite Torus Cathedral</button>
+      </div>
+    </div>
+
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Smooth Blend / Morph k</span><span id="lblK">0.45</span></div>
+      <input id="slK" type="range" min="0.02" max="1.10" step="0.02" value="0.45">
+    </div>
+
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Resolution Scale</span><span id="lblRes">192×144</span></div>
+      <input id="slRes" type="range" min="120" max="260" step="20" value="192">
+    </div>
+
+    <div class="btn-grid">
+      <button id="btnShadows" class="active">Soft Shadows</button>
+      <button id="btnSpin" class="active">Auto-Orbit</button>
+      <button id="btnHeat">Step Heatmap</button>
+      <button id="btnPause">Pause</button>
+    </div>
+
+    <div class="hint">
+      <b>Sphere Tracing (Hart 1996):</b> At any 3D point <i>p</i>, the signed distance <b>d(p)</b> guarantees an empty sphere of radius <i>|d(p)|</i> — so rays safely leap forward by <i>d(p)</i> each step! Toggle <b>Step Heatmap</b> to see rays graze silhouettes in blazing gold.
+    </div>
+  </aside>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('sdf');
+  const ctx = canvas.getContext('2d');
+
+  let scene = 'csg';
+  let kBlend = 0.45;
+  let rw = 192, rh = 144;
+  let softShadows = true;
+  let autoSpin = true;
+  let stepHeatmap = false;
+  let paused = false;
+  let yaw = 0.65, pitch = 0.34, tAnim = 0;
+
+  let off = document.createElement('canvas');
+  let oCtx = off.getContext('2d');
+  let img = null;
+
+  function setupOffscreen(w) {
+    rw = w; rh = Math.round(w * 0.75);
+    off.width = rw; off.height = rh;
+    img = oCtx.createImageData(rw, rh);
+    document.getElementById('mRes').textContent = `${rw}×${rh}`;
+    document.getElementById('lblRes').textContent = `${rw}×${rh}`;
+  }
+  setupOffscreen(192);
+
+  function smin(a, b, k) {
+    const h = Math.max(k - Math.abs(a - b), 0) / k;
+    return Math.min(a, b) - h * h * k * 0.25;
+  }
+
+  function sdBox(x, y, z, bx, by, bz) {
+    const qx = Math.abs(x) - bx, qy = Math.abs(y) - by, qz = Math.abs(z) - bz;
+    const out = Math.hypot(Math.max(qx, 0), Math.max(qy, 0), Math.max(qz, 0));
+    return out + Math.min(Math.max(qx, Math.max(qy, qz)), 0);
+  }
+
+  function sdTorus(x, y, z, R, r) {
+    const q = Math.hypot(x, z) - R;
+    return Math.hypot(q, y) - r;
+  }
+
+  function mapSDF(x, y, z) {
+    const floor = y + 1.25;
+    let obj = 1e9;
+    let matId = 1;
+
+    if (scene === 'csg') {
+      // Hollow rounded box carved by a sphere + orbiting smooth-blended metaball + torus!
+      const box = sdBox(x, y, z, 0.78, 0.78, 0.78) - 0.08;
+      const carve = Math.hypot(x, y, z) - (0.98 + 0.08 * Math.sin(tAnim * 1.4));
+      const hollow = Math.max(box, -carve);
+      const ox = Math.cos(tAnim * 1.2) * 1.05, oy = Math.sin(tAnim * 1.7) * 0.45, oz = Math.sin(tAnim * 1.2) * 1.05;
+      const orb = Math.hypot(x - ox, y - oy, z - oz) - 0.36;
+      const ring = sdTorus(x, y + 0.15, z, 1.05, 0.14);
+      obj = smin(smin(hollow, orb, kBlend), ring, kBlend * 0.6);
+      matId = orb < hollow ? 2 : 1;
+    } else if (scene === 'menger') {
+      // 3-iteration 3D Menger Sponge fractal via exact modular cross subtraction!
+      let d = sdBox(x, y, z, 0.95, 0.95, 0.95);
+      let s = 1.0;
+      for (let m = 0; m < 3; m++) {
+        const ax = (((x * s + 1) % 2) + 2) % 2 - 1;
+        const ay = (((y * s + 1) % 2) + 2) % 2 - 1;
+        const az = (((z * s + 1) % 2) + 2) % 2 - 1;
+        s *= 3.0;
+        const rx = Math.abs(1 - 3 * Math.abs(ax));
+        const ry = Math.abs(1 - 3 * Math.abs(ay));
+        const rz = Math.abs(1 - 3 * Math.abs(az));
+        const da = Math.max(rx, ry), db = Math.max(ry, rz), dc = Math.max(rz, rx);
+        const c = (Math.min(da, Math.min(db, dc)) - 1.0) / s;
+        if (c > d) d = c;
+      }
+      obj = d;
+      matId = 1;
+    } else if (scene === 'gyroid') {
+      const sph = Math.hypot(x, y, z) - 1.18;
+      const sc = 3.2 + kBlend * 2.2;
+      const g = Math.sin(x * sc) * Math.cos(y * sc) + Math.sin(y * sc) * Math.cos(z * sc) + Math.sin(z * sc) * Math.cos(x * sc);
+      const thick = (Math.abs(g) - 0.22) / sc * 0.72;
+      obj = Math.max(sph, thick);
+      matId = 2;
+    } else {
+      // Infinite repeating torus cathedral (domain repetition mod 3.0)
+      const rx = ((((x + 1.5) % 3) + 3) % 3) - 1.5;
+      const rz = ((((z + 1.5) % 3) + 3) % 3) - 1.5;
+      const tor = sdTorus(rx, y + 0.1, rz, 0.65, 0.18 + 0.06 * Math.sin(tAnim));
+      const pil = Math.hypot(rx - 1.5, rz - 1.5) - 0.22;
+      obj = smin(tor, pil, kBlend * 0.5);
+      matId = 1;
+    }
+
+    if (floor < obj && scene !== 'lattice') return [floor, 0];
+    return [Math.min(floor, obj), floor < obj ? 0 : matId];
+  }
+
+  function calcNormal(x, y, z) {
+    const e = 0.0025;
+    const dx = mapSDF(x + e, y, z)[0] - mapSDF(x - e, y, z)[0];
+    const dy = mapSDF(x, y + e, z)[0] - mapSDF(x, y - e, z)[0];
+    const dz = mapSDF(x, y, z + e)[0] - mapSDF(x, y, z - e)[0];
+    const l = Math.hypot(dx, dy, dz) || 1;
+    return [dx / l, dy / l, dz / l];
+  }
+
+  function calcSoftShadow(ox, oy, oz, lx, ly, lz) {
+    let res = 1.0, t = 0.04;
+    for (let i = 0; i < 18; i++) {
+      const h = mapSDF(ox + lx * t, oy + ly * t, oz + lz * t)[0];
+      if (h < 0.002) return 0.12;
+      res = Math.min(res, 6.0 * h / t);
+      t += Math.max(0.03, h);
+      if (t > 6.0) break;
+    }
+    return Math.max(0.12, Math.min(1.0, res));
+  }
+
+  function renderFrame() {
+    const t0 = performance.now();
+    const dist = scene === 'lattice' ? 4.2 : 3.5;
+    const cx = Math.sin(yaw) * Math.cos(pitch) * dist;
+    const cy = Math.sin(pitch) * dist + 0.15;
+    const cz = Math.cos(yaw) * Math.cos(pitch) * dist;
+
+    // Camera orthonormal basis looking at origin
+    let fx = -cx, fy = -cy, fz = -cz;
+    const fl = Math.hypot(fx, fy, fz) || 1;
+    fx /= fl; fy /= fl; fz /= fl;
+    let rx = fz, ry = 0, rz = -fx;
+    const rl = Math.hypot(rx, rz) || 1;
+    rx /= rl; rz /= rl;
+    const ux = ry * fz - rz * fy;
+    const uy = rz * fx - rx * fz;
+    const uz = rx * fy - ry * fx;
+
+    // Light direction
+    const lx = 0.56, ly = 0.72, lz = 0.41;
+    const data = img.data;
+    const aspect = rw / rh;
+    let totalSteps = 0;
+
+    for (let py = 0; py < rh; py++) {
+      const ny = (1 - 2 * (py + 0.5) / rh) * 0.62;
+      for (let px = 0; px < rw; px++) {
+        const nx = (2 * (px + 0.5) / rw - 1) * 0.62 * aspect;
+        let dx = fx + rx * nx + ux * ny;
+        let dy = fy + ry * nx + uy * ny;
+        let dz = fz + rz * nx + uz * ny;
+        const dl = Math.hypot(dx, dy, dz);
+        dx /= dl; dy /= dl; dz /= dl;
+
+        let t = 0.0, hit = false, mat = 0, steps = 0;
+        const MAX_STEPS = 48;
+        for (; steps < MAX_STEPS; steps++) {
+          const res = mapSDF(cx + dx * t, cy + dy * t, cz + dz * t);
+          if (res[0] < 0.003) { hit = true; mat = res[1]; break; }
+          t += res[0];
+          if (t > 14.0) break;
+        }
+        totalSteps += steps;
+
+        const pidx = (py * rw + px) * 4;
+        if (stepHeatmap) {
+          const s = steps / MAX_STEPS;
+          data[pidx] = Math.min(255, (12 + 243 * Math.pow(s, 0.7)) | 0);
+          data[pidx + 1] = Math.min(255, (14 + 210 * Math.pow(s, 1.3)) | 0);
+          data[pidx + 2] = Math.min(255, (32 + 190 * (1 - Math.abs(s - 0.35) * 1.5)) | 0);
+          data[pidx + 3] = 255;
+          continue;
+        }
+
+        if (!hit) {
+          // Twilight sky gradient
+          const g = Math.max(0, Math.min(1, 0.5 + dy * 0.9));
+          data[pidx] = (8 + 20 * (1 - g)) | 0;
+          data[pidx + 1] = (12 + 24 * (1 - g)) | 0;
+          data[pidx + 2] = (24 + 44 * (1 - g)) | 0;
+          data[pidx + 3] = 255;
+          continue;
+        }
+
+        const hx = cx + dx * t, hy = cy + dy * t, hz = cz + dz * t;
+        const [nnx, nny, nnz] = calcNormal(hx, hy, hz);
+        const diff = Math.max(0, nnx * lx + nny * ly + nnz * lz);
+        const sh = softShadows ? calcSoftShadow(hx + nnx * 0.01, hy + nny * 0.01, hz + nnz * 0.01, lx, ly, lz) : 1.0;
+        // Fast 2-tap ambient occlusion
+        const ao = Math.max(0.25, Math.min(1.0, 0.5 + 0.5 * (mapSDF(hx + nnx * 0.14, hy + nny * 0.14, hz + nnz * 0.14)[0] / 0.14)));
+        // Specular Blinn-Phong
+        const hvx = lx - dx, hvy = ly - dy, hvz = lz - dz;
+        const hvl = Math.hypot(hvx, hvy, hvz) || 1;
+        const spec = Math.pow(Math.max(0, (nnx * hvx + nny * hvy + nnz * hvz) / hvl), 28) * 0.65 * sh;
+
+        let cr, cg, cb;
+        if (mat === 0) {
+          const chk = ((Math.floor(hx * 1.4) + Math.floor(hz * 1.4)) & 1) ? 0.34 : 0.16;
+          cr = chk * 180; cg = chk * 200; cb = chk * 230;
+        } else if (mat === 1) {
+          cr = 58; cg = 182; cb = 248;
+        } else {
+          cr = 251; cg = 160; cb = 65;
+        }
+        const fog = Math.exp(-0.025 * t * t);
+        const lit = (0.18 + 0.85 * diff * sh) * ao;
+        data[pidx]     = Math.min(255, ((cr * lit + 255 * spec) * fog + 10 * (1 - fog)) | 0);
+        data[pidx + 1] = Math.min(255, ((cg * lit + 245 * spec) * fog + 14 * (1 - fog)) | 0);
+        data[pidx + 2] = Math.min(255, ((cb * lit + 230 * spec) * fog + 28 * (1 - fog)) | 0);
+        data[pidx + 3] = 255;
+      }
+    }
+
+    oCtx.putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(off, 0, 0, canvas.width, canvas.height);
+
+    const ms = performance.now() - t0;
+    document.getElementById('mSteps').textContent = (totalSteps / (rw * rh)).toFixed(1);
+    document.getElementById('mMs').textContent = `${ms.toFixed(1)} ms`;
+  }
+
+  let drag = false, lx = 0, ly = 0;
+  canvas.addEventListener('pointerdown', e => { drag = true; lx = e.clientX; ly = e.clientY; });
+  window.addEventListener('pointerup', () => { drag = false; });
+  window.addEventListener('pointermove', e => {
+    if (!drag) return;
+    yaw -= (e.clientX - lx) * 0.01;
+    pitch = Math.max(-0.55, Math.min(1.15, pitch + (e.clientY - ly) * 0.008));
+    lx = e.clientX; ly = e.clientY;
+  });
+
+  document.querySelectorAll('#sceneBtns button').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('#sceneBtns button').forEach(x => x.classList.remove('active'));
+    b.classList.add('active'); scene = b.dataset.sc;
+  }));
+  document.getElementById('slK').addEventListener('input', e => { kBlend = parseFloat(e.target.value); document.getElementById('lblK').textContent = kBlend.toFixed(2); });
+  document.getElementById('slRes').addEventListener('input', e => setupOffscreen(parseInt(e.target.value, 10)));
+  document.getElementById('btnShadows').addEventListener('click', e => { softShadows = !softShadows; e.target.classList.toggle('active', softShadows); });
+  document.getElementById('btnSpin').addEventListener('click', e => { autoSpin = !autoSpin; e.target.classList.toggle('active', autoSpin); });
+  document.getElementById('btnHeat').addEventListener('click', e => { stepHeatmap = !stepHeatmap; e.target.classList.toggle('active', stepHeatmap); });
+  document.getElementById('btnPause').addEventListener('click', e => { paused = !paused; e.target.textContent = paused ? 'Resume' : 'Pause'; });
+
+  function loop() {
+    if (!paused) {
+      tAnim += 0.025;
+      if (autoSpin && !drag) yaw += 0.009;
+      renderFrame();
+    }
+    requestAnimationFrame(loop);
+  }
+  renderFrame();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

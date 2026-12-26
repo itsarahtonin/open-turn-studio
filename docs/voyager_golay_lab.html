@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Voyager Golay [24, 12, 8] Deep-Space Transmitter</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .v-btn {
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+    .px-canvas {
+      display: block;
+      width: 100%;
+      height: 168px;
+      image-rendering: pixelated;
+      cursor: crosshair;
+      touch-action: none;
+    }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0 select-none">
+  <div class="py-1.5 space-y-2">
+    <!-- Top controls -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
+      <div class="flex flex-wrap items-center gap-1 text-xs">
+        <button data-img="saturn" type="button" class="v-btn px-2 py-1 rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Saturn</button>
+        <button data-img="heart" type="button" class="v-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Emblem</button>
+        <button data-img="hi" type="button" class="v-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">“HI!”</button>
+      </div>
+
+      <div class="flex items-center gap-1.5 text-xs">
+        <button id="btn-burst" type="button" class="v-btn px-2.5 py-1 rounded border border-[var(--primary)] bg-[var(--card)] text-[var(--foreground)] hover:bg-[var(--primary)] hover:text-[var(--primary-foreground)] font-medium">
+          Fire Cosmic Burst
+        </button>
+      </div>
+    </div>
+
+    <!-- Three side-by-side panels: Source (drawable) | Uncoded Raw | Golay [24,12,8] Healed -->
+    <div class="grid grid-cols-3 gap-2">
+      <div class="rounded-md border border-[var(--card-border)] bg-[var(--card)]/50 p-1.5 flex flex-col gap-1">
+        <div class="flex items-center justify-between text-xs">
+          <span class="font-medium text-[var(--foreground)]">Source (draw)</span>
+          <span class="font-mono text-[var(--muted-foreground)]">12×12</span>
+        </div>
+        <canvas id="c-src" class="px-canvas rounded border border-[var(--card-border)]" aria-label="Drawable 12 by 12 source bitmap"></canvas>
+      </div>
+
+      <div class="rounded-md border border-[var(--card-border)] bg-[var(--card)]/50 p-1.5 flex flex-col gap-1">
+        <div class="flex items-center justify-between text-xs">
+          <span class="font-medium text-[var(--foreground)]">Uncoded</span>
+          <span id="stat-raw" class="font-mono tabular-nums text-[var(--muted-foreground)]">0 err</span>
+        </div>
+        <canvas id="c-raw" class="px-canvas rounded border border-[var(--card-border)]" aria-label="Uncoded received bitmap corrupted by cosmic rays"></canvas>
+      </div>
+
+      <div class="rounded-md border border-[var(--card-border)] bg-[var(--card)]/50 p-1.5 flex flex-col gap-1">
+        <div class="flex items-center justify-between text-xs">
+          <span class="font-medium text-[var(--foreground)]">Golay [24,12,8]</span>
+          <span id="stat-golay" class="font-mono tabular-nums text-[var(--muted-foreground)]">0 err</span>
+        </div>
+        <canvas id="c-golay" class="px-canvas rounded border border-[var(--card-border)]" aria-label="Golay decoded bitmap healing up to 3 bit flips per row"></canvas>
+      </div>
+    </div>
+
+    <!-- Noise slider & telemetry -->
+    <div class="flex flex-wrap items-center justify-between gap-3 text-xs">
+      <label class="flex items-center gap-2 text-[var(--muted-foreground)] flex-1 min-w-[200px]">
+        <span class="shrink-0">Cosmic-ray flip rate p</span>
+        <input id="noise-slider" type="range" min="0" max="140" value="55" class="w-full accent-[var(--primary)]" />
+        <span id="noise-val" class="font-mono tabular-nums text-[var(--foreground)] w-11 text-right">5.5%</span>
+      </label>
+      <span id="healed-stat" class="font-mono tabular-nums text-[var(--muted-foreground)] shrink-0"></span>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      // 1. Build exact Extended Binary Golay [24, 12, 8] from the 12 vertices of a regular icosahedron!
+      const PHI = (1 + Math.sqrt(5)) / 2;
+      const verts = [];
+      for (const s1 of [-1, 1]) {
+        for (const s2 of [-1, 1]) {
+          verts.push([0, s1, s2 * PHI]);
+          verts.push([s1, s2 * PHI, 0]);
+          verts.push([s2 * PHI, 0, s1]);
+        }
+      }
+      // Parity block B = 1 - A_ico (12x12 symmetric over GF(2))
+      const B = Array.from({ length: 12 }, (_, i) =>
+        Array.from({ length: 12 }, (_, j) => {
+          const d = Math.hypot(verts[i][0] - verts[j][0], verts[i][1] - verts[j][1], verts[i][2] - verts[j][2]);
+          const adj = (d > 0.1 && d < 2.1) ? 1 : 0;
+          return 1 - adj;
+        })
+      );
+
+      // Generator rows G_ints[0..11] (24-bit ints) and H_cols[0..23] (12-bit syndromes)
+      const G_ints = new Int32Array(12);
+      for (let i = 0; i < 12; i++) {
+        let row = 1 << i;
+        for (let j = 0; j < 12; j++) {
+          if (B[i][j]) row |= 1 << (12 + j);
+        }
+        G_ints[i] = row;
+      }
+      const H_cols = new Int32Array(24);
+      for (let j = 0; j < 12; j++) {
+        let col = 0;
+        for (let i = 0; i < 12; i++) if (B[i][j]) col |= 1 << i;
+        H_cols[j] = col;
+      }
+      for (let j = 0; j < 12; j++) H_cols[12 + j] = 1 << j;
+
+      // Exact 12-bit syndrome lookup table for all 2,325 weight <= 3 error masks!
+      const synTable = new Int32Array(4096);
+      synTable.fill(-1);
+      synTable[0] = 0;
+      for (let a = 0; a < 24; a++) {
+        synTable[H_cols[a]] = 1 << a;
+        for (let b = a + 1; b < 24; b++) {
+          synTable[H_cols[a] ^ H_cols[b]] = (1 << a) | (1 << b);
+          for (let c = b + 1; c < 24; c++) {
+            synTable[H_cols[a] ^ H_cols[b] ^ H_cols[c]] = (1 << a) | (1 << b) | (1 << c);
+          }
+        }
+      }
+
+      function encode12(msg) {
+        let cw = 0;
+        for (let i = 0; i < 12; i++) if ((msg >> i) & 1) cw ^= G_ints[i];
+        return cw;
+      }
+
+      function popcount(x) {
+        let c = 0;
+        while (x) { x &= x - 1; c++; }
+        return c;
+      }
+
+      function decode24(rx) {
+        let syn = 0;
+        for (let j = 0; j < 24; j++) if ((rx >> j) & 1) syn ^= H_cols[j];
+        const err = synTable[syn];
+        if (err >= 0) {
+          const fixed = rx ^ err;
+          return { msg: fixed & 0xFFF, healed: popcount(err), detected4: false };
+        }
+        // Detected weight >= 4 error! Return raw data bits flagged as uncorrectable
+        return { msg: rx & 0xFFF, healed: 0, detected4: true };
+      }
+
+      // 12x12 bitmaps (each row is a 12-bit string)
+      const IMAGES = {
+        saturn: [
+          '000000000110',
+          '000000001100',
+          '000011111000',
+          '000111111000',
+          '001111111100',
+          '001111111100',
+          '001111111100',
+          '001111111100',
+          '000111111000',
+          '000111110000',
+          '001100000000',
+          '011000000000'
+        ],
+        heart: [
+          '000001100000',
+          '000011110000',
+          '001110011100',
+          '011000000110',
+          '110011110011',
+          '110110011011',
+          '110110011011',
+          '110011110011',
+          '011000000110',
+          '001110011100',
+          '000011110000',
+          '000001100000'
+        ],
+        hi: [
+          '000000000000',
+          '000000000000',
+          '010010111010',
+          '010010010010',
+          '010010010010',
+          '011110010010',
+          '010010010010',
+          '010010010000',
+          '010010111010',
+          '000000000000',
+          '000000000000',
+          '000000000000'
+        ]
+      };
+
+      const cSrc = document.getElementById('c-src');
+      const cRaw = document.getElementById('c-raw');
+      const cGolay = document.getElementById('c-golay');
+      const statRaw = document.getElementById('stat-raw');
+      const statGolay = document.getElementById('stat-golay');
+      const healedStat = document.getElementById('healed-stat');
+      const slider = document.getElementById('noise-slider');
+      const noiseVal = document.getElementById('noise-val');
+      const btnBurst = document.getElementById('btn-burst');
+      const imgBtns = Array.from(document.querySelectorAll('.v-btn[data-img]'));
+
+      let srcRows = new Int32Array(12);
+      let rawRows = new Int32Array(12);
+      let golayRows = new Int32Array(12);
+      let golayRowFlag = new Uint8Array(12); // 0=clean, 1=healed 1-3, 2=detected >=4
+      let noiseP = 0.055;
+      let isLight = false;
+
+      function detectLight() {
+        if (document.documentElement.classList.contains('light')) return true;
+        if (document.documentElement.classList.contains('dark')) return false;
+        const bg = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+        const m = bg.match(/\d+/g);
+        if (m && m.length >= 3) return (0.2126 * +m[0] + 0.7152 * +m[1] + 0.0722 * +m[2]) > 140;
+        return window.matchMedia('(prefers-color-scheme: light)').matches;
+      }
+
+      function loadPreset(name) {
+        const lines = IMAGES[name];
+        for (let r = 0; r < 12; r++) {
+          let bits = 0;
+          for (let c = 0; c < 12; c++) {
+            if (lines[r][c] === '1') bits |= 1 << c;
+          }
+          srcRows[r] = bits;
+        }
+        imgBtns.forEach(btn => {
+          const active = btn.dataset.img === name;
+          btn.className = active
+            ? 'v-btn px-2 py-1 rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium'
+            : 'v-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]';
+        });
+        transmit();
+      }
+
+      function transmit() {
+        let rawErrs = 0;
+        let golayErrs = 0;
+        let totalHealed = 0;
+        let flaggedRows = 0;
+
+        for (let r = 0; r < 12; r++) {
+          const msg = srcRows[r];
+          // 1. Uncoded 12-bit row over cosmic channel
+          let noise12 = 0;
+          for (let b = 0; b < 12; b++) if (Math.random() < noiseP) noise12 |= 1 << b;
+          rawRows[r] = msg ^ noise12;
+          rawErrs += popcount(noise12);
+
+          // 2. Golay [24, 12, 8] encoded row over same-rate cosmic channel
+          const cw = encode12(msg);
+          let noise24 = 0;
+          for (let b = 0; b < 24; b++) if (Math.random() < noiseP) noise24 |= 1 << b;
+          const res = decode24(cw ^ noise24);
+          golayRows[r] = res.msg;
+          golayErrs += popcount(res.msg ^ msg);
+          totalHealed += res.healed;
+          if (res.detected4) {
+            golayRowFlag[r] = 2;
+            flaggedRows++;
+          } else if (res.healed > 0) {
+            golayRowFlag[r] = 1;
+          } else {
+            golayRowFlag[r] = 0;
+          }
+        }
+
+        statRaw.textContent = `${rawErrs} px err`;
+        statGolay.textContent = golayErrs === 0 ? '0 px err!' : `${golayErrs} px err`;
+        healedStat.textContent = `Healed ${totalHealed} cosmic flips${flaggedRows ? ` · ${flaggedRows} row(s) ≥4 flagged` : ' · 100% lossless!'}`;
+        drawAll();
+      }
+
+      function drawGrid(canvasEl, rows, diffAgainst = null, rowFlags = null) {
+        const rect = canvasEl.getBoundingClientRect();
+        const w = Math.max(80, Math.floor(rect.width || 168));
+        const h = 168;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvasEl.width = Math.floor(w * dpr);
+        canvasEl.height = Math.floor(h * dpr);
+        const ctx = canvasEl.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+        const bg = isLight ? '#F6F4EE' : '#0B101C';
+        const onCol = isLight ? '#0D8F9C' : '#52D1DC';
+        const errCol = isLight ? '#D64538' : '#F26B5B';
+        const gridCol = isLight ? 'rgba(110, 95, 70, 0.14)' : 'rgba(205, 195, 175, 0.10)';
+
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, w, h);
+
+        const cell = Math.min((w - 8) / 12, (h - 8) / 12);
+        const ox = Math.floor((w - cell * 12) * 0.5);
+        const oy = Math.floor((h - cell * 12) * 0.5);
+
+        for (let r = 0; r < 12; r++) {
+          // Subtle row highlight if Golay detected a >=4-bit hit
+          if (rowFlags && rowFlags[r] === 2) {
+            ctx.fillStyle = isLight ? 'rgba(214, 69, 56, 0.14)' : 'rgba(242, 107, 91, 0.16)';
+            ctx.fillRect(ox, oy + r * cell, cell * 12, cell);
+          }
+          for (let c = 0; c < 12; c++) {
+            const bit = (rows[r] >> c) & 1;
+            const isWrong = diffAgainst !== null && (((diffAgainst[r] >> c) & 1) !== bit);
+            if (isWrong) {
+              ctx.fillStyle = errCol;
+              ctx.fillRect(ox + c * cell + 0.5, oy + r * cell + 0.5, cell - 1, cell - 1);
+            } else if (bit) {
+              ctx.fillStyle = onCol;
+              ctx.fillRect(ox + c * cell + 0.5, oy + r * cell + 0.5, cell - 1, cell - 1);
+            }
+          }
+        }
+
+        ctx.strokeStyle = gridCol;
+        ctx.lineWidth = 1;
+        for (let k = 0; k <= 12; k++) {
+          ctx.beginPath();
+          ctx.moveTo(ox + k * cell, oy); ctx.lineTo(ox + k * cell, oy + 12 * cell);
+          ctx.moveTo(ox, oy + k * cell); ctx.lineTo(ox + 12 * cell, oy + k * cell);
+          ctx.stroke();
+        }
+      }
+
+      function drawAll() {
+        isLight = detectLight();
+        drawGrid(cSrc, srcRows, null, null);
+        drawGrid(cRaw, rawRows, srcRows, null);
+        drawGrid(cGolay, golayRows, srcRows, golayRowFlag);
+      }
+
+      // Click on source bitmap to draw your own 12x12 deep-space postcard!
+      cSrc.addEventListener('pointerdown', (e) => {
+        const rect = cSrc.getBoundingClientRect();
+        const w = rect.width, h = rect.height;
+        const cell = Math.min((w - 8) / 12, (h - 8) / 12);
+        const ox = (w - cell * 12) * 0.5;
+        const oy = (h - cell * 12) * 0.5;
+        const c = Math.floor((e.clientX - rect.left - ox) / cell);
+        const r = Math.floor((e.clientY - rect.top - oy) / cell);
+        if (r >= 0 && r < 12 && c >= 0 && c < 12) {
+          srcRows[r] ^= 1 << c;
+          transmit();
+        }
+      });
+
+      imgBtns.forEach(btn => btn.addEventListener('click', () => loadPreset(btn.dataset.img)));
+      btnBurst.addEventListener('click', transmit);
+      slider.addEventListener('input', () => {
+        noiseP = Number(slider.value) / 1000;
+        noiseVal.textContent = `${(noiseP * 100).toFixed(1)}%`;
+        transmit();
+      });
+
+      window.addEventListener('themechange', drawAll);
+      window.addEventListener('resize', drawAll);
+
+      loadPreset('saturn');
+    })();
+  </script>
+</body>
+</html>

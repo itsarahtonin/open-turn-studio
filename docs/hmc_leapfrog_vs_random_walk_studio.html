@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 1,324 — Hamiltonian Monte Carlo (HMC) vs. Random-Walk Metropolis Studio</title>
+<style>
+  :root {
+    --bg: #070b14; --panel: #0f1727; --border: #1f3154; --text: #e6effa; --muted: #8ea5c8;
+    --cyan: #38bdf8; --gold: #fbbf24; --emerald: #34d399; --rose: #fb7185;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: radial-gradient(circle at 25% 0%, #12213d, var(--bg) 62%); color: var(--text); font-family: system-ui, -apple-system, Segoe UI, sans-serif; min-height: 100vh; padding: 16px; }
+  header { max-width: 1220px; margin: 0 auto 12px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+  h1 { font-size: 1.4rem; background: linear-gradient(90deg, var(--emerald), var(--cyan), var(--rose)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { color: var(--muted); font-size: 0.84rem; margin-top: 3px; }
+  .bar { max-width: 1220px; margin: 0 auto 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button.btn { background: #152440; color: var(--text); border: 1px solid #2b4475; padding: 7px 12px; border-radius: 7px; cursor: pointer; font-size: 0.82rem; font-weight: 600; }
+  button.btn:hover { border-color: var(--cyan); }
+  button.btn.active { background: linear-gradient(135deg, #059669, #0284c7); border-color: var(--emerald); }
+  .grid2 { max-width: 1220px; margin: 0 auto; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 880px) { .grid2 { grid-template-columns: 1fr; } }
+  .card { background: rgba(15, 23, 39, 0.92); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  .card h2 { font-size: 0.88rem; text-transform: uppercase; letter-spacing: 0.08em; display: flex; justify-content: space-between; margin-bottom: 8px; }
+  .stat { font-family: ui-monospace, Consolas, monospace; font-size: 0.82rem; color: var(--gold); }
+  canvas { width: 100%; display: block; background: #050912; border: 1px solid #1d2e4e; border-radius: 8px; }
+  .trace { margin-top: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act 1,324 — Hamiltonian Monte Carlo (HMC) vs. Random-Walk Metropolis Studio</h1>
+  <div class="sub">Watch Symplectic Leapfrog Orbits Glide Across Steep Posterior Ridges While Random-Walk Metropolis Diffuses Locally!</div>
+</header>
+
+<div class="bar">
+  <button class="btn active" id="tRidge">96%-Correlated Ridge</button>
+  <button class="btn" id="tBanana">Rosenbrock Banana</button>
+  <button class="btn" id="btnReset">Reset Chains</button>
+  <button class="btn" id="btnPause">Pause</button>
+  <label style="font-size:0.82rem;color:var(--muted);display:flex;align-items:center;gap:6px;margin-left:auto">
+    Leapfrog Steps L = <strong id="lblL" style="color:var(--gold)">14</strong>
+    <input type="range" id="slL" min="3" max="28" step="1" value="14" style="accent-color:var(--emerald)">
+  </label>
+</div>
+
+<main class="grid2">
+  <section class="card">
+    <h2 style="color:var(--emerald)">Hamiltonian Monte Carlo (HMC) <span class="stat" id="stHmc">acc 0% • N=0</span></h2>
+    <canvas id="cvHmc" width="540" height="390"></canvas>
+    <canvas id="trHmc" class="trace" width="540" height="82"></canvas>
+  </section>
+  <section class="card">
+    <h2 style="color:var(--rose)">Random-Walk Metropolis (RWM) <span class="stat" id="stRwm">acc 0% • N=0</span></h2>
+    <canvas id="cvRwm" width="540" height="390"></canvas>
+    <canvas id="trRwm" class="trace" width="540" height="82"></canvas>
+  </section>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  let target = 'ridge', Lsteps = 14, paused = false;
+  let qH = [0, 0], qR = [0, 0], hPts = [], rPts = [], hAcc = 0, rAcc = 0, total = 0, lastOrb = [];
+
+  function randn() {
+    let u = 0, v = 0;
+    while (!u) u = Math.random();
+    while (!v) v = Math.random();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  }
+
+  function U_grad(x, y) {
+    if (target === 'ridge') {
+      // Prec for rho = 0.96 -> 1/(1-0.96^2) = 12.755
+      const c = 1 / (1 - 0.96 * 0.96);
+      const u = 0.5 * c * (x * x - 1.92 * x * y + y * y);
+      return [u, c * (x - 0.96 * y), c * (y - 0.96 * x)];
+    }
+    // Banana posterior: x ~ N(0, 1.5), y | x ~ N(0.35*(x^2 - 2), 0.25^2)
+    const diff = y - 0.35 * (x * x - 2.0);
+    const u = 0.5 * (x * x / 2.25) + 0.5 * (diff * diff / 0.0625);
+    const gx = x / 2.25 - (diff / 0.0625) * (0.70 * x);
+    const gy = diff / 0.0625;
+    return [u, gx, gy];
+  }
+
+  function toPx(x, y, W, H) {
+    return [(x + 3.6) / 7.2 * W, (1 - (y + 3.6) / 7.2) * H];
+  }
+
+  function drawContours(ctx, W, H) {
+    ctx.clearRect(0, 0, W, H);
+    const step = 10;
+    for (let py = 0; py < H; py += step) {
+      for (let px = 0; px < W; px += step) {
+        const x = (px / W) * 7.2 - 3.6, y = (1 - py / H) * 7.2 - 3.6;
+        const [u] = U_grad(x, y);
+        const dens = Math.exp(-Math.min(12, u));
+        if (dens > 0.02) {
+          ctx.fillStyle = `rgba(56, 189, 248, ${(dens * 0.24).toFixed(3)})`;
+          ctx.fillRect(px, py, step, step);
+        }
+      }
+    }
+  }
+
+  function stepOnce() {
+    total++;
+    // HMC step
+    const eps = target === 'ridge' ? 0.14 : 0.095;
+    let qx = qH[0], qy = qH[1], px = randn(), py = randn();
+    const [u0, gx0, gy0] = U_grad(qx, qy);
+    const H0 = u0 + 0.5 * (px * px + py * py);
+    const orb = [[qx, qy]];
+    px -= 0.5 * eps * gx0; py -= 0.5 * eps * gy0;
+    for (let s = 0; s < Lsteps; s++) {
+      qx += eps * px; qy += eps * py;
+      orb.push([qx, qy]);
+      const [, gx, gy] = U_grad(qx, qy);
+      if (s < Lsteps - 1) { px -= eps * gx; py -= eps * gy; }
+      else { px -= 0.5 * eps * gx; py -= 0.5 * eps * gy; }
+    }
+    const [u1] = U_grad(qx, qy);
+    const H1 = u1 + 0.5 * (px * px + py * py);
+    lastOrb = orb;
+    if (Math.log(Math.random()) < H0 - H1) { qH = [qx, qy]; hAcc++; }
+    hPts.push([qH[0], qH[1]]);
+    if (hPts.length > 420) hPts.shift();
+
+    // RWM step (tuned step = 0.26)
+    const sig = target === 'ridge' ? 0.26 : 0.28;
+    const rx = qR[0] + randn() * sig, ry = qR[1] + randn() * sig;
+    const [ur0] = U_grad(qR[0], qR[1]);
+    const [ur1] = U_grad(rx, ry);
+    if (Math.log(Math.random()) < ur0 - ur1) { qR = [rx, ry]; rAcc++; }
+    rPts.push([qR[0], qR[1]]);
+    if (rPts.length > 420) rPts.shift();
+  }
+
+  function drawTrace(cv, pts, col) {
+    const ctx = cv.getContext('2d'), W = cv.width, H = cv.height;
+    ctx.clearRect(0, 0, W, H);
+    ctx.strokeStyle = '#1e2f50';
+    ctx.beginPath(); ctx.moveTo(0, H * 0.5); ctx.lineTo(W, H * 0.5); ctx.stroke();
+    if (pts.length < 2) return;
+    ctx.strokeStyle = col; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    pts.forEach((p, i) => {
+      const px = (i / (pts.length - 1)) * W;
+      const py = H * 0.5 - (p[0] / 3.4) * (H * 0.44);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+    ctx.fillStyle = '#8ea5c8'; ctx.font = '10px monospace';
+    ctx.fillText('q₁ trace (fast mixing = white noise, slow mixing = meandering)', 8, 12);
+  }
+
+  const bgH = document.createElement('canvas'), bgR = document.createElement('canvas');
+  bgH.width = bgR.width = 540; bgH.height = bgR.height = 390;
+
+  function reset() {
+    qH = [-2.2, -2.0]; qR = [-2.2, -2.0];
+    hPts = [[qH[0], qH[1]]]; rPts = [[qR[0], qR[1]]];
+    hAcc = rAcc = total = 0; lastOrb = [];
+    drawContours(bgH.getContext('2d'), 540, 390);
+    drawContours(bgR.getContext('2d'), 540, 390);
+  }
+
+  function render() {
+    if (!paused) stepOnce();
+
+    // HMC Panel
+    const ch = $('cvHmc').getContext('2d');
+    ch.drawImage(bgH, 0, 0);
+    if (lastOrb.length > 1) {
+      ch.strokeStyle = 'rgba(251, 191, 36, 0.72)'; ch.lineWidth = 1.6;
+      ch.beginPath();
+      lastOrb.forEach((p, i) => {
+        const [px, py] = toPx(p[0], p[1], 540, 390);
+        if (i === 0) ch.moveTo(px, py); else ch.lineTo(px, py);
+      });
+      ch.stroke();
+    }
+    hPts.forEach((p, i) => {
+      const [px, py] = toPx(p[0], p[1], 540, 390);
+      ch.fillStyle = i === hPts.length - 1 ? '#fde68a' : 'rgba(52, 211, 153, 0.65)';
+      ch.beginPath(); ch.arc(px, py, i === hPts.length - 1 ? 5 : 2.3, 0, Math.PI * 2); ch.fill();
+    });
+    drawTrace($('trHmc'), hPts, '#34d399');
+
+    // RWM Panel
+    const cr = $('cvRwm').getContext('2d');
+    cr.drawImage(bgR, 0, 0);
+    cr.strokeStyle = 'rgba(251, 113, 133, 0.25)'; cr.lineWidth = 1;
+    cr.beginPath();
+    rPts.forEach((p, i) => {
+      const [px, py] = toPx(p[0], p[1], 540, 390);
+      if (i === 0) cr.moveTo(px, py); else cr.lineTo(px, py);
+    });
+    cr.stroke();
+    rPts.forEach((p, i) => {
+      const [px, py] = toPx(p[0], p[1], 540, 390);
+      cr.fillStyle = i === rPts.length - 1 ? '#fde68a' : 'rgba(251, 113, 133, 0.65)';
+      cr.beginPath(); cr.arc(px, py, i === rPts.length - 1 ? 5 : 2.3, 0, Math.PI * 2); cr.fill();
+    });
+    drawTrace($('trRwm'), rPts, '#fb7185');
+
+    $('stHmc').textContent = `acc ${total ? ((100 * hAcc) / total).toFixed(0) : 0}% • N=${total}`;
+    $('stRwm').textContent = `acc ${total ? ((100 * rAcc) / total).toFixed(0) : 0}% • N=${total}`;
+
+    setTimeout(() => requestAnimationFrame(render), 45);
+  }
+
+  $('tRidge').onclick = () => { target = 'ridge'; $('tRidge').classList.add('active'); $('tBanana').classList.remove('active'); reset(); };
+  $('tBanana').onclick = () => { target = 'banana'; $('tBanana').classList.add('active'); $('tRidge').classList.remove('active'); reset(); };
+  $('btnReset').onclick = reset;
+  $('btnPause').onclick = () => { paused = !paused; $('btnPause').textContent = paused ? 'Resume' : 'Pause'; };
+  $('slL').oninput = e => { Lsteps = +e.target.value; $('lblL').textContent = String(Lsteps); };
+
+  reset();
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>

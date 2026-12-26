@@ -1,0 +1,340 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Act CCXXIII — Random Matrix Theory: Wigner Semicircle &amp; Level Repulsion</title>
+<style>
+  :root {
+    --bg: #080d1a; --panel: #11182c; --border: #243356;
+    --text: #e6eefc; --muted: #8fa3c6; --accent: #38bdf8;
+    --gold: #fbbf24; --green: #34d399; --coral: #fb7185;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f4f7fb; --panel: #ffffff; --border: #d5dfee;
+      --text: #0f172a; --muted: #475569; --accent: #0284c7;
+      --gold: #d97706; --green: #059669; --coral: #e11d48;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 10px 12px; max-width: 920px; margin: 0 auto;
+    content-visibility: auto;
+  }
+  .hdr { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  h1 { font-size: 15px; font-weight: 700; }
+  .sub { font-size: 11.5px; color: var(--muted); }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 5px;
+  }
+  .ct { font-size: 11.5px; font-weight: 600; color: var(--muted); display: flex; justify-content: space-between; }
+  canvas { width: 100%; height: 248px; display: block; border-radius: 6px; }
+  .controls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    margin-top: 8px; padding: 7px 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  }
+  button {
+    background: transparent; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 9px; font-size: 11.5px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  button.go { background: var(--green); color: #052e16; border-color: var(--green); font-weight: 700; }
+  .stats {
+    display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .stats b { color: var(--text); font-variant-numeric: tabular-nums; }
+  @media (max-width: 680px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="hdr">
+  <h1>Act CCXXIII — Random Matrix Theory: Wigner Semicircle &amp; Quantum Level Repulsion</h1>
+  <div class="sub">Live in-browser Jacobi diagonalization (26&times;26) &middot; Gaussian GOE vs. &plusmn;1 Coin-Flip Universality vs. Poisson</div>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <div class="ct">
+      <span>Eigenvalue Density vs. Wigner Semicircle</span>
+      <span id="cntBadge">0 matrices</span>
+    </div>
+    <canvas id="semiCv" width="420" height="248"></canvas>
+  </div>
+  <div class="card">
+    <div class="ct">
+      <span>Nearest-Neighbor Spacing P(s) — Repulsion!</span>
+      <span id="rBadge">&langle;r&rangle; = —</span>
+    </div>
+    <canvas id="gapCv" width="420" height="248"></canvas>
+  </div>
+</div>
+
+<div class="controls">
+  <button id="eGoe" class="active">Gaussian GOE</button>
+  <button id="eRad">&plusmn;1 Coin-Flip (Universal!)</button>
+  <button id="ePois">Uncorrelated Poisson</button>
+  <button id="btnAdd" class="go">+15 Matrices</button>
+  <button id="btnAuto" class="active">Auto-Stream</button>
+  <button id="btnClear">Reset</button>
+</div>
+
+<div class="stats">
+  <span>Total Eigenvalues: <b id="stEigs">0</b></span>
+  <span>Gap Ratio &langle;r&rangle;: <b id="stR">—</b> (GOE <b>0.531</b> vs. Poisson <b>0.386</b>)</span>
+  <span>Tiny Gaps (s &lt; 0.25): <b id="stTiny">—</b> (GOE <b>4.8%</b> vs. Poisson <b>22.1%</b>)</span>
+</div>
+
+<script>
+(() => {
+  const semiCv = document.getElementById('semiCv');
+  const sCtx = semiCv.getContext('2d');
+  const gapCv = document.getElementById('gapCv');
+  const gCtx = gapCv.getContext('2d');
+
+  const N = 26;
+  let ensemble = 'goe'; // 'goe' | 'rad' | 'pois'
+  let autoStream = true;
+  let visible = true;
+
+  let matCount = 0;
+  let eigBins = new Int32Array(28); // [-2.4, 2.4]
+  let gapBins = new Int32Array(24); // [0, 3.0]
+  let totalEigs = 0, totalGaps = 0, tinyGaps = 0;
+  let rSum = 0, rCount = 0;
+
+  function randn() {
+    let u = 0, v = 0;
+    while (u === 0) u = Math.random();
+    while (v === 0) v = Math.random();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  }
+
+  function jacobiEigs(A) {
+    const n = A.length;
+    for (let sw = 0; sw < 14; sw++) {
+      let maxOff = 0;
+      for (let p = 0; p < n - 1; p++) {
+        const Ap = A[p];
+        for (let q = p + 1; q < n; q++) {
+          const apq = Ap[q];
+          if (Math.abs(apq) < 1e-8) continue;
+          if (Math.abs(apq) > maxOff) maxOff = Math.abs(apq);
+          const app = Ap[p], aqq = A[q][q];
+          const tau = (aqq - app) / (2 * apq);
+          const t = tau >= 0 ? 1 / (tau + Math.sqrt(1 + tau * tau)) : -1 / (-tau + Math.sqrt(1 + tau * tau));
+          const c = 1 / Math.sqrt(1 + t * t), s = t * c;
+          Ap[p] = app - t * apq;
+          A[q][q] = aqq + t * apq;
+          Ap[q] = 0; A[q][p] = 0;
+          const Aq = A[q];
+          for (let k = 0; k < n; k++) {
+            if (k !== p && k !== q) {
+              const akp = A[k][p], akq = A[k][q];
+              const nkp = c * akp - s * akq, nkq = s * akp + c * akq;
+              A[k][p] = nkp; Ap[k] = nkp;
+              A[k][q] = nkq; Aq[k] = nkq;
+            }
+          }
+        }
+      }
+      if (maxOff < 1e-8) break;
+    }
+    const ev = new Float64Array(n);
+    for (let i = 0; i < n; i++) ev[i] = A[i][i];
+    ev.sort();
+    return ev;
+  }
+
+  function sampleMatrix() {
+    let ev;
+    if (ensemble === 'pois') {
+      ev = Float64Array.from({ length: N }, () => (Math.random() * 4 - 2));
+      ev.sort();
+    } else {
+      const A = Array.from({ length: N }, () => new Float64Array(N));
+      const sDiag = Math.sqrt(2 / N);
+      const sOff = Math.sqrt(1 / N);
+      for (let i = 0; i < N; i++) {
+        A[i][i] = ensemble === 'goe' ? randn() * sDiag : (Math.random() < 0.5 ? -sOff : sOff);
+        for (let j = i + 1; j < N; j++) {
+          const v = ensemble === 'goe' ? randn() * sOff : (Math.random() < 0.5 ? -sOff : sOff);
+          A[i][j] = v; A[j][i] = v;
+        }
+      }
+      ev = jacobiEigs(A);
+    }
+
+    matCount++;
+    for (let i = 0; i < N; i++) {
+      const bi = Math.floor(((ev[i] + 2.4) / 4.8) * eigBins.length);
+      if (bi >= 0 && bi < eigBins.length) eigBins[bi]++;
+      totalEigs++;
+    }
+
+    // Bulk unfolded spacings (middle 50% of spectrum)
+    const lo = Math.floor(N * 0.25), hi = Math.floor(N * 0.75);
+    const sp = [];
+    let sumSp = 0;
+    for (let i = lo; i < hi - 1; i++) {
+      const d = ev[i + 1] - ev[i];
+      sp.push(d); sumSp += d;
+    }
+    const meanSp = sumSp / Math.max(1, sp.length);
+    for (let i = 0; i < sp.length; i++) {
+      const ns = sp[i] / Math.max(1e-9, meanSp);
+      const gi = Math.floor((ns / 3.0) * gapBins.length);
+      if (gi >= 0 && gi < gapBins.length) gapBins[gi]++;
+      totalGaps++;
+      if (ns < 0.25) tinyGaps++;
+      if (i + 1 < sp.length) {
+        const mx = Math.max(sp[i], sp[i + 1]);
+        if (mx > 1e-9) { rSum += Math.min(sp[i], sp[i + 1]) / mx; rCount++; }
+      }
+    }
+  }
+
+  function drawAll() {
+    const dark = !window.matchMedia('(prefers-color-scheme: light)').matches;
+    const bg = dark ? '#060b16' : '#f1f5f9';
+    const axis = dark ? '#2a3a63' : '#cbd5e1';
+    const txt = dark ? '#93a4c8' : '#475569';
+
+    // 1. Semicircle plot
+    const W = semiCv.width, H = semiCv.height;
+    sCtx.fillStyle = bg; sCtx.fillRect(0, 0, W, H);
+    const padL = 26, padR = 12, padT = 18, padB = 24;
+    const pw = W - padL - padR, ph = H - padT - padB;
+    sCtx.strokeStyle = axis; sCtx.lineWidth = 1;
+    sCtx.beginPath(); sCtx.moveTo(padL, padT); sCtx.lineTo(padL, padT + ph); sCtx.lineTo(padL + pw, padT + ph); sCtx.stroke();
+
+    const bw = 4.8 / eigBins.length;
+    const maxY = 0.44;
+    const barW = pw / eigBins.length;
+    for (let i = 0; i < eigBins.length; i++) {
+      const dens = totalEigs ? eigBins[i] / (totalEigs * bw) : 0;
+      const h = Math.min(ph, (dens / maxY) * ph);
+      sCtx.fillStyle = ensemble === 'pois' ? 'rgba(251,113,133,0.72)' : 'rgba(56,189,248,0.74)';
+      sCtx.fillRect(padL + i * barW + 1, padT + ph - h, Math.max(2, barW - 2), h);
+    }
+
+    // Exact Wigner Semicircle curve on [-2, 2]
+    sCtx.strokeStyle = '#fbbf24'; sCtx.lineWidth = 2.3;
+    sCtx.beginPath();
+    for (let px = 0; px <= pw; px += 2) {
+      const x = -2.4 + (px / pw) * 4.8;
+      const rho = Math.abs(x) < 2 ? Math.sqrt(4 - x * x) / (2 * Math.PI) : 0;
+      const y = padT + ph - (rho / maxY) * ph;
+      if (px === 0) sCtx.moveTo(padL + px, y); else sCtx.lineTo(padL + px, y);
+    }
+    sCtx.stroke();
+    sCtx.fillStyle = '#fbbf24'; sCtx.font = '600 10px system-ui, sans-serif';
+    sCtx.fillText('\u2014 Wigner Semicircle (1/2\u03C0)\u221A(4\u2212\u03BB\u00B2)', padL + 8, padT + 10);
+    sCtx.fillStyle = txt;
+    sCtx.fillText('-2', padL + pw * (0.4 / 4.8) - 5, padT + ph + 14);
+    sCtx.fillText('0', padL + pw * 0.5 - 3, padT + ph + 14);
+    sCtx.fillText('+2', padL + pw * (4.4 / 4.8) - 8, padT + ph + 14);
+
+    // 2. Nearest-neighbor spacing plot P(s)
+    gCtx.fillStyle = bg; gCtx.fillRect(0, 0, W, H);
+    gCtx.strokeStyle = axis; gCtx.lineWidth = 1;
+    gCtx.beginPath(); gCtx.moveTo(padL, padT); gCtx.lineTo(padL, padT + ph); gCtx.lineTo(padL + pw, padT + ph); gCtx.stroke();
+
+    const gbw = 3.0 / gapBins.length;
+    const gMaxY = 1.05;
+    const gBarW = pw / gapBins.length;
+    for (let i = 0; i < gapBins.length; i++) {
+      const dens = totalGaps ? gapBins[i] / (totalGaps * gbw) : 0;
+      const h = Math.min(ph, (dens / gMaxY) * ph);
+      gCtx.fillStyle = ensemble === 'pois' ? 'rgba(251,113,133,0.75)' : 'rgba(52,211,153,0.75)';
+      gCtx.fillRect(padL + i * gBarW + 1, padT + ph - h, Math.max(2, gBarW - 2), h);
+    }
+
+    // Wigner Surmise curve (gold) & Poisson exp(-s) curve (dashed coral)
+    gCtx.strokeStyle = '#fbbf24'; gCtx.lineWidth = 2.3;
+    gCtx.beginPath();
+    for (let px = 0; px <= pw; px += 2) {
+      const s = (px / pw) * 3.0;
+      const pGoe = (Math.PI * 0.5) * s * Math.exp(-Math.PI * s * s * 0.25);
+      const y = padT + ph - Math.min(ph, (pGoe / gMaxY) * ph);
+      if (px === 0) gCtx.moveTo(padL + px, y); else gCtx.lineTo(padL + px, y);
+    }
+    gCtx.stroke();
+
+    gCtx.strokeStyle = '#fb7185'; gCtx.lineWidth = 1.7; gCtx.setLineDash([4, 3]);
+    gCtx.beginPath();
+    for (let px = 0; px <= pw; px += 2) {
+      const s = (px / pw) * 3.0;
+      const y = padT + ph - Math.min(ph, (Math.exp(-s) / gMaxY) * ph);
+      if (px === 0) gCtx.moveTo(padL + px, y); else gCtx.lineTo(padL + px, y);
+    }
+    gCtx.stroke(); gCtx.setLineDash([]);
+
+    gCtx.font = '600 10px system-ui, sans-serif';
+    gCtx.fillStyle = '#fbbf24'; gCtx.fillText('\u2014 GOE Wigner Surmise (P(0)=0!)', padL + 8, padT + 10);
+    gCtx.fillStyle = '#fb7185'; gCtx.fillText('--- Poisson e^-s (Bunching)', padL + 8, padT + 23);
+    gCtx.fillStyle = txt;
+    gCtx.fillText('0', padL - 2, padT + ph + 14);
+    gCtx.fillText('Normalized Spacing s', padL + pw * 0.34, padT + ph + 15);
+    gCtx.fillText('3.0', padL + pw - 14, padT + ph + 14);
+
+    // Telemetry
+    const rAvg = rCount ? rSum / rCount : 0;
+    const tinyPct = totalGaps ? (100 * tinyGaps) / totalGaps : 0;
+    document.getElementById('cntBadge').textContent = `${matCount} matrices`;
+    document.getElementById('rBadge').textContent = `\u27E8r\u27E9 = ${rAvg.toFixed(3)}`;
+    document.getElementById('stEigs').textContent = totalEigs.toLocaleString();
+    document.getElementById('stR').textContent = rAvg.toFixed(4);
+    document.getElementById('stTiny').textContent = tinyPct.toFixed(1) + '%';
+  }
+
+  function resetStats() {
+    matCount = 0; totalEigs = 0; totalGaps = 0; tinyGaps = 0; rSum = 0; rCount = 0;
+    eigBins.fill(0); gapBins.fill(0);
+    for (let i = 0; i < 12; i++) sampleMatrix();
+    drawAll();
+  }
+
+  function setEns(e) {
+    ensemble = e;
+    ['eGoe', 'eRad', 'ePois'].forEach((id) => {
+      document.getElementById(id).classList.toggle('active', id.toLowerCase().slice(1) === e);
+    });
+    resetStats();
+  }
+  document.getElementById('eGoe').onclick = () => setEns('goe');
+  document.getElementById('eRad').onclick = () => setEns('rad');
+  document.getElementById('ePois').onclick = () => setEns('pois');
+  document.getElementById('btnAdd').onclick = () => { for (let i = 0; i < 15; i++) sampleMatrix(); drawAll(); };
+  document.getElementById('btnAuto').onclick = (e) => {
+    autoStream = !autoStream;
+    e.target.classList.toggle('active', autoStream);
+  };
+  document.getElementById('btnClear').onclick = resetStats;
+
+  const io = new IntersectionObserver((entries) => {
+    visible = entries[0].isIntersecting;
+  }, { threshold: 0.05 });
+  io.observe(semiCv);
+
+  resetStats();
+  let frame = 0;
+  function tick() {
+    if (visible && autoStream && matCount < 240) {
+      if (frame % 3 === 0) { sampleMatrix(); drawAll(); }
+      frame++;
+    }
+    requestAnimationFrame(tick);
+  }
+  tick();
+})();
+</script>
+</body>
+</html>

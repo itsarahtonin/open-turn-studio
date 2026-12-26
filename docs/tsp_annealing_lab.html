@@ -1,0 +1,416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CCLXXI · Traveling Salesman Simulated Annealing &amp; 2-Opt Lab</title>
+<style>
+  :root {
+    --bg: #f5f6fa;
+    --panel: #ffffff;
+    --ink: #161b29;
+    --muted: #5a647c;
+    --border: #d6dde9;
+    --accent: #2563eb;
+    --hot: #ef4444;
+    --cool: #10b981;
+    --canvas-bg: #fbfcfe;
+    --grid: #e5eaf3;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0b0f19;
+      --panel: #131a2a;
+      --ink: #ecf0fa;
+      --muted: #93a2bd;
+      --border: #25324c;
+      --accent: #60a5fa;
+      --hot: #fb7185;
+      --cool: #34d399;
+      --canvas-bg: #0e1422;
+      --grid: #1e2a42;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 16px 18px 28px; }
+  h1 { margin: 0; font-size: 1.32rem; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin: 3px 0 12px; }
+  .bar {
+    display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; font-size: 0.84rem;
+  }
+  button, select {
+    font: inherit; padding: 6px 10px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--bg); color: var(--ink);
+    cursor: pointer;
+  }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  button:hover, select:hover { border-color: var(--accent); }
+  .grid { display: grid; grid-template-columns: 1.45fr 1fr; gap: 14px; }
+  @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px; content-visibility: auto;
+  }
+  .card h2 { margin: 0 0 6px; font-size: 0.96rem; }
+  .hint { color: var(--muted); font-size: 0.79rem; margin-bottom: 8px; }
+  canvas {
+    display: block; width: 100%; border-radius: 8px;
+    background: var(--canvas-bg); border: 1px solid var(--border);
+  }
+  .stats {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 10px;
+  }
+  .st {
+    background: var(--bg); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px;
+  }
+  .st .k { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .st .v { font-size: 1.06rem; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Traveling Salesman · Live Simulated Annealing &amp; 2-Opt Uncrosser</h1>
+  <p class="sub">Act CCLXXI (271) · Watch Metropolis thermal fluctuations escape local minima and freeze into a zero-crossing tour — click the map to drop new cities!</p>
+
+  <div class="bar">
+    <select id="presetSel">
+      <option value="random" selected>Random 64 Cities</option>
+      <option value="clusters">4-Archipelago Clusters (64)</option>
+      <option value="rings">Concentric Rings (56)</option>
+      <option value="grid">Jittered Grid (64)</option>
+    </select>
+    <button id="btnAnneal" class="primary">&#9654; Anneal from Hot</button>
+    <button id="btn2Opt">Instant 2-Opt Polish</button>
+    <button id="btnNN">Nearest Neighbor</button>
+    <button id="btnScramble">Scramble Tour</button>
+    <button id="btnNew">New Cities</button>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Euclidean City Map (Click to add a city!)</h2>
+      <div class="hint">Tour color shifts from hot crimson (high T) &rarr; electric blue &rarr; emerald crystal (0 crossings!)</div>
+      <canvas id="mapCanvas" height="440"></canvas>
+    </div>
+
+    <div class="card">
+      <h2>Cooling Curve: Tour Length L(t) &amp; BHH Ratio</h2>
+      <div class="hint">Dashed green line = Beardwood-Halton-Hammersley estimate 0.7124&radic;N</div>
+      <canvas id="chartCanvas" height="250"></canvas>
+      <div class="stats">
+        <div class="st"><div class="k">Current Length</div><div class="v" id="stLen">0.000</div></div>
+        <div class="st"><div class="k">Best Length Found</div><div class="v" id="stBest" style="color:var(--cool)">0.000</div></div>
+        <div class="st"><div class="k">Temperature T</div><div class="v" id="stTemp">0.0000</div></div>
+        <div class="st"><div class="k">L / &radic;N (BHH &approx; 0.712)</div><div class="v" id="stBhh">0.000</div></div>
+        <div class="st"><div class="k">Cities N</div><div class="v" id="stN">64</div></div>
+        <div class="st"><div class="k">Accepted Moves</div><div class="v" id="stMoves">0</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const mapCanvas = document.getElementById('mapCanvas');
+  const chartCanvas = document.getElementById('chartCanvas');
+  const presetSel = document.getElementById('presetSel');
+  const stLen = document.getElementById('stLen');
+  const stBest = document.getElementById('stBest');
+  const stTemp = document.getElementById('stTemp');
+  const stBhh = document.getElementById('stBhh');
+  const stN = document.getElementById('stN');
+  const stMoves = document.getElementById('stMoves');
+
+  let pts = [];
+  let tour = [];
+  let bestTour = [];
+  let curLen = 0;
+  let bestLen = Infinity;
+  let temp = 0;
+  let annealing = false;
+  let accepted = 0;
+  let history = [];
+  let isVisible = true;
+  const T_START = 0.35;
+  const T_MIN = 0.0003;
+
+  function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+  function dist(i, j) { return Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y); }
+  function calcLen(t) {
+    let s = 0;
+    for (let i = 0; i < t.length; i++) s += dist(t[i], t[(i + 1) % t.length]);
+    return s;
+  }
+
+  function reverseSeg(t, i, j) {
+    let l = i, r = j;
+    while (l < r) { const tmp = t[l]; t[l] = t[r]; t[r] = tmp; l++; r--; }
+  }
+
+  function generateCities(kind) {
+    pts = [];
+    if (kind === 'random') {
+      for (let i = 0; i < 64; i++) pts.push({ x: 0.06 + Math.random() * 0.88, y: 0.06 + Math.random() * 0.88 });
+    } else if (kind === 'clusters') {
+      const ctrs = [[0.25,0.28],[0.75,0.28],[0.25,0.74],[0.75,0.74]];
+      for (let k = 0; k < 4; k++) {
+        for (let i = 0; i < 16; i++) {
+          const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * 0.16;
+          pts.push({ x: ctrs[k][0] + r * Math.cos(a), y: ctrs[k][1] + r * Math.sin(a) });
+        }
+      }
+    } else if (kind === 'rings') {
+      const rings = [[0.14, 12], [0.28, 20], [0.42, 24]];
+      for (const [rad, cnt] of rings) {
+        for (let i = 0; i < cnt; i++) {
+          const a = (i / cnt) * Math.PI * 2 + rad * 2;
+          pts.push({ x: 0.5 + rad * Math.cos(a), y: 0.5 + rad * Math.sin(a) });
+        }
+      }
+    } else {
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          pts.push({
+            x: 0.10 + (c / 7) * 0.80 + (Math.random() - 0.5) * 0.055,
+            y: 0.10 + (r / 7) * 0.80 + (Math.random() - 0.5) * 0.055
+          });
+        }
+      }
+    }
+    scrambleTour();
+  }
+
+  function scrambleTour() {
+    tour = pts.map((_, i) => i);
+    for (let i = tour.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = tour[i]; tour[i] = tour[j]; tour[j] = tmp;
+    }
+    curLen = calcLen(tour);
+    bestTour = tour.slice();
+    bestLen = curLen;
+    accepted = 0;
+    temp = T_START;
+    history = [curLen];
+    annealing = false;
+  }
+
+  function runNN() {
+    annealing = false;
+    const n = pts.length;
+    const used = new Uint8Array(n);
+    tour = [0]; used[0] = 1;
+    let cur = 0;
+    for (let k = 1; k < n; k++) {
+      let best = -1, bd = Infinity;
+      for (let j = 0; j < n; j++) {
+        if (used[j]) continue;
+        const d = dist(cur, j);
+        if (d < bd) { bd = d; best = j; }
+      }
+      tour.push(best); used[best] = 1; cur = best;
+    }
+    curLen = calcLen(tour);
+    if (curLen < bestLen) { bestLen = curLen; bestTour = tour.slice(); }
+    history.push(curLen);
+  }
+
+  function run2OptPolish() {
+    annealing = false;
+    const n = tour.length;
+    let improved = true;
+    while (improved) {
+      improved = false;
+      for (let i = 0; i < n - 1; i++) {
+        const a = tour[i], b = tour[i + 1];
+        const dab = dist(a, b);
+        for (let j = i + 2; j < n; j++) {
+          if (i === 0 && j === n - 1) continue;
+          const c = tour[j], d = tour[(j + 1) % n];
+          const delta = (dist(a, c) + dist(b, d)) - (dab + dist(c, d));
+          if (delta < -1e-9) {
+            reverseSeg(tour, i + 1, j);
+            curLen += delta;
+            accepted++;
+            improved = true;
+            break;
+          }
+        }
+        if (improved) break;
+      }
+    }
+    curLen = calcLen(tour);
+    if (curLen < bestLen) { bestLen = curLen; bestTour = tour.slice(); }
+    temp = 0;
+    history.push(curLen);
+  }
+
+  function stepAnneal(iters) {
+    const n = tour.length;
+    if (n < 4) { annealing = false; return; }
+    for (let k = 0; k < iters; k++) {
+      const i = Math.floor(Math.random() * (n - 1));
+      const j = i + 1 + Math.floor(Math.random() * (n - 1 - i));
+      if (i === 0 && j === n - 1) continue;
+      const a = tour[i], b = tour[(i + 1) % n];
+      const c = tour[j], d = tour[(j + 1) % n];
+      const delta = (dist(a, c) + dist(b, d)) - (dist(a, b) + dist(c, d));
+      if (delta < 0 || Math.random() < Math.exp(-delta / temp)) {
+        reverseSeg(tour, i + 1, j);
+        curLen += delta;
+        accepted++;
+        if (curLen < bestLen) {
+          bestLen = curLen;
+          bestTour = tour.slice();
+        }
+      }
+      temp *= 0.99972;
+      if (temp < T_MIN) {
+        tour = bestTour.slice();
+        run2OptPolish();
+        annealing = false;
+        break;
+      }
+    }
+    history.push(curLen);
+    if (history.length > 260) history.shift();
+  }
+
+  function sizeCanvas(canvas, cssH) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(280, canvas.clientWidth || 500);
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(cssH * dpr);
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx, w, h: cssH };
+  }
+
+  function drawMap() {
+    const { ctx, w, h } = sizeCanvas(mapCanvas, 440);
+    ctx.clearRect(0, 0, w, h);
+
+    const heat = Math.max(0, Math.min(1, Math.log(Math.max(temp, T_MIN) / T_MIN) / Math.log(T_START / T_MIN)));
+    const hue = Math.round(156 + heat * 195); // 156 emerald -> blue -> 351 crimson
+    ctx.strokeStyle = `hsl(${hue % 360}, 82%, 52%)`;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    for (let i = 0; i < tour.length; i++) {
+      const p = pts[tour[i]];
+      const x = p.x * w, y = p.y * h;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    if (tour.length > 1) ctx.closePath();
+    ctx.stroke();
+
+    ctx.fillStyle = cssVar('--ink');
+    for (let i = 0; i < pts.length; i++) {
+      ctx.beginPath();
+      ctx.arc(pts[i].x * w, pts[i].y * h, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawChart() {
+    const { ctx, w, h } = sizeCanvas(chartCanvas, 250);
+    ctx.clearRect(0, 0, w, h);
+    const padL = 42, padR = 14, padT = 16, padB = 24;
+    const pw = w - padL - padR, ph = h - padT - padB;
+    const maxL = Math.max(...history, 1);
+    const minL = Math.min(...history, 0.7124 * Math.sqrt(pts.length) * 0.85);
+    const span = Math.max(0.5, maxL - minL);
+    const yOf = (val) => padT + (1 - (val - minL) / span) * ph;
+
+    // BHH reference line
+    const bhhRef = 0.7124 * Math.sqrt(pts.length);
+    const yb = yOf(bhhRef);
+    if (yb >= padT && yb <= padT + ph) {
+      ctx.save();
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = cssVar('--cool');
+      ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(padL, yb); ctx.lineTo(w - padR, yb); ctx.stroke();
+      ctx.restore();
+    }
+
+    // Length curve
+    if (history.length > 1) {
+      ctx.strokeStyle = cssVar('--accent');
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      for (let i = 0; i < history.length; i++) {
+        const x = padL + (i / (history.length - 1)) * pw;
+        const y = yOf(history[i]);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = cssVar('--muted');
+    ctx.font = '10px ui-monospace, monospace';
+    ctx.textAlign = 'right';
+    ctx.fillText(maxL.toFixed(1), padL - 6, padT + 8);
+    ctx.fillText(minL.toFixed(1), padL - 6, padT + ph);
+    ctx.textAlign = 'center';
+    ctx.fillText('Annealing Cooling Progress', padL + pw / 2, h - 6);
+
+    stLen.textContent = curLen.toFixed(3);
+    stBest.textContent = bestLen.toFixed(3);
+    stTemp.textContent = temp.toFixed(4);
+    stBhh.textContent = (bestLen / Math.sqrt(Math.max(1, pts.length))).toFixed(4);
+    stN.textContent = String(pts.length);
+    stMoves.textContent = accepted.toLocaleString();
+  }
+
+  mapCanvas.addEventListener('click', (ev) => {
+    const r = mapCanvas.getBoundingClientRect();
+    const x = Math.max(0.03, Math.min(0.97, (ev.clientX - r.left) / r.width));
+    const y = Math.max(0.03, Math.min(0.97, (ev.clientY - r.top) / r.height));
+    pts.push({ x, y });
+    tour.push(pts.length - 1);
+    curLen = calcLen(tour);
+    bestLen = curLen;
+    bestTour = tour.slice();
+    history.push(curLen);
+  });
+
+  document.getElementById('btnAnneal').addEventListener('click', () => {
+    temp = T_START;
+    annealing = true;
+  });
+  document.getElementById('btn2Opt').addEventListener('click', run2OptPolish);
+  document.getElementById('btnNN').addEventListener('click', runNN);
+  document.getElementById('btnScramble').addEventListener('click', scrambleTour);
+  document.getElementById('btnNew').addEventListener('click', () => { generateCities(presetSel.value); annealing = true; });
+  presetSel.addEventListener('change', () => { generateCities(presetSel.value); annealing = true; });
+
+  const io = new IntersectionObserver((entries) => {
+    isVisible = entries.some(e => e.isIntersecting);
+  }, { threshold: 0.05 });
+  io.observe(mapCanvas);
+
+  generateCities('random');
+  annealing = true;
+
+  function frame() {
+    if (isVisible) {
+      if (annealing) stepAnneal(220);
+      drawMap();
+      drawChart();
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

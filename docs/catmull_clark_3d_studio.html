@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 889 — 3D Catmull-Clark Subdivision Surface Studio</title>
+<style>
+  :root { --bg: #070b14; --panel: #0f172a; --border: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --cyan: #38bdf8; --emerald: #34d399; --gold: #fbbf24; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  header { text-align: center; max-width: 960px; }
+  h1 { font-size: 1.42rem; background: linear-gradient(90deg, #38bdf8, #34d399, #fbbf24); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin-top: 4px; }
+  .grid { display: grid; grid-template-columns: 520px 380px; gap: 16px; max-width: 920px; width: 100%; }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 11px; }
+  .card h2 { font-size: 0.9rem; color: var(--cyan); text-transform: uppercase; letter-spacing: 0.08em; }
+  canvas { width: 100%; background: radial-gradient(circle at 50% 45%, #0f172a, #020617 75%); border: 1px solid #1e293b; border-radius: 10px; display: block; cursor: grab; }
+  .row { display: flex; align-items: center; gap: 10px; font-size: 0.84rem; color: var(--muted); }
+  .row input[type=range] { flex: 1; accent-color: var(--emerald); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { background: #1e293b; color: var(--text); border: 1px solid #334155; padding: 6px 11px; border-radius: 8px; cursor: pointer; font-size: 0.81rem; font-weight: 600; }
+  button:hover { border-color: var(--cyan); }
+  button.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .stat { background: #020617; border: 1px solid #1e293b; border-radius: 9px; padding: 8px 10px; }
+  .stat .k { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; }
+  .stat .v { font-size: 0.98rem; font-weight: 700; font-family: Consolas, monospace; margin-top: 2px; }
+  .hint { font-size: 0.78rem; color: var(--muted); line-height: 1.5; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DCCCLXXXIX (889) — 3D Catmull-Clark Subdivision Surface Studio</h1>
+  <div class="sub">Drag to Orbit · Watch Coarse Control Cages Smooth into C² Bicubic B-Spline Limit Surfaces · Live Euler Characteristic χ = V − E + F</div>
+</header>
+<div class="grid">
+  <div class="card">
+    <h2>Interactive 3D Subdivision Viewport</h2>
+    <canvas id="ccCanvas" width="490" height="430"></canvas>
+  </div>
+  <div class="card">
+    <h2>Control Cage &amp; Subdivision Level</h2>
+    <div class="controls">
+      <button id="m-cube" class="active">Cube (χ = 2)</button>
+      <button id="m-torus">Torus (χ = 0)</button>
+      <button id="m-cross">3D Plus-Tower (χ = 2)</button>
+    </div>
+    <div class="row">
+      <span>Subdivision Level = <strong id="lv-val" style="color:#34d399">2</strong></span>
+      <input id="sl-lv" type="range" min="0" max="3" value="2">
+    </div>
+    <div class="row">
+      <label><input id="chk-cage" type="checkbox" checked> Show Coarse Control Cage</label>
+      <label style="margin-left:auto"><input id="chk-wire" type="checkbox" checked> Quad Wireframe</label>
+    </div>
+    <div class="stats">
+      <div class="stat"><div class="k">Vertices (V)</div><div class="v" id="st-v" style="color:#38bdf8">—</div></div>
+      <div class="stat"><div class="k">Quad Faces (F)</div><div class="v" id="st-f" style="color:#34d399">—</div></div>
+      <div class="stat"><div class="k">Edges (E)</div><div class="v" id="st-e" style="color:#fbbf24">—</div></div>
+      <div class="stat"><div class="k">Euler χ = V−E+F</div><div class="v" id="st-chi" style="color:#34d399">—</div></div>
+    </div>
+    <div class="hint">
+      <strong>Catmull-Clark Rules (1978):</strong> Each subdivision splits every quad into 4 quads via face averages <code>F</code>, edge midpoints <code>(v₁+v₂+F₁+F₂)/4</code>, and vertex updates <code>(F̄ + 2R̄ + (n−3)P)/n</code>—converging exponentially to Pixar's smooth <code>C²</code> bicubic B-spline limit surface while preserving topological genus <code>g = (2 − χ)/2</code>!
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+  const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+
+  function makeCube() {
+    const V = [[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
+    const F = [[0,3,2,1],[4,5,6,7],[0,1,5,4],[2,3,7,6],[0,4,7,3],[1,2,6,5]];
+    return { V, F };
+  }
+
+  function makeTorus() {
+    const V = [], F = [];
+    const nu = 6, nv = 4, R = 1.15, r = 0.45;
+    for (let i = 0; i < nu; i++) {
+      const u = (i / nu) * Math.PI * 2;
+      for (let j = 0; j < nv; j++) {
+        const v = (j / nv) * Math.PI * 2;
+        V.push([(R + r * Math.cos(v)) * Math.cos(u), (R + r * Math.cos(v)) * Math.sin(u), r * Math.sin(v)]);
+      }
+    }
+    for (let i = 0; i < nu; i++) {
+      const ni = (i + 1) % nu;
+      for (let j = 0; j < nv; j++) {
+        const nj = (j + 1) % nv;
+        F.push([i * nv + j, ni * nv + j, ni * nv + nj, i * nv + nj]);
+      }
+    }
+    return { V, F };
+  }
+
+  function makeCross() {
+    // Extrude all 6 faces of a central cube to build a 3D plus-sign tower (32V, 30F, genus 0)
+    const V = [], F = [];
+    const keyMap = new Map();
+    const getV = (x, y, z) => {
+      const k = `${x},${y},${z}`;
+      if (!keyMap.has(k)) { keyMap.set(k, V.length); V.push([x * 0.55, y * 0.55, z * 0.55]); }
+      return keyMap.get(k);
+    };
+    const cells = [[0,0,0],[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
+    const cellSet = new Set(cells.map(c => c.join(',')));
+    const dirs = [
+      [[0,0,-1], [[0,0,0],[0,1,0],[1,1,0],[1,0,0]]],
+      [[0,0, 1], [[0,0,1],[1,0,1],[1,1,1],[0,1,1]]],
+      [[0,-1,0], [[0,0,0],[1,0,0],[1,0,1],[0,0,1]]],
+      [[0, 1,0], [[0,1,0],[0,1,1],[1,1,1],[1,1,0]]],
+      [[-1,0,0], [[0,0,0],[0,0,1],[0,1,1],[0,1,0]]],
+      [[ 1,0,0], [[1,0,0],[1,1,0],[1,1,1],[1,0,1]]],
+    ];
+    cells.forEach(([cx, cy, cz]) => {
+      dirs.forEach(([[dx, dy, dz], corners]) => {
+        if (!cellSet.has(`${cx + dx},${cy + dy},${cz + dz}`)) {
+          F.push(corners.map(([ox, oy, oz]) => getV((cx + ox) * 2 - 1, (cy + oy) * 2 - 1, (cz + oz) * 2 - 1)));
+        }
+      });
+    });
+    return { V, F };
+  }
+
+  function subdivide({ V, F }) {
+    const nv = V.length, nf = F.length;
+    const facePts = F.map(f => mul(f.reduce((a, i) => add(a, V[i]), [0,0,0]), 0.25));
+    const edgeFaces = new Map();
+    const vFaces = Array.from({ length: nv }, () => []);
+    const vEdges = Array.from({ length: nv }, () => new Set());
+    F.forEach((f, fi) => {
+      for (let k = 0; k < 4; k++) {
+        const u = f[k], v = f[(k + 1) % 4];
+        const key = u < v ? `${u}_${v}` : `${v}_${u}`;
+        if (!edgeFaces.has(key)) edgeFaces.set(key, { u: Math.min(u, v), v: Math.max(u, v), fs: [] });
+        edgeFaces.get(key).fs.push(fi);
+        vFaces[u].push(fi); vEdges[u].add(key);
+      }
+    });
+    const edgeKeys = Array.from(edgeFaces.keys());
+    const edgeIdx = new Map(edgeKeys.map((k, i) => [k, i]));
+    const edgePts = edgeKeys.map(k => {
+      const { u, v, fs } = edgeFaces.get(k);
+      return mul(add(add(V[u], V[v]), add(facePts[fs[0]], facePts[fs[1]])), 0.25);
+    });
+    const newOrig = V.map((P, vi) => {
+      const n = vFaces[vi].length;
+      const Favg = mul(vFaces[vi].reduce((a, fi) => add(a, facePts[fi]), [0,0,0]), 1 / n);
+      let Ravg = [0,0,0];
+      vEdges[vi].forEach(k => { const { u, v } = edgeFaces.get(k); Ravg = add(Ravg, mul(add(V[u], V[v]), 0.5)); });
+      Ravg = mul(Ravg, 1 / n);
+      return mul(add(add(Favg, mul(Ravg, 2)), mul(P, n - 3)), 1 / n);
+    });
+    const outV = [...newOrig, ...facePts, ...edgePts];
+    const outF = [];
+    F.forEach((f, fi) => {
+      const fid = nv + fi;
+      for (let k = 0; k < 4; k++) {
+        const c = f[k], nx = f[(k + 1) % 4], pr = f[(k + 3) % 4];
+        const k1 = c < nx ? `${c}_${nx}` : `${nx}_${c}`;
+        const k2 = c < pr ? `${c}_${pr}` : `${pr}_${c}`;
+        outF.push([c, nv + nf + edgeIdx.get(k1), fid, nv + nf + edgeIdx.get(k2)]);
+      }
+    });
+    return { V: outV, F: outF };
+  }
+
+  let curShape = 'cube', level = 2;
+  let cage = null, mesh = null;
+  let yaw = 0.65, pitch = 0.42;
+
+  function rebuild() {
+    cage = curShape === 'cube' ? makeCube() : (curShape === 'torus' ? makeTorus() : makeCross());
+    mesh = cage;
+    for (let i = 0; i < level; i++) mesh = subdivide(mesh);
+    const edges = new Set();
+    mesh.F.forEach(f => { for (let k = 0; k < 4; k++) { const a = f[k], b = f[(k+1)%4]; edges.add(a < b ? `${a}_${b}` : `${b}_${a}`); } });
+    document.getElementById('st-v').textContent = mesh.V.length;
+    document.getElementById('st-e').textContent = edges.size;
+    document.getElementById('st-f').textContent = mesh.F.length;
+    document.getElementById('st-chi').textContent = mesh.V.length - edges.size + mesh.F.length;
+  }
+
+  const canvas = document.getElementById('ccCanvas');
+  const ctx = canvas.getContext('2d');
+
+  function render() {
+    const W = canvas.width, H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+    const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const rot = ([x, y, z]) => {
+      const x1 = cy * x - sy * y, y1 = sy * x + cy * y;
+      const y2 = cp * y1 - sp * z, z2 = sp * y1 + cp * z;
+      return [x1 * 125, y2 * 125, z2 * 125];
+    };
+    const proj = ([x, y, z]) => { const s = 540 / (540 + y + 260); return [W / 2 + x * s, H / 2 - z * s]; };
+
+    const rV = mesh.V.map(rot);
+    const showWire = document.getElementById('chk-wire').checked;
+    const quads = mesh.F.map(f => {
+      const pts = f.map(i => rV[i]);
+      const zAvg = 0.25 * (pts[0][1] + pts[1][1] + pts[2][1] + pts[3][1]);
+      const ax = pts[1][0] - pts[0][0], ay = pts[1][1] - pts[0][1], az = pts[1][2] - pts[0][2];
+      const bx = pts[3][0] - pts[0][0], by = pts[3][1] - pts[0][1], bz = pts[3][2] - pts[0][2];
+      let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      nx /= nl; ny /= nl; nz /= nl;
+      const shade = 0.26 + 0.74 * Math.max(0, 0.35 * nx - 0.72 * ny + 0.59 * nz);
+      return { pts, zAvg, shade };
+    });
+    quads.sort((a, b) => b.zAvg - a.zAvg);
+
+    quads.forEach(({ pts, shade }) => {
+      ctx.beginPath();
+      pts.forEach((p, idx) => { const [px, py] = proj(p); if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py); });
+      ctx.closePath();
+      ctx.fillStyle = `rgb(${Math.round(35 + 60 * shade)},${Math.round(135 + 95 * shade)},${Math.round(180 + 68 * shade)})`;
+      ctx.fill();
+      if (showWire) { ctx.strokeStyle = 'rgba(2,6,23,0.45)'; ctx.lineWidth = 0.8; ctx.stroke(); }
+    });
+
+    if (document.getElementById('chk-cage').checked && level > 0) {
+      const cV = cage.V.map(rot);
+      ctx.strokeStyle = 'rgba(251,191,36,0.55)'; ctx.lineWidth = 1.3; ctx.setLineDash([4, 3]);
+      cage.F.forEach(f => {
+        ctx.beginPath();
+        for (let k = 0; k <= 4; k++) {
+          const [px, py] = proj(cV[f[k % 4]]);
+          if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.stroke();
+      });
+      ctx.setLineDash([]);
+    }
+  }
+
+  ['cube', 'torus', 'cross'].forEach(k => {
+    document.getElementById('m-' + k).addEventListener('click', () => {
+      ['cube', 'torus', 'cross'].forEach(o => document.getElementById('m-' + o).classList.remove('active'));
+      document.getElementById('m-' + k).classList.add('active');
+      curShape = k; rebuild();
+    });
+  });
+  document.getElementById('sl-lv').addEventListener('input', e => {
+    level = Number(e.target.value); document.getElementById('lv-val').textContent = level; rebuild();
+  });
+
+  let drag = false, lx = 0, ly = 0;
+  canvas.addEventListener('mousedown', e => { drag = true; lx = e.clientX; ly = e.clientY; });
+  window.addEventListener('mousemove', e => {
+    if (!drag) return;
+    yaw += (e.clientX - lx) * 0.01; pitch = Math.max(-1.45, Math.min(1.45, pitch + (e.clientY - ly) * 0.01));
+    lx = e.clientX; ly = e.clientY;
+  });
+  window.addEventListener('mouseup', () => { drag = false; });
+
+  rebuild();
+  function loop() { if (!drag) yaw += 0.006; render(); requestAnimationFrame(loop); }
+  loop();
+})();
+</script>
+</body>
+</html>

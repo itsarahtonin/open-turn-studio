@@ -1,0 +1,521 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shepard–Risset Endless Staircase</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #63b3ed;
+    --accent2: #f6ad55;
+    --good: #68d391;
+    --canvas-bg: #0b0e14;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f6f8fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #2563eb;
+      --accent2: #d97706;
+      --good: #059669;
+      --canvas-bg: #f0f4fa;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; letter-spacing: 0.01em; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .pill-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 9px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+  }
+  button.active {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  canvas {
+    width: 100%;
+    height: 224px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    cursor: pointer;
+  }
+  .controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+    gap: 8px;
+    margin-top: 8px;
+    align-items: center;
+  }
+  .ctrl {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .ctrl-top { display: flex; justify-content: space-between; color: var(--text); font-weight: 600; }
+  input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+  .footer {
+    margin-top: 7px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 7px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">Shepard–Risset Endless Staircase</div>
+      <div class="sub">8 octave-spaced sine partials under a fixed Gaussian bell · click any partial dot to solo &amp; break the illusion</div>
+    </div>
+    <div class="pill-row">
+      <button id="btnAudio" class="primary">Play Audio</button>
+      <button id="btnDir" class="active">Ascending ↑</button>
+      <button id="btnMode">Risset Glissando</button>
+      <button id="btnSolo">All 8 Octaves</button>
+    </div>
+  </div>
+
+  <canvas id="cv" width="756" height="224" aria-label="Shepard-Risset spectrum and chroma wheel"></canvas>
+
+  <div class="controls">
+    <div class="ctrl">
+      <div class="ctrl-top"><span>Glide Rate</span><span id="valRate">0.16 oct/s</span></div>
+      <input id="slRate" type="range" min="0.04" max="0.45" step="0.01" value="0.16">
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-top"><span>Bell Center</span><span id="valCenter">440 Hz</span></div>
+      <input id="slCenter" type="range" min="180" max="1100" step="10" value="440">
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-top"><span>Bell Width (σ)</span><span id="valSigma">1.35 oct</span></div>
+      <input id="slSigma" type="range" min="0.55" max="2.4" step="0.05" value="1.35">
+    </div>
+  </div>
+
+  <div class="footer">
+    <span id="statusTxt">Silent until Play Audio is clicked · visual phase runs live</span>
+    <span class="badge" id="readout">Pitch Class: C · Mean Log-Freq: 440 Hz</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const btnAudio = document.getElementById('btnAudio');
+  const btnDir = document.getElementById('btnDir');
+  const btnMode = document.getElementById('btnMode');
+  const btnSolo = document.getElementById('btnSolo');
+  const slRate = document.getElementById('slRate');
+  const slCenter = document.getElementById('slCenter');
+  const slSigma = document.getElementById('slSigma');
+  const valRate = document.getElementById('valRate');
+  const valCenter = document.getElementById('valCenter');
+  const valSigma = document.getElementById('valSigma');
+  const statusTxt = document.getElementById('statusTxt');
+  const readout = document.getElementById('readout');
+
+  const NUM_OCT = 8;
+  const MIN_OCT = 1; // ~32.7 Hz (C1)
+  const MAX_OCT = MIN_OCT + NUM_OCT; // ~8372 Hz (C9)
+  const C0_HZ = 16.351597831287414;
+  const NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+  let phase = 0; // in [0, 1) octaves
+  let dir = 1; // +1 ascending, -1 descending
+  let discrete = false;
+  let soloIdx = -1; // -1 = all octaves, 0..7 = solo single voice
+  let rate = 0.16;
+  let centerHz = 440;
+  let sigma = 1.35;
+  let playing = false;
+  let visible = true;
+  let reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  let actx = null;
+  let master = null;
+  let voices = [];
+  let lastDots = [];
+
+  function cssVar(name) {
+    return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  }
+
+  function gaussianAmp(octPos) {
+    const centerOct = Math.log2(centerHz / C0_HZ);
+    const z = (octPos - centerOct) / sigma;
+    return Math.exp(-0.5 * z * z);
+  }
+
+  function initAudio() {
+    if (actx) return;
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    actx = new AudioCtx();
+    master = actx.createGain();
+    master.gain.value = 0.0;
+    master.connect(actx.destination);
+
+    voices = [];
+    for (let i = 0; i < NUM_OCT; i++) {
+      const osc = actx.createOscillator();
+      const gain = actx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = 220;
+      gain.gain.value = 0;
+      osc.connect(gain);
+      gain.connect(master);
+      osc.start();
+      voices.push({ osc, gain });
+    }
+  }
+
+  function updateAudio(effPhase) {
+    if (!actx || !playing) return;
+    const now = actx.currentTime;
+    let sumAmp = 0;
+    const amps = [];
+    for (let i = 0; i < NUM_OCT; i++) {
+      const octPos = MIN_OCT + i + effPhase;
+      const a = (soloIdx === -1 || soloIdx === i) ? gaussianAmp(octPos) : 0;
+      amps.push({ octPos, a });
+      sumAmp += a;
+    }
+    const norm = sumAmp > 0.001 ? 0.24 / Math.max(1.0, sumAmp * 0.72) : 0;
+    for (let i = 0; i < NUM_OCT; i++) {
+      const freq = C0_HZ * Math.pow(2, amps[i].octPos);
+      voices[i].osc.frequency.setTargetAtTime(freq, now, 0.02);
+      voices[i].gain.setTargetAtTime(amps[i].a * norm, now, 0.025);
+    }
+  }
+
+  btnAudio.addEventListener('click', () => {
+    if (!playing) {
+      initAudio();
+      if (actx.state === 'suspended') actx.resume();
+      playing = true;
+      master.gain.setTargetAtTime(0.85, actx.currentTime, 0.04);
+      btnAudio.textContent = 'Mute Audio';
+      statusTxt.textContent = soloIdx === -1
+        ? 'Illusion active: every partial glides across the fixed bell and wraps invisibly'
+        : `Soloing Voice #${soloIdx + 1}: hear the raw pitch jump when it wraps!`;
+    } else {
+      playing = false;
+      if (master && actx) master.gain.setTargetAtTime(0.0, actx.currentTime, 0.03);
+      btnAudio.textContent = 'Play Audio';
+      statusTxt.textContent = 'Audio muted · click Play Audio to listen';
+    }
+  });
+
+  btnDir.addEventListener('click', () => {
+    dir *= -1;
+    btnDir.textContent = dir > 0 ? 'Ascending ↑' : 'Descending ↓';
+  });
+
+  btnMode.addEventListener('click', () => {
+    discrete = !discrete;
+    btnMode.textContent = discrete ? 'Shepard 12-Steps' : 'Risset Glissando';
+    btnMode.classList.toggle('active', discrete);
+  });
+
+  btnSolo.addEventListener('click', () => {
+    soloIdx = soloIdx === -1 ? 3 : -1;
+    btnSolo.textContent = soloIdx === -1 ? 'All 8 Octaves' : `Solo Voice #${soloIdx + 1}`;
+    btnSolo.classList.toggle('active', soloIdx !== -1);
+    if (playing) {
+      statusTxt.textContent = soloIdx === -1
+        ? 'All 8 octave partials active — seamless endless staircase restored'
+        : `Soloing Voice #${soloIdx + 1} — illusion broken! Listen for the octave reset`;
+    }
+  });
+
+  slRate.addEventListener('input', () => {
+    rate = parseFloat(slRate.value);
+    valRate.textContent = `${rate.toFixed(2)} oct/s`;
+  });
+  slCenter.addEventListener('input', () => {
+    centerHz = parseFloat(slCenter.value);
+    valCenter.textContent = `${Math.round(centerHz)} Hz`;
+  });
+  slSigma.addEventListener('input', () => {
+    sigma = parseFloat(slSigma.value);
+    valSigma.textContent = `${sigma.toFixed(2)} oct`;
+  });
+
+  cv.addEventListener('click', (e) => {
+    const rect = cv.getBoundingClientRect();
+    const mx = (e.clientX - rect.left) * (cv.width / rect.width);
+    const my = (e.clientY - rect.top) * (cv.height / rect.height);
+    let hit = -1;
+    for (const d of lastDots) {
+      const dist = Math.hypot(mx - d.x, my - d.y);
+      if (dist <= 16) { hit = d.i; break; }
+    }
+    if (hit !== -1) {
+      soloIdx = (soloIdx === hit) ? -1 : hit;
+      btnSolo.textContent = soloIdx === -1 ? 'All 8 Octaves' : `Solo Voice #${soloIdx + 1}`;
+      btnSolo.classList.toggle('active', soloIdx !== -1);
+      statusTxt.textContent = soloIdx === -1
+        ? 'All 8 octave partials active — seamless endless staircase restored'
+        : `Soloing Voice #${soloIdx + 1} — click it again to restore the illusion`;
+    }
+  });
+
+  function draw(effPhase) {
+    const W = cv.width, H = cv.height;
+    const bg = cssVar('--canvas-bg');
+    const border = cssVar('--border');
+    const text = cssVar('--text');
+    const muted = cssVar('--muted');
+    const accent = cssVar('--accent');
+    const accent2 = cssVar('--accent2');
+    const good = cssVar('--good');
+
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Left panel: Gaussian spectral envelope & 8 gliding partials
+    const px = 42, py = 20, pw = 485, ph = 166;
+
+    // Octave vertical grid lines
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 1;
+    ctx.font = '10px system-ui, sans-serif';
+    ctx.fillStyle = muted;
+    ctx.textAlign = 'center';
+    for (let o = MIN_OCT; o <= MAX_OCT; o++) {
+      const x = px + ((o - MIN_OCT) / NUM_OCT) * pw;
+      ctx.beginPath();
+      ctx.moveTo(x, py);
+      ctx.lineTo(x, py + ph);
+      ctx.stroke();
+      const hz = Math.round(C0_HZ * Math.pow(2, o));
+      ctx.fillText(hz >= 1000 ? `${(hz / 1000).toFixed(1)}k` : `${hz}`, x, py + ph + 14);
+    }
+    ctx.fillText('Frequency (Hz, log₂ octave scale)', px + pw * 0.5, py + ph + 29);
+
+    // Gaussian bell curve
+    ctx.beginPath();
+    for (let s = 0; s <= 160; s++) {
+      const frac = s / 160;
+      const octPos = MIN_OCT + frac * NUM_OCT;
+      const amp = gaussianAmp(octPos);
+      const x = px + frac * pw;
+      const y = py + ph - amp * (ph - 14);
+      if (s === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.lineTo(px + pw, py + ph);
+    ctx.lineTo(px, py + ph);
+    ctx.closePath();
+    ctx.fillStyle = accent;
+    ctx.globalAlpha = 0.11;
+    ctx.fill();
+    ctx.globalAlpha = 1.0;
+
+    // Center marker
+    const centerOct = Math.log2(centerHz / C0_HZ);
+    const cxLine = px + ((centerOct - MIN_OCT) / NUM_OCT) * pw;
+    if (cxLine >= px && cxLine <= px + pw) {
+      ctx.save();
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = accent2;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(cxLine, py);
+      ctx.lineTo(cxLine, py + ph);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 8 gliding partials
+    lastDots = [];
+    let weightSum = 0, octWeightSum = 0;
+    for (let i = 0; i < NUM_OCT; i++) {
+      const octPos = MIN_OCT + i + effPhase;
+      const amp = gaussianAmp(octPos);
+      const active = (soloIdx === -1 || soloIdx === i);
+      if (active) {
+        weightSum += amp;
+        octWeightSum += amp * octPos;
+      }
+      const x = px + ((octPos - MIN_OCT) / NUM_OCT) * pw;
+      const y = py + ph - amp * (ph - 14);
+      lastDots.push({ i, x, y });
+
+      ctx.strokeStyle = active ? (soloIdx === i ? accent2 : good) : border;
+      ctx.lineWidth = active ? 2.6 : 1;
+      ctx.globalAlpha = active ? 0.35 + 0.65 * amp : 0.25;
+      ctx.beginPath();
+      ctx.moveTo(x, py + ph);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(x, y, active ? 5.2 + amp * 2.5 : 3.5, 0, Math.PI * 2);
+      ctx.fillStyle = active ? (soloIdx === i ? accent2 : good) : muted;
+      ctx.fill();
+      ctx.globalAlpha = 1.0;
+
+      if (amp > 0.15 || soloIdx === i) {
+        ctx.fillStyle = text;
+        ctx.font = 'bold 9.5px system-ui, sans-serif';
+        ctx.fillText(`#${i + 1}`, x, y - 9);
+      }
+    }
+
+    // Spectral centroid indicator (stays pinned!)
+    const meanOct = weightSum > 0.001 ? octWeightSum / weightSum : centerOct;
+    const meanHz = C0_HZ * Math.pow(2, meanOct);
+    const meanX = px + ((meanOct - MIN_OCT) / NUM_OCT) * pw;
+    ctx.fillStyle = accent2;
+    ctx.beginPath();
+    ctx.moveTo(meanX, py + 2);
+    ctx.lineTo(meanX - 5, py - 6);
+    ctx.lineTo(meanX + 5, py - 6);
+    ctx.closePath();
+    ctx.fill();
+
+    // Right panel: Circular Pitch-Class Chroma Wheel (why the staircase loops!)
+    const wx = 642, wy = 112, wr = 74;
+    ctx.strokeStyle = border;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(wx, wy, wr, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // 12 chromatic ticks
+    ctx.font = '10px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let n = 0; n < 12; n++) {
+      const ang = -Math.PI / 2 + (n / 12) * Math.PI * 2;
+      const tx = wx + Math.cos(ang) * (wr + 14);
+      const ty = wy + Math.sin(ang) * (wr + 14);
+      ctx.fillStyle = muted;
+      ctx.fillText(NOTES[n], tx, ty);
+      ctx.beginPath();
+      ctx.arc(wx + Math.cos(ang) * wr, wy + Math.sin(ang) * wr, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Rotating chroma hand
+    const handAng = -Math.PI / 2 + effPhase * Math.PI * 2;
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(wx, wy);
+    ctx.lineTo(wx + Math.cos(handAng) * (wr - 8), wy + Math.sin(handAng) * (wr - 8));
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(wx + Math.cos(handAng) * (wr - 8), wy + Math.sin(handAng) * (wr - 8), 5.5, 0, Math.PI * 2);
+    ctx.fillStyle = accent2;
+    ctx.fill();
+
+    const noteIdx = Math.floor(((effPhase * 12) % 12 + 12) % 12);
+    ctx.fillStyle = text;
+    ctx.font = 'bold 16px system-ui, sans-serif';
+    ctx.fillText(NOTES[noteIdx], wx, wy - 4);
+    ctx.fillStyle = muted;
+    ctx.font = '9.5px system-ui, sans-serif';
+    ctx.fillText(dir > 0 ? 'CW ↑' : 'CCW ↓', wx, wy + 13);
+    ctx.textBaseline = 'alphabetic';
+
+    readout.textContent = `Pitch Class: ${NOTES[noteIdx]} · Spectral Centroid: ${Math.round(meanHz)} Hz`;
+  }
+
+  let lastT = performance.now();
+  function tick(now) {
+    const dt = Math.min(0.05, (now - lastT) / 1000);
+    lastT = now;
+    if (visible) {
+      if (!reducedMotion || playing) {
+        phase = (phase + dir * rate * dt) % 1;
+        if (phase < 0) phase += 1;
+      }
+      const effPhase = discrete ? Math.floor(phase * 12) / 12 : phase;
+      updateAudio(effPhase);
+      draw(effPhase);
+    }
+    requestAnimationFrame(tick);
+  }
+
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => {
+      visible = entries[0].isIntersecting;
+    }).observe(cv);
+  }
+  window.addEventListener('themechange', () => draw(discrete ? Math.floor(phase * 12) / 12 : phase));
+
+  draw(0);
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

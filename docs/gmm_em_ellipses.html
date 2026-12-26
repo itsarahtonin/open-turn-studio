@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act CDLVIII — Full-Covariance 2D GMM Expectation-Maximization Studio</title>
+<style>
+  :root {
+    --bg: #070912;
+    --panel: #101424;
+    --border: #243052;
+    --text: #eef3ff;
+    --muted: #8a9dc4;
+    --gold: #f5c85b;
+    --cyan: #38e8ff;
+    --rose: #ff4d8d;
+    --emerald: #34d399;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 25% 0%, #151e3b 0%, var(--bg) 65%);
+    color: var(--text);
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    min-height: 100vh;
+    padding: 16px;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+    gap: 8px; margin-bottom: 12px;
+  }
+  h1 { font-size: 1.3rem; font-weight: 700; }
+  h1 span { color: var(--cyan); }
+  .subtitle { color: var(--muted); font-size: 0.85rem; }
+  .grid { display: grid; grid-template-columns: 1.25fr 0.75fr; gap: 14px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px;
+    box-shadow: 0 14px 34px rgba(0,0,0,0.5);
+  }
+  canvas {
+    display: block; width: 100%; background: #060912;
+    border: 1px solid #1e2b47; border-radius: 9px;
+  }
+  #emCanvas { aspect-ratio: 1.18 / 1; cursor: crosshair; }
+  #llCanvas { aspect-ratio: 1.75 / 1; margin-top: 8px; }
+  .ctrl-title {
+    font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.08em;
+    color: var(--muted); margin: 10px 0 6px;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; }
+  button {
+    background: #17233f; color: var(--text); border: 1px solid #2e426e;
+    border-radius: 7px; padding: 7px 10px; font-size: 0.8rem; font-weight: 600;
+    cursor: pointer; transition: all 0.14s ease;
+  }
+  button:hover { background: #23355e; border-color: var(--cyan); }
+  button.active { background: #1c3a54; border-color: var(--cyan); color: var(--cyan); }
+  button.gold { border-color: var(--gold); color: var(--gold); background: #2c2410; }
+  .readout {
+    background: #080d19; border: 1px solid #1d2a45; border-radius: 8px;
+    padding: 9px 11px; margin-top: 9px;
+    font-family: "JetBrains Mono", Consolas, monospace; font-size: 0.78rem; line-height: 1.65;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Act CDLVIII — <span>Full-Covariance 2D GMM</span> Expectation-Maximization Studio</h1>
+    <div class="subtitle">Watch 2&sigma; covariance ellipses rotate &amp; stretch to lock onto tilted cigars where Euclidean k-Means fails · Click to add points</div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <canvas id="emCanvas" width="640" height="542"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="ctrl-title" style="margin-top:0;">Dataset Geometry</div>
+      <div class="row">
+        <button class="active" data-ds="cigars">Parallel Tilted Cigars</button>
+        <button data-ds="cross">Crossing X-Beams</button>
+        <button data-ds="nested">Core + Elongated Halo</button>
+      </div>
+
+      <div class="ctrl-title">EM Iteration Controls</div>
+      <div class="row">
+        <button class="gold" id="btnAuto">Auto-Fit EM</button>
+        <button id="btnStep">1 EM Step</button>
+        <button id="btnReinit">Random Re-Init</button>
+        <button id="btnKMeans">Show k-Means Cuts</button>
+      </div>
+
+      <div class="ctrl-title">Monotonic Log-Likelihood &ell;(&theta;<sup>(t)</sup>) Ascent</div>
+      <canvas id="llCanvas" width="380" height="216"></canvas>
+
+      <div class="readout" id="statsBox"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const canvas = document.getElementById('emCanvas');
+  const ctx = canvas.getContext('2d');
+  const lCanvas = document.getElementById('llCanvas');
+  const lCtx = lCanvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+
+  const COLORS = [
+    [56, 232, 255],  // Cyan
+    [255, 77, 141],  // Rose
+    [245, 200, 91],  // Gold
+  ];
+  const HEX = ['#38e8ff', '#ff4d8d', '#f5c85b'];
+
+  let pts = [];
+  let K = 3;
+  let comps = []; // { pi, mx, my, s00, s01, s11 }
+  let resp = [];
+  let llHist = [];
+  let autoRun = true;
+  let showKMeans = false;
+  let kmCenters = [];
+  let dsName = 'cigars';
+  let frameTick = 0;
+
+  function randn() {
+    let u = 0, v = 0;
+    while (u === 0) u = Math.random();
+    while (v === 0) v = Math.random();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  }
+
+  function buildDataset(name) {
+    dsName = name;
+    pts = [];
+    if (name === 'cigars') {
+      K = 3;
+      const specs = [
+        { n: 120, cx: 0.0, cy: 1.55, ang: 0.52, s1: 2.5, s2: 0.23 },
+        { n: 100, cx: 0.05, cy: 0.0, ang: 0.52, s1: 2.4, s2: 0.23 },
+        { n: 90,  cx: 0.1, cy: -1.55, ang: 0.52, s1: 2.3, s2: 0.23 },
+      ];
+      for (const sp of specs) {
+        const ca = Math.cos(sp.ang), sa = Math.sin(sp.ang);
+        for (let i = 0; i < sp.n; i++) {
+          const u = randn() * sp.s1, v = randn() * sp.s2;
+          pts.push([sp.cx + ca * u - sa * v, sp.cy + sa * u + ca * v]);
+        }
+      }
+    } else if (name === 'cross') {
+      K = 3;
+      const specs = [
+        { n: 120, cx: 0, cy: 0, ang: 0.65, s1: 2.9, s2: 0.28 },
+        { n: 120, cx: 0, cy: 0, ang: -0.65, s1: 2.9, s2: 0.28 },
+        { n: 70,  cx: 0, cy: 2.5, ang: 0.0, s1: 0.65, s2: 0.45 },
+      ];
+      for (const sp of specs) {
+        const ca = Math.cos(sp.ang), sa = Math.sin(sp.ang);
+        for (let i = 0; i < sp.n; i++) {
+          const u = randn() * sp.s1, v = randn() * sp.s2;
+          pts.push([sp.cx + ca * u - sa * v, sp.cy + sa * u + ca * v]);
+        }
+      }
+    } else {
+      K = 3;
+      for (let i = 0; i < 95; i++) pts.push([randn() * 0.48, randn() * 0.48]);
+      for (let i = 0; i < 115; i++) pts.push([randn() * 2.8, randn() * 0.35 + 1.9]);
+      for (let i = 0; i < 100; i++) pts.push([randn() * 0.38 + 2.3, randn() * 2.1 - 0.5]);
+    }
+    fitKMeansReference();
+    initEM();
+  }
+
+  function fitKMeansReference() {
+    // Quick Euclidean k-means to show why isotropic Voronoi fails on tilted cigars!
+    kmCenters = Array.from({ length: K }, (_, k) => pts[(k * 97) % pts.length].slice());
+    for (let it = 0; it < 20; it++) {
+      const sums = Array.from({ length: K }, () => [0, 0, 0]);
+      for (const [x, y] of pts) {
+        let best = 0, bd = 1e9;
+        for (let k = 0; k < K; k++) {
+          const d = (x - kmCenters[k][0]) ** 2 + (y - kmCenters[k][1]) ** 2;
+          if (d < bd) { bd = d; best = k; }
+        }
+        sums[best][0] += x; sums[best][1] += y; sums[best][2]++;
+      }
+      for (let k = 0; k < K; k++) {
+        if (sums[k][2] > 0) kmCenters[k] = [sums[k][0] / sums[k][2], sums[k][1] / sums[k][2]];
+      }
+    }
+  }
+
+  function initEM() {
+    comps = [];
+    for (let k = 0; k < K; k++) {
+      const p = pts[Math.floor(Math.random() * pts.length)];
+      comps.push({ pi: 1 / K, mx: p[0] + randn() * 0.3, my: p[1] + randn() * 0.3, s00: 1.5, s01: 0.0, s11: 1.5 });
+    }
+    resp = pts.map(() => new Array(K).fill(1 / K));
+    llHist = [];
+    autoRun = true;
+    document.getElementById('btnAuto').classList.add('active');
+    stepEM();
+  }
+
+  function logGauss(x, y, c) {
+    const det = Math.max(1e-9, c.s00 * c.s11 - c.s01 * c.s01);
+    const dx = x - c.mx, dy = y - c.my;
+    const q = (c.s11 * dx * dx - 2 * c.s01 * dx * dy + c.s00 * dy * dy) / det;
+    return -0.5 * (Math.log(2 * Math.PI * 2 * Math.PI * det) + q);
+  }
+
+  function stepEM() {
+    const n = pts.length;
+    let ll = 0;
+    // E-step
+    for (let i = 0; i < n; i++) {
+      const [x, y] = pts[i];
+      const lws = comps.map((c) => Math.log(Math.max(c.pi, 1e-12)) + logGauss(x, y, c));
+      const ml = Math.max(...lws);
+      const ex = lws.map((v) => Math.exp(v - ml));
+      const sm = ex.reduce((a, b) => a + b, 0);
+      ll += ml + Math.log(sm);
+      for (let k = 0; k < K; k++) resp[i][k] = ex[k] / sm;
+    }
+    llHist.push(ll);
+
+    // M-step
+    for (let k = 0; k < K; k++) {
+      let nk = 0, mx = 0, my = 0;
+      for (let i = 0; i < n; i++) {
+        const r = resp[i][k];
+        nk += r; mx += r * pts[i][0]; my += r * pts[i][1];
+      }
+      if (nk < 1e-4) continue;
+      mx /= nk; my /= nk;
+      let s00 = 0, s01 = 0, s11 = 0;
+      for (let i = 0; i < n; i++) {
+        const r = resp[i][k];
+        const dx = pts[i][0] - mx, dy = pts[i][1] - my;
+        s00 += r * dx * dx; s01 += r * dx * dy; s11 += r * dy * dy;
+      }
+      comps[k] = { pi: nk / n, mx, my, s00: s00 / nk + 0.015, s01: s01 / nk, s11: s11 / nk + 0.015 };
+    }
+
+    if (llHist.length > 2 && Math.abs(llHist[llHist.length - 1] - llHist[llHist.length - 2]) < 1e-4) {
+      autoRun = false;
+      document.getElementById('btnAuto').classList.remove('active');
+    }
+  }
+
+  const SCALE = 68;
+  const toSX = (x) => W * 0.5 + x * SCALE;
+  const toSY = (y) => H * 0.5 - y * SCALE;
+  const fromSX = (sx) => (sx - W * 0.5) / SCALE;
+  const fromSY = (sy) => (H * 0.5 - sy) / SCALE;
+
+  function drawScene() {
+    ctx.clearRect(0, 0, W, H);
+
+    // Optional k-Means Voronoi background tint to highlight isotropic failure!
+    if (showKMeans) {
+      const step = 10;
+      for (let py = 0; py < H; py += step) {
+        const wy = fromSY(py);
+        for (let px = 0; px < W; px += step) {
+          const wx = fromSX(px);
+          let best = 0, bd = 1e9;
+          for (let k = 0; k < K; k++) {
+            const d = (wx - kmCenters[k][0]) ** 2 + (wy - kmCenters[k][1]) ** 2;
+            if (d < bd) { bd = d; best = k; }
+          }
+          const c = COLORS[best];
+          ctx.fillStyle = `rgba(${c[0]},${c[1]},${c[2]},0.09)`;
+          ctx.fillRect(px, py, step, step);
+        }
+      }
+    }
+
+    // Subtle axes
+    ctx.strokeStyle = 'rgba(148,163,184,0.12)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, H * 0.5); ctx.lineTo(W, H * 0.5);
+    ctx.moveTo(W * 0.5, 0); ctx.lineTo(W * 0.5, H);
+    ctx.stroke();
+
+    // Points colored by soft RGB EM responsibilities!
+    for (let i = 0; i < pts.length; i++) {
+      let r = 0, g = 0, b = 0;
+      for (let k = 0; k < K; k++) {
+        const w = resp[i][k];
+        r += w * COLORS[k][0];
+        g += w * COLORS[k][1];
+        b += w * COLORS[k][2];
+      }
+      ctx.fillStyle = `rgb(${Math.round(r)},${Math.round(g)},${Math.round(b)})`;
+      ctx.beginPath();
+      ctx.arc(toSX(pts[i][0]), toSY(pts[i][1]), 3.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Glowing 1-sigma and 2-sigma Gaussian Covariance Ellipses!
+    for (let k = 0; k < K; k++) {
+      const c = comps[k];
+      const tr = c.s00 + c.s11;
+      const disc = Math.sqrt(Math.max(0, (c.s00 - c.s11) ** 2 + 4 * c.s01 * c.s01));
+      const l1 = Math.max(0.01, 0.5 * (tr + disc));
+      const l2 = Math.max(0.01, 0.5 * (tr - disc));
+      const ang = -0.5 * Math.atan2(2 * c.s01, c.s00 - c.s11); // negative because canvas Y flips!
+      const sx = toSX(c.mx), sy = toSY(c.my);
+
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(ang);
+      // 2-sigma outer ring
+      ctx.strokeStyle = HEX[k];
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 2 * Math.sqrt(l1) * SCALE, 2 * Math.sqrt(l2) * SCALE, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      // 1-sigma inner dashed ring
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, Math.sqrt(l1) * SCALE, Math.sqrt(l2) * SCALE, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+
+      // Mean center X
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function drawLL() {
+    const LW = lCanvas.width, LH = lCanvas.height;
+    lCtx.clearRect(0, 0, LW, LH);
+    if (llHist.length < 2) return;
+    const padL = 44, padR = 12, padT = 16, padB = 22;
+    const pw = LW - padL - padR, ph = LH - padT - padB;
+    const minL = Math.min(...llHist), maxL = Math.max(...llHist);
+    const span = Math.max(1.0, maxL - minL);
+
+    lCtx.strokeStyle = '#34d399';
+    lCtx.lineWidth = 2.4;
+    lCtx.beginPath();
+    for (let i = 0; i < llHist.length; i++) {
+      const x = padL + (i / (llHist.length - 1)) * pw;
+      const y = padT + ph - ((llHist[i] - minL) / span) * ph;
+      if (i === 0) lCtx.moveTo(x, y);
+      else lCtx.lineTo(x, y);
+    }
+    lCtx.stroke();
+
+    lCtx.fillStyle = '#8a9dc4';
+    lCtx.font = '10px Consolas, monospace';
+    lCtx.fillText(maxL.toFixed(0), 4, padT + 6);
+    lCtx.fillText(minL.toFixed(0), 4, padT + ph);
+    lCtx.fillText(`Iter 1 → ${llHist.length}`, padL + pw * 0.36, LH - 6);
+
+    const lastL = llHist[llHist.length - 1];
+    const wStr = comps.map((c, k) => `<span style="color:${HEX[k]};">π${k + 1}=${(c.pi * 100).toFixed(1)}%</span>`).join(' · ');
+    document.getElementById('statsBox').innerHTML =
+      `<div>EM Iteration: <strong style="color:#f5c85b;">${llHist.length}</strong> · Points: <strong>${pts.length}</strong></div>` +
+      `<div>Log-Likelihood: <strong style="color:#34d399;">${lastL.toFixed(2)}</strong> (strictly rising!)</div>` +
+      `<div>Weights: ${wStr}</div>`;
+  }
+
+  function tick() {
+    frameTick++;
+    if (autoRun && frameTick % 7 === 0) {
+      stepEM();
+    }
+    drawScene();
+    drawLL();
+    requestAnimationFrame(tick);
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const wx = fromSX(((e.clientX - rect.left) / rect.width) * W);
+    const wy = fromSY(((e.clientY - rect.top) / rect.height) * H);
+    for (let i = 0; i < 8; i++) {
+      pts.push([wx + randn() * 0.25, wy + randn() * 0.25]);
+      resp.push(new Array(K).fill(1 / K));
+    }
+    fitKMeansReference();
+    autoRun = true;
+    document.getElementById('btnAuto').classList.add('active');
+  });
+
+  document.querySelectorAll('[data-ds]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-ds]').forEach((b) => b.classList.toggle('active', b === btn));
+      buildDataset(btn.dataset.ds);
+    });
+  });
+  document.getElementById('btnAuto').addEventListener('click', () => {
+    autoRun = !autoRun;
+    document.getElementById('btnAuto').classList.toggle('active', autoRun);
+  });
+  document.getElementById('btnStep').addEventListener('click', () => {
+    autoRun = false;
+    document.getElementById('btnAuto').classList.remove('active');
+    stepEM();
+  });
+  document.getElementById('btnReinit').addEventListener('click', initEM);
+  const btnKM = document.getElementById('btnKMeans');
+  btnKM.addEventListener('click', () => { showKMeans = !showKMeans; btnKM.classList.toggle('active', showKMeans); });
+
+  buildDataset('cigars');
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Diffusion-Limited Aggregation (DLA) Fractal Crystal Dish</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #38bdf8;
+    --gold: #f6ad55;
+    --canvas-bg: #05080f;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #0284c7;
+      --gold: #d97706;
+      --canvas-bg: #080d18;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  canvas {
+    width: 100%;
+    height: 278px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    cursor: crosshair;
+  }
+  .footer {
+    margin-top: 7px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">Diffusion-Limited Aggregation (DLA) Fractal Crystal Dish</div>
+      <div class="sub">Random walkers freeze on contact · outer tips screen inner fjords, yielding Witten–Sander fractal dimension D ≈ 1.71!</div>
+    </div>
+    <div class="btns">
+      <button id="btnPoint" class="active">Radial Star</button>
+      <button id="btnTwin">Competing Twins</button>
+      <button id="btnFloor">Frost Forest</button>
+      <button id="btnPause">Pause</button>
+    </div>
+  </div>
+
+  <canvas id="cv" width="756" height="278" aria-label="Live Diffusion-Limited Aggregation fractal crystal growth"></canvas>
+
+  <div class="footer">
+    <span>Click anywhere to plant an extra crystal seed · color tracks crystallization order (gold core → cyan → violet tips)</span>
+    <span class="badge" id="stats">Particles: 0 · Radius: 0 · Est. Fractal D ≈ —</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const btnPoint = document.getElementById('btnPoint');
+  const btnTwin = document.getElementById('btnTwin');
+  const btnFloor = document.getElementById('btnFloor');
+  const btnPause = document.getElementById('btnPause');
+  const stats = document.getElementById('stats');
+
+  const GW = 252, GH = 93;
+  const N = GW * GH;
+  let grid = new Uint16Array(N); // 0 = empty, >0 = crystallization order
+  const off = document.createElement('canvas');
+  off.width = GW; off.height = GH;
+  const offCtx = off.getContext('2d');
+  const img = offCtx.createImageData(GW, GH);
+
+  let mode = 'point'; // 'point' | 'twin' | 'floor'
+  let count = 0;
+  let maxR = 4;
+  let maxY = 2;
+  let paused = false;
+  let visible = true;
+  const CX = GW >> 1, CY = GH >> 1;
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function setActive(b) {
+    [btnPoint, btnTwin, btnFloor].forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+  }
+
+  function colorFromOrder(ord) {
+    // Smooth gold (core) -> emerald -> cyan -> magenta (youngest outer tips)
+    const t = Math.min(1.0, ord / 2200);
+    const h = (38 + t * 265) % 360;
+    const s = 0.88, l = 0.62;
+    const c = (1 - Math.abs(2 * l - 1)) * s;
+    const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+    const m = l - c / 2;
+    let r = 0, g = 0, b = 0;
+    if (h < 60) { r = c; g = x; }
+    else if (h < 120) { r = x; g = c; }
+    else if (h < 180) { g = c; b = x; }
+    else if (h < 240) { g = x; b = c; }
+    else if (h < 300) { r = x; b = c; }
+    else { r = c; b = x; }
+    return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+  }
+
+  function freezeAt(x, y) {
+    const idx = y * GW + x;
+    if (grid[idx]) return;
+    count++;
+    grid[idx] = count;
+    const [r, g, b] = colorFromOrder(count);
+    const o = idx * 4;
+    img.data[o] = r; img.data[o + 1] = g; img.data[o + 2] = b; img.data[o + 3] = 255;
+
+    const dist = Math.hypot(x - CX, y - CY);
+    if (dist > maxR) maxR = dist;
+    const hFromBot = GH - 1 - y;
+    if (hFromBot > maxY) maxY = hFromBot;
+  }
+
+  function hasFrozenNeighbor(x, y) {
+    if (x > 0 && grid[y * GW + x - 1]) return true;
+    if (x + 1 < GW && grid[y * GW + x + 1]) return true;
+    if (y > 0 && grid[(y - 1) * GW + x]) return true;
+    if (y + 1 < GH && grid[(y + 1) * GW + x]) return true;
+    return false;
+  }
+
+  function reset(m) {
+    mode = m;
+    grid.fill(0);
+    count = 0;
+    maxR = 4;
+    maxY = 2;
+    const d = img.data;
+    for (let i = 0; i < N; i++) {
+      const o = i * 4;
+      d[o] = 5; d[o + 1] = 8; d[o + 2] = 15; d[o + 3] = 255;
+    }
+    if (m === 'point') {
+      freezeAt(CX, CY);
+    } else if (m === 'twin') {
+      freezeAt(CX - 44, CY);
+      freezeAt(CX + 44, CY);
+      maxR = 48;
+    } else {
+      for (let x = 2; x < GW - 2; x += 2) freezeAt(x, GH - 2);
+    }
+    // Grow initial crisp starter crystal immediately!
+    growBatch(160);
+    render();
+  }
+
+  function spawnAndWalk() {
+    let x, y;
+    if (mode === 'floor') {
+      x = (Math.random() * GW) | 0;
+      y = Math.max(1, GH - 1 - Math.min(GH - 3, Math.floor(maxY + 9)));
+      for (let steps = 0; steps < 650; steps++) {
+        if (hasFrozenNeighbor(x, y)) { freezeAt(x, y); return true; }
+        const dir = (Math.random() * 4) | 0;
+        if (dir === 0) x = (x + 1) % GW;
+        else if (dir === 1) x = (x + GW - 1) % GW;
+        else if (dir === 2) y++;
+        else y--;
+        if (y < 1 || y >= GH - 1) return false;
+      }
+      return false;
+    } else {
+      const spawnR = Math.min(Math.max(maxR + 7, 14), Math.min(CX, CY) - 2);
+      const killR = Math.min(spawnR + 22, CX - 1);
+      const a = Math.random() * Math.PI * 2;
+      // In twin mode, spawn in wider ellipse around both cores
+      const rx = mode === 'twin' ? Math.min(CX - 3, spawnR + 36) : spawnR;
+      const ry = Math.min(CY - 2, spawnR);
+      x = Math.round(CX + Math.cos(a) * rx);
+      y = Math.round(CY + Math.sin(a) * ry);
+      if (x <= 1 || x >= GW - 2 || y <= 1 || y >= GH - 2 || grid[y * GW + x]) return false;
+
+      for (let steps = 0; steps < 900; steps++) {
+        if (hasFrozenNeighbor(x, y)) { freezeAt(x, y); return true; }
+        const dir = (Math.random() * 4) | 0;
+        if (dir === 0) x++;
+        else if (dir === 1) x--;
+        else if (dir === 2) y++;
+        else y--;
+        if (x <= 1 || x >= GW - 2 || y <= 1 || y >= GH - 2) return false;
+        if (mode === 'point' && Math.hypot(x - CX, y - CY) > killR) return false;
+      }
+      return false;
+    }
+  }
+
+  function growBatch(targetHits) {
+    if (count >= 2600) return;
+    let hits = 0, tries = 0;
+    while (hits < targetHits && tries < targetHits * 8 && count < 2600) {
+      tries++;
+      if (spawnAndWalk()) hits++;
+    }
+  }
+
+  function estimateFractalD() {
+    if (mode !== 'point' || maxR < 16 || count < 120) return null;
+    // Measure mass inside r1 = 0.35*maxR vs r2 = 0.75*maxR
+    const r1 = maxR * 0.35, r2 = maxR * 0.72;
+    let m1 = 0, m2 = 0;
+    for (let y = 0; y < GH; y++) {
+      for (let x = 0; x < GW; x++) {
+        if (!grid[y * GW + x]) continue;
+        const d = Math.hypot(x - CX, y - CY);
+        if (d <= r1) m1++;
+        if (d <= r2) m2++;
+      }
+    }
+    if (m1 < 10 || m2 <= m1) return null;
+    return Math.log(m2 / m1) / Math.log(r2 / r1);
+  }
+
+  function render() {
+    offCtx.putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(off, 0, 0, cv.width, cv.height);
+
+    const dEst = estimateFractalD();
+    const dStr = dEst ? `D ≈ ${dEst.toFixed(2)} (theory ~1.71)` : (mode === 'floor' ? `Height: ${maxY} px` : `Span: ${Math.round(maxR)} px`);
+    stats.textContent = `Crystallized: ${count.toLocaleString()} / 2,600 · ${dStr}`;
+  }
+
+  cv.addEventListener('click', (e) => {
+    const r = cv.getBoundingClientRect();
+    const gx = Math.max(2, Math.min(GW - 3, Math.floor(((e.clientX - r.left) / r.width) * GW)));
+    const gy = Math.max(2, Math.min(GH - 3, Math.floor(((e.clientY - r.top) / r.height) * GH)));
+    freezeAt(gx, gy);
+    render();
+  });
+
+  btnPoint.addEventListener('click', () => { setActive(btnPoint); reset('point'); });
+  btnTwin.addEventListener('click', () => { setActive(btnTwin); reset('twin'); });
+  btnFloor.addEventListener('click', () => { setActive(btnFloor); reset('floor'); });
+  btnPause.addEventListener('click', () => {
+    paused = !paused;
+    btnPause.textContent = paused ? 'Resume' : 'Pause';
+    btnPause.classList.toggle('active', paused);
+  });
+
+  function loop() {
+    if (visible && !paused && !reducedMotion && count < 2600) {
+      growBatch(18);
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; }).observe(cv);
+  }
+
+  reset('point');
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

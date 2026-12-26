@@ -1,0 +1,431 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act CDXXXIV — Kalman Filter &amp; RTS Backward Smoother Tunnel Lab</title>
+<style>
+  :root {
+    --bg: #070a12;
+    --panel: #0e1422;
+    --border: #22304c;
+    --text: #e8f1ff;
+    --muted: #8a9ec2;
+    --cyan: #38e8ff;
+    --gold: #f5c542;
+    --rose: #ff4d8d;
+    --emerald: #34d399;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 25% 0%, #131e38 0%, var(--bg) 65%);
+    color: var(--text);
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    min-height: 100vh;
+    padding: 16px;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+    gap: 8px; margin-bottom: 12px;
+  }
+  h1 { font-size: 1.3rem; font-weight: 700; }
+  h1 span { color: var(--gold); }
+  .subtitle { color: var(--muted); font-size: 0.85rem; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px;
+    box-shadow: 0 14px 34px rgba(0,0,0,0.5);
+  }
+  canvas {
+    display: block; width: 100%; aspect-ratio: 16 / 9;
+    background: radial-gradient(circle at 50% 50%, #0d1629 0%, #050810 100%);
+    border: 1px solid #1e2c48; border-radius: 10px;
+  }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    margin-top: 12px;
+  }
+  button {
+    background: #17233e; color: var(--text); border: 1px solid #2e426e;
+    border-radius: 7px; padding: 7px 12px; font-size: 0.82rem; font-weight: 600;
+    cursor: pointer; transition: all 0.14s ease;
+  }
+  button:hover { background: #22355e; border-color: var(--cyan); }
+  button.gold-btn { border-color: var(--gold); color: var(--gold); background: #2b2410; }
+  button.active { background: #1d3557; border-color: var(--cyan); color: var(--cyan); }
+  .sep { width: 1px; height: 22px; background: var(--border); }
+  .slider-grp {
+    display: flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--muted);
+  }
+  input[type=range] { accent-color: var(--gold); width: 92px; }
+  .legend {
+    display: flex; flex-wrap: wrap; gap: 14px; margin-top: 10px;
+    font-size: 0.78rem; color: var(--muted);
+  }
+  .swatch { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
+  .stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 8px; margin-top: 10px;
+  }
+  .stat {
+    background: #090e1a; border: 1px solid #1d2a44; border-radius: 8px; padding: 8px 10px;
+  }
+  .stat .k { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .stat .v { font-size: 0.96rem; font-weight: 700; font-family: "JetBrains Mono", Consolas, monospace; margin-top: 2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Act CDXXXIV — <span>Kalman Filter &amp; RTS Backward Smoother</span> Tunnel Lab</h1>
+    <div class="subtitle">Watch the Forward Kalman 2&sigma; uncertainty balloon inside the GPS Blackout Tunnel, then snap tight under the RTS Backward Sweep</div>
+  </header>
+
+  <div class="card">
+    <canvas id="trackCanvas" width="1040" height="585"></canvas>
+
+    <div class="legend">
+      <span><span class="swatch" style="background:#34d399;"></span>True Trajectory</span>
+      <span><span class="swatch" style="background:#ff4d8d;"></span>Noisy GPS Radar Blips</span>
+      <span><span class="swatch" style="background:#38e8ff;"></span>Forward Kalman Filter + 2&sigma; Ellipse</span>
+      <span><span class="swatch" style="background:#f5c542;"></span>Backward RTS Optimal Smoother</span>
+    </div>
+
+    <div class="controls">
+      <button id="btnRun">New Mission</button>
+      <button id="btnRTS" class="gold-btn">Sweep RTS Backward!</button>
+      <button id="btnEllipses" class="active">2&sigma; Ellipses</button>
+      <div class="sep"></div>
+      <div class="slider-grp">
+        <span>GPS Noise &sigma;<sub>R</sub>:</span>
+        <input id="slNoise" type="range" min="10" max="42" step="2" value="24">
+        <span id="valNoise">24 px</span>
+      </div>
+      <div class="slider-grp">
+        <span>Tunnel Width:</span>
+        <input id="slTunnel" type="range" min="16" max="50" step="2" value="34">
+        <span id="valTunnel">34 steps</span>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="k">Raw GPS Visible RMSE</div><div class="v" id="stRaw" style="color:var(--rose);">0.0 px</div></div>
+      <div class="stat"><div class="k">Forward KF (Tunnel RMSE)</div><div class="v" id="stKFTun" style="color:var(--cyan);">0.0 px</div></div>
+      <div class="stat"><div class="k">Backward RTS (Tunnel RMSE)</div><div class="v" id="stRTSTun" style="color:var(--gold);">0.0 px</div></div>
+      <div class="stat"><div class="k">RTS Tunnel Gain</div><div class="v" id="stGain" style="color:var(--emerald);">—</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const canvas = document.getElementById('trackCanvas');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+
+  // Compact 4x4 / 2x2 matrix ops
+  function mMul(A, B) {
+    const m = A.length, k = B.length, n = B[0].length;
+    const C = Array.from({ length: m }, () => new Array(n).fill(0));
+    for (let i = 0; i < m; i++)
+      for (let p = 0; p < k; p++) {
+        const a = A[i][p];
+        for (let j = 0; j < n; j++) C[i][j] += a * B[p][j];
+      }
+    return C;
+  }
+  function mT(A) {
+    return Array.from({ length: A[0].length }, (_, j) => Array.from({ length: A.length }, (_, i) => A[i][j]));
+  }
+  function mAdd(A, B) { return A.map((r, i) => r.map((v, j) => v + B[i][j])); }
+  function mSub(A, B) { return A.map((r, i) => r.map((v, j) => v - B[i][j])); }
+  function mVec(A, x) { return A.map((r) => r.reduce((s, a, j) => s + a * x[j], 0)); }
+  function mInv(A) {
+    const n = A.length;
+    const M = A.map((r, i) => r.concat(Array.from({ length: n }, (_, j) => (i === j ? 1 : 0))));
+    for (let c = 0; c < n; c++) {
+      let piv = c;
+      for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[piv][c])) piv = r;
+      [M[c], M[piv]] = [M[piv], M[c]];
+      const d = M[c][c];
+      for (let j = 0; j < 2 * n; j++) M[c][j] /= d;
+      for (let r = 0; r < n; r++) if (r !== c) {
+        const f = M[r][c];
+        for (let j = 0; j < 2 * n; j++) M[r][j] -= f * M[c][j];
+      }
+    }
+    return M.map((r) => r.slice(n));
+  }
+  function randn() {
+    let u = 0, v = 0;
+    while (u === 0) u = Math.random();
+    while (v === 0) v = Math.random();
+    return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
+  }
+
+  const N_STEPS = 140;
+  let sigmaR = 24;
+  let tunnelLen = 34;
+  let showEllipses = true;
+
+  let truth = [], obs = [], xPred = [], PPred = [], xFilt = [], PFilt = [], xSmooth = [], PSmooth = [];
+  let tunStart = 52, tunEnd = 86;
+  let fwdCursor = 0;
+  let rtsCursor = N_STEPS; // sweeps backward from N_STEPS-1 down to 0!
+  let rtsActive = false;
+
+  function buildMission() {
+    tunStart = Math.floor((N_STEPS - tunnelLen) / 2);
+    tunEnd = tunStart + tunnelLen;
+    truth = []; obs = [];
+
+    // Smooth curved flight path across the viewport
+    const ampY = 120 + Math.random() * 55;
+    const freq = 1.65 + Math.random() * 0.65;
+    const phase = Math.random() * Math.PI * 2;
+    for (let t = 0; t < N_STEPS; t++) {
+      const u = t / (N_STEPS - 1);
+      const x = 68 + u * (W - 136);
+      const y = H * 0.5 + ampY * Math.sin(u * Math.PI * freq + phase) * (0.75 + 0.25 * Math.cos(u * Math.PI * 2));
+      truth.push([x, y]);
+      if (t >= tunStart && t < tunEnd) {
+        obs.push(null);
+      } else {
+        obs.push([x + randn() * sigmaR, y + randn() * sigmaR]);
+      }
+    }
+
+    // 2D Constant-Velocity Kalman + RTS
+    const dt = 1.0;
+    const A = [[1, 0, dt, 0], [0, 1, 0, dt], [0, 0, 1, 0], [0, 0, 0, 1]];
+    const Hmat = [[1, 0, 0, 0], [0, 1, 0, 0]];
+    const qAcc = 1.25;
+    const Q = [
+      [0.25 * qAcc, 0, 0.5 * qAcc, 0],
+      [0, 0.25 * qAcc, 0, 0.5 * qAcc],
+      [0.5 * qAcc, 0, qAcc, 0],
+      [0, 0.5 * qAcc, 0, qAcc],
+    ];
+    const R = [[sigmaR * sigmaR, 0], [0, sigmaR * sigmaR]];
+    const AT = mT(A), HT = mT(Hmat);
+    const I4 = [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]];
+
+    xPred = []; PPred = []; xFilt = []; PFilt = [];
+    let xp = [truth[0][0], truth[0][1], (W - 136) / N_STEPS, 0];
+    let Pp = [[400,0,0,0],[0,400,0,0],[0,0,64,0],[0,0,0,64]];
+
+    for (let t = 0; t < N_STEPS; t++) {
+      const xpr = mVec(A, xp);
+      const Ppr = mAdd(mMul(mMul(A, Pp), AT), Q);
+      xPred.push(xpr); PPred.push(Ppr);
+
+      let xf, Pf;
+      if (obs[t] === null) {
+        xf = xpr.slice();
+        Pf = Ppr.map((r) => r.slice());
+      } else {
+        const nu = [obs[t][0] - xpr[0], obs[t][1] - xpr[1]];
+        const S = mAdd(mMul(mMul(Hmat, Ppr), HT), R);
+        const K = mMul(mMul(Ppr, HT), mInv(S));
+        const knu = mVec(K, nu);
+        xf = xpr.map((v, i) => v + knu[i]);
+        const IKH = mSub(I4, mMul(K, Hmat));
+        Pf = mAdd(mMul(mMul(IKH, Ppr), mT(IKH)), mMul(mMul(K, R), mT(K)));
+      }
+      xFilt.push(xf); PFilt.push(Pf);
+      xp = xf; Pp = Pf;
+    }
+
+    // Exact RTS Backward Smoother
+    xSmooth = new Array(N_STEPS);
+    PSmooth = new Array(N_STEPS);
+    xSmooth[N_STEPS - 1] = xFilt[N_STEPS - 1].slice();
+    PSmooth[N_STEPS - 1] = PFilt[N_STEPS - 1].map((r) => r.slice());
+    for (let t = N_STEPS - 2; t >= 0; t--) {
+      const G = mMul(mMul(PFilt[t], AT), mInv(PPred[t + 1]));
+      const dx = xSmooth[t + 1].map((v, i) => v - xPred[t + 1][i]);
+      const gdx = mVec(G, dx);
+      xSmooth[t] = xFilt[t].map((v, i) => v + gdx[i]);
+      const dP = mSub(PSmooth[t + 1], PPred[t + 1]);
+      PSmooth[t] = mAdd(PFilt[t], mMul(mMul(G, dP), mT(G)));
+    }
+
+    // Telemetry
+    let rawSq = 0, rawN = 0, kfTSq = 0, rtsTSq = 0, tN = 0;
+    for (let t = 0; t < N_STEPS; t++) {
+      const [tx, ty] = truth[t];
+      if (t >= tunStart && t < tunEnd) {
+        kfTSq += (xFilt[t][0] - tx) ** 2 + (xFilt[t][1] - ty) ** 2;
+        rtsTSq += (xSmooth[t][0] - tx) ** 2 + (xSmooth[t][1] - ty) ** 2;
+        tN++;
+      } else {
+        rawSq += (obs[t][0] - tx) ** 2 + (obs[t][1] - ty) ** 2;
+        rawN++;
+      }
+    }
+    const rawR = Math.sqrt(rawSq / rawN);
+    const kfR = Math.sqrt(kfTSq / tN);
+    const rtsR = Math.sqrt(rtsTSq / tN);
+    document.getElementById('stRaw').textContent = `${rawR.toFixed(1)} px`;
+    document.getElementById('stKFTun').textContent = `${kfR.toFixed(1)} px`;
+    document.getElementById('stRTSTun').textContent = `${rtsR.toFixed(1)} px`;
+    document.getElementById('stGain').textContent = `${(kfR / Math.max(0.1, rtsR)).toFixed(2)}x sharper`;
+
+    fwdCursor = 0;
+    rtsCursor = N_STEPS;
+    rtsActive = false;
+  }
+
+  function drawEllipse2Sigma(cx, cy, P, strokeCol, fillCol) {
+    // 2x2 position submatrix eigenvalues/eigenvector
+    const a = P[0][0], b = P[0][1], d = P[1][1];
+    const tr = a + d;
+    const disc = Math.sqrt(Math.max(0, (a - d) * (a - d) + 4 * b * b));
+    const l1 = Math.max(1, 0.5 * (tr + disc));
+    const l2 = Math.max(1, 0.5 * (tr - disc));
+    const ang = 0.5 * Math.atan2(2 * b, a - d);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(ang);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 2.0 * Math.sqrt(l1), 2.0 * Math.sqrt(l2), 0, 0, Math.PI * 2);
+    if (fillCol) { ctx.fillStyle = fillCol; ctx.fill(); }
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function render() {
+    ctx.clearRect(0, 0, W, H);
+
+    // Subtle radar grid
+    ctx.strokeStyle = 'rgba(56, 232, 255, 0.06)';
+    ctx.lineWidth = 1;
+    for (let x = 60; x < W; x += 65) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    for (let y = 50; y < H; y += 65) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+    // GPS Blackout Tunnel Band
+    const tx0 = truth[tunStart][0], tx1 = truth[tunEnd - 1][0];
+    ctx.fillStyle = 'rgba(255, 77, 141, 0.09)';
+    ctx.fillRect(tx0, 0, tx1 - tx0, H);
+    ctx.strokeStyle = 'rgba(255, 77, 141, 0.45)';
+    ctx.setLineDash([6, 5]);
+    ctx.beginPath();
+    ctx.moveTo(tx0, 0); ctx.lineTo(tx0, H);
+    ctx.moveTo(tx1, 0); ctx.lineTo(tx1, H);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#ff7da8';
+    ctx.font = 'bold 12px Consolas, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('GPS BLACKOUT TUNNEL (ZERO OBSERVATIONS)', (tx0 + tx1) * 0.5, 24);
+
+    // True trajectory (dashed emerald)
+    ctx.strokeStyle = 'rgba(52, 211, 153, 0.65)';
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    for (let t = 0; t < N_STEPS; t++) {
+      if (t === 0) ctx.moveTo(truth[t][0], truth[t][1]);
+      else ctx.lineTo(truth[t][0], truth[t][1]);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Noisy GPS blips up to fwdCursor
+    const limF = Math.min(N_STEPS, fwdCursor);
+    ctx.fillStyle = 'rgba(255, 77, 141, 0.72)';
+    for (let t = 0; t < limF; t++) {
+      if (obs[t]) {
+        ctx.beginPath();
+        ctx.arc(obs[t][0], obs[t][1], 3.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Forward Kalman Filter trajectory + periodic 2-sigma ellipses
+    if (limF > 1) {
+      if (showEllipses) {
+        for (let t = 4; t < limF; t += 8) {
+          drawEllipse2Sigma(xFilt[t][0], xFilt[t][1], PFilt[t], 'rgba(56,232,255,0.28)', 'rgba(56,232,255,0.04)');
+        }
+        const cur = limF - 1;
+        drawEllipse2Sigma(xFilt[cur][0], xFilt[cur][1], PFilt[cur], 'rgba(56,232,255,0.9)', 'rgba(56,232,255,0.12)');
+      }
+      ctx.strokeStyle = '#38e8ff';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      for (let t = 0; t < limF; t++) {
+        if (t === 0) ctx.moveTo(xFilt[t][0], xFilt[t][1]);
+        else ctx.lineTo(xFilt[t][0], xFilt[t][1]);
+      }
+      ctx.stroke();
+    }
+
+    // Backward RTS Optimal Smoother trajectory (golden wave sweeping right -> left!)
+    if (rtsCursor < N_STEPS) {
+      if (showEllipses) {
+        for (let t = N_STEPS - 5; t >= rtsCursor; t -= 8) {
+          drawEllipse2Sigma(xSmooth[t][0], xSmooth[t][1], PSmooth[t], 'rgba(245,197,66,0.34)', 'rgba(245,197,66,0.05)');
+        }
+      }
+      ctx.strokeStyle = '#f5c542';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath();
+      for (let t = N_STEPS - 1; t >= rtsCursor; t--) {
+        if (t === N_STEPS - 1) ctx.moveTo(xSmooth[t][0], xSmooth[t][1]);
+        else ctx.lineTo(xSmooth[t][0], xSmooth[t][1]);
+      }
+      ctx.stroke();
+
+      // Glowing backward-sweep head
+      const head = xSmooth[rtsCursor];
+      ctx.fillStyle = '#fff5b8';
+      ctx.beginPath();
+      ctx.arc(head[0], head[1], 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  function tick() {
+    if (fwdCursor < N_STEPS) {
+      fwdCursor += 2;
+      if (fwdCursor >= N_STEPS) {
+        fwdCursor = N_STEPS;
+        rtsActive = true; // Auto-trigger RTS backward sweep after forward pass finishes!
+      }
+    } else if (rtsActive && rtsCursor > 0) {
+      rtsCursor = Math.max(0, rtsCursor - 2);
+    }
+    render();
+    requestAnimationFrame(tick);
+  }
+
+  document.getElementById('btnRun').addEventListener('click', buildMission);
+  document.getElementById('btnRTS').addEventListener('click', () => {
+    fwdCursor = N_STEPS;
+    rtsCursor = N_STEPS;
+    rtsActive = true;
+  });
+  const btnEl = document.getElementById('btnEllipses');
+  btnEl.addEventListener('click', () => { showEllipses = !showEllipses; btnEl.classList.toggle('active', showEllipses); });
+
+  document.getElementById('slNoise').addEventListener('input', (e) => {
+    sigmaR = +e.target.value;
+    document.getElementById('valNoise').textContent = `${sigmaR} px`;
+    buildMission();
+  });
+  document.getElementById('slTunnel').addEventListener('input', (e) => {
+    tunnelLen = +e.target.value;
+    document.getElementById('valTunnel').textContent = `${tunnelLen} steps`;
+    buildMission();
+  });
+
+  buildMission();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

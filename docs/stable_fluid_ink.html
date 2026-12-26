@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CCCVII · Jos Stam Stable Fluids Navier-Stokes Ink &amp; Vorticity Chamber</title>
+<style>
+  :root {
+    --bg: #050811;
+    --panel: #0e1526;
+    --ink: #eaf0fc;
+    --muted: #93a3c0;
+    --border: #23314d;
+    --accent: #38bdf8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 16px 18px 28px; }
+  h1 { margin: 0; font-size: 1.32rem; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin: 3px 0 12px; }
+  .bar {
+    display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; font-size: 0.84rem;
+  }
+  button {
+    font: inherit; padding: 6px 11px; border-radius: 8px;
+    border: 1px solid var(--border); background: #18233a; color: var(--ink);
+    cursor: pointer;
+  }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #051320; font-weight: 700; }
+  button.active { background: #f43f5e; border-color: #f43f5e; color: #fff; font-weight: 700; }
+  button:hover { border-color: var(--accent); }
+  label.sl { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+  input[type="range"] { width: 88px; accent-color: var(--accent); }
+  .hud {
+    display: flex; flex-wrap: wrap; gap: 16px;
+    font-size: 0.82rem; color: var(--muted); margin-bottom: 8px;
+    font-variant-numeric: tabular-nums;
+  }
+  .hud strong { color: var(--ink); }
+  canvas {
+    display: block; width: 100%; height: 520px;
+    border-radius: 12px; background: #03050a;
+    border: 1px solid var(--border); cursor: crosshair; touch-action: none;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Jos Stam Stable Fluids · 2D Incompressible Navier-Stokes Ink Chamber</h1>
+  <p class="sub">Act CCCVII (307) · Semi-Lagrangian advection + Helmholtz-Hodge pressure projection (&nabla;&middot;u = 0) + Fedkiw-Stam vorticity confinement — drag across the fluid to swirl glowing ink!</p>
+
+  <div class="bar">
+    <button id="btnJets" class="primary">Twin Colliding Jets</button>
+    <button id="btnQuad">4-Corner Vortex Bloom</button>
+    <button id="btnView">View: Neon Ink</button>
+    <button id="btnClear">Clear Tank</button>
+    <label class="sl">Vorticity Curl <input id="curlR" type="range" min="0" max="35" step="1" value="18" /><span id="curlV">18</span></label>
+    <label class="sl">Ink Fade <input id="fadeR" type="range" min="0.980" max="0.999" step="0.001" value="0.994" /><span id="fadeV">0.994</span></label>
+  </div>
+
+  <div class="hud">
+    <span>Grid: <strong>120 &times; 76 Navier-Stokes Cells</strong></span>
+    <span>Peak Speed |u|: <strong id="stSpd">0.00</strong></span>
+    <span>Max Curl |&omega;|: <strong id="stCurl">0.00</strong></span>
+    <span>Tip: Swipe quickly with your cursor to shed rolling Kelvin-Helmholtz vortex curls!</span>
+  </div>
+
+  <canvas id="c"></canvas>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const curlR = document.getElementById('curlR');
+  const fadeR = document.getElementById('fadeR');
+  const curlV = document.getElementById('curlV');
+  const fadeV = document.getElementById('fadeV');
+  const btnView = document.getElementById('btnView');
+  const stSpd = document.getElementById('stSpd');
+  const stCurl = document.getElementById('stCurl');
+
+  const NX = 120, NY = 76;
+  const SIZE = (NX + 2) * (NY + 2);
+  const IX = (x, y) => x + (NX + 2) * y;
+
+  let u = new Float32Array(SIZE), u0 = new Float32Array(SIZE);
+  let v = new Float32Array(SIZE), v0 = new Float32Array(SIZE);
+  let rD = new Float32Array(SIZE), r0 = new Float32Array(SIZE);
+  let gD = new Float32Array(SIZE), g0 = new Float32Array(SIZE);
+  let bD = new Float32Array(SIZE), b0 = new Float32Array(SIZE);
+  const p = new Float32Array(SIZE), div = new Float32Array(SIZE), curl = new Float32Array(SIZE);
+
+  const off = document.createElement('canvas');
+  off.width = NX; off.height = NY;
+  const octx = off.getContext('2d');
+  const img = octx.createImageData(NX, NY);
+
+  let viewMode = 'ink'; // 'ink' | 'vorticity'
+  let isVisible = true;
+  let huePhase = 0;
+  let jetBurst = 28;
+  const ptr = { down: false, x: 0, y: 0, px: 0, py: 0 };
+
+  function setBnd(b, x) {
+    for (let i = 1; i <= NX; i++) {
+      x[IX(i, 0)] = b === 2 ? -x[IX(i, 1)] : x[IX(i, 1)];
+      x[IX(i, NY + 1)] = b === 2 ? -x[IX(i, NY)] : x[IX(i, NY)];
+    }
+    for (let j = 1; j <= NY; j++) {
+      x[IX(0, j)] = b === 1 ? -x[IX(1, j)] : x[IX(1, j)];
+      x[IX(NX + 1, j)] = b === 1 ? -x[IX(NX, j)] : x[IX(NX, j)];
+    }
+    x[IX(0, 0)] = 0.5 * (x[IX(1, 0)] + x[IX(0, 1)]);
+    x[IX(0, NY + 1)] = 0.5 * (x[IX(1, NY + 1)] + x[IX(0, NY)]);
+    x[IX(NX + 1, 0)] = 0.5 * (x[IX(NX, 0)] + x[IX(NX + 1, 1)]);
+    x[IX(NX + 1, NY + 1)] = 0.5 * (x[IX(NX, NY + 1)] + x[IX(NX + 1, NY)]);
+  }
+
+  function advect(b, d, d0, velU, velV, dt) {
+    const dtX = dt * NX, dtY = dt * NY;
+    for (let j = 1; j <= NY; j++) {
+      for (let i = 1; i <= NX; i++) {
+        const idx = IX(i, j);
+        let x = i - dtX * velU[idx];
+        let y = j - dtY * velV[idx];
+        if (x < 0.5) x = 0.5; if (x > NX + 0.5) x = NX + 0.5;
+        if (y < 0.5) y = 0.5; if (y > NY + 0.5) y = NY + 0.5;
+        const i0 = x | 0, i1 = i0 + 1;
+        const j0 = y | 0, j1 = j0 + 1;
+        const s1 = x - i0, s0 = 1 - s1;
+        const t1 = y - j0, t0 = 1 - t1;
+        d[idx] =
+          s0 * (t0 * d0[IX(i0, j0)] + t1 * d0[IX(i0, j1)]) +
+          s1 * (t0 * d0[IX(i1, j0)] + t1 * d0[IX(i1, j1)]);
+      }
+    }
+    setBnd(b, d);
+  }
+
+  function project(velU, velV) {
+    const hx = 1.0 / NX, hy = 1.0 / NY;
+    for (let j = 1; j <= NY; j++) {
+      for (let i = 1; i <= NX; i++) {
+        const idx = IX(i, j);
+        div[idx] = -0.5 * (hx * (velU[IX(i + 1, j)] - velU[IX(i - 1, j)]) + hy * (velV[IX(i, j + 1)] - velV[IX(i, j - 1)]));
+        p[idx] = 0;
+      }
+    }
+    setBnd(0, div); setBnd(0, p);
+    for (let it = 0; it < 16; it++) {
+      for (let j = 1; j <= NY; j++) {
+        for (let i = 1; i <= NX; i++) {
+          const idx = IX(i, j);
+          p[idx] = (div[idx] + p[IX(i - 1, j)] + p[IX(i + 1, j)] + p[IX(i, j - 1)] + p[IX(i, j + 1)]) * 0.25;
+        }
+      }
+      setBnd(0, p);
+    }
+    for (let j = 1; j <= NY; j++) {
+      for (let i = 1; i <= NX; i++) {
+        const idx = IX(i, j);
+        velU[idx] -= 0.5 * NX * (p[IX(i + 1, j)] - p[IX(i - 1, j)]);
+        velV[idx] -= 0.5 * NY * (p[IX(i, j + 1)] - p[IX(i, j - 1)]);
+      }
+    }
+    setBnd(1, velU); setBnd(2, velV);
+  }
+
+  function vorticityConfinement(dt, strength) {
+    let maxW = 0;
+    for (let j = 1; j <= NY; j++) {
+      for (let i = 1; i <= NX; i++) {
+        const dw = (v[IX(i + 1, j)] - v[IX(i - 1, j)]) - (u[IX(i, j + 1)] - u[IX(i, j - 1)]);
+        curl[IX(i, j)] = dw * 0.5;
+        const a = Math.abs(dw * 0.5);
+        if (a > maxW) maxW = a;
+      }
+    }
+    if (strength <= 0) return maxW;
+    const eps = strength * 0.012;
+    for (let j = 2; j < NY; j++) {
+      for (let i = 2; i < NX; i++) {
+        const gx = Math.abs(curl[IX(i + 1, j)]) - Math.abs(curl[IX(i - 1, j)]);
+        const gy = Math.abs(curl[IX(i, j + 1)]) - Math.abs(curl[IX(i, j - 1)]);
+        const len = Math.hypot(gx, gy) + 1e-6;
+        const w = curl[IX(i, j)];
+        u[IX(i, j)] += (gy / len) * w * eps * dt;
+        v[IX(i, j)] -= (gx / len) * w * eps * dt;
+      }
+    }
+    return maxW;
+  }
+
+  function splat(gx, gy, fx, fy, rgb, rad = 3) {
+    for (let dy = -rad; dy <= rad; dy++) {
+      for (let dx = -rad; dx <= rad; dx++) {
+        const d2 = dx * dx + dy * dy;
+        if (d2 > rad * rad) continue;
+        const x = Math.max(2, Math.min(NX - 1, Math.round(gx + dx)));
+        const y = Math.max(2, Math.min(NY - 1, Math.round(gy + dy)));
+        const fall = Math.exp(-d2 / (rad * rad * 0.45));
+        const idx = IX(x, y);
+        u[idx] += fx * fall;
+        v[idx] += fy * fall;
+        rD[idx] = Math.min(2.2, rD[idx] + rgb[0] * fall);
+        gD[idx] = Math.min(2.2, gD[idx] + rgb[1] * fall);
+        bD[idx] = Math.min(2.2, bD[idx] + rgb[2] * fall);
+      }
+    }
+  }
+
+  function hslRgb(h) {
+    const k = (n) => (n + h / 60) % 6;
+    const f = (n) => 1 - Math.max(0, Math.min(k(n), 4 - k(n), 1));
+    return [f(5) * 1.4, f(3) * 1.4, f(1) * 1.4];
+  }
+
+  function clearTank() {
+    u.fill(0); v.fill(0); rD.fill(0); gD.fill(0); bD.fill(0);
+    jetBurst = 0;
+  }
+
+  function launchQuadBloom() {
+    clearTank();
+    splat(NX * 0.20, NY * 0.22, 0.9, 0.55, [1.5, 0.3, 0.6], 5);
+    splat(NX * 0.80, NY * 0.22, -0.9, 0.55, [0.2, 1.3, 1.5], 5);
+    splat(NX * 0.20, NY * 0.78, 0.9, -0.55, [1.5, 1.1, 0.2], 5);
+    splat(NX * 0.80, NY * 0.78, -0.9, -0.55, [0.7, 0.4, 1.6], 5);
+  }
+
+  function stepFluid() {
+    const dt = 0.16;
+    if (jetBurst > 0) {
+      jetBurst--;
+      const wob = Math.sin(jetBurst * 0.35) * 0.12;
+      splat(10, NY * 0.5, 0.65, wob, [1.3, 0.28, 0.48], 3);
+      splat(NX - 9, NY * 0.5, -0.65, -wob, [0.18, 1.05, 1.35], 3);
+    }
+
+    const maxW = vorticityConfinement(dt, parseFloat(curlR.value));
+    project(u, v);
+
+    u0.set(u); v0.set(v);
+    advect(1, u, u0, u0, v0, dt);
+    advect(2, v, v0, u0, v0, dt);
+    project(u, v);
+
+    // Subtle velocity damping
+    for (let i = 0; i < SIZE; i++) { u[i] *= 0.996; v[i] *= 0.996; }
+
+    const fade = parseFloat(fadeR.value);
+    r0.set(rD); g0.set(gD); b0.set(bD);
+    advect(0, rD, r0, u, v, dt);
+    advect(0, gD, g0, u, v, dt);
+    advect(0, bD, b0, u, v, dt);
+    for (let i = 0; i < SIZE; i++) { rD[i] *= fade; gD[i] *= fade; bD[i] *= fade; }
+
+    let maxSpd = 0;
+    const data = img.data;
+    for (let j = 1; j <= NY; j++) {
+      for (let i = 1; i <= NX; i++) {
+        const idx = IX(i, j);
+        const spd = Math.hypot(u[idx], v[idx]);
+        if (spd > maxSpd) maxSpd = spd;
+        const pIdx = ((j - 1) * NX + (i - 1)) * 4;
+        if (viewMode === 'ink') {
+          data[pIdx] = Math.min(255, Math.pow(Math.max(0, rD[idx]), 0.85) * 235);
+          data[pIdx + 1] = Math.min(255, Math.pow(Math.max(0, gD[idx]), 0.85) * 235);
+          data[pIdx + 2] = Math.min(255, Math.pow(Math.max(0, bD[idx]), 0.85) * 235);
+        } else {
+          const w = curl[idx] * 95;
+          data[pIdx] = Math.min(255, Math.max(0, w * 4));
+          data[pIdx + 1] = Math.min(255, Math.abs(w) * 1.4);
+          data[pIdx + 2] = Math.min(255, Math.max(0, -w * 4));
+        }
+        data[pIdx + 3] = 255;
+      }
+    }
+    octx.putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(off, 0, 0, canvas.width, canvas.height);
+    stSpd.textContent = maxSpd.toFixed(2);
+    stCurl.textContent = maxW.toFixed(2);
+  }
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = Math.max(360, canvas.clientWidth || 960);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(520 * dpr);
+  }
+
+  function toGrid(ev) {
+    const r = canvas.getBoundingClientRect();
+    return [((ev.clientX - r.left) / r.width) * NX + 1, ((ev.clientY - r.top) / r.height) * NY + 1];
+  }
+
+  canvas.addEventListener('pointerdown', (ev) => {
+    canvas.setPointerCapture(ev.pointerId);
+    const [gx, gy] = toGrid(ev);
+    ptr.down = true; ptr.x = ptr.px = gx; ptr.y = ptr.py = gy;
+    huePhase = (huePhase + 47) % 360;
+    splat(gx, gy, 0, 0, hslRgb(huePhase), 4);
+  });
+  canvas.addEventListener('pointermove', (ev) => {
+    const [gx, gy] = toGrid(ev);
+    if (!ptr.down) return;
+    const dx = Math.max(-3, Math.min(3, (gx - ptr.x) * 0.25));
+    const dy = Math.max(-3, Math.min(3, (gy - ptr.y) * 0.25));
+    ptr.px = ptr.x; ptr.py = ptr.y; ptr.x = gx; ptr.y = gy;
+    huePhase = (huePhase + 2.4) % 360;
+    splat(gx, gy, dx, dy, hslRgb(huePhase), 3);
+  });
+  const endP = () => { ptr.down = false; };
+  canvas.addEventListener('pointerup', endP);
+  canvas.addEventListener('pointercancel', endP);
+
+  document.getElementById('btnJets').addEventListener('click', () => { clearTank(); jetBurst = 34; });
+  document.getElementById('btnQuad').addEventListener('click', launchQuadBloom);
+  document.getElementById('btnClear').addEventListener('click', clearTank);
+  btnView.addEventListener('click', () => {
+    viewMode = viewMode === 'ink' ? 'vorticity' : 'ink';
+    btnView.classList.toggle('active', viewMode === 'vorticity');
+    btnView.textContent = viewMode === 'ink' ? 'View: Neon Ink' : 'View: Curl Vorticity';
+  });
+  curlR.addEventListener('input', () => { curlV.textContent = curlR.value; });
+  fadeR.addEventListener('input', () => { fadeV.textContent = parseFloat(fadeR.value).toFixed(3); });
+
+  const io = new IntersectionObserver((entries) => {
+    isVisible = entries.some(e => e.isIntersecting);
+  }, { threshold: 0.05 });
+  io.observe(canvas);
+
+  window.addEventListener('resize', resize);
+  resize();
+
+  function loop() {
+    if (isVisible) stepFluid();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,406 - Interactive 1D Gaussian Process Regression &amp; Uncertainty Ribbon Studio</title>
+<style>
+  :root { --bg:#080c17; --panel:#10192b; --ink:#ecf3ff; --muted:#91a7cc; --accent:#38bdf8; --gold:#f59e0b; --mint:#34d399; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:radial-gradient(circle at top,#14233f,#060a13 74%); color:var(--ink); min-height:100vh; padding:18px; }
+  .wrap { max-width:1140px; margin:0 auto; }
+  header { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:1px solid #223456; padding-bottom:12px; margin-bottom:14px; flex-wrap:wrap; gap:10px; }
+  h1 { font-size:1.34rem; color:var(--accent); }
+  .sub { font-size:.85rem; color:var(--muted); margin-top:4px; }
+  .grid { display:grid; grid-template-columns:1fr 315px; gap:14px; }
+  @media (max-width:880px){ .grid{ grid-template-columns:1fr; } }
+  .card { background:rgba(16,25,43,.93); border:1px solid #233659; border-radius:12px; padding:14px; box-shadow:0 12px 30px rgba(0,0,0,.45); }
+  canvas { width:100%; height:auto; display:block; border-radius:8px; background:#050914; border:1px solid #1d2f52; cursor:crosshair; }
+  .ctrl { display:flex; flex-direction:column; gap:11px; }
+  label { display:flex; justify-content:space-between; font-size:.82rem; color:var(--muted); margin-bottom:4px; }
+  label strong { color:var(--ink); }
+  input[type=range] { width:100%; accent-color:var(--accent); }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  button { background:#182642; color:var(--ink); border:1px solid #2c446e; border-radius:8px; padding:8px 10px; font-size:.8rem; font-weight:600; cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:linear-gradient(135deg,#0284c7,#2563eb); border-color:#7dd3fc; }
+  .metrics { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .m { background:#0b1324; border:1px solid #1d2f52; border-radius:8px; padding:8px 10px; }
+  .m .k { font-size:.69rem; color:var(--muted); text-transform:uppercase; }
+  .m .v { font-size:.98rem; font-weight:700; color:var(--mint); margin-top:2px; font-variant-numeric:tabular-nums; }
+  .m .v.gold { color:var(--gold); }
+  .note { font-size:.77rem; color:var(--muted); line-height:1.46; background:#0b1324; border-left:3px solid var(--accent); padding:9px 10px; border-radius:6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,406: 1D Gaussian Process Regression &amp; Cholesky Uncertainty Studio</h1>
+      <div class="sub">Click anywhere on the plot to add observations: watch the exact Cholesky RBF posterior mean, 95% credible band, and 5 sampled posterior curves adapt instantly.</div>
+    </div>
+    <div style="font-size:.8rem;color:var(--gold);font-weight:700;">Exact Log Marginal Likelihood Live</div>
+  </header>
+  <div class="grid">
+    <div class="card">
+      <canvas id="cv" width="760" height="470"></canvas>
+    </div>
+    <div class="card ctrl">
+      <div>
+        <label><span>Length-Scale (ell)</span><strong id="lVal">0.90</strong></label>
+        <input id="lSl" type="range" min="0.18" max="2.60" step="0.04" value="0.90">
+      </div>
+      <div>
+        <label><span>Observation Noise (sigma_n)</span><strong id="nVal">0.12</strong></label>
+        <input id="nSl" type="range" min="0.01" max="0.60" step="0.01" value="0.12">
+      </div>
+      <div>
+        <label><span>Signal Scale (sigma_f)</span><strong id="fVal">1.00</strong></label>
+        <input id="fSl" type="range" min="0.40" max="1.80" step="0.05" value="1.00">
+      </div>
+      <div class="btns">
+        <button id="optBtn" class="primary">Auto-Tune ell (LML)</button>
+        <button id="redrawBtn">Resample Draws</button>
+        <button id="demoBtn">Sine Wave Preset</button>
+        <button id="clearBtn">Clear Points</button>
+      </div>
+      <div class="metrics">
+        <div class="m"><div class="k">Observations (N)</div><div id="mN" class="v">0</div></div>
+        <div class="m"><div class="k">Log Marginal Lik.</div><div id="mLml" class="v gold">0.00</div></div>
+        <div class="m"><div class="k">Max Post. Std</div><div id="mStd" class="v">1.00</div></div>
+        <div class="m"><div class="k">Min Post. Std</div><div id="mMin" class="v">1.00</div></div>
+      </div>
+      <div class="note">
+        <strong>Bayesian Non-Parametrics:</strong> Far from observed points, the posterior gently reverts to the prior mean (0) with wide 95% uncertainty bands; clicking a point pinches the band tight via Cholesky rank update.
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+const XMIN = -4.5, XMAX = 4.5, YMIN = -2.6, YMAX = 2.6;
+const lSl = document.getElementById('lSl'), nSl = document.getElementById('nSl'), fSl = document.getElementById('fSl');
+const lVal = document.getElementById('lVal'), nVal = document.getElementById('nVal'), fVal = document.getElementById('fVal');
+let pts = [], zDraws = [];
+
+function toPxX(x) { return 48 + ((x - XMIN) / (XMAX - XMIN)) * (W - 68); }
+function toPxY(y) { return H - 36 - ((y - YMIN) / (YMAX - YMIN)) * (H - 58); }
+function fromPxX(px) { return XMIN + ((px - 48) / (W - 68)) * (XMAX - XMIN); }
+function fromPxY(py) { return YMIN + ((H - 36 - py) / (H - 58)) * (YMAX - YMIN); }
+
+function cholesky(A) {
+  const n = A.length;
+  const L = Array.from({ length: n }, () => new Float64Array(n));
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j <= i; j++) {
+      let sum = A[i][j];
+      for (let k = 0; k < j; k++) sum -= L[i][k] * L[j][k];
+      if (i === j) L[i][j] = Math.sqrt(Math.max(1e-12, sum));
+      else L[i][j] = sum / L[j][j];
+    }
+  }
+  return L;
+}
+
+function solveLower(L, b) {
+  const n = L.length, x = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    let s = b[i];
+    for (let k = 0; k < i; k++) s -= L[i][k] * x[k];
+    x[i] = s / L[i][i];
+  }
+  return x;
+}
+
+function solveUpperT(L, b) {
+  const n = L.length, x = new Float64Array(n);
+  for (let i = n - 1; i >= 0; i--) {
+    let s = b[i];
+    for (let k = i + 1; k < n; k++) s -= L[k][i] * x[k];
+    x[i] = s / L[i][i];
+  }
+  return x;
+}
+
+function rbf(a, b, ell, sf) {
+  const d = a - b;
+  return sf * sf * Math.exp(-0.5 * (d * d) / (ell * ell));
+}
+
+function randn() {
+  let u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+const M = 110;
+const gridX = Array.from({ length: M }, (_, i) => XMIN + (i / (M - 1)) * (XMAX - XMIN));
+function resampleZ() {
+  zDraws = Array.from({ length: 5 }, () => Array.from({ length: M }, randn));
+}
+
+function evalLML(ell, sf, sn) {
+  const n = pts.length;
+  if (n === 0) return 0;
+  const K = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => rbf(pts[i][0], pts[j][0], ell, sf) + (i === j ? sn * sn + 1e-8 : 0)));
+  const L = cholesky(K);
+  const y = pts.map((p) => p[1]);
+  const alpha = solveUpperT(L, solveLower(L, y));
+  let quad = 0, logDet = 0;
+  for (let i = 0; i < n; i++) { quad += y[i] * alpha[i]; logDet += Math.log(L[i][i]); }
+  return -0.5 * quad - logDet - 0.5 * n * Math.log(2 * Math.PI);
+}
+
+function render() {
+  const ell = parseFloat(lSl.value), sn = parseFloat(nSl.value), sf = parseFloat(fSl.value);
+  lVal.textContent = ell.toFixed(2);
+  nVal.textContent = sn.toFixed(2);
+  fVal.textContent = sf.toFixed(2);
+
+  const n = pts.length;
+  const mu = new Float64Array(M);
+  const cov = Array.from({ length: M }, (_, i) => Array.from({ length: M }, (_, j) => rbf(gridX[i], gridX[j], ell, sf) + (i === j ? 1e-6 : 0)));
+  let lml = 0;
+
+  if (n > 0) {
+    const K = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => rbf(pts[i][0], pts[j][0], ell, sf) + (i === j ? sn * sn + 1e-8 : 0)));
+    const L = cholesky(K);
+    const y = pts.map((p) => p[1]);
+    const alpha = solveUpperT(L, solveLower(L, y));
+    let quad = 0, logDet = 0;
+    for (let i = 0; i < n; i++) { quad += y[i] * alpha[i]; logDet += Math.log(L[i][i]); }
+    lml = -0.5 * quad - logDet - 0.5 * n * Math.log(2 * Math.PI);
+
+    const V = Array.from({ length: M }, (_, m) => {
+      const ks = pts.map((p) => rbf(p[0], gridX[m], ell, sf));
+      let s = 0;
+      for (let i = 0; i < n; i++) s += ks[i] * alpha[i];
+      mu[m] = s;
+      return solveLower(L, ks);
+    });
+    for (let i = 0; i < M; i++) {
+      for (let j = 0; j <= i; j++) {
+        let dot = 0;
+        for (let k = 0; k < n; k++) dot += V[i][k] * V[j][k];
+        const v = cov[i][j] - dot;
+        cov[i][j] = v;
+        cov[j][i] = v;
+      }
+    }
+  }
+
+  const Lpost = cholesky(cov);
+  const std = new Float64Array(M);
+  let maxS = 0, minS = 99;
+  for (let i = 0; i < M; i++) {
+    std[i] = Math.sqrt(Math.max(0, cov[i][i]));
+    if (std[i] > maxS) maxS = std[i];
+    if (std[i] < minS) minS = std[i];
+  }
+
+  ctx.fillStyle = '#050914';
+  ctx.fillRect(0, 0, W, H);
+  // Axes & grid
+  ctx.strokeStyle = 'rgba(148,184,230,0.12)';
+  ctx.lineWidth = 1;
+  for (let gx = -4; gx <= 4; gx++) {
+    const px = toPxX(gx);
+    ctx.beginPath(); ctx.moveTo(px, 22); ctx.lineTo(px, H - 36); ctx.stroke();
+  }
+  for (let gy = -2; gy <= 2; gy++) {
+    const py = toPxY(gy);
+    ctx.beginPath(); ctx.moveTo(48, py); ctx.lineTo(W - 20, py); ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(148,184,230,0.35)';
+  ctx.beginPath(); ctx.moveTo(48, toPxY(0)); ctx.lineTo(W - 20, toPxY(0)); ctx.stroke();
+
+  // 95% credible ribbon
+  ctx.beginPath();
+  for (let i = 0; i < M; i++) {
+    const px = toPxX(gridX[i]), py = toPxY(mu[i] + 1.96 * std[i]);
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  for (let i = M - 1; i >= 0; i--) {
+    ctx.lineTo(toPxX(gridX[i]), toPxY(mu[i] - 1.96 * std[i]));
+  }
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(56,189,248,0.17)';
+  ctx.fill();
+
+  // 5 posterior function draws
+  const drawCols = ['rgba(52,211,153,0.45)','rgba(167,139,250,0.45)','rgba(251,191,36,0.45)','rgba(244,114,182,0.45)','rgba(96,165,250,0.45)'];
+  for (let d = 0; d < zDraws.length; d++) {
+    ctx.strokeStyle = drawCols[d];
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    for (let i = 0; i < M; i++) {
+      let sample = mu[i];
+      for (let k = 0; k <= i; k++) sample += Lpost[i][k] * zDraws[d][k];
+      const px = toPxX(gridX[i]), py = toPxY(sample);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+
+  // Posterior mean curve
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 2.8;
+  ctx.beginPath();
+  for (let i = 0; i < M; i++) {
+    const px = toPxX(gridX[i]), py = toPxY(mu[i]);
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+
+  // Observation dots
+  for (const [x, y] of pts) {
+    ctx.beginPath();
+    ctx.arc(toPxX(x), toPxY(y), 5.2, 0, Math.PI * 2);
+    ctx.fillStyle = '#fbbf24';
+    ctx.fill();
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  }
+
+  document.getElementById('mN').textContent = String(n);
+  document.getElementById('mLml').textContent = n > 0 ? lml.toFixed(2) : 'N/A';
+  document.getElementById('mStd').textContent = maxS.toFixed(3);
+  document.getElementById('mMin').textContent = minS.toFixed(3);
+}
+
+function loadSineDemo() {
+  pts = [];
+  const xs = [-3.6, -2.8, -1.9, -0.7, 0.3, 1.4, 2.5, 3.4];
+  xs.forEach((x) => pts.push([x, Math.sin(1.2 * x) + 0.3 * Math.cos(2.3 * x) + (Math.random() - 0.5) * 0.16]));
+  render();
+}
+
+cv.addEventListener('click', (ev) => {
+  const rect = cv.getBoundingClientRect();
+  const px = (ev.clientX - rect.left) * (W / rect.width);
+  const py = (ev.clientY - rect.top) * (H / rect.height);
+  if (px >= 48 && px <= W - 20 && py >= 22 && py <= H - 36) {
+    pts.push([fromPxX(px), fromPxY(py)]);
+    render();
+  }
+});
+lSl.addEventListener('input', render);
+nSl.addEventListener('input', render);
+fSl.addEventListener('input', render);
+document.getElementById('redrawBtn').addEventListener('click', () => { resampleZ(); render(); });
+document.getElementById('demoBtn').addEventListener('click', loadSineDemo);
+document.getElementById('clearBtn').addEventListener('click', () => { pts = []; render(); });
+document.getElementById('optBtn').addEventListener('click', () => {
+  if (pts.length < 2) return;
+  const sn = parseFloat(nSl.value), sf = parseFloat(fSl.value);
+  let bestE = 0.9, bestV = -1e18;
+  for (let e = 0.20; e <= 2.50; e += 0.05) {
+    const v = evalLML(e, sf, sn);
+    if (v > bestV) { bestV = v; bestE = e; }
+  }
+  lSl.value = bestE.toFixed(2);
+  render();
+});
+
+resampleZ();
+loadSineDemo();
+</script>
+</body>
+</html>

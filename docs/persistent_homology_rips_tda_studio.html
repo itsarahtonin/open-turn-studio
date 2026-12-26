@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act MLXVIII (1,068) — Persistent Homology &amp; Vietoris–Rips Studio</title>
+<style>
+  :root {
+    --bg: #0b1019;
+    --panel: #141c2c;
+    --border: #2a3752;
+    --ink: #eef4ff;
+    --muted: #93a4c3;
+    --gold: #f5bf4f;
+    --cyan: #48d6ce;
+    --rose: #ff6b8b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at top, #17233a 0%, var(--bg) 72%);
+    color: var(--ink);
+    padding: 20px;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1140px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 1.5rem; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 0.9rem; margin-bottom: 16px; }
+  .grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 18px; align-items: start; }
+  @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+  }
+  canvas {
+    width: 100%;
+    background: #080d16;
+    border-radius: 10px;
+    border: 1px solid #2e3e5d;
+    display: block;
+  }
+  .controls { display: grid; gap: 12px; margin-bottom: 12px; }
+  label { display: flex; justify-content: space-between; font-size: 0.86rem; color: var(--muted); margin-bottom: 4px; }
+  label strong { color: var(--ink); }
+  input[type="range"] { width: 100%; accent-color: var(--gold); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  button, select {
+    background: #1d283d;
+    color: var(--ink);
+    border: 1px solid #394d72;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+  button.primary { background: var(--gold); color: #111622; font-weight: 700; border-color: var(--gold); }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 10px; }
+  .stat { background: #0d1320; border: 1px solid #24314a; border-radius: 10px; padding: 9px; text-align: center; }
+  .stat .k { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .stat .v { font-size: 1.05rem; font-weight: 700; color: var(--cyan); margin-top: 2px; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act MLXVIII (1,068) — Vietoris–Rips Persistent Homology &amp; Barcode Studio</h1>
+  <div class="sub">Exact F<sub>2</sub> boundary matrix reduction &bull; Slide filtration radius &epsilon; to watch connected components (&beta;<sub>0</sub>) merge and 1D loops (&beta;<sub>1</sub>) be born and filled!</div>
+
+  <div class="grid">
+    <div class="card">
+      <canvas id="ripsCanvas" width="540" height="460"></canvas>
+      <div class="stats">
+        <div class="stat"><div class="k">&beta;<sub>0</sub> (Components)</div><div class="v" id="b0Stat">0</div></div>
+        <div class="stat"><div class="k">&beta;<sub>1</sub> (Loops)</div><div class="v" id="b1Stat" style="color:#f5bf4f;">0</div></div>
+        <div class="stat"><div class="k">1-Edges</div><div class="v" id="eStat">0</div></div>
+        <div class="stat"><div class="k">2-Triangles</div><div class="v" id="fStat">0</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="controls">
+        <div class="row">
+          <select id="cloudSel">
+            <option value="fig8" selected>Figure-Eight S&sup1; &or; S&sup1; (2 Loops)</option>
+            <option value="circle">Noisy Circle S&sup1; (1 Loop)</option>
+            <option value="twins">Two Disjoint Circles (2 Comp, 2 Loops)</option>
+          </select>
+          <button id="animBtn" class="primary">Sweep &epsilon;</button>
+          <button id="jitterBtn">Resample Noise</button>
+        </div>
+        <div>
+          <label><span>Filtration Diameter &epsilon;</span><strong id="epsVal">0.85</strong></label>
+          <input id="epsS" type="range" min="0" max="2.4" step="0.02" value="0.85" />
+        </div>
+      </div>
+      <canvas id="barCanvas" width="460" height="390"></canvas>
+    </div>
+  </div>
+</div>
+
+<script>
+const ripsCanvas = document.getElementById("ripsCanvas");
+const rctx = ripsCanvas.getContext("2d");
+const barCanvas = document.getElementById("barCanvas");
+const bctx = barCanvas.getContext("2d");
+const cloudSel = document.getElementById("cloudSel");
+const epsS = document.getElementById("epsS");
+
+let pts = [], simplices = [], h0Bars = [], h1Bars = [];
+let sweeping = false;
+
+function buildCloud() {
+  const kind = cloudSel.value;
+  pts = [];
+  const jit = () => (Math.random() - 0.5) * 0.14;
+  if (kind === "circle") {
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2;
+      pts.push([1.15 * Math.cos(a) + jit(), 1.15 * Math.sin(a) + jit()]);
+    }
+  } else if (kind === "fig8") {
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      pts.push([-0.92 + 0.92 * Math.cos(a) + jit() * 0.7, 0.92 * Math.sin(a) + jit() * 0.7]);
+    }
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      if (Math.abs(a - Math.PI) < 0.01) continue;
+      pts.push([0.92 + 0.92 * Math.cos(a) + jit() * 0.7, 0.92 * Math.sin(a) + jit() * 0.7]);
+    }
+  } else {
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      pts.push([-1.25 + 0.65 * Math.cos(a) + jit() * 0.5, 0.65 * Math.sin(a) + jit() * 0.5]);
+      pts.push([1.25 + 0.65 * Math.cos(a) + jit() * 0.5, 0.65 * Math.sin(a) + jit() * 0.5]);
+    }
+  }
+  computePersistence();
+  render();
+}
+
+function computePersistence() {
+  const n = pts.length;
+  const maxR = 2.4;
+  const D = Array.from({ length: n }, () => new Float64Array(n));
+  for (let i = 0; i < n; i++)
+    for (let j = i + 1; j < n; j++)
+      D[i][j] = D[j][i] = Math.hypot(pts[i][0] - pts[j][0], pts[i][1] - pts[j][1]);
+
+  simplices = [];
+  for (let i = 0; i < n; i++) simplices.push({ r: 0, d: 0, s: [i], key: String(i) });
+  const adj = Array.from({ length: n }, () => []);
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      if (D[i][j] <= maxR) {
+        simplices.push({ r: D[i][j], d: 1, s: [i, j], key: `${i},${j}` });
+        adj[i].push(j);
+      }
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    for (let a = 0; a < adj[i].length; a++) {
+      const j = adj[i][a];
+      for (let b = a + 1; b < adj[i].length; b++) {
+        const k = adj[i][b];
+        if (D[j][k] <= maxR) {
+          const r = Math.max(D[i][j], D[i][k], D[j][k]);
+          simplices.push({ r, d: 2, s: [i, j, k], key: `${i},${j},${k}` });
+        }
+      }
+    }
+  }
+  simplices.sort((a, b) => a.r - b.r || a.d - b.d);
+  const idxMap = new Map();
+  simplices.forEach((sp, i) => idxMap.set(sp.key, i));
+
+  // Z_2 column reduction
+  const lowOwner = new Map();
+  const cols = [];
+  const paired = new Set();
+  h0Bars = [];
+  h1Bars = [];
+
+  for (let j = 0; j < simplices.length; j++) {
+    const { r, d, s } = simplices[j];
+    const col = new Set();
+    if (d === 1) {
+      col.add(idxMap.get(String(s[0])));
+      col.add(idxMap.get(String(s[1])));
+    } else if (d === 2) {
+      col.add(idxMap.get(`${s[0]},${s[1]}`));
+      col.add(idxMap.get(`${s[0]},${s[2]}`));
+      col.add(idxMap.get(`${s[1]},${s[2]}`));
+    }
+    while (col.size > 0) {
+      let low = -1;
+      for (const v of col) if (v > low) low = v;
+      if (lowOwner.has(low)) {
+        const other = cols[lowOwner.get(low)];
+        for (const v of other) {
+          if (col.has(v)) col.delete(v);
+          else col.add(v);
+        }
+      } else {
+        lowOwner.set(low, j);
+        paired.add(low);
+        paired.add(j);
+        const br = simplices[low].r, bd = simplices[low].d;
+        if (r > br + 1e-9) {
+          if (bd === 0) h0Bars.push([br, r]);
+          else if (bd === 1) h1Bars.push([br, r]);
+        }
+        break;
+      }
+    }
+    cols.push(col);
+  }
+  for (let j = 0; j < simplices.length; j++) {
+    if (!paired.has(j)) {
+      if (simplices[j].d === 0) h0Bars.push([simplices[j].r, Infinity]);
+      else if (simplices[j].d === 1) h1Bars.push([simplices[j].r, Infinity]);
+    }
+  }
+  h0Bars.sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]));
+  h1Bars.sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]));
+}
+
+function render() {
+  const eps = Number(epsS.value);
+  document.getElementById("epsVal").textContent = eps.toFixed(2);
+
+  // 1. Draw Vietoris-Rips Complex
+  const w = ripsCanvas.width, h = ripsCanvas.height;
+  rctx.clearRect(0, 0, w, h);
+  const scale = 112;
+  const toPx = (x, y) => [w / 2 + x * scale, h / 2 - y * scale];
+
+  // Faint epsilon/2 disks
+  rctx.fillStyle = "rgba(72, 214, 206, 0.07)";
+  for (const [x, y] of pts) {
+    const [px, py] = toPx(x, y);
+    rctx.beginPath();
+    rctx.arc(px, py, (eps / 2) * scale, 0, Math.PI * 2);
+    rctx.fill();
+  }
+
+  let eCnt = 0, fCnt = 0;
+  // Triangles first
+  rctx.fillStyle = "rgba(245, 191, 79, 0.16)";
+  for (const sp of simplices) {
+    if (sp.d === 2 && sp.r <= eps) {
+      fCnt++;
+      const [x1, y1] = toPx(pts[sp.s[0]][0], pts[sp.s[0]][1]);
+      const [x2, y2] = toPx(pts[sp.s[1]][0], pts[sp.s[1]][1]);
+      const [x3, y3] = toPx(pts[sp.s[2]][0], pts[sp.s[2]][1]);
+      rctx.beginPath();
+      rctx.moveTo(x1, y1); rctx.lineTo(x2, y2); rctx.lineTo(x3, y3);
+      rctx.closePath();
+      rctx.fill();
+    }
+  }
+  // Edges
+  rctx.strokeStyle = "rgba(72, 214, 206, 0.72)";
+  rctx.lineWidth = 1.6;
+  rctx.beginPath();
+  for (const sp of simplices) {
+    if (sp.d === 1 && sp.r <= eps) {
+      eCnt++;
+      const [x1, y1] = toPx(pts[sp.s[0]][0], pts[sp.s[0]][1]);
+      const [x2, y2] = toPx(pts[sp.s[1]][0], pts[sp.s[1]][1]);
+      rctx.moveTo(x1, y1); rctx.lineTo(x2, y2);
+    }
+  }
+  rctx.stroke();
+
+  // Vertices
+  for (const [x, y] of pts) {
+    const [px, py] = toPx(x, y);
+    rctx.fillStyle = "#f5bf4f";
+    rctx.beginPath(); rctx.arc(px, py, 4.5, 0, Math.PI * 2); rctx.fill();
+  }
+
+  const b0 = h0Bars.filter(([b, d]) => b <= eps && eps < d).length;
+  const b1 = h1Bars.filter(([b, d]) => b <= eps && eps < d).length;
+  document.getElementById("b0Stat").textContent = String(b0);
+  document.getElementById("b1Stat").textContent = String(b1);
+  document.getElementById("eStat").textContent = String(eCnt);
+  document.getElementById("fStat").textContent = String(fCnt);
+
+  // 2. Draw Persistence Barcode (H_0 cyan, H_1 gold)
+  const bw = barCanvas.width, bh = barCanvas.height;
+  bctx.clearRect(0, 0, bw, bh);
+  const padL = 38, padR = 16, maxR = 2.4;
+  const xR = (r) => padL + (Math.min(maxR, r) / maxR) * (bw - padL - padR);
+
+  // Current epsilon line
+  const xe = xR(eps);
+  bctx.strokeStyle = "rgba(255, 107, 139, 0.85)";
+  bctx.setLineDash([4, 4]);
+  bctx.lineWidth = 1.8;
+  bctx.beginPath(); bctx.moveTo(xe, 16); bctx.lineTo(xe, bh - 20); bctx.stroke();
+  bctx.setLineDash([]);
+
+  bctx.fillStyle = "#48d6ce";
+  bctx.font = "bold 12px Inter, sans-serif";
+  bctx.fillText("H0 (Components)", 10, 24);
+  const showH0 = h0Bars.slice(0, 14);
+  showH0.forEach(([b, d], i) => {
+    const y = 38 + i * 11;
+    bctx.strokeStyle = (b <= eps && eps < d) ? "#48d6ce" : "rgba(72, 214, 206, 0.35)";
+    bctx.lineWidth = 4;
+    bctx.beginPath(); bctx.moveTo(xR(b), y); bctx.lineTo(xR(d), y); bctx.stroke();
+  });
+
+  const y1Start = 225;
+  bctx.fillStyle = "#f5bf4f";
+  bctx.fillText("H1 (1D Loops / Holes)", 10, y1Start - 10);
+  const showH1 = h1Bars.slice(0, 10);
+  showH1.forEach(([b, d], i) => {
+    const y = y1Start + 6 + i * 13;
+    bctx.strokeStyle = (b <= eps && eps < d) ? "#f5bf4f" : "rgba(245, 191, 79, 0.35)";
+    bctx.lineWidth = 5;
+    bctx.beginPath(); bctx.moveTo(xR(b), y); bctx.lineTo(xR(d), y); bctx.stroke();
+  });
+}
+
+epsS.addEventListener("input", render);
+cloudSel.addEventListener("change", buildCloud);
+document.getElementById("jitterBtn").addEventListener("click", buildCloud);
+document.getElementById("animBtn").addEventListener("click", (e) => {
+  sweeping = !sweeping;
+  e.target.textContent = sweeping ? "Stop Sweep" : "Sweep ε";
+});
+setInterval(() => {
+  if (!sweeping) return;
+  let v = Number(epsS.value) + 0.03;
+  if (v > 2.4) v = 0;
+  epsS.value = v.toFixed(2);
+  render();
+}, 60);
+
+buildCloud();
+</script>
+</body>
+</html>

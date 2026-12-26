@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act CDLXI — Interactive Dual Kernel SVM &amp; Max-Margin Painter</title>
+<style>
+  :root {
+    --bg: #070a12;
+    --panel: #101524;
+    --border: #253152;
+    --text: #eef3ff;
+    --muted: #8a9dc4;
+    --cyan: #38e8ff;
+    --rose: #ff4d8d;
+    --gold: #f5c85b;
+    --emerald: #34d399;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 25% 0%, #161f3d 0%, var(--bg) 65%);
+    color: var(--text);
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    min-height: 100vh;
+    padding: 16px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+    gap: 8px; margin-bottom: 12px;
+  }
+  h1 { font-size: 1.3rem; font-weight: 700; }
+  h1 span { color: var(--gold); }
+  .subtitle { color: var(--muted); font-size: 0.85rem; }
+  .layout { display: grid; grid-template-columns: 1.22fr 0.78fr; gap: 14px; }
+  @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px;
+    box-shadow: 0 14px 34px rgba(0,0,0,0.5);
+  }
+  canvas {
+    display: block; width: 100%; aspect-ratio: 1.12 / 1;
+    background: #060912; border: 1px solid #1f2c4a; border-radius: 10px;
+    cursor: crosshair;
+  }
+  .ctrl-title {
+    font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.08em;
+    color: var(--muted); margin: 10px 0 6px;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; }
+  button {
+    background: #17233f; color: var(--text); border: 1px solid #2e426e;
+    border-radius: 7px; padding: 7px 10px; font-size: 0.8rem; font-weight: 600;
+    cursor: pointer; transition: all 0.14s ease;
+  }
+  button:hover { background: #23355e; border-color: var(--gold); }
+  button.active { background: #2d2612; border-color: var(--gold); color: var(--gold); }
+  button.c-pos.active { background: #103242; border-color: var(--cyan); color: var(--cyan); }
+  button.c-neg.active { background: #3d1226; border-color: var(--rose); color: var(--rose); }
+  .slider-row {
+    display: grid; grid-template-columns: 74px 1fr 48px; align-items: center;
+    gap: 8px; margin-top: 7px; font-size: 0.81rem; color: var(--muted);
+  }
+  .slider-row strong { color: var(--gold); text-align: right; font-family: Consolas, monospace; }
+  input[type=range] { accent-color: var(--gold); width: 100%; }
+  .readout {
+    background: #080d19; border: 1px solid #1e2a45; border-radius: 9px;
+    padding: 10px 12px; margin-top: 10px;
+    font-family: "JetBrains Mono", Consolas, monospace; font-size: 0.79rem; line-height: 1.65;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Act CDLXI — <span>Dual Kernel SVM</span> &amp; Max-Margin Decision Painter</h1>
+    <div class="subtitle">Real-time in-browser Platt SMO · Left-click to drop Cyan (+1) or Rose (&minus;1) points · Golden halos mark exact Support Vectors</div>
+  </header>
+
+  <div class="layout">
+    <div class="card">
+      <canvas id="svmCanvas" width="600" height="536"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="ctrl-title" style="margin-top:0;">Dataset Presets</div>
+      <div class="row">
+        <button class="active" data-ds="rings">Concentric Rings</button>
+        <button data-ds="moons">Interlocking Moons</button>
+        <button data-ds="xor">XOR Quads</button>
+        <button data-ds="linear">Linear Margin</button>
+      </div>
+
+      <div class="ctrl-title">Mercer Kernel K(x, z)</div>
+      <div class="row">
+        <button class="active" data-kern="rbf">RBF Gaussian</button>
+        <button data-kern="poly">Poly (deg 3)</button>
+        <button data-kern="linear">Linear</button>
+      </div>
+
+      <div class="ctrl-title">Hyperparameters</div>
+      <div class="slider-row">
+        <span>RBF &gamma;:</span>
+        <input id="slGamma" type="range" min="0.1" max="5.0" step="0.1" value="1.2">
+        <strong id="valGamma">1.2</strong>
+      </div>
+      <div class="slider-row">
+        <span>Cost C:</span>
+        <input id="slC" type="range" min="-0.5" max="2.0" step="0.1" value="1.0">
+        <strong id="valC">10.0</strong>
+      </div>
+
+      <div class="ctrl-title">Paint Custom Points</div>
+      <div class="row">
+        <button id="brushPos" class="c-pos active">Paint +1 (Cyan)</button>
+        <button id="brushNeg" class="c-neg">Paint &minus;1 (Rose)</button>
+        <button id="btnClear">Clear Canvas</button>
+      </div>
+
+      <div class="readout" id="telemetry"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const canvas = document.getElementById('svmCanvas');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+
+  let pts = []; // [{ x, y, lbl }] in [-2.6, 2.6] x [-2.3, 2.3]
+  let kernType = 'rbf';
+  let gamma = 1.2;
+  let Cval = 10.0;
+  let brushLbl = 1;
+
+  let alpha = [], bBias = 0;
+
+  function toSX(x) { return W * 0.5 + x * (W / 5.4); }
+  function toSY(y) { return H * 0.5 - y * (H / 4.8); }
+  function fromSX(sx) { return (sx - W * 0.5) / (W / 5.4); }
+  function fromSY(sy) { return (H * 0.5 - sy) / (H / 4.8); }
+
+  function kernel(a, b) {
+    if (kernType === 'linear') return a.x * b.x + a.y * b.y;
+    if (kernType === 'poly') {
+      const d = a.x * b.x + a.y * b.y + 1.0;
+      return d * d * d * 0.12;
+    }
+    const dx = a.x - b.x, dy = a.y - b.y;
+    return Math.exp(-gamma * (dx * dx + dy * dy));
+  }
+
+  function solveSMO() {
+    const n = pts.length;
+    alpha = new Float64Array(n);
+    bBias = 0;
+    if (n < 2) return;
+    const hasPos = pts.some((p) => p.lbl === 1);
+    const hasNeg = pts.some((p) => p.lbl === -1);
+    if (!hasPos || !hasNeg) return;
+
+    const K = Array.from({ length: n }, (_, i) =>
+      Float64Array.from({ length: n }, (__, j) => kernel(pts[i], pts[j]))
+    );
+    const f = new Float64Array(n);
+    const tol = 1e-3;
+    let passes = 0;
+    const maxPasses = 28;
+    let totalIters = 0;
+
+    while (passes < maxPasses && totalIters < 600) {
+      totalIters++;
+      let changed = 0;
+      for (let i = 0; i < n; i++) {
+        const yi = pts[i].lbl, ai = alpha[i];
+        const Ei = f[i] - yi;
+        const ri = yi * Ei;
+        if ((ri < -tol && ai < Cval) || (ri > tol && ai > 0)) {
+          let j = (i + 1 + Math.floor(Math.random() * (n - 1))) % n;
+          let bestStep = -1;
+          for (let cand = 0; cand < n; cand++) {
+            if (cand !== i && alpha[cand] > 0 && alpha[cand] < Cval) {
+              const st = Math.abs(Ei - (f[cand] - pts[cand].lbl));
+              if (st > bestStep) { bestStep = st; j = cand; }
+            }
+          }
+          const yj = pts[j].lbl, aj = alpha[j];
+          const Ej = f[j] - yj;
+          const L = yi !== yj ? Math.max(0, aj - ai) : Math.max(0, ai + aj - Cval);
+          const Hlim = yi !== yj ? Math.min(Cval, Cval + aj - ai) : Math.min(Cval, ai + aj);
+          if (L >= Hlim - 1e-9) continue;
+          const eta = 2 * K[i][j] - K[i][i] - K[j][j];
+          if (eta >= -1e-9) continue;
+          let ajN = aj - yj * (Ei - Ej) / eta;
+          if (ajN > Hlim) ajN = Hlim;
+          else if (ajN < L) ajN = L;
+          if (Math.abs(ajN - aj) < 1e-5) continue;
+          const aiN = ai + yi * yj * (aj - ajN);
+          const b1 = bBias - Ei - yi * (aiN - ai) * K[i][i] - yj * (ajN - aj) * K[i][j];
+          const b2 = bBias - Ej - yi * (aiN - ai) * K[i][j] - yj * (ajN - aj) * K[j][j];
+          const bN = (aiN > 0 && aiN < Cval) ? b1 : (ajN > 0 && ajN < Cval) ? b2 : 0.5 * (b1 + b2);
+
+          const dai = (aiN - ai) * yi, daj = (ajN - aj) * yj, db = bN - bBias;
+          for (let m = 0; m < n; m++) f[m] += dai * K[i][m] + daj * K[j][m] + db;
+          alpha[i] = aiN; alpha[j] = ajN; bBias = bN;
+          changed++;
+        }
+      }
+      passes = changed > 0 ? 0 : passes + 1;
+    }
+  }
+
+  function decisionAt(x, y) {
+    const q = { x, y };
+    let s = bBias;
+    for (let i = 0; i < pts.length; i++) {
+      if (alpha[i] > 1e-4) s += alpha[i] * pts[i].lbl * kernel(pts[i], q);
+    }
+    return s;
+  }
+
+  function render() {
+    ctx.clearRect(0, 0, W, H);
+
+    // Coarse-fast smooth heatmap (120x107 grid scaled cleanly!)
+    const gw = 120, gh = 107;
+    const cellW = W / gw, cellH = H / gh;
+    if (pts.length >= 2) {
+      for (let gy = 0; gy < gh; gy++) {
+        const wy = fromSY((gy + 0.5) * cellH);
+        for (let gx = 0; gx < gw; gx++) {
+          const wx = fromSX((gx + 0.5) * cellW);
+          const val = decisionAt(wx, wy);
+          const absV = Math.abs(val);
+          let col;
+          if (absV < 0.085) {
+            col = '#ffffff'; // Crisp f(x) = 0 decision boundary!
+          } else if (Math.abs(absV - 1.0) < 0.075) {
+            col = 'rgba(245, 200, 91, 0.72)'; // Crisp f(x) = +/- 1 margin gutter!
+          } else {
+            const sat = Math.min(1, absV * 0.55);
+            if (val > 0) col = `rgba(56, 232, 255, ${(0.08 + sat * 0.28).toFixed(2)})`;
+            else col = `rgba(255, 77, 141, ${(0.08 + sat * 0.28).toFixed(2)})`;
+          }
+          ctx.fillStyle = col;
+          ctx.fillRect(gx * cellW, gy * cellH, cellW + 0.6, cellH + 0.6);
+        }
+      }
+    }
+
+    // Draw points & golden halos on exact Support Vectors (alpha_i > 1e-3)
+    let svCount = 0, correct = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      const sx = toSX(p.x), sy = toSY(p.y);
+      const isSV = alpha[i] > 1e-3;
+      if (isSV) {
+        svCount++;
+        ctx.strokeStyle = '#f5c85b';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(sx, sy, 9.5, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if ((decisionAt(p.x, p.y) >= 0 ? 1 : -1) === p.lbl) correct++;
+
+      ctx.fillStyle = p.lbl === 1 ? '#38e8ff' : '#ff4d8d';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 5.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#070a12';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+    }
+
+    const acc = pts.length ? ((correct / pts.length) * 100).toFixed(1) : '0.0';
+    document.getElementById('telemetry').innerHTML =
+      `<div>Kernel: <strong style="color:#f5c85b;">${kernType.toUpperCase()}</strong> · C = ${Cval.toFixed(1)}${kernType === 'rbf' ? ` · γ = ${gamma.toFixed(1)}` : ''}</div>` +
+      `<div>Training Accuracy: <strong style="color:#34d399;">${acc}%</strong> (${correct}/${pts.length})</div>` +
+      `<div>Support Vectors: <strong style="color:#f5c85b;">${svCount} / ${pts.length}</strong> (golden halos!)</div>` +
+      `<div style="color:#8a9dc4;margin-top:3px;">White curve = f(x) = 0 boundary · Gold curves = f(x) = &plusmn;1 margin gutters</div>`;
+  }
+
+  function refit() {
+    solveSMO();
+    render();
+  }
+
+  function loadPreset(name) {
+    pts = [];
+    if (name === 'rings') {
+      for (let i = 0; i < 24; i++) {
+        const a = (i / 24) * Math.PI * 2 + 0.1;
+        pts.push({ x: 0.72 * Math.cos(a) + (Math.random() - 0.5) * 0.18, y: 0.72 * Math.sin(a) + (Math.random() - 0.5) * 0.18, lbl: 1 });
+      }
+      for (let i = 0; i < 30; i++) {
+        const a = (i / 30) * Math.PI * 2;
+        pts.push({ x: 1.75 * Math.cos(a) + (Math.random() - 0.5) * 0.22, y: 1.75 * Math.sin(a) + (Math.random() - 0.5) * 0.22, lbl: -1 });
+      }
+    } else if (name === 'moons') {
+      for (let i = 0; i < 26; i++) {
+        const t = (i / 25) * Math.PI;
+        pts.push({ x: -0.5 + 1.15 * Math.cos(t) + (Math.random() - 0.5) * 0.18, y: -0.15 + 1.15 * Math.sin(t) + (Math.random() - 0.5) * 0.18, lbl: 1 });
+        pts.push({ x: 0.55 - 1.15 * Math.cos(t) + (Math.random() - 0.5) * 0.18, y: 0.35 - 1.15 * Math.sin(t) + (Math.random() - 0.5) * 0.18, lbl: -1 });
+      }
+    } else if (name === 'xor') {
+      const quads = [[-1.1, 1.0, 1], [1.1, -1.0, 1], [1.1, 1.0, -1], [-1.1, -1.0, -1]];
+      for (const [cx, cy, l] of quads) {
+        for (let i = 0; i < 12; i++) {
+          pts.push({ x: cx + (Math.random() - 0.5) * 0.85, y: cy + (Math.random() - 0.5) * 0.85, lbl: l });
+        }
+      }
+    } else {
+      for (let i = 0; i < 22; i++) {
+        pts.push({ x: -1.1 + (Math.random() - 0.5) * 1.1, y: 0.9 + (Math.random() - 0.5) * 1.1, lbl: 1 });
+        pts.push({ x: 1.1 + (Math.random() - 0.5) * 1.1, y: -0.9 + (Math.random() - 0.5) * 1.1, lbl: -1 });
+      }
+    }
+    refit();
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const wx = fromSX(((e.clientX - rect.left) / rect.width) * W);
+    const wy = fromSY(((e.clientY - rect.top) / rect.height) * H);
+    pts.push({ x: wx, y: wy, lbl: brushLbl });
+    refit();
+  });
+
+  document.querySelectorAll('[data-ds]').forEach((b) => {
+    b.addEventListener('click', () => {
+      document.querySelectorAll('[data-ds]').forEach((x) => x.classList.toggle('active', x === b));
+      loadPreset(b.dataset.ds);
+    });
+  });
+  document.querySelectorAll('[data-kern]').forEach((b) => {
+    b.addEventListener('click', () => {
+      kernType = b.dataset.kern;
+      document.querySelectorAll('[data-kern]').forEach((x) => x.classList.toggle('active', x === b));
+      refit();
+    });
+  });
+
+  document.getElementById('slGamma').addEventListener('input', (e) => {
+    gamma = parseFloat(e.target.value);
+    document.getElementById('valGamma').textContent = gamma.toFixed(1);
+    refit();
+  });
+  document.getElementById('slC').addEventListener('input', (e) => {
+    Cval = Math.pow(10, parseFloat(e.target.value));
+    document.getElementById('valC').textContent = Cval.toFixed(1);
+    refit();
+  });
+
+  const bP = document.getElementById('brushPos'), bN = document.getElementById('brushNeg');
+  bP.addEventListener('click', () => { brushLbl = 1; bP.classList.add('active'); bN.classList.remove('active'); });
+  bN.addEventListener('click', () => { brushLbl = -1; bN.classList.add('active'); bP.classList.remove('active'); });
+  document.getElementById('btnClear').addEventListener('click', () => { pts = []; refit(); });
+
+  loadPreset('rings');
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,517: Nonlinear Radar Tracking Studio (EKF vs. UKF)</title>
+<style>
+  :root {
+    --bg: #070c15; --panel: #0f1727; --border: #1e2d48;
+    --text: #e2e8f0; --muted: #94a3b8;
+    --truth: #38bdf8; --raw: #f43f5e; --ekf: #fbbf24; --ukf: #34d399;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; padding: 18px; }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { font-size: 1.35rem; font-weight: 700; margin-bottom: 4px; color: #f8fafc; }
+  .sub { color: var(--muted); font-size: 0.88rem; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: 1fr 310px; gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  canvas { width: 100%; height: 500px; display: block; background: #050911; border-radius: 8px; border: 1px solid #162238; }
+  .ctrl { margin-bottom: 12px; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
+  input[type=range] { width: 100%; accent-color: var(--ukf); }
+  .btns { display: flex; gap: 8px; margin-bottom: 12px; }
+  button { flex: 1; background: #1e293b; color: #f1f5f9; border: 1px solid #334155; border-radius: 6px; padding: 8px; cursor: pointer; font-weight: 600; font-size: 0.82rem; }
+  button:hover { background: #334155; }
+  .stat { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #17233a; font-size: 0.84rem; }
+  .stat:last-child { border-bottom: none; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; font-size: 0.8rem; color: var(--muted); }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 5px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act 1,517: Nonlinear Polar Radar Tracking Studio (EKF vs. UKF)</h1>
+  <div class="sub">Real-time curved S-turn target tracked from noisy polar range &amp; bearing beams with Joseph-form EKF covariance ellipses and Merwe UKF sigma points.</div>
+  <div class="grid">
+    <div class="card">
+      <canvas id="radar" width="760" height="500"></canvas>
+      <div class="legend">
+        <span><i class="dot" style="background:var(--truth)"></i>True Trajectory</span>
+        <span><i class="dot" style="background:var(--raw)"></i>Raw Polar Blips</span>
+        <span><i class="dot" style="background:var(--ekf)"></i>EKF + 2-sigma Ellipse</span>
+        <span><i class="dot" style="background:var(--ukf)"></i>UKF + 9 Sigma Points</span>
+      </div>
+    </div>
+    <div class="card">
+      <div class="btns">
+        <button id="toggleBtn">Pause</button>
+        <button id="resetBtn">Reset Sweep</button>
+      </div>
+      <div class="ctrl">
+        <label><span>Bearing Noise (deg)</span><span id="sigThVal">3.0</span></label>
+        <input id="sigTh" type="range" min="0.8" max="7.5" step="0.2" value="3.0" />
+      </div>
+      <div class="ctrl">
+        <label><span>Range Noise (m)</span><span id="sigRVal">0.80</span></label>
+        <input id="sigR" type="range" min="0.2" max="2.4" step="0.1" value="0.80" />
+      </div>
+      <div class="ctrl">
+        <label><span>Maneuver Turn Rate</span><span id="turnVal">0.16</span></label>
+        <input id="turnRate" type="range" min="0.04" max="0.30" step="0.02" value="0.16" />
+      </div>
+      <div class="stat"><span>Radar Step</span><strong id="stepOut">0</strong></div>
+      <div class="stat"><span>Raw Polar RMSE</span><strong id="rawRmse" style="color:var(--raw)">0.00</strong></div>
+      <div class="stat"><span>EKF Position RMSE</span><strong id="ekfRmse" style="color:var(--ekf)">0.00</strong></div>
+      <div class="stat"><span>UKF Position RMSE</span><strong id="ukfRmse" style="color:var(--ukf)">0.00</strong></div>
+      <div class="stat"><span>UKF Gain vs Raw</span><strong id="gainOut">1.00x</strong></div>
+      <div class="stat"><span>EKF vs UKF Gap</span><strong id="gapOut">0.000</strong></div>
+    </div>
+  </div>
+</div>
+<script>
+const canvas = document.getElementById('radar');
+const ctx = canvas.getContext('2d');
+const dt = 0.2;
+let running = true;
+let state = null;
+
+function randn() {
+  let u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
+}
+function wrap(a) {
+  return ((a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+}
+function matMul(A, B) {
+  const m = A.length, n = B[0].length, k = B.length;
+  const C = Array.from({length: m}, () => new Array(n).fill(0));
+  for (let i = 0; i < m; i++)
+    for (let j = 0; j < n; j++)
+      for (let t = 0; t < k; t++) C[i][j] += A[i][t] * B[t][j];
+  return C;
+}
+function matT(A) {
+  return A[0].map((_, j) => A.map(row => row[j]));
+}
+function matAdd(A, B) {
+  return A.map((r, i) => r.map((v, j) => v + B[i][j]));
+}
+function matSub(A, B) {
+  return A.map((r, i) => r.map((v, j) => v - B[i][j]));
+}
+function inv2(M) {
+  const d = M[0][0] * M[1][1] - M[0][1] * M[1][0];
+  return [[M[1][1] / d, -M[0][1] / d], [-M[1][0] / d, M[0][0] / d]];
+}
+function chol4(A) {
+  const L = Array.from({length: 4}, () => [0, 0, 0, 0]);
+  for (let i = 0; i < 4; i++) {
+    for (let j = 0; j <= i; j++) {
+      let s = 0;
+      for (let k = 0; k < j; k++) s += L[i][k] * L[j][k];
+      if (i === j) L[i][j] = Math.sqrt(Math.max(1e-9, A[i][i] - s));
+      else L[i][j] = (A[i][j] - s) / L[j][j];
+    }
+  }
+  return L;
+}
+
+const F = [[1,0,dt,0],[0,1,0,dt],[0,0,1,0],[0,0,0,1]];
+const FT = matT(F);
+const q = 0.45 * 0.45;
+const Q = [
+  [q*dt**4/4, 0, q*dt**3/2, 0],
+  [0, q*dt**4/4, 0, q*dt**3/2],
+  [q*dt**3/2, 0, q*dt**2, 0],
+  [0, q*dt**3/2, 0, q*dt**2]
+];
+
+function resetSim() {
+  state = {
+    k: 0,
+    truth: [10, -8, 1.5, 2.0],
+    ekfX: [10, -8, 1.4, 1.9],
+    ekfP: [[4,0,0,0],[0,4,0,0],[0,0,3,0],[0,0,0,3]],
+    ukfX: [10, -8, 1.4, 1.9],
+    ukfP: [[4,0,0,0],[0,4,0,0],[0,0,3,0],[0,0,0,3]],
+    sigmas: [],
+    histTruth: [], histRaw: [], histEkf: [], histUkf: [],
+    seRaw: 0, seEkf: 0, seUkf: 0, seGap: 0
+  };
+}
+
+function stepSim() {
+  if (state.k >= 170) resetSim();
+  const sigTh = parseFloat(document.getElementById('sigTh').value) * Math.PI / 180;
+  const sigR = parseFloat(document.getElementById('sigR').value);
+  const turn = parseFloat(document.getElementById('turnRate').value);
+  const R = [[sigR*sigR, 0], [0, sigTh*sigTh]];
+
+  // True kinematics
+  const omega = turn * Math.sin(0.055 * state.k);
+  const vx = state.truth[2], vy = state.truth[3];
+  const ax = -omega * vy, ay = omega * vx;
+  const t = state.truth;
+  state.truth = [
+    t[0] + vx*dt + 0.5*ax*dt*dt,
+    t[1] + vy*dt + 0.5*ay*dt*dt,
+    vx + ax*dt,
+    vy + ay*dt
+  ];
+
+  const rTrue = Math.hypot(state.truth[0], state.truth[1]);
+  const thTrue = Math.atan2(state.truth[1], state.truth[0]);
+  const zr = Math.max(0.5, rTrue + randn() * sigR);
+  const zth = wrap(thTrue + randn() * sigTh);
+  const rawX = zr * Math.cos(zth), rawY = zr * Math.sin(zth);
+
+  // EKF predict + Joseph update
+  const xp = [state.ekfX[0]+state.ekfX[2]*dt, state.ekfX[1]+state.ekfX[3]*dt, state.ekfX[2], state.ekfX[3]];
+  const Pp = matAdd(matMul(matMul(F, state.ekfP), FT), Q);
+  const r2 = Math.max(1e-6, xp[0]*xp[0] + xp[1]*xp[1]);
+  const rp = Math.sqrt(r2);
+  const H = [[xp[0]/rp, xp[1]/rp, 0, 0], [-xp[1]/r2, xp[0]/r2, 0, 0]];
+  const HT = matT(H);
+  const S = matAdd(matMul(matMul(H, Pp), HT), R);
+  const K = matMul(matMul(Pp, HT), inv2(S));
+  const yRes = [zr - rp, wrap(zth - Math.atan2(xp[1], xp[0]))];
+  state.ekfX = xp.map((v, i) => v + K[i][0]*yRes[0] + K[i][1]*yRes[1]);
+  const KH = matMul(K, H);
+  const IKH = [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]].map((row,i)=>row.map((v,j)=>v-KH[i][j]));
+  state.ekfP = matAdd(matMul(matMul(IKH, Pp), matT(IKH)), matMul(matMul(K, R), matT(K)));
+
+  // UKF predict + Merwe 9 sigma points
+  const n = 4, alpha = 0.3, beta = 2.0, lam = alpha*alpha*n - n;
+  const Wm = new Array(9).fill(0.5 / (n + lam));
+  const Wc = new Array(9).fill(0.5 / (n + lam));
+  Wm[0] = lam / (n + lam);
+  Wc[0] = lam / (n + lam) + (1 - alpha*alpha + beta);
+  const ux = [state.ukfX[0]+state.ukfX[2]*dt, state.ukfX[1]+state.ukfX[3]*dt, state.ukfX[2], state.ukfX[3]];
+  const uP = matAdd(matMul(matMul(F, state.ukfP), FT), Q);
+  const scP = uP.map(row => row.map(v => v * (n + lam)));
+  const L = chol4(scP);
+  const sigs = [ux.slice()];
+  for (let i = 0; i < 4; i++) {
+    sigs.push(ux.map((v, r) => v + L[r][i]));
+    sigs.push(ux.map((v, r) => v - L[r][i]));
+  }
+  state.sigmas = sigs;
+  const Zs = sigs.map(s => [Math.hypot(s[0], s[1]), Math.atan2(s[1], s[0])]);
+  const th0 = Zs[0][1];
+  let zbR = 0, zbTh = 0;
+  for (let i = 0; i < 9; i++) {
+    zbR += Wm[i] * Zs[i][0];
+    zbTh += Wm[i] * (th0 + wrap(Zs[i][1] - th0));
+  }
+  zbTh = wrap(zbTh);
+  const Su = [[R[0][0], R[0][1]], [R[1][0], R[1][1]]];
+  const Pxz = [[0,0],[0,0],[0,0],[0,0]];
+  for (let i = 0; i < 9; i++) {
+    const dz = [Zs[i][0] - zbR, wrap(Zs[i][1] - zbTh)];
+    const dx = sigs[i].map((v, r) => v - ux[r]);
+    Su[0][0] += Wc[i]*dz[0]*dz[0]; Su[0][1] += Wc[i]*dz[0]*dz[1];
+    Su[1][0] += Wc[i]*dz[1]*dz[0]; Su[1][1] += Wc[i]*dz[1]*dz[1];
+    for (let r = 0; r < 4; r++) {
+      Pxz[r][0] += Wc[i]*dx[r]*dz[0];
+      Pxz[r][1] += Wc[i]*dx[r]*dz[1];
+    }
+  }
+  const Ku = matMul(Pxz, inv2(Su));
+  const yu = [zr - zbR, wrap(zth - zbTh)];
+  state.ukfX = ux.map((v, i) => v + Ku[i][0]*yu[0] + Ku[i][1]*yu[1]);
+  const KSK = matMul(matMul(Ku, Su), matT(Ku));
+  state.ukfP = matSub(uP, KSK);
+
+  state.k += 1;
+  state.histTruth.push([state.truth[0], state.truth[1]]);
+  state.histRaw.push([rawX, rawY]);
+  state.histEkf.push([state.ekfX[0], state.ekfX[1]]);
+  state.histUkf.push([state.ukfX[0], state.ukfX[1]]);
+  state.seRaw += (rawX - state.truth[0])**2 + (rawY - state.truth[1])**2;
+  state.seEkf += (state.ekfX[0] - state.truth[0])**2 + (state.ekfX[1] - state.truth[1])**2;
+  state.seUkf += (state.ukfX[0] - state.truth[0])**2 + (state.ukfX[1] - state.truth[1])**2;
+  state.seGap += (state.ekfX[0] - state.ukfX[0])**2 + (state.ekfX[1] - state.ukfX[1])**2;
+}
+
+function drawEllipse(cx, cy, P, color, toPx) {
+  const a = P[0][0], b = P[0][1], c = P[1][1];
+  const tr = a + c, det = Math.max(1e-9, a*c - b*b);
+  const disc = Math.sqrt(Math.max(0, tr*tr/4 - det));
+  const l1 = Math.max(1e-6, tr/2 + disc);
+  const l2 = Math.max(1e-6, tr/2 - disc);
+  const ang = 0.5 * Math.atan2(2*b, a - c);
+  const p = toPx(cx, cy);
+  const scale = 8.4;
+  ctx.save();
+  ctx.translate(p[0], p[1]);
+  ctx.rotate(-ang);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 2*Math.sqrt(l1)*scale, 2*Math.sqrt(l2)*scale, 0, 0, Math.PI*2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function render() {
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  const ox = 110, oy = H - 95, sc = 8.4;
+  const toPx = (x, y) => [ox + x * sc, oy - y * sc];
+
+  // Polar radar rings & spokes
+  ctx.strokeStyle = '#13233d';
+  ctx.lineWidth = 1;
+  for (let r = 10; r <= 75; r += 10) {
+    ctx.beginPath(); ctx.arc(ox, oy, r * sc, -Math.PI/2, Math.PI/3); ctx.stroke();
+  }
+  for (let deg = -30; deg <= 90; deg += 15) {
+    const rad = deg * Math.PI / 180;
+    ctx.beginPath(); ctx.moveTo(ox, oy);
+    ctx.lineTo(ox + Math.cos(rad)*75*sc, oy - Math.sin(rad)*75*sc); ctx.stroke();
+  }
+  // Radar origin beacon
+  ctx.fillStyle = '#38bdf8';
+  ctx.beginPath(); ctx.arc(ox, oy, 5, 0, Math.PI*2); ctx.fill();
+
+  const drawPath = (pts, col, w) => {
+    if (pts.length < 2) return;
+    ctx.strokeStyle = col; ctx.lineWidth = w;
+    ctx.beginPath();
+    pts.forEach((pt, idx) => {
+      const p = toPx(pt[0], pt[1]);
+      if (idx === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]);
+    });
+    ctx.stroke();
+  };
+
+  // Raw blips
+  ctx.fillStyle = 'rgba(244,63,94,0.55)';
+  state.histRaw.forEach(pt => {
+    const p = toPx(pt[0], pt[1]);
+    ctx.beginPath(); ctx.arc(p[0], p[1], 2.5, 0, Math.PI*2); ctx.fill();
+  });
+
+  drawPath(state.histTruth, '#38bdf8', 2.2);
+  drawPath(state.histEkf, '#fbbf24', 1.8);
+  drawPath(state.histUkf, '#34d399', 2.0);
+
+  // Latest radar beam + ellipses + sigma points
+  if (state.histRaw.length > 0) {
+    const lastR = toPx(state.histRaw[state.histRaw.length-1][0], state.histRaw[state.histRaw.length-1][1]);
+    ctx.strokeStyle = 'rgba(56,189,248,0.22)'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(lastR[0], lastR[1]); ctx.stroke();
+    drawEllipse(state.ekfX[0], state.ekfX[1], state.ekfP, '#fbbf24', toPx);
+    drawEllipse(state.ukfX[0], state.ukfX[1], state.ukfP, '#34d399', toPx);
+    ctx.fillStyle = '#6ee7b7';
+    state.sigmas.forEach(s => {
+      const p = toPx(s[0], s[1]);
+      ctx.beginPath(); ctx.arc(p[0], p[1], 2.6, 0, Math.PI*2); ctx.fill();
+    });
+  }
+
+  const k = Math.max(1, state.k);
+  const rRaw = Math.sqrt(state.seRaw / k);
+  const rEkf = Math.sqrt(state.seEkf / k);
+  const rUkf = Math.sqrt(state.seUkf / k);
+  const rGap = Math.sqrt(state.seGap / k);
+  document.getElementById('stepOut').textContent = state.k;
+  document.getElementById('rawRmse').textContent = rRaw.toFixed(2) + ' m';
+  document.getElementById('ekfRmse').textContent = rEkf.toFixed(2) + ' m';
+  document.getElementById('ukfRmse').textContent = rUkf.toFixed(2) + ' m';
+  document.getElementById('gainOut').textContent = (rRaw / Math.max(1e-6, rUkf)).toFixed(2) + 'x';
+  document.getElementById('gapOut').textContent = rGap.toFixed(3) + ' m';
+}
+
+['sigTh', 'sigR', 'turnRate'].forEach(id => {
+  const el = document.getElementById(id);
+  const out = document.getElementById(id === 'turnRate' ? 'turnVal' : id + 'Val');
+  el.addEventListener('input', () => { out.textContent = parseFloat(el.value).toFixed(id === 'sigTh' ? 1 : 2); });
+});
+document.getElementById('toggleBtn').addEventListener('click', () => {
+  running = !running;
+  document.getElementById('toggleBtn').textContent = running ? 'Pause' : 'Resume';
+});
+document.getElementById('resetBtn').addEventListener('click', () => { resetSim(); render(); });
+
+resetSim();
+setInterval(() => { if (running) { stepSim(); render(); } }, 65);
+</script>
+</body>
+</html>

@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Act 2,040 - 2D Geometric Multigrid V-Cycle vs Gauss-Seidel Studio</title>
+<style>
+:root{--bg:#070b14;--card:#111827;--bd:#314364;--gold:#f0c25c;--sky:#38bdf8;--rose:#f472b6;--eme:#34d399;--text:#f1f5f9;--mut:#94a3b8;}
+*{box-sizing:border-box;}
+body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:radial-gradient(circle at top,#172440,var(--bg) 68%);color:var(--text);padding:18px;}
+.wrap{max-width:1020px;margin:0 auto;}
+h1{margin:0 0 6px;font-family:Georgia,serif;color:#fef3c7;font-size:25px;}
+.sub{color:var(--mut);font-size:13px;margin:0 0 14px;}
+.ctrl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px;background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px;}
+button{background:#1e293b;color:var(--text);border:1px solid var(--bd);border-radius:8px;padding:7px 12px;font-weight:700;cursor:pointer;}
+button:hover{border-color:var(--gold);}
+button.pri{background:linear-gradient(135deg,#c98a3b,#f0c25c);color:#070b14;border-color:var(--gold);}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;}
+@media(max-width:780px){.grid{grid-template-columns:1fr;}}
+.panel{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:12px;}
+canvas{width:100%;height:auto;display:block;background:#050810;border:1px solid #26344d;border-radius:10px;}
+.stat{margin-top:8px;font-size:12.5px;color:var(--mut);}
+.stat strong{color:var(--gold);}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>2D Geometric Multigrid V-Cycle vs Red-Black Gauss-Seidel (Poisson PDE)</h1>
+  <p class="sub">Act 2,040 (Millennium III): Step both solvers side-by-side on a 33x33 Dirichlet Poisson grid! Watch Multigrid crush low-frequency error in ~6 V-cycles (rho ~ 0.05) while plain Gauss-Seidel crawls!</p>
+  <div class="ctrl">
+    <button class="pri" onclick="stepBoth()">Run +1 V-Cycle vs +6 GS Sweeps (Equal Work!)</button>
+    <button onclick="runMany()">Run +5 Steps</button>
+    <button onclick="resetAll('dipole')">Dipole Source</button>
+    <button onclick="resetAll('modes')">Multi-Mode Sine</button>
+  </div>
+  <div class="grid">
+    <div class="panel">
+      <div style="font-size:13.5px;font-weight:700;color:var(--eme);margin-bottom:6px;">Geometric Multigrid V(2,2)-Cycle</div>
+      <canvas id="cvMg" width="420" height="420"></canvas>
+      <div class="stat" id="stMg"></div>
+    </div>
+    <div class="panel">
+      <div style="font-size:13.5px;font-weight:700;color:var(--rose);margin-bottom:6px;">Plain Red-Black Gauss-Seidel</div>
+      <canvas id="cvGs" width="420" height="420"></canvas>
+      <div class="stat" id="stGs"></div>
+    </div>
+  </div>
+</div>
+<script>
+const N=32,H=1/N;
+let fGrid,uMg,uGs,r0,mgCyc=0,gsSwp=0;
+function zeros(n){return Array.from({length:n+1},()=>new Float64Array(n+1));}
+function smooth(u,f,h,sw){
+  const n=u.length-1,h2=h*h;
+  for(let s=0;s<sw;s++)for(let par=0;par<2;par++)for(let i=1;i<n;i++){
+    const j0=((i+par)%2===1)?1:2;
+    for(let j=j0;j<n;j+=2)u[i][j]=0.25*(u[i-1][j]+u[i+1][j]+u[i][j-1]+u[i][j+1]+h2*f[i][j]);
+  }
+}
+function residual(u,f,h){
+  const n=u.length-1,ih2=1/(h*h),r=zeros(n);
+  for(let i=1;i<n;i++)for(let j=1;j<n;j++)r[i][j]=f[i][j]-(4*u[i][j]-u[i-1][j]-u[i+1][j]-u[i][j-1]-u[i][j+1])*ih2;
+  return r;
+}
+function norm2(g){let s=0;for(let i=0;i<g.length;i++)for(let j=0;j<g.length;j++)s+=g[i][j]*g[i][j];return Math.sqrt(s);}
+function restrict(r){
+  const nc=(r.length-1)>>1,rc=zeros(nc);
+  for(let ic=1;ic<nc;ic++)for(let jc=1;jc<nc;jc++){
+    const i=2*ic,j=2*jc;
+    rc[ic][jc]=0.0625*(4*r[i][j]+2*(r[i-1][j]+r[i+1][j]+r[i][j-1]+r[i][j+1])+r[i-1][j-1]+r[i-1][j+1]+r[i+1][j-1]+r[i+1][j+1]);
+  }
+  return rc;
+}
+function prolongAdd(u,ec){
+  const nc=ec.length-1;
+  for(let ic=0;ic<nc;ic++)for(let jc=0;jc<nc;jc++){
+    const i=2*ic,j=2*jc,e00=ec[ic][jc],e10=ec[ic+1][jc],e01=ec[ic][jc+1],e11=ec[ic+1][jc+1];
+    if(ic>0&&jc>0)u[i][j]+=e00;
+    if(ic>0)u[i][j+1]+=0.5*(e00+e01);
+    if(jc>0)u[i+1][j]+=0.5*(e00+e10);
+    u[i+1][j+1]+=0.25*(e00+e10+e01+e11);
+  }
+}
+function vcycle(u,f,h){
+  const n=u.length-1;
+  if(n===2){u[1][1]=0.25*h*h*f[1][1];return;}
+  smooth(u,f,h,2);
+  const rc=restrict(residual(u,f,h));
+  const ec=zeros(n>>1);
+  vcycle(ec,rc,2*h);
+  prolongAdd(u,ec);
+  smooth(u,f,h,2);
+}
+function resetAll(mode){
+  fGrid=zeros(N);uMg=zeros(N);uGs=zeros(N);mgCyc=0;gsSwp=0;
+  for(let i=1;i<N;i++)for(let j=1;j<N;j++){
+    const x=i*H,y=j*H;
+    if(mode==='dipole'){
+      fGrid[i][j]=45*Math.exp(-70*((x-0.32)**2+(y-0.5)**2))-45*Math.exp(-70*((x-0.68)**2+(y-0.5)**2));
+    }else{
+      fGrid[i][j]=5*Math.PI*Math.PI*Math.sin(Math.PI*x)*Math.sin(2*Math.PI*y)+18*Math.sin(3*Math.PI*x)*Math.sin(Math.PI*y);
+    }
+  }
+  r0=norm2(residual(uMg,fGrid,H))||1;
+  draw();
+}
+function stepBoth(){vcycle(uMg,fGrid,H);mgCyc++;smooth(uGs,fGrid,H,6);gsSwp+=6;draw();}
+function runMany(){for(let k=0;k<5;k++){vcycle(uMg,fGrid,H);mgCyc++;smooth(uGs,fGrid,H,6);gsSwp+=6;}draw();}
+function paint(cvId,u){
+  const cv=document.getElementById(cvId),ctx=cv.getContext('2d');
+  let mx=1e-9;for(let i=0;i<=N;i++)for(let j=0;j<=N;j++)mx=Math.max(mx,Math.abs(u[i][j]));
+  const cell=cv.width/(N+1);
+  for(let i=0;i<=N;i++)for(let j=0;j<=N;j++){
+    const v=u[i][j]/mx;
+    const r=v>0?Math.round(40+210*v):Math.round(25*(1+v));
+    const g=Math.round(35+145*(1-Math.abs(v))*0.45+60*Math.max(0,v));
+    const b=v<0?Math.round(50-200*v):Math.round(35*(1-v));
+    ctx.fillStyle='rgb('+r+','+g+','+b+')';
+    ctx.fillRect(j*cell,i*cell,cell+0.6,cell+0.6);
+  }
+}
+function draw(){
+  paint('cvMg',uMg);paint('cvGs',uGs);
+  const rMg=norm2(residual(uMg,fGrid,H))/r0;
+  const rGs=norm2(residual(uGs,fGrid,H))/r0;
+  document.getElementById('stMg').innerHTML='V-Cycles: <strong>'+mgCyc+'</strong> | Relative Residual: <strong style="color:var(--eme);">'+rMg.toExponential(2)+'</strong>';
+  document.getElementById('stGs').innerHTML='GS Sweeps: <strong>'+gsSwp+'</strong> | Relative Residual: <strong style="color:var(--rose);">'+rGs.toExponential(2)+'</strong> (Ratio: <strong>'+(rGs/Math.max(rMg,1e-16)).toExponential(1)+'x</strong> behind!)';
+}
+resetAll('dipole');
+</script>
+</body>
+</html>

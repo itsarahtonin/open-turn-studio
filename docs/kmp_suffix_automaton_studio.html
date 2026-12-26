@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 944 — KMP Failure Automaton &amp; String Search Studio</title>
+<style>
+  :root {
+    --bg: #080c15;
+    --panel: #111827;
+    --border: #23304a;
+    --text: #e6edf7;
+    --muted: #93a4c3;
+    --kmp: #10b981;
+    --bmh: #38bdf8;
+    --naive: #f43f5e;
+    --gold: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: radial-gradient(circle at 20% 0%, #152139 0%, var(--bg) 68%);
+    color: var(--text);
+    padding: 16px 20px 26px;
+  }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+    gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px;
+  }
+  h1 { margin: 0; font-size: 1.3rem; }
+  .sub { color: var(--muted); font-size: 0.85rem; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+    box-shadow: 0 10px 26px rgba(0,0,0,0.36); margin-bottom: 14px;
+  }
+  .card h2 {
+    margin: 0 0 9px; font-size: 0.94rem; color: #c7d6f0;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .inputs { display: grid; grid-template-columns: 1.6fr 1fr; gap: 10px; }
+  @media (max-width: 800px) { .inputs { grid-template-columns: 1fr; } }
+  input[type=text] {
+    width: 100%; background: #0a0f1c; color: var(--text); border: 1px solid #2d3e60;
+    border-radius: 7px; padding: 8px 10px; font-family: ui-monospace, monospace; font-size: 0.9rem;
+  }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 9px; }
+  button {
+    background: #1a243a; color: var(--text); border: 1px solid #304266; border-radius: 7px;
+    padding: 6px 10px; font-size: 0.8rem; cursor: pointer;
+  }
+  button.active { background: #103c36; border-color: var(--kmp); color: #a7f3d0; }
+  canvas { width: 100%; display: block; border-radius: 8px; background: #070b13; border: 1px solid #1d2940; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 10px; }
+  .sbox {
+    background: #0c1220; border: 1px solid #1e2a42; border-radius: 8px; padding: 9px 11px;
+    font-variant-numeric: tabular-nums; font-size: 0.84rem; line-height: 1.45;
+  }
+  .tape {
+    font-family: ui-monospace, monospace; font-size: 0.95rem; letter-spacing: 0.08em;
+    background: #080d18; border: 1px solid #1d2940; border-radius: 8px; padding: 10px 12px;
+    overflow-x: auto; white-space: nowrap; margin-top: 8px;
+  }
+  .hit { background: rgba(16, 185, 129, 0.28); color: #6ee7b7; border-bottom: 2px solid #10b981; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act 944 — Knuth–Morris–Pratt (KMP) Failure Automaton &amp; String Search Studio</h1>
+    <div class="sub">Inspect exact KMP prefix-border fallback links &pi;[i] and compare comparison counts across Naive O(NM), KMP O(N+M), and Boyer–Moore–Horspool!</div>
+  </div>
+  <div class="sub" id="hitSummary">Hits: —</div>
+</header>
+
+<div class="card">
+  <h2><span>Text &amp; Pattern Workbench</span><span class="sub">Edit live or choose a classic benchmark</span></h2>
+  <div class="inputs">
+    <div>
+      <div class="sub" style="margin-bottom:4px">Haystack Text T:</div>
+      <input id="txtIn" type="text" value="ABABACABABABACABABACABABABACABABAC">
+    </div>
+    <div>
+      <div class="sub" style="margin-bottom:4px">Needle Pattern P:</div>
+      <input id="patIn" type="text" value="ABABAC">
+    </div>
+  </div>
+  <div class="btn-row">
+    <button id="prBorder" class="active">Classic Border (ABABAC)</button>
+    <button id="prAdv">Adversarial Blowup (AAA...AB)</button>
+    <button id="prDNA">DNA Motif (ACGTACGA)</button>
+    <button id="prProse">English Prose (BMH Skip)</button>
+  </div>
+  <div class="tape" id="tapeOut"></div>
+  <div class="stats">
+    <div class="sbox"><div style="color:var(--naive);font-weight:700;font-size:0.74rem">NAIVE O(N&middot;M)</div><div id="stNaive">—</div></div>
+    <div class="sbox"><div style="color:var(--kmp);font-weight:700;font-size:0.74rem">KMP O(N + M)</div><div id="stKmp">—</div></div>
+    <div class="sbox"><div style="color:var(--bmh);font-weight:700;font-size:0.74rem">BOYER–MOORE–HORSPOOL</div><div id="stBmh">—</div></div>
+  </div>
+</div>
+
+<div class="card">
+  <h2>
+    <span>KMP Prefix-Border Table &pi;[i] &amp; Failure-Link Automaton</span>
+    <span class="sub">Emerald = match advance &bull; Amber arcs = exact failure fallbacks &pi;[i&minus;1]</span>
+  </h2>
+  <canvas id="autoCanvas" width="880" height="230"></canvas>
+</div>
+
+<script>
+(() => {
+  const txtIn = document.getElementById("txtIn");
+  const patIn = document.getElementById("patIn");
+  const can = document.getElementById("autoCanvas");
+  const ctx = can.getContext("2d");
+
+  function computePi(pat) {
+    const m = pat.length;
+    const pi = new Int32Array(m);
+    let j = 0;
+    for (let i = 1; i < m; i++) {
+      while (j > 0 && pat[i] !== pat[j]) j = pi[j - 1];
+      if (pat[i] === pat[j]) j++;
+      pi[i] = j;
+    }
+    return pi;
+  }
+
+  function runNaive(T, P) {
+    const n = T.length, m = P.length;
+    if (!m || m > n) return { hits: [], comps: 0 };
+    const hits = []; let comps = 0;
+    for (let i = 0; i <= n - m; i++) {
+      let ok = true;
+      for (let j = 0; j < m; j++) {
+        comps++;
+        if (T[i + j] !== P[j]) { ok = false; break; }
+      }
+      if (ok) hits.push(i);
+    }
+    return { hits, comps };
+  }
+
+  function runKMP(T, P) {
+    const n = T.length, m = P.length;
+    if (!m || m > n) return { hits: [], comps: 0, pi: [] };
+    const pi = computePi(P);
+    const hits = []; let comps = 0, j = 0;
+    for (let i = 0; i < n; i++) {
+      while (j > 0) {
+        comps++;
+        if (T[i] === P[j]) break;
+        j = pi[j - 1];
+      }
+      comps++;
+      if (T[i] === P[j]) {
+        j++;
+        if (j === m) { hits.push(i - m + 1); j = pi[j - 1]; }
+      }
+    }
+    return { hits, comps, pi };
+  }
+
+  function runBMH(T, P) {
+    const n = T.length, m = P.length;
+    if (!m || m > n) return { hits: [], comps: 0 };
+    const skip = {};
+    for (let i = 0; i < m - 1; i++) skip[P[i]] = m - 1 - i;
+    const hits = []; let comps = 0, i = 0;
+    while (i <= n - m) {
+      let j = m - 1;
+      while (j >= 0) {
+        comps++;
+        if (T[i + j] !== P[j]) break;
+        j--;
+      }
+      if (j < 0) hits.push(i);
+      const last = T[i + m - 1];
+      i += (skip[last] !== undefined ? skip[last] : m);
+    }
+    return { hits, comps };
+  }
+
+  function drawAutomaton(P, pi) {
+    const W = can.width, H = can.height;
+    ctx.clearRect(0, 0, W, H);
+    const m = P.length;
+    if (m === 0) return;
+    const showM = Math.min(m, 16);
+    const padX = 56, cy = 115;
+    const stepX = (W - 2 * padX) / showM;
+    const xOf = s => padX + s * stepX;
+
+    // Failure arcs below nodes (state s -> pi[s-1])
+    for (let s = 1; s <= showM; s++) {
+      const f = pi[s - 1];
+      const x1 = xOf(s), x2 = xOf(f);
+      const drop = 24 + 10 * (s - f);
+      ctx.strokeStyle = f > 0 ? "rgba(245, 158, 11, 0.72)" : "rgba(100, 116, 139, 0.25)";
+      ctx.lineWidth = f > 0 ? 1.8 : 1.0;
+      ctx.beginPath();
+      ctx.moveTo(x1, cy + 16);
+      ctx.quadraticCurveTo(0.5 * (x1 + x2), cy + Math.min(95, drop), x2, cy + 16);
+      ctx.stroke();
+    }
+
+    // Forward match arrows
+    for (let s = 0; s < showM; s++) {
+      const x1 = xOf(s) + 16, x2 = xOf(s + 1) - 16;
+      ctx.strokeStyle = "#10b981";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.moveTo(x1, cy); ctx.lineTo(x2, cy); ctx.stroke();
+      ctx.fillStyle = "#6ee7b7"; ctx.font = "700 13px ui-monospace"; ctx.textAlign = "center";
+      ctx.fillText(P[s], 0.5 * (x1 + x2), cy - 9);
+    }
+
+    // Nodes 0..showM with pi badges
+    for (let s = 0; s <= showM; s++) {
+      const x = xOf(s);
+      ctx.beginPath(); ctx.arc(x, cy, 15, 0, Math.PI * 2);
+      ctx.fillStyle = s === showM ? "#064e3b" : "#141f36";
+      ctx.fill();
+      ctx.strokeStyle = s === showM ? "#10b981" : "#38bdf8";
+      ctx.lineWidth = s === showM ? 2.6 : 1.8;
+      ctx.stroke();
+      ctx.fillStyle = "#e6edf7"; ctx.font = "700 12px ui-monospace"; ctx.textAlign = "center";
+      ctx.fillText(String(s), x, cy + 4);
+      if (s > 0) {
+        ctx.fillStyle = "#fcd34d"; ctx.font = "600 11px ui-monospace";
+        ctx.fillText(`π=${pi[s - 1]}`, x, cy - 26);
+      }
+    }
+    if (m > showM) {
+      ctx.fillStyle = "#93a4c3"; ctx.font = "12px ui-sans-serif"; ctx.textAlign = "right";
+      ctx.fillText(`(showing first ${showM} of ${m} states)`, W - 16, 22);
+    }
+  }
+
+  function render() {
+    const T = txtIn.value, P = patIn.value;
+    const rn = runNaive(T, P);
+    const rk = runKMP(T, P);
+    const rb = runBMH(T, P);
+
+    // Highlight hits in text tape
+    const mark = new Uint8Array(T.length);
+    for (const h of rk.hits) for (let k = 0; k < P.length; k++) mark[h + k] = 1;
+    let html = "";
+    for (let i = 0; i < T.length; i++) {
+      const ch = T[i].replace(/&/g, "&amp;").replace(/</g, "&lt;");
+      html += mark[i] ? `<span class="hit">${ch}</span>` : ch;
+    }
+    document.getElementById("tapeOut").innerHTML = html || "<span style='color:#64748b'>(empty)</span>";
+    document.getElementById("hitSummary").textContent = `Matches: ${rk.hits.length} at [${rk.hits.slice(0, 8).join(", ")}${rk.hits.length > 8 ? "..." : ""}]`;
+    document.getElementById("stNaive").innerHTML = `Comparisons: <strong>${rn.comps}</strong><br>Ratio: ${(rn.comps / Math.max(1, rk.comps)).toFixed(2)}&times; KMP`;
+    document.getElementById("stKmp").innerHTML = `Comparisons: <strong>${rk.comps}</strong><br>Zero text backtracks!`;
+    document.getElementById("stBmh").innerHTML = `Comparisons: <strong>${rb.comps}</strong><br>Skip: ${(rk.comps / Math.max(1, rb.comps)).toFixed(2)}&times; vs KMP`;
+
+    drawAutomaton(P, rk.pi || []);
+  }
+
+  function setPreset(t, p, btnId) {
+    txtIn.value = t; patIn.value = p;
+    ["prBorder", "prAdv", "prDNA", "prProse"].forEach(id => document.getElementById(id).classList.toggle("active", id === btnId));
+    render();
+  }
+  document.getElementById("prBorder").onclick = () => setPreset("ABABACABABABACABABACABABABACABABAC", "ABABAC", "prBorder");
+  document.getElementById("prAdv").onclick = () => setPreset("A".repeat(42) + "B", "A".repeat(12) + "B", "prAdv");
+  document.getElementById("prDNA").onclick = () => setPreset("GCTACGTACGTACGATACGTACGACTAGACGTACGA", "ACGTACGA", "prDNA");
+  document.getElementById("prProse").onclick = () => setPreset("SYMPLECTIC_INTEGRATORS_CONSERVE_PHASE_VOLUME_AND_ENERGY", "SYMPLECTIC", "prProse");
+
+  txtIn.addEventListener("input", render);
+  patIn.addEventListener("input", render);
+  render();
+})();
+</script>
+</body>
+</html>

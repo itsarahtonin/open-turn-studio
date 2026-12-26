@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Act CCVIII — 2D Spatial Voting &amp; Spoiler-Effect Observatory</title>
+<style>
+  :root {
+    --bg: #080d1a; --panel: #11182c; --border: #243356;
+    --text: #e6eefc; --muted: #8fa3c6; --accent: #38bdf8;
+    --gold: #fbbf24; --green: #34d399; --coral: #fb7185;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f4f7fb; --panel: #ffffff; --border: #d5dfee;
+      --text: #0f172a; --muted: #475569; --accent: #0284c7;
+      --gold: #d97706; --green: #059669; --coral: #e11d48;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 10px 12px; max-width: 920px; margin: 0 auto;
+    content-visibility: auto;
+  }
+  .hdr { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  h1 { font-size: 15px; font-weight: 700; }
+  .sub { font-size: 11.5px; color: var(--muted); }
+  .layout { display: grid; grid-template-columns: 1.55fr 1fr; gap: 10px; align-items: start; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px;
+  }
+  canvas { width: 100%; height: 280px; display: block; border-radius: 6px; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .side { display: flex; flex-direction: column; gap: 7px; }
+  .win-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .wbox {
+    padding: 7px 9px; border-radius: 7px;
+    background: rgba(0,0,0,0.18); border: 1px solid var(--border);
+  }
+  .wlbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+  .wval { font-size: 15px; font-weight: 800; margin-top: 2px; }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 5px; }
+  button {
+    background: transparent; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 8px; font-size: 11px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  .tbl {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px; line-height: 1.55; color: var(--muted);
+    padding: 6px 8px; border-radius: 6px; background: rgba(0,0,0,0.18);
+  }
+  .note { font-size: 11px; color: var(--muted); line-height: 1.42; }
+  @media (max-width: 680px) { .layout { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="hdr">
+  <h1>Act CCVIII — 2D Spatial Voting &amp; Spoiler-Effect Observatory</h1>
+  <div class="sub">Drag candidates <b>A–D</b> across 400 Euclidean voters &middot; Compare Plurality, Instant-Runoff (RCV), Borda &amp; Condorcet live!</div>
+</div>
+
+<div class="layout">
+  <div class="card">
+    <canvas id="cv" width="520" height="280"></canvas>
+  </div>
+  <div class="card side">
+    <div class="win-grid">
+      <div class="wbox"><div class="wlbl">Plurality (1st-Past-Post)</div><div class="wval" id="wPlur">—</div></div>
+      <div class="wbox"><div class="wlbl">Instant-Runoff (RCV)</div><div class="wval" id="wIrv">—</div></div>
+      <div class="wbox"><div class="wlbl">Borda Count</div><div class="wval" id="wBorda">—</div></div>
+      <div class="wbox"><div class="wlbl">Condorcet (Pairwise)</div><div class="wval" id="wCond">—</div></div>
+    </div>
+    <div class="btn-row">
+      <button id="pSpoiler" class="active">Spoiler Trap!</button>
+      <button id="pCenter">Center Squeeze</button>
+      <button id="pPolar">Polarized</button>
+      <button id="pTri">3-Cluster</button>
+    </div>
+    <div class="tbl" id="scoreTbl"></div>
+    <div class="note" id="noteBox">
+      <b>Try it:</b> In <b>Spoiler Trap</b>, drag purple <b>D</b> right next to blue <b>A</b>—they split the majority vote and hand Plurality to red <b>C</b>, while Condorcet &amp; RCV stay immune!
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+
+  const COLORS = { A: '#38bdf8', B: '#34d399', C: '#fb7185', D: '#c084fc' };
+  const NAMES = ['A', 'B', 'C', 'D'];
+  let cands = [];
+  let voters = [];
+  let dragIdx = -1;
+
+  function mulberry32(a) {
+    return () => {
+      a |= 0; a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function randn(rng) {
+    let u = 0, v = 0;
+    while (u === 0) u = rng();
+    while (v === 0) v = rng();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  }
+
+  function loadPreset(kind) {
+    ['pSpoiler', 'pCenter', 'pPolar', 'pTri'].forEach((id) => {
+      document.getElementById(id).classList.toggle('active', id.toLowerCase().slice(1) === kind);
+    });
+    const rng = mulberry32(208);
+    voters = [];
+    if (kind === 'spoiler') {
+      // Majority Gaussian blob on left-center, smaller cluster on right
+      for (let i = 0; i < 260; i++) {
+        voters.push([Math.max(16, Math.min(W - 16, W * 0.38 + randn(rng) * 72)), Math.max(16, Math.min(H - 16, H * 0.50 + randn(rng) * 56))]);
+      }
+      for (let i = 0; i < 140; i++) {
+        voters.push([Math.max(16, Math.min(W - 16, W * 0.76 + randn(rng) * 44)), Math.max(16, Math.min(H - 16, H * 0.50 + randn(rng) * 48))]);
+      }
+      cands = [
+        { id: 'A', x: W * 0.36, y: H * 0.44 },
+        { id: 'D', x: W * 0.40, y: H * 0.57 }, // Clone spoiler right beside A!
+        { id: 'C', x: W * 0.76, y: H * 0.50 },
+        { id: 'B', x: W * 0.14, y: H * 0.22 },
+      ];
+    } else if (kind === 'center') {
+      // Classic RCV Center Squeeze: Centrist B beats everyone 1-on-1 (Condorcet) yet gets eliminated first in RCV!
+      for (let i = 0; i < 145; i++) voters.push([Math.max(14, Math.min(W - 14, W * 0.24 + randn(rng) * 40)), Math.max(14, Math.min(H - 14, H * 0.50 + randn(rng) * 46))]);
+      for (let i = 0; i < 110; i++) voters.push([Math.max(14, Math.min(W - 14, W * 0.50 + randn(rng) * 38)), Math.max(14, Math.min(H - 14, H * 0.50 + randn(rng) * 46))]);
+      for (let i = 0; i < 145; i++) voters.push([Math.max(14, Math.min(W - 14, W * 0.76 + randn(rng) * 40)), Math.max(14, Math.min(H - 14, H * 0.50 + randn(rng) * 46))]);
+      cands = [
+        { id: 'A', x: W * 0.25, y: H * 0.50 },
+        { id: 'B', x: W * 0.50, y: H * 0.50 },
+        { id: 'C', x: W * 0.75, y: H * 0.50 },
+        { id: 'D', x: W * 0.50, y: H * 0.14 },
+      ];
+    } else if (kind === 'polar') {
+      for (let i = 0; i < 200; i++) voters.push([Math.max(14, Math.min(W - 14, W * 0.28 + randn(rng) * 54)), Math.max(14, Math.min(H - 14, H * 0.50 + randn(rng) * 56))]);
+      for (let i = 0; i < 200; i++) voters.push([Math.max(14, Math.min(W - 14, W * 0.72 + randn(rng) * 54)), Math.max(14, Math.min(H - 14, H * 0.50 + randn(rng) * 56))]);
+      cands = [
+        { id: 'A', x: W * 0.28, y: H * 0.48 },
+        { id: 'B', x: W * 0.50, y: H * 0.50 },
+        { id: 'C', x: W * 0.72, y: H * 0.52 },
+        { id: 'D', x: W * 0.66, y: H * 0.34 },
+      ];
+    } else {
+      const centers = [[W * 0.26, H * 0.32], [W * 0.74, H * 0.32], [W * 0.50, H * 0.74]];
+      for (let i = 0; i < 400; i++) {
+        const c = centers[i % 3];
+        voters.push([Math.max(14, Math.min(W - 14, c[0] + randn(rng) * 48)), Math.max(14, Math.min(H - 14, c[1] + randn(rng) * 40))]);
+      }
+      cands = [
+        { id: 'A', x: W * 0.27, y: H * 0.33 },
+        { id: 'B', x: W * 0.50, y: H * 0.50 },
+        { id: 'C', x: W * 0.73, y: H * 0.33 },
+        { id: 'D', x: W * 0.50, y: H * 0.75 },
+      ];
+    }
+    evaluateAndDraw();
+  }
+
+  function evaluateAndDraw() {
+    const k = cands.length;
+    const ballots = new Array(voters.length);
+    const plur = { A: 0, B: 0, C: 0, D: 0 };
+    const borda = { A: 0, B: 0, C: 0, D: 0 };
+    const pair = {};
+    for (const a of NAMES) { pair[a] = {}; for (const b of NAMES) pair[a][b] = 0; }
+
+    for (let vi = 0; vi < voters.length; vi++) {
+      const [vx, vy] = voters[vi];
+      const ranked = cands
+        .map((c) => ({ id: c.id, d2: (c.x - vx) ** 2 + (c.y - vy) ** 2 }))
+        .sort((u, v) => u.d2 - v.d2)
+        .map((o) => o.id);
+      ballots[vi] = ranked;
+      plur[ranked[0]]++;
+      for (let r = 0; r < k; r++) {
+        borda[ranked[r]] += (k - 1 - r);
+        for (let s = r + 1; s < k; s++) pair[ranked[r]][ranked[s]]++;
+      }
+    }
+
+    const wPlur = NAMES.slice().sort((a, b) => plur[b] - plur[a])[0];
+    const wBorda = NAMES.slice().sort((a, b) => borda[b] - borda[a])[0];
+
+    // Instant-Runoff (RCV)
+    const alive = new Set(NAMES);
+    while (alive.size > 1) {
+      const cnt = {};
+      for (const id of alive) cnt[id] = 0;
+      for (const bal of ballots) {
+        for (const id of bal) if (alive.has(id)) { cnt[id]++; break; }
+      }
+      let best = null, worst = null;
+      for (const id of alive) {
+        if (!best || cnt[id] > cnt[best]) best = id;
+        if (!worst || cnt[id] < cnt[worst]) worst = id;
+      }
+      if (cnt[best] * 2 > ballots.length) { alive.clear(); alive.add(best); break; }
+      alive.delete(worst);
+    }
+    const wIrv = Array.from(alive)[0];
+
+    // Condorcet
+    let wCond = 'Cycle!';
+    for (const a of NAMES) {
+      let ok = true;
+      for (const b of NAMES) {
+        if (a !== b && pair[a][b] <= ballots.length / 2) { ok = false; break; }
+      }
+      if (ok) { wCond = a; break; }
+    }
+
+    function setWin(elId, w) {
+      const el = document.getElementById(elId);
+      el.textContent = w === 'Cycle!' ? 'CYCLE!' : `Candidate ${w}`;
+      el.style.color = COLORS[w] || '#fbbf24';
+    }
+    setWin('wPlur', wPlur);
+    setWin('wIrv', wIrv);
+    setWin('wBorda', wBorda);
+    setWin('wCond', wCond);
+
+    // Table
+    let rows = 'Cand  1st-Vote  Borda  Pairwise-W\n';
+    for (const id of NAMES) {
+      const pw = NAMES.filter((o) => o !== id && pair[id][o] > ballots.length / 2).length;
+      rows += `  ${id}    ${String(plur[id]).padStart(3,' ')} (${(100*plur[id]/voters.length).toFixed(0).padStart(2,' ')}%)   ${String(borda[id]).padStart(4,' ')}     ${pw}/3\n`;
+    }
+    document.getElementById('scoreTbl').textContent = rows.trim();
+
+    // Draw canvas
+    const dark = !window.matchMedia('(prefers-color-scheme: light)').matches;
+    ctx.fillStyle = dark ? '#060b16' : '#f1f5f9';
+    ctx.fillRect(0, 0, W, H);
+
+    // Voters colored by their #1 choice (Voronoi preference regions!)
+    for (let vi = 0; vi < voters.length; vi++) {
+      const [vx, vy] = voters[vi];
+      ctx.fillStyle = COLORS[ballots[vi][0]];
+      ctx.globalAlpha = 0.62;
+      ctx.beginPath(); ctx.arc(vx, vy, 2.7, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Candidate handles
+    for (const c of cands) {
+      ctx.fillStyle = COLORS[c.id];
+      ctx.beginPath(); ctx.arc(c.x, c.y, 13, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = (c.id === wCond) ? '#fbbf24' : (dark ? '#060b16' : '#ffffff');
+      ctx.lineWidth = (c.id === wCond) ? 3.2 : 2.2;
+      ctx.stroke();
+      ctx.fillStyle = '#070b15';
+      ctx.font = '800 12px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(c.id, c.x, c.y + 0.5);
+    }
+
+    const diverge = new Set([wPlur, wIrv, wBorda, wCond]).size > 1;
+    document.getElementById('noteBox').innerHTML = diverge
+      ? `<b style="color:var(--gold)">PARADOX ACTIVE!</b> Identical voter preferences produce conflicting winners across rules—notice the gold ring on the true Condorcet winner.`
+      : `All four voting rules agree on <b>Candidate ${wCond}</b>! Drag a candidate close to the winner to trigger a live <b>Spoiler Split</b>.`;
+  }
+
+  cv.addEventListener('pointerdown', (e) => {
+    const r = cv.getBoundingClientRect();
+    const mx = ((e.clientX - r.left) / r.width) * W;
+    const my = ((e.clientY - r.top) / r.height) * H;
+    let best = -1, bestD = 24;
+    cands.forEach((c, i) => {
+      const d = Math.hypot(c.x - mx, c.y - my);
+      if (d < bestD) { bestD = d; best = i; }
+    });
+    dragIdx = best;
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (dragIdx < 0) return;
+    const r = cv.getBoundingClientRect();
+    const mx = Math.max(16, Math.min(W - 16, ((e.clientX - r.left) / r.width) * W));
+    const my = Math.max(16, Math.min(H - 16, ((e.clientY - r.top) / r.height) * H));
+    cands[dragIdx].x = mx;
+    cands[dragIdx].y = my;
+    evaluateAndDraw();
+  });
+  window.addEventListener('pointerup', () => { dragIdx = -1; });
+
+  document.getElementById('pSpoiler').onclick = () => loadPreset('spoiler');
+  document.getElementById('pCenter').onclick = () => loadPreset('center');
+  document.getElementById('pPolar').onclick = () => loadPreset('polar');
+  document.getElementById('pTri').onclick = () => loadPreset('tri');
+
+  loadPreset('spoiler');
+})();
+</script>
+</body>
+</html>

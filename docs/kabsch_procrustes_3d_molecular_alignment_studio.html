@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Act 1,890 - 3D Kabsch &amp; Orthogonal Procrustes SO(3) Alignment Studio</title>
+<style>
+:root { --bg:#080c12; --card:#101824; --border:#253852; --gold:#f6c453; --cyan:#38bdf8; --emerald:#34d399; --coral:#fb7185; --text:#ecf2fb; --muted:#95abc7; }
+* { box-sizing:border-box; }
+body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:radial-gradient(circle at top,#132238 0%,var(--bg) 68%); color:var(--text); padding:20px; }
+.wrap { max-width:960px; margin:0 auto; }
+.head { background:var(--card); border:1px solid var(--border); border-radius:16px; padding:16px 20px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+h1 { margin:0; font-size:21px; font-family:Georgia,serif; color:var(--gold); }
+.sub { font-size:13px; color:var(--muted); margin-top:3px; }
+.ctrl { display:flex; gap:10px; flex-wrap:wrap; align-items:center; background:var(--card); border:1px solid var(--border); border-radius:12px; padding:10px 14px; margin-bottom:14px; font-size:13px; }
+.btn { background:#1a2b45; color:#fff; border:1px solid var(--cyan); border-radius:8px; padding:7px 13px; cursor:pointer; font-weight:700; font-size:13px; }
+.btn:hover { background:#243c61; }
+.btn.gold { border-color:var(--gold); color:var(--gold); }
+.stage { background:var(--card); border:1px solid var(--border); border-radius:16px; padding:14px; }
+canvas { width:100%; height:auto; display:block; border-radius:12px; background:#060a10; border:1px solid #1c2d45; }
+.kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:10px; margin-top:12px; }
+.kpi { background:#0c131e; border:1px solid var(--border); border-radius:10px; padding:10px 12px; font-size:12.5px; }
+.kpi strong { display:block; font-size:16px; margin-top:2px; color:var(--gold); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <div>
+      <h1>3D Kabsch &amp; Orthogonal Procrustes SO(3) Molecular Alignment</h1>
+      <div class="sub">Act 1,890 - Scramble a 3D alpha-helix in SO(3) + noise, then click Align to watch exact 3x3 SVD superposition snap the clouds together with det(R) = +1!</div>
+    </div>
+    <div id="detBadge" style="font-weight:800;color:var(--emerald);font-size:14px;">det(R) = +1.0000</div>
+  </div>
+  <div class="ctrl">
+    <button class="btn gold" onclick="runKabschAnim()">Run Exact Kabsch SVD Alignment</button>
+    <button class="btn" onclick="scramble(false)">Scramble 3D Pose</button>
+    <button class="btn" onclick="scramble(true)">Mirror Reflection Stress</button>
+    <label>Noise sigma: <strong id="sigLbl">0.08</strong> <input type="range" id="sigSlider" min="0" max="0.35" step="0.01" value="0.08" oninput="document.getElementById('sigLbl').textContent=parseFloat(this.value).toFixed(2);scramble(false);"></label>
+    <span style="margin-left:auto;color:var(--muted);">Cyan = Reference Q | Coral -> Emerald = Moving Cloud P</span>
+  </div>
+  <div class="stage">
+    <canvas id="cv" width="900" height="440"></canvas>
+    <div class="kpis">
+      <div class="kpi">Initial RMSD (Scrambled)<strong id="rmsd0" style="color:var(--coral);">-</strong></div>
+      <div class="kpi">Aligned Optimal RMSD<strong id="rmsd1" style="color:var(--emerald);">-</strong></div>
+      <div class="kpi">Raw det(V U^T) / Guarded det(R)<strong id="detInfo">-</strong></div>
+      <div class="kpi">Orthogonality ||R^T R - I||<strong id="orthInfo">-</strong></div>
+    </div>
+  </div>
+</div>
+<script>
+const N = 34;
+let P = [], Q = [], Pcur = [], Paligned = [];
+let viewYaw = 0.4, animT = 1.0, rafId = null;
+
+function mul3(A, B) {
+  const C = [[0,0,0],[0,0,0],[0,0,0]];
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) for (let k = 0; k < 3; k++) C[i][j] += A[i][k] * B[k][j];
+  return C;
+}
+function tr3(A) { return [[A[0][0],A[1][0],A[2][0]],[A[0][1],A[1][1],A[2][1]],[A[0][2],A[1][2],A[2][2]]]; }
+function det3(M) {
+  return M[0][0]*(M[1][1]*M[2][2]-M[1][2]*M[2][1]) - M[0][1]*(M[1][0]*M[2][2]-M[1][2]*M[2][0]) + M[0][2]*(M[1][0]*M[2][1]-M[1][1]*M[2][0]);
+}
+function symEigh3(A) {
+  const M = A.map(r => r.slice());
+  const V = [[1,0,0],[0,1,0],[0,0,1]];
+  for (let sw = 0; sw < 28; sw++) {
+    for (let p = 0; p < 2; p++) for (let q = p + 1; q < 3; q++) {
+      const apq = M[p][q]; if (Math.abs(apq) < 1e-15) continue;
+      const tau = (M[q][q] - M[p][p]) / (2 * apq);
+      const t = tau >= 0 ? 1 / (tau + Math.hypot(1, tau)) : -1 / (-tau + Math.hypot(1, tau));
+      const c = 1 / Math.hypot(1, t), s = t * c;
+      const app = M[p][p], aqq = M[q][q];
+      M[p][p] = app - t * apq; M[q][q] = aqq + t * apq; M[p][q] = M[q][p] = 0;
+      for (let k = 0; k < 3; k++) if (k !== p && k !== q) {
+        const mkp = M[k][p], mkq = M[k][q];
+        M[k][p] = M[p][k] = c * mkp - s * mkq;
+        M[k][q] = M[q][k] = s * mkp + c * mkq;
+      }
+      for (let k = 0; k < 3; k++) {
+        const vkp = V[k][p], vkq = V[k][q];
+        V[k][p] = c * vkp - s * vkq; V[k][q] = s * vkp + c * vkq;
+      }
+    }
+  }
+  const ord = [0,1,2].sort((a,b) => M[b][b] - M[a][a]);
+  return { vals: ord.map(i => M[i][i]), V: [0,1,2].map(r => ord.map(c => V[r][c])) };
+}
+function svd3(H) {
+  const { vals, V } = symEigh3(mul3(tr3(H), H));
+  const S = vals.map(v => Math.sqrt(Math.max(0, v)));
+  const HV = mul3(H, V);
+  const cols = [];
+  for (let j = 0; j < 3; j++) {
+    let col;
+    if (S[j] > 1e-10) {
+      col = [HV[0][j]/S[j], HV[1][j]/S[j], HV[2][j]/S[j]];
+    } else if (cols.length === 2) {
+      const a = cols[0], b = cols[1];
+      col = [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+    } else {
+      col = [1, 0, 0];
+    }
+    for (const pr of cols) {
+      const d = col[0]*pr[0] + col[1]*pr[1] + col[2]*pr[2];
+      col = [col[0]-d*pr[0], col[1]-d*pr[1], col[2]-d*pr[2]];
+    }
+    const nm = Math.hypot(col[0], col[1], col[2]) || 1;
+    cols.push([col[0]/nm, col[1]/nm, col[2]/nm]);
+  }
+  const U = [0,1,2].map(r => [cols[0][r], cols[1][r], cols[2][r]]);
+  return { U, S, V };
+}
+function kabsch(Pin, Qin) {
+  const cp = [0,0,0], cq = [0,0,0];
+  for (let i = 0; i < N; i++) for (let k = 0; k < 3; k++) { cp[k] += Pin[i][k]/N; cq[k] += Qin[i][k]/N; }
+  const H = [[0,0,0],[0,0,0],[0,0,0]];
+  for (let i = 0; i < N; i++) for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) H[a][b] += (Pin[i][a]-cp[a])*(Qin[i][b]-cq[b]);
+  const { U, V } = svd3(H);
+  const Ut = tr3(U);
+  const dRaw = det3(mul3(V, Ut));
+  const d = dRaw < 0 ? -1 : 1;
+  const R = mul3(mul3(V, [[1,0,0],[0,1,0],[0,0,d]]), Ut);
+  const t = [0,1,2].map(r => cq[r] - (R[r][0]*cp[0] + R[r][1]*cp[1] + R[r][2]*cp[2]));
+  return { R, t, dRaw };
+}
+function calcRmsd(A, B) {
+  let s = 0;
+  for (let i = 0; i < N; i++) for (let k = 0; k < 3; k++) s += (A[i][k] - B[i][k]) ** 2;
+  return Math.sqrt(s / N);
+}
+function gauss() { return Math.sqrt(-2 * Math.log(Math.random() || 1e-9)) * Math.cos(2 * Math.PI * Math.random()); }
+
+function scramble(mirror) {
+  const sig = parseFloat(document.getElementById("sigSlider").value);
+  Q = [];
+  for (let i = 0; i < N; i++) {
+    const a = i * 0.48;
+    const z = (i - N / 2) * 0.14;
+    Q.push([1.15 * Math.cos(a), 1.15 * Math.sin(a), z]);
+  }
+  let q0 = gauss(), q1 = gauss(), q2 = gauss(), q3 = gauss();
+  const qn = Math.hypot(q0, q1, q2, q3); q0/=qn; q1/=qn; q2/=qn; q3/=qn;
+  const R0 = [
+    [1-2*(q2*q2+q3*q3), 2*(q1*q2-q3*q0), 2*(q1*q3+q2*q0)],
+    [2*(q1*q2+q3*q0), 1-2*(q1*q1+q3*q3), 2*(q2*q3-q1*q0)],
+    [2*(q1*q3-q2*q0), 2*(q2*q3+q1*q0), 1-2*(q1*q1+q2*q2)]
+  ];
+  const tx = (Math.random() - 0.5) * 1.4, ty = (Math.random() - 0.5) * 1.2, tz = (Math.random() - 0.5) * 1.0;
+  P = Q.map(pt => {
+    const px = mirror ? -pt[0] : pt[0];
+    return [
+      R0[0][0]*px + R0[0][1]*pt[1] + R0[0][2]*pt[2] + tx + gauss()*sig,
+      R0[1][0]*px + R0[1][1]*pt[1] + R0[1][2]*pt[2] + ty + gauss()*sig,
+      R0[2][0]*px + R0[2][1]*pt[1] + R0[2][2]*pt[2] + tz + gauss()*sig
+    ];
+  });
+  const { R, t, dRaw } = kabsch(P, Q);
+  Paligned = P.map(pt => [
+    R[0][0]*pt[0] + R[0][1]*pt[1] + R[0][2]*pt[2] + t[0],
+    R[1][0]*pt[0] + R[1][1]*pt[1] + R[1][2]*pt[2] + t[1],
+    R[2][0]*pt[0] + R[2][1]*pt[1] + R[2][2]*pt[2] + t[2]
+  ]);
+  const rtr = mul3(tr3(R), R);
+  let orth = 0;
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) orth = Math.max(orth, Math.abs(rtr[i][j] - (i === j ? 1 : 0)));
+  document.getElementById("rmsd0").textContent = calcRmsd(P, Q).toFixed(4);
+  document.getElementById("rmsd1").textContent = calcRmsd(Paligned, Q).toFixed(4);
+  document.getElementById("detInfo").textContent = dRaw.toFixed(2) + " -> " + det3(R).toFixed(4);
+  document.getElementById("detBadge").textContent = "det(R) = +" + det3(R).toFixed(4) + (dRaw < 0 ? " (Mirror Guard!)" : "");
+  document.getElementById("orthInfo").textContent = orth.toExponential(1);
+  animT = 0.0;
+  Pcur = P.map(r => r.slice());
+}
+
+function runKabschAnim() {
+  animT = 0.001;
+}
+
+function project(pt, yaw) {
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const cp = Math.cos(0.32), sp = Math.sin(0.32);
+  const x1 = pt[0]*cy - pt[2]*sy;
+  const z1 = pt[0]*sy + pt[2]*cy;
+  const y2 = pt[1]*cp - z1*sp;
+  const z2 = pt[1]*sp + z1*cp;
+  const sc = 460 / (6.8 - z2);
+  return [450 + x1 * sc, 220 - y2 * sc, z2];
+}
+
+function loop() {
+  viewYaw += 0.008;
+  if (animT > 0 && animT < 1) {
+    animT = Math.min(1, animT + 0.025);
+    const e = 1 - Math.pow(1 - animT, 3);
+    for (let i = 0; i < N; i++) {
+      for (let k = 0; k < 3; k++) Pcur[i][k] = P[i][k] + (Paligned[i][k] - P[i][k]) * e;
+    }
+  }
+  const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+
+  function drawChain(arr, lineCol, dotCol) {
+    const proj = arr.map(pt => project(pt, viewYaw));
+    ctx.strokeStyle = lineCol; ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    proj.forEach((p, i) => i === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]));
+    ctx.stroke();
+    proj.forEach(p => {
+      ctx.fillStyle = dotCol;
+      ctx.beginPath(); ctx.arc(p[0], p[1], Math.max(3, 5.5 + p[2] * 0.5), 0, Math.PI * 2); ctx.fill();
+    });
+  }
+
+  drawChain(Q, "rgba(56,189,248,0.65)", "#38bdf8");
+  const alignedCol = animT >= 0.99 ? "#34d399" : "#fb7185";
+  drawChain(Pcur, animT >= 0.99 ? "rgba(52,211,153,0.75)" : "rgba(251,113,133,0.75)", alignedCol);
+
+  rafId = requestAnimationFrame(loop);
+}
+
+scramble(false);
+loop();
+</script>
+</body>
+</html>

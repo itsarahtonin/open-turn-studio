@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>MDP Coastal Cliff Bellman Policy Lab — Act CCCXXXI</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #090e18; color: #e6edf3;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 12px;
+  }
+  header { text-align: center; max-width: 960px; }
+  h1 { font-size: 1.4rem; color: #f8fafc; }
+  .sub { font-size: 0.84rem; color: #94a3b8; margin-top: 3px; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: center;
+    background: #111827; border: 1px solid #24324a; border-radius: 10px; padding: 10px 14px;
+    max-width: 960px; width: 100%;
+  }
+  label { font-size: 0.8rem; color: #cbd5e1; display: flex; align-items: center; gap: 6px; }
+  input[type=range] { accent-color: #38bdf8; width: 110px; }
+  button, select {
+    background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
+    border-radius: 6px; padding: 6px 12px; font-size: 0.82rem; cursor: pointer;
+  }
+  button:hover, select:hover { background: #293852; border-color: #38bdf8; }
+  button.primary { background: #0284c7; border-color: #38bdf8; color: #fff; font-weight: 600; }
+  .stats {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+    max-width: 960px; width: 100%;
+  }
+  .card {
+    background: #111827; border: 1px solid #1f2937; border-radius: 8px;
+    padding: 8px 10px; text-align: center;
+  }
+  .card .k { font-size: 0.71rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.04em; }
+  .card .v { font-size: 1.02rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  canvas {
+    background: #0d1322; border: 1px solid #23314d; border-radius: 10px;
+    max-width: 960px; width: 100%; display: block; cursor: pointer;
+  }
+  .note { font-size: 0.78rem; color: #94a3b8; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Exact MDP Bellman Policy &amp; Stochastic Cliff-Detour Lab</h1>
+  <div class="sub">Act CCCXXXI &middot; Slide Wind Turbulence &amp; switch Perpendicular vs. Isotropic Gale to watch Bellman&rsquo;s optimal arrows automatically retreat inland!</div>
+</header>
+
+<div class="controls">
+  <label>Wind Slip <strong id="lblSlip" style="color:#38bdf8">20%</strong>
+    <input type="range" id="rngSlip" min="0" max="50" step="2" value="20">
+  </label>
+  <label>Discount &gamma; <strong id="lblGam" style="color:#34d399">0.95</strong>
+    <input type="range" id="rngGam" min="0.70" max="0.99" step="0.01" value="0.95">
+  </label>
+  <select id="selWind">
+    <option value="perp">Perpendicular Slip (L/R Wind)</option>
+    <option value="iso">Isotropic Gale (3-Way Gusts)</option>
+  </select>
+  <button id="btnLaunch" class="primary">Launch 20 Walkers</button>
+  <button id="btnClearWalls">Reset Grid</button>
+</div>
+
+<div class="stats">
+  <div class="card"><div class="k" style="color:#34d399">Optimal V*(Start)</div><div class="v" style="color:#34d399" id="stVOpt">-</div></div>
+  <div class="card"><div class="k" style="color:#f87171">Naive Cliff-Hugger V</div><div class="v" style="color:#f87171" id="stVNaive">-</div></div>
+  <div class="card"><div class="k" style="color:#38bdf8">Max Inland Row</div><div class="v" style="color:#38bdf8" id="stRow">-</div></div>
+  <div class="card"><div class="k" style="color:#fbbf24">Walker Survival (Opt / Naive)</div><div class="v" style="color:#fbbf24" id="stSurv">0/0</div></div>
+</div>
+
+<canvas id="cv" width="960" height="470"></canvas>
+<div class="note">Click any interior cell to toggle a rock wall barrier &middot; Emerald walkers follow Optimal Bellman &pi;*(s); Coral walkers follow the Naive Calm-Weather shortest path.</div>
+
+<script>
+const ROWS = 6, COLS = 12;
+const DIRS = [[-1, 0], [0, 1], [1, 0], [0, -1]]; // N, E, S, W
+const ARROWS = ['↑', '→', '↓', '←'];
+const START = [4, 0], GOAL = [4, 11];
+
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+
+let pSlip = 0.20;
+let gamma = 0.95;
+let windMode = 'perp';
+let walls = new Set();
+let V = new Float64Array(ROWS * COLS);
+let piOpt = new Int32Array(ROWS * COLS);
+let piCalm = new Int32Array(ROWS * COLS);
+let vNaiveStart = 0;
+let walkers = [];
+let survStats = { optWin: 0, optTot: 0, naiveWin: 0, naiveTot: 0 };
+
+function sid(r, c) { return r * COLS + c; }
+function isCliff(r, c) { return r === ROWS - 1; }
+function isGoal(r, c) { return r === GOAL[0] && c === GOAL[1]; }
+
+function getTransitions(r, c, a, slip, iso) {
+  if (isGoal(r, c) || isCliff(r, c)) return [[1, sid(r, c), 0, true]];
+  const moves = iso
+    ? [[1 - slip, a], [slip / 3, (a + 3) % 4], [slip / 3, (a + 1) % 4], [slip / 3, (a + 2) % 4]]
+    : [[1 - slip, a], [slip * 0.5, (a + 3) % 4], [slip * 0.5, (a + 1) % 4]];
+  const out = [];
+  for (const [prob, d] of moves) {
+    if (prob <= 0) continue;
+    let nr = Math.max(0, Math.min(ROWS - 1, r + DIRS[d][0]));
+    let nc = Math.max(0, Math.min(COLS - 1, c + DIRS[d][1]));
+    if (walls.has(sid(nr, nc))) { nr = r; nc = c; }
+    if (isCliff(nr, nc)) out.push([prob, sid(nr, nc), -80, true]);
+    else if (isGoal(nr, nc)) out.push([prob, sid(nr, nc), 40, true]);
+    else out.push([prob, sid(nr, nc), -0.5, false]);
+  }
+  return out;
+}
+
+function solveVI(slip, iso) {
+  const N = ROWS * COLS;
+  const val = new Float64Array(N);
+  const pol = new Int32Array(N);
+  for (let it = 0; it < 220; it++) {
+    let maxD = 0;
+    const nxt = new Float64Array(N);
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const s = sid(r, c);
+        if (walls.has(s) || isGoal(r, c) || isCliff(r, c)) continue;
+        let best = -1e18;
+        for (let a = 0; a < 4; a++) {
+          let q = 0;
+          for (const [p, ns, rew, term] of getTransitions(r, c, a, slip, iso)) {
+            q += p * (rew + (term ? 0 : gamma * val[ns]));
+          }
+          if (q > best) best = q;
+        }
+        nxt[s] = best;
+        maxD = Math.max(maxD, Math.abs(best - val[s]));
+      }
+    }
+    val.set(nxt);
+    if (maxD < 1e-8) break;
+  }
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const s = sid(r, c);
+      let best = -1e18, ba = 1;
+      for (let a = 0; a < 4; a++) {
+        let q = 0;
+        for (const [p, ns, rew, term] of getTransitions(r, c, a, slip, iso)) {
+          q += p * (rew + (term ? 0 : gamma * val[ns]));
+        }
+        if (q > best + 1e-9) { best = q; ba = a; }
+      }
+      pol[s] = ba;
+    }
+  }
+  return { val, pol };
+}
+
+function evalPolicy(pol, slip, iso) {
+  const N = ROWS * COLS;
+  const val = new Float64Array(N);
+  for (let it = 0; it < 220; it++) {
+    const nxt = new Float64Array(N);
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const s = sid(r, c);
+        if (walls.has(s) || isGoal(r, c) || isCliff(r, c)) continue;
+        let q = 0;
+        for (const [p, ns, rew, term] of getTransitions(r, c, pol[s], slip, iso)) {
+          q += p * (rew + (term ? 0 : gamma * val[ns]));
+        }
+        nxt[s] = q;
+      }
+    }
+    val.set(nxt);
+  }
+  return val;
+}
+
+function traceGreedyPath(pol) {
+  let r = START[0], c = START[1];
+  const path = [[r, c]];
+  const seen = new Set([sid(r, c)]);
+  for (let k = 0; k < 48; k++) {
+    if (isGoal(r, c) || isCliff(r, c)) break;
+    const a = pol[sid(r, c)];
+    let nr = Math.max(0, Math.min(ROWS - 1, r + DIRS[a][0]));
+    let nc = Math.max(0, Math.min(COLS - 1, c + DIRS[a][1]));
+    if (walls.has(sid(nr, nc))) break;
+    r = nr; c = nc;
+    path.push([r, c]);
+    if (seen.has(sid(r, c))) break;
+    seen.add(sid(r, c));
+  }
+  return path;
+}
+
+function recompute() {
+  const iso = windMode === 'iso';
+  const resCalm = solveVI(0.0, false);
+  piCalm = resCalm.pol;
+  const resOpt = solveVI(pSlip, iso);
+  V = resOpt.val;
+  piOpt = resOpt.pol;
+  const vNaive = evalPolicy(piCalm, pSlip, iso);
+  vNaiveStart = vNaive[sid(START[0], START[1])];
+
+  const path = traceGreedyPath(piOpt);
+  const minRow = Math.min(...path.map(p => p[0]));
+
+  document.getElementById('stVOpt').textContent = V[sid(START[0], START[1])].toFixed(2);
+  document.getElementById('stVNaive').textContent = vNaiveStart.toFixed(2);
+  document.getElementById('stRow').textContent = `Row ${minRow} (Cliff = Row 5)`;
+  draw();
+}
+
+function launchWalkers() {
+  walkers = [];
+  survStats = { optWin: 0, optTot: 0, naiveWin: 0, naiveTot: 0 };
+  for (let i = 0; i < 10; i++) {
+    walkers.push({ r: START[0], c: START[1], x: START[1], y: START[0], isOpt: true, done: false, won: false, delay: i * 4 });
+    walkers.push({ r: START[0], c: START[1], x: START[1], y: START[0], isOpt: false, done: false, won: false, delay: i * 4 + 2 });
+  }
+}
+
+function stepWalkers() {
+  const iso = windMode === 'iso';
+  for (const w of walkers) {
+    if (w.done) continue;
+    if (w.delay > 0) { w.delay--; continue; }
+    const pol = w.isOpt ? piOpt : piCalm;
+    const tr = getTransitions(w.r, w.c, pol[sid(w.r, w.c)], pSlip, iso);
+    let u = Math.random(), acc = 0, chosen = tr[0];
+    for (const item of tr) { acc += item[0]; if (u <= acc) { chosen = item; break; } }
+    const ns = chosen[1];
+    w.r = Math.floor(ns / COLS);
+    w.c = ns % COLS;
+    if (chosen[3]) {
+      w.done = true;
+      w.won = isGoal(w.r, w.c);
+      if (w.isOpt) { survStats.optTot++; if (w.won) survStats.optWin++; }
+      else { survStats.naiveTot++; if (w.won) survStats.naiveWin++; }
+    }
+  }
+  const oStr = survStats.optTot ? `${Math.round(100*survStats.optWin/survStats.optTot)}%` : '--';
+  const nStr = survStats.naiveTot ? `${Math.round(100*survStats.naiveWin/survStats.naiveTot)}%` : '--';
+  document.getElementById('stSurv').textContent = `${oStr} vs ${nStr}`;
+}
+
+const padX = 24, padY = 20;
+const cellW = Math.floor((cv.width - 2 * padX) / COLS);
+const cellH = Math.floor((cv.height - 2 * padY) / ROWS);
+
+function valColor(v) {
+  const t = Math.max(0, Math.min(1, (v + 30) / 68));
+  const hue = 205 - t * 65; // slate-blue -> vibrant emerald-teal
+  const lig = 14 + t * 24;
+  return `hsl(${hue}, 62%, ${lig}%)`;
+}
+
+function draw() {
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const optPath = traceGreedyPath(piOpt);
+
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const s = sid(r, c);
+      const x = padX + c * cellW, y = padY + r * cellH;
+      if (isCliff(r, c)) {
+        ctx.fillStyle = '#450a0a';
+      } else if (walls.has(s)) {
+        ctx.fillStyle = '#334155';
+      } else if (isGoal(r, c)) {
+        ctx.fillStyle = '#065f46';
+      } else {
+        ctx.fillStyle = valColor(V[s]);
+      }
+      ctx.fillRect(x + 2, y + 2, cellW - 4, cellH - 4);
+      ctx.strokeStyle = '#1e293b';
+      ctx.strokeRect(x + 2, y + 2, cellW - 4, cellH - 4);
+
+      ctx.textAlign = 'center';
+      if (isCliff(r, c)) {
+        ctx.fillStyle = '#f87171';
+        ctx.font = '700 11px monospace';
+        ctx.fillText('CLIFF -80', x + cellW / 2, y + cellH / 2 + 4);
+      } else if (walls.has(s)) {
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '700 11px monospace';
+        ctx.fillText('WALL', x + cellW / 2, y + cellH / 2 + 4);
+      } else if (isGoal(r, c)) {
+        ctx.fillStyle = '#34d399';
+        ctx.font = '700 13px monospace';
+        ctx.fillText('GOAL +40', x + cellW / 2, y + cellH / 2 + 5);
+      } else {
+        ctx.fillStyle = '#e2e8f0';
+        ctx.font = '700 22px system-ui';
+        ctx.fillText(ARROWS[piOpt[s]], x + cellW / 2, y + cellH / 2 + 2);
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '10px monospace';
+        ctx.fillText(V[s].toFixed(1), x + cellW / 2, y + cellH - 9);
+      }
+      if (r === START[0] && c === START[1]) {
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(x + 4, y + 4, cellW - 8, cellH - 8);
+        ctx.lineWidth = 1;
+        ctx.fillStyle = '#38bdf8';
+        ctx.font = '700 10px monospace';
+        ctx.fillText('START', x + cellW / 2, y + 15);
+      }
+    }
+  }
+  ctx.textAlign = 'left';
+
+  // Overlay intended Optimal Bellman Spine
+  if (optPath.length > 1) {
+    ctx.beginPath();
+    ctx.strokeStyle = '#34d399aa';
+    ctx.lineWidth = 3.2;
+    optPath.forEach(([r, c], idx) => {
+      const px = padX + (c + 0.5) * cellW, py = padY + (r + 0.5) * cellH;
+      if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+  }
+
+  // Draw live stochastic walkers
+  for (const w of walkers) {
+    if (w.delay > 0) continue;
+    w.x += (w.c - w.x) * 0.35;
+    w.y += (w.r - w.y) * 0.35;
+    const px = padX + (w.x + 0.5) * cellW + (w.isOpt ? -6 : 6);
+    const py = padY + (w.y + 0.5) * cellH + (w.isOpt ? -6 : 6);
+    ctx.beginPath();
+    ctx.arc(px, py, 6.5, 0, Math.PI * 2);
+    ctx.fillStyle = w.isOpt ? '#34d399' : '#fb7185';
+    ctx.fill();
+    ctx.strokeStyle = '#090e18';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+  }
+}
+
+cv.addEventListener('click', (e) => {
+  const rect = cv.getBoundingClientRect();
+  const mx = (e.clientX - rect.left) * (cv.width / rect.width);
+  const my = (e.clientY - rect.top) * (cv.height / rect.height);
+  const c = Math.floor((mx - padX) / cellW);
+  const r = Math.floor((my - padY) / cellH);
+  if (r < 0 || r >= ROWS - 1 || c < 0 || c >= COLS) return;
+  if ((r === START[0] && c === START[1]) || isGoal(r, c)) return;
+  const s = sid(r, c);
+  if (walls.has(s)) walls.delete(s); else walls.add(s);
+  recompute();
+});
+
+document.getElementById('rngSlip').oninput = (e) => {
+  pSlip = parseInt(e.target.value, 10) / 100;
+  document.getElementById('lblSlip').textContent = Math.round(pSlip * 100) + '%';
+  recompute();
+};
+document.getElementById('rngGam').oninput = (e) => {
+  gamma = parseFloat(e.target.value);
+  document.getElementById('lblGam').textContent = gamma.toFixed(2);
+  recompute();
+};
+document.getElementById('selWind').onchange = (e) => { windMode = e.target.value; recompute(); };
+document.getElementById('btnLaunch').onclick = launchWalkers;
+document.getElementById('btnClearWalls').onclick = () => { walls.clear(); walkers = []; recompute(); };
+
+let tick = 0;
+function loop() {
+  tick++;
+  if (walkers.length > 0) {
+    if (tick % 14 === 0) stepWalkers();
+    draw();
+  }
+  requestAnimationFrame(loop);
+}
+
+recompute();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

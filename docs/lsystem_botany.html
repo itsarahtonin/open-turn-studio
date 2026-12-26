@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>L-System Botanical Conservatory</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .stage-wrap {
+      content-visibility: auto;
+      contain-intrinsic-size: auto none auto 272px;
+    }
+    .bot-canvas {
+      display: block;
+      width: 100%;
+      height: 272px;
+    }
+    .b-btn {
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0 select-none">
+  <div class="py-1.5 space-y-2">
+    <!-- Top bar -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
+      <div class="flex flex-wrap items-center gap-1" role="tablist" aria-label="L-System botanical specimens">
+        <button data-p="0" role="tab" aria-selected="true" class="b-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Fractal Fern</button>
+        <button data-p="1" role="tab" aria-selected="false" class="b-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Golden Canopy</button>
+        <button data-p="2" role="tab" aria-selected="false" class="b-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Seaweed Frond</button>
+        <button data-p="3" role="tab" aria-selected="false" class="b-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Symmetry Bush</button>
+      </div>
+
+      <div class="flex items-center gap-1.5 text-xs">
+        <button id="btn-breeze" type="button" class="b-btn px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)]">Pause Breeze</button>
+      </div>
+    </div>
+
+    <!-- Canvas -->
+    <div id="stage-wrap" class="stage-wrap relative rounded-md overflow-hidden border border-[var(--card-border)]">
+      <canvas id="botany" class="bot-canvas" aria-label="Interactive L-system fractal botanical plant swaying gently in a breeze."></canvas>
+      <div id="hud-pill" class="pointer-events-none absolute top-2 left-2 px-2 py-0.5 rounded text-xs font-mono tabular-nums border border-[var(--card-border)] bg-[var(--card)]/85 text-[var(--foreground)] backdrop-blur-sm">
+        X → F+[[X]-X]-F[-FX]+X
+      </div>
+    </div>
+
+    <!-- Angle slider & grammar readout -->
+    <div class="flex flex-wrap items-center justify-between gap-3 text-xs">
+      <label class="flex items-center gap-2 text-[var(--muted-foreground)] flex-1 min-w-[190px]">
+        <span class="shrink-0">Branch angle</span>
+        <input id="ang-slider" type="range" min="12" max="45" step="0.5" value="25" class="w-full accent-[var(--primary)]" />
+        <span id="ang-val" class="font-mono tabular-nums text-[var(--foreground)] w-11 text-right">25.0°</span>
+      </label>
+      <span id="seg-stat" class="font-mono tabular-nums text-[var(--muted-foreground)] shrink-0"></span>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const PLANTS = [
+        {
+          name: 'Fractal Fern',
+          axiom: 'X',
+          rules: { X: 'F+[[X]-X]-F[-FX]+X', F: 'FF' },
+          iters: 5,
+          angle: 25,
+          startDeg: -72,
+          ruleStr: 'X → F+[[X]-X]-F[-FX]+X · F → FF'
+        },
+        {
+          name: 'Golden Canopy',
+          axiom: 'X',
+          rules: { X: 'F[+X][-X]FX', F: 'FF' },
+          iters: 6,
+          angle: 27.5,
+          startDeg: -90,
+          ruleStr: 'X → F[+X][-X]FX · F → FF'
+        },
+        {
+          name: 'Seaweed Frond',
+          axiom: 'F',
+          rules: { F: 'FF-[-F+F+F]+[+F-F-F]' },
+          iters: 4,
+          angle: 22.5,
+          startDeg: -84,
+          ruleStr: 'F → FF-[-F+F+F]+[+F-F-F]'
+        },
+        {
+          name: 'Symmetry Bush',
+          axiom: 'F',
+          rules: { F: 'F[+F]F[-F][F]' },
+          iters: 4,
+          angle: 20,
+          startDeg: -90,
+          ruleStr: 'F → F[+F]F[-F][F]'
+        }
+      ];
+
+      const canvas = document.getElementById('botany');
+      const stage = document.getElementById('stage-wrap');
+      const ctx = canvas.getContext('2d');
+      const hud = document.getElementById('hud-pill');
+      const slider = document.getElementById('ang-slider');
+      const angVal = document.getElementById('ang-val');
+      const segStat = document.getElementById('seg-stat');
+      const tabBtns = Array.from(document.querySelectorAll('.b-btn[data-p]'));
+      const btnBreeze = document.getElementById('btn-breeze');
+
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+      let width = 620;
+      const height = 272;
+      let isLight = false;
+      let curIdx = 0;
+      let branchDeg = 25;
+      let expanded = '';
+      let breezeOn = !reducedMotion.matches;
+      let offscreenPaused = false;
+      let rafId = null;
+      let tWind = 0;
+
+      function detectLight() {
+        if (document.documentElement.classList.contains('light')) return true;
+        if (document.documentElement.classList.contains('dark')) return false;
+        const bg = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+        const m = bg.match(/\d+/g);
+        if (m && m.length >= 3) return (0.2126 * +m[0] + 0.7152 * +m[1] + 0.0722 * +m[2]) > 140;
+        return window.matchMedia('(prefers-color-scheme: light)').matches;
+      }
+
+      function expandGrammar(plant) {
+        let s = plant.axiom;
+        for (let k = 0; k < plant.iters; k++) {
+          let nxt = '';
+          for (let i = 0; i < s.length; i++) {
+            const ch = s[i];
+            nxt += plant.rules[ch] || ch;
+          }
+          s = nxt;
+        }
+        return s;
+      }
+
+      // Trace segments in unit space (with subtle wind sway) so we can auto-frame cleanly
+      function tracePlant(str, angleDeg, startDeg, windPhase) {
+        const baseRad = (angleDeg * Math.PI) / 180;
+        const sway = breezeOn ? Math.sin(windPhase) * 0.022 : 0;
+        let x = 0, y = 0, ang = (startDeg * Math.PI) / 180;
+        let depth = 0, maxDepth = 1;
+        const stack = [];
+        const segs = [];
+        const tips = [];
+        let minX = 0, maxX = 0, minY = 0, maxY = 0;
+
+        for (let i = 0; i < str.length; i++) {
+          const ch = str[i];
+          if (ch === 'F') {
+            const nx = x + Math.cos(ang);
+            const ny = y + Math.sin(ang);
+            segs.push([x, y, nx, ny, depth]);
+            x = nx; y = ny;
+            if (x < minX) minX = x; if (x > maxX) maxX = x;
+            if (y < minY) minY = y; if (y > maxY) maxY = y;
+          } else if (ch === '+') {
+            ang += baseRad + sway * (0.3 + depth * 0.14);
+          } else if (ch === '-') {
+            ang -= baseRad - sway * (0.3 + depth * 0.14);
+          } else if (ch === '[') {
+            stack.push([x, y, ang, depth]);
+            depth++;
+            if (depth > maxDepth) maxDepth = depth;
+          } else if (ch === ']') {
+            tips.push([x, y, depth]);
+            const prev = stack.pop();
+            if (prev) { x = prev[0]; y = prev[1]; ang = prev[2]; depth = prev[3]; }
+          }
+        }
+        return { segs, tips, minX, maxX, minY, maxY, maxDepth };
+      }
+
+      function draw() {
+        isLight = detectLight();
+        ctx.fillStyle = isLight ? '#F6F4EE' : '#0B101C';
+        ctx.fillRect(0, 0, width, height);
+
+        const plant = PLANTS[curIdx];
+        const tr = tracePlant(expanded, branchDeg, plant.startDeg, tWind);
+        const spanX = Math.max(1, tr.maxX - tr.minX);
+        const spanY = Math.max(1, tr.maxY - tr.minY);
+        const scale = Math.min((width - 48) / spanX, (height - 34) / spanY);
+        const ox = width * 0.5 - ((tr.minX + tr.maxX) * 0.5) * scale;
+        const oy = height - 14 - tr.maxY * scale;
+
+        // Subtle botanical baseline
+        ctx.strokeStyle = isLight ? 'rgba(120, 102, 68, 0.22)' : 'rgba(205, 176, 118, 0.18)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(width * 0.22, height - 14);
+        ctx.lineTo(width * 0.78, height - 14);
+        ctx.stroke();
+
+        // Draw branches tapered by nesting depth (bark gold -> sea-glass cyan)
+        const maxD = Math.max(1, tr.maxDepth);
+        ctx.lineCap = 'round';
+        for (let i = 0; i < tr.segs.length; i++) {
+          const [x0, y0, x1, y1, d] = tr.segs[i];
+          const u = d / maxD;
+          ctx.strokeStyle = isLight
+            ? `hsl(${38 + u * 145}, 62%, ${32 + u * 12}%)`
+            : `hsl(${38 + u * 145}, 74%, ${54 + u * 14}%)`;
+          ctx.lineWidth = Math.max(0.75, 2.6 * (1 - u * 0.68));
+          ctx.beginPath();
+          ctx.moveTo(ox + x0 * scale, oy + y0 * scale);
+          ctx.lineTo(ox + x1 * scale, oy + y1 * scale);
+          ctx.stroke();
+        }
+
+        // Delicate luminous blossom dots on outer tips
+        ctx.fillStyle = isLight ? 'rgba(214, 69, 56, 0.58)' : 'rgba(245, 185, 81, 0.62)';
+        const stepTip = Math.max(1, Math.floor(tr.tips.length / 260));
+        for (let i = 0; i < tr.tips.length; i += stepTip) {
+          const [tx, ty] = tr.tips[i];
+          ctx.beginPath();
+          ctx.arc(ox + tx * scale, oy + ty * scale, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        segStat.textContent = `${tr.segs.length.toLocaleString()} segments · gen ${plant.iters}`;
+      }
+
+      function tick() {
+        if (!breezeOn || offscreenPaused) { rafId = null; return; }
+        tWind += 0.032;
+        draw();
+        rafId = requestAnimationFrame(tick);
+      }
+
+      function ensureLoop() {
+        if (breezeOn && !offscreenPaused && rafId === null) rafId = requestAnimationFrame(tick);
+      }
+
+      function stopLoop() {
+        if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+      }
+
+      function selectPlant(idx) {
+        curIdx = idx;
+        const p = PLANTS[idx];
+        branchDeg = p.angle;
+        slider.value = String(branchDeg);
+        angVal.textContent = `${branchDeg.toFixed(1)}°`;
+        expanded = expandGrammar(p);
+        hud.textContent = p.ruleStr;
+        tabBtns.forEach((btn, i) => {
+          const active = i === idx;
+          btn.setAttribute('aria-selected', String(active));
+          btn.className = active
+            ? 'b-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium'
+            : 'b-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]';
+        });
+        draw();
+        ensureLoop();
+      }
+
+      tabBtns.forEach((btn, idx) => btn.addEventListener('click', () => selectPlant(idx)));
+      slider.addEventListener('input', () => {
+        branchDeg = Number(slider.value);
+        angVal.textContent = `${branchDeg.toFixed(1)}°`;
+        draw();
+      });
+      btnBreeze.addEventListener('click', () => {
+        breezeOn = !breezeOn;
+        btnBreeze.textContent = breezeOn ? 'Pause Breeze' : 'Play Breeze';
+        if (breezeOn) ensureLoop();
+        else { stopLoop(); draw(); }
+      });
+
+      function resize() {
+        const rect = stage.getBoundingClientRect();
+        width = Math.max(280, Math.floor(rect.width || 620));
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        draw();
+      }
+
+      if ('contentVisibility' in document.documentElement.style) {
+        stage.addEventListener('contentvisibilityautostatechange', (e) => {
+          offscreenPaused = Boolean(e.skipped);
+          if (offscreenPaused) stopLoop();
+          else ensureLoop();
+        });
+      } else if ('IntersectionObserver' in window) {
+        const io = new IntersectionObserver((entries) => {
+          entries.forEach(entry => {
+            offscreenPaused = !entry.isIntersecting;
+            if (offscreenPaused) stopLoop();
+            else ensureLoop();
+          });
+        }, { rootMargin: '160px' });
+        io.observe(stage);
+      }
+
+      window.addEventListener('themechange', draw);
+      window.addEventListener('resize', resize);
+
+      btnBreeze.textContent = breezeOn ? 'Pause Breeze' : 'Play Breeze';
+      resize();
+      selectPlant(0);
+    })();
+  </script>
+</body>
+</html>

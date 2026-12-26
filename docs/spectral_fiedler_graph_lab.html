@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 878 — Spectral Graph Cuts &amp; Fiedler Vector Studio</title>
+<style>
+  :root { --bg: #070b14; --panel: #0f172a; --border: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --cyan: #38bdf8; --amber: #fbbf24; --emerald: #34d399; --rose: #fb7185; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  header { text-align: center; max-width: 960px; }
+  h1 { font-size: 1.42rem; background: linear-gradient(90deg, #38bdf8, #34d399, #fbbf24); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin-top: 4px; }
+  .grid { display: grid; grid-template-columns: 520px 380px; gap: 16px; max-width: 920px; width: 100%; }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .card h2 { font-size: 0.9rem; color: var(--cyan); text-transform: uppercase; letter-spacing: 0.08em; }
+  canvas { width: 100%; background: #020617; border: 1px solid #1e293b; border-radius: 10px; display: block; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { background: #1e293b; color: var(--text); border: 1px solid #334155; padding: 6px 11px; border-radius: 8px; cursor: pointer; font-size: 0.81rem; font-weight: 600; }
+  button:hover { border-color: var(--cyan); }
+  button.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+  .row { display: flex; align-items: center; gap: 10px; font-size: 0.83rem; color: var(--muted); }
+  .row input { flex: 1; accent-color: var(--emerald); }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .stat { background: #020617; border: 1px solid #1e293b; border-radius: 9px; padding: 8px 10px; }
+  .stat .k { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; }
+  .stat .v { font-size: 0.98rem; font-weight: 700; font-family: Consolas, monospace; margin-top: 2px; }
+  .hint { font-size: 0.78rem; color: var(--muted); line-height: 1.48; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DCCCLXXVIII (878) — Spectral Graph Partitioning, Fiedler Vector &amp; Cheeger Studio</h1>
+  <div class="sub">Exact Normalized Laplacian L_sym Jacobi Solver · Morph Between Circle/Spring Layout &amp; (v₂, v₃) Spectral Eigenmap · Dashed Crimson = Optimal Cut Edges</div>
+</header>
+<div class="grid">
+  <div class="card">
+    <h2>Graph Topology &amp; Spectral Eigenmap</h2>
+    <canvas id="gCanvas" width="490" height="390"></canvas>
+    <div class="row">
+      <span>Morph to Spectral (v₂, v₃) = <strong id="m-val" style="color:#34d399">100%</strong></span>
+      <input id="sl-m" type="range" min="0" max="100" value="100">
+    </div>
+    <div class="controls">
+      <button id="g-sbm" class="active">2-Community SBM</button>
+      <button id="g-bar">Barbell (7+7)</button>
+      <button id="g-cave">3-Clique Caveman</button>
+      <button id="g-pet">Petersen Graph</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Cheeger Inequality &amp; Fiedler Spectrum</h2>
+    <div class="stats">
+      <div class="stat"><div class="k">Fiedler λ₂</div><div class="v" id="st-l2" style="color:#38bdf8">—</div></div>
+      <div class="stat"><div class="k">Sweep Cut φ(S*)</div><div class="v" id="st-phi" style="color:#34d399">—</div></div>
+      <div class="stat"><div class="k">Lower Bd λ₂/2</div><div class="v" id="st-lb" style="color:#94a3b8">—</div></div>
+      <div class="stat"><div class="k">Upper Bd √(2λ₂)</div><div class="v" id="st-ub" style="color:#fbbf24">—</div></div>
+    </div>
+    <canvas id="eigCanvas" width="350" height="190"></canvas>
+    <div class="hint">
+      <strong>Cheeger's Theorem:</strong> <code>λ₂ / 2 ≤ φ(G) ≤ √(2 λ₂)</code>. The second-smallest eigenvector <code>v₂</code> of the normalized Laplacian embeds densely connected communities at opposite ends of the real line—revealing hidden structure even when vertex indices are randomly scrambled!
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+  function jacobi(A) {
+    const n = A.length;
+    const M = A.map(r => r.slice());
+    const V = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 1 : 0)));
+    for (let sw = 0; sw < 55; sw++) {
+      let mx = 0;
+      for (let p = 0; p < n - 1; p++) {
+        for (let q = p + 1; q < n; q++) {
+          const apq = M[p][q];
+          if (Math.abs(apq) > mx) mx = Math.abs(apq);
+          if (Math.abs(apq) < 1e-11) continue;
+          const tau = (M[q][q] - M[p][p]) / (2 * apq);
+          const t = tau >= 0 ? 1 / (tau + Math.hypot(1, tau)) : -1 / (-tau + Math.hypot(1, tau));
+          const c = 1 / Math.hypot(1, t), s = t * c;
+          M[p][p] -= t * apq; M[q][q] += t * apq; M[p][q] = M[q][p] = 0;
+          for (let k = 0; k < n; k++) if (k !== p && k !== q) {
+            const mp = M[k][p], mq = M[k][q];
+            M[k][p] = M[p][k] = c * mp - s * mq;
+            M[k][q] = M[q][k] = s * mp + c * mq;
+          }
+          for (let k = 0; k < n; k++) {
+            const vp = V[k][p], vq = V[k][q];
+            V[k][p] = c * vp - s * vq; V[k][q] = s * vp + c * vq;
+          }
+        }
+      }
+      if (mx < 1e-11) break;
+    }
+    const vals = M.map((r, i) => r[i]);
+    const ord = vals.map((_, i) => i).sort((a, b) => vals[a] - vals[b]);
+    return {
+      eigs: ord.map(i => vals[i]),
+      vecs: ord.map(i => Array.from({ length: n }, (_, r) => V[r][i]))
+    };
+  }
+
+  function makeGraph(kind) {
+    let n = 0, A = [];
+    const init = (sz) => { n = sz; A = Array.from({ length: sz }, () => new Array(sz).fill(0)); };
+    const edge = (u, v) => { A[u][v] = A[v][u] = 1; };
+    if (kind === 'sbm') {
+      init(24);
+      let s = 878;
+      const rnd = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+        const same = (i < 12) === (j < 12);
+        if (rnd() < (same ? 0.55 : 0.05)) edge(i, j);
+      }
+      // Guarantee connectivity
+      for (let i = 0; i < 11; i++) { edge(i, i + 1); edge(12 + i, 13 + i); }
+      edge(5, 17);
+    } else if (kind === 'bar') {
+      init(14);
+      for (let b = 0; b < 2; b++) for (let i = 0; i < 7; i++) for (let j = i + 1; j < 7; j++) edge(b * 7 + i, b * 7 + j);
+      edge(6, 7);
+    } else if (kind === 'cave') {
+      init(18);
+      for (let c = 0; c < 3; c++) for (let i = 0; i < 6; i++) for (let j = i + 1; j < 6; j++) edge(c * 6 + i, c * 6 + j);
+      edge(0, 6); edge(7, 12); edge(13, 1);
+    } else {
+      init(10);
+      for (let i = 0; i < 5; i++) {
+        edge(i, (i + 1) % 5); edge(5 + i, 5 + (i + 2) % 5); edge(i, 5 + i);
+      }
+    }
+    return A;
+  }
+
+  let curKind = 'sbm';
+  let morph = 1.0;
+  let state = null;
+
+  function analyze(kind) {
+    const A = makeGraph(kind), n = A.length;
+    const deg = A.map(r => r.reduce((a, b) => a + b, 0));
+    const invS = deg.map(d => d > 0 ? 1 / Math.sqrt(d) : 0);
+    const Lsym = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => (i === j ? 1 : 0) - A[i][j] * invS[i] * invS[j]));
+    const { eigs, vecs } = jacobi(Lsym);
+    const v2 = vecs[1].map((v, i) => v * invS[i]);
+    const v3 = vecs[2].map((v, i) => v * invS[i]);
+    // Sweep cut
+    const ord = Array.from({ length: n }, (_, i) => i).sort((a, b) => v2[a] - v2[b]);
+    const totV = deg.reduce((a, b) => a + b, 0);
+    const inS = new Uint8Array(n);
+    let vol = 0, cut = 0, bestPhi = 1e9, bestSet = new Set();
+    const curSet = new Set();
+    for (let k = 0; k < n - 1; k++) {
+      const u = ord[k]; inS[u] = 1; curSet.add(u); vol += deg[u];
+      for (let v = 0; v < n; v++) if (A[u][v]) cut += inS[v] ? -1 : 1;
+      const den = Math.min(vol, totV - vol);
+      if (den > 0 && cut / den < bestPhi) { bestPhi = cut / den; bestSet = new Set(curSet); }
+    }
+    const normRange = (arr) => {
+      const mn = Math.min(...arr), mx = Math.max(...arr), sp = Math.max(1e-6, mx - mn);
+      return arr.map(v => -1 + 2 * (v - mn) / sp);
+    };
+    const sx = normRange(v2), sy = normRange(v3);
+    const circ = Array.from({ length: n }, (_, i) => {
+      const ang = (i / n) * Math.PI * 2;
+      return [Math.cos(ang) * 0.85, Math.sin(ang) * 0.85];
+    });
+    state = { A, n, eigs, v2, sx, sy, circ, bestPhi, bestSet };
+    const l2 = eigs[1];
+    document.getElementById('st-l2').textContent = l2.toFixed(4);
+    document.getElementById('st-phi').textContent = bestPhi.toFixed(4);
+    document.getElementById('st-lb').textContent = (0.5 * l2).toFixed(4);
+    document.getElementById('st-ub').textContent = Math.sqrt(2 * Math.max(0, l2)).toFixed(4);
+    render();
+  }
+
+  const gCtx = document.getElementById('gCanvas').getContext('2d');
+  const eCtx = document.getElementById('eigCanvas').getContext('2d');
+
+  function render() {
+    const { A, n, eigs, v2, sx, sy, circ, bestSet } = state;
+    const W = 490, H = 390;
+    gCtx.fillStyle = '#020617'; gCtx.fillRect(0, 0, W, H);
+    const pos = Array.from({ length: n }, (_, i) => [
+      W / 2 + ((1 - morph) * circ[i][0] + morph * sx[i]) * (W * 0.40),
+      H / 2 - ((1 - morph) * circ[i][1] + morph * sy[i]) * (H * 0.39)
+    ]);
+
+    for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (A[i][j]) {
+      const isCut = bestSet.has(i) !== bestSet.has(j);
+      gCtx.save();
+      gCtx.strokeStyle = isCut ? '#fb7185' : 'rgba(148,163,184,0.28)';
+      gCtx.lineWidth = isCut ? 2.2 : 1.1;
+      if (isCut) gCtx.setLineDash([5, 4]);
+      gCtx.beginPath(); gCtx.moveTo(pos[i][0], pos[i][1]); gCtx.lineTo(pos[j][0], pos[j][1]); gCtx.stroke();
+      gCtx.restore();
+    }
+    for (let i = 0; i < n; i++) {
+      const inA = bestSet.has(i);
+      gCtx.fillStyle = inA ? '#38bdf8' : '#fbbf24';
+      gCtx.beginPath(); gCtx.arc(pos[i][0], pos[i][1], 7.5, 0, Math.PI * 2); gCtx.fill();
+      gCtx.strokeStyle = '#020617'; gCtx.lineWidth = 1.5; gCtx.stroke();
+      gCtx.fillStyle = '#020617'; gCtx.font = 'bold 9px Consolas';
+      gCtx.fillText(String(i), pos[i][0] - (i >= 10 ? 5.5 : 3), pos[i][1] + 3);
+    }
+
+    // Spectrum bar chart
+    const EW = 350, EH = 190;
+    eCtx.fillStyle = '#020617'; eCtx.fillRect(0, 0, EW, EH);
+    const bw = (EW - 24) / n;
+    eigs.forEach((lam, i) => {
+      const h = Math.max(2, (lam / 2.05) * (EH - 34));
+      eCtx.fillStyle = i === 1 ? '#34d399' : (i === 0 ? '#64748b' : '#38bdf8');
+      eCtx.fillRect(12 + i * bw, EH - 20 - h, Math.max(2, bw - 2), h);
+    });
+    eCtx.fillStyle = '#94a3b8'; eCtx.font = '10px Consolas';
+    eCtx.fillText('Normalized Laplacian Spectrum λ₁=0, λ₂ (Emerald) ... λₙ ≤ 2', 12, 14);
+  }
+
+  ['sbm', 'bar', 'cave', 'pet'].forEach(k => {
+    document.getElementById('g-' + k).addEventListener('click', () => {
+      ['sbm', 'bar', 'cave', 'pet'].forEach(o => document.getElementById('g-' + o).classList.remove('active'));
+      document.getElementById('g-' + k).classList.add('active');
+      curKind = k; analyze(k);
+    });
+  });
+  document.getElementById('sl-m').addEventListener('input', e => {
+    morph = Number(e.target.value) / 100;
+    document.getElementById('m-val').textContent = e.target.value + '%';
+    render();
+  });
+  analyze('sbm');
+})();
+</script>
+</body>
+</html>

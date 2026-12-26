@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DCCXXXII (732) — Live Neural ODE &amp; Pontryagin Adjoint Flow Studio</title>
+<style>
+  :root {
+    --bg: #080d1a;
+    --panel: #10192d;
+    --border: #243558;
+    --text: #e8eefc;
+    --muted: #8fa2c9;
+    --trueCol: #facc15;
+    --predCol: #38bdf8;
+    --extCol: #34d399;
+    --adjCol: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 18px;
+    background: radial-gradient(circle at 80% 0%, #162547 0%, #080d1a 65%);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, sans-serif;
+  }
+  .wrap { max-width: 1140px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    gap: 10px; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--border);
+  }
+  h1 { margin: 0; font-size: 1.32rem; }
+  .sub { font-size: 0.83rem; color: var(--muted); margin-top: 3px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
+  button {
+    background: #1a2947; color: var(--text); border: 1px solid #354c7c;
+    padding: 7px 12px; border-radius: 8px; font-size: 0.82rem; font-weight: 600; cursor: pointer;
+  }
+  button:hover { border-color: var(--predCol); background: #22355c; }
+  button.primary { background: linear-gradient(135deg, #0284c7, #2563eb); border-color: #93c5fd; }
+  button.active { background: linear-gradient(135deg, #059669, #10b981); border-color: #6ee7b7; color: #052e16; }
+
+  .metrics {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+    gap: 10px; margin-bottom: 14px;
+  }
+  .mcard { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; }
+  .mlbl { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .mval { font-size: 1.2rem; font-weight: 800; margin-top: 2px; }
+
+  .grid { display: grid; grid-template-columns: 1.45fr 1fr; gap: 14px; }
+  @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
+  .ptitle {
+    font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted);
+    margin: 0 0 8px 0; display: flex; justify-content: space-between; align-items: center;
+  }
+  canvas { width: 100%; display: block; border-radius: 8px; background: #050912; border: 1px solid #1d2c4a; }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 0.78rem; margin-top: 8px; color: var(--muted); }
+  .sw { display: inline-flex; align-items: center; gap: 5px; }
+  .sw i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+  .note { margin-top: 10px; font-size: 0.8rem; color: var(--muted); line-height: 1.5; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act DCCXXXII (732) &mdash; Live Neural ODE &amp; Pontryagin Adjoint Flow Studio</h1>
+      <div class="sub">Real-time in-browser Continuous-Time Neural ODE trained purely by backward Adjoint ODE integration (<code>da/dt = &minus;(df/dz)<sup>T</sup>a</code>) &amp; Adam</div>
+    </div>
+    <div class="toolbar">
+      <button class="active" id="btnToggle">Pause Training</button>
+      <button id="btnStep10">+10 Adjoint Steps</button>
+      <button class="primary" id="btnReset">Re-Init Weights</button>
+    </div>
+  </header>
+
+  <div class="metrics">
+    <div class="mcard"><div class="mlbl">Adjoint Epoch</div><div class="mval" id="mEpoch">0</div></div>
+    <div class="mcard"><div class="mlbl">Trajectory MSE Loss</div><div class="mval" id="mLoss" style="color:#38bdf8">&mdash;</div></div>
+    <div class="mcard"><div class="mlbl">Future Extrapolation RMSE</div><div class="mval" id="mExt" style="color:#34d399">&mdash;</div></div>
+    <div class="mcard"><div class="mlbl">Vector Field Params</div><div class="mval" id="mParams" style="color:#facc15">62 (O(1) Mem)</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="panel">
+      <div class="ptitle">
+        <span>2D Phase Space: Learned Vector Field f<sub>&theta;</sub>(z) &amp; Continuous Trajectory</span>
+        <select id="dynSel" style="background:#0c1426;color:#e6eefc;border:1px solid #354c7c;border-radius:6px;padding:3px 7px;">
+          <option value="cubic" selected>Damped Cubic Spiral</option>
+          <option value="vdp">Van der Pol Limit Cycle</option>
+          <option value="harmonic">Anisotropic Vortex</option>
+        </select>
+      </div>
+      <canvas id="phaseCanvas" width="600" height="480"></canvas>
+      <div class="legend">
+        <span class="sw"><i style="background:#facc15"></i>True Observations [0, T]</span>
+        <span class="sw"><i style="background:#38bdf8"></i>Neural ODE Fit [0, T]</span>
+        <span class="sw"><i style="background:#34d399"></i>Unseen Future Forecast (T, 1.5T]</span>
+        <span class="sw"><i style="background:#fb7185"></i>Click Canvas to Launch Test Particle!</span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="ptitle"><span>Log<sub>10</sub> Training Loss &amp; Adjoint Equations</span></div>
+      <canvas id="lossCanvas" width="380" height="250"></canvas>
+      <div class="note">
+        <strong>Continuous-Depth Backpropagation:</strong><br>
+        Instead of storing every RK4 intermediate layer in memory, the Neural ODE integrates <em>backward</em> from <code>t<sub>N</sub> &rarr; t<sub>0</sub></code> solving the coupled Pontryagin Adjoint ODE:<br>
+        <code>dz/dt = f<sub>&theta;</sub>(z)</code><br>
+        <code>da/dt = &minus;(&part;f/&part;z)<sup>T</sup> a(t)</code><br>
+        <code>d(&part;L/&part;&theta;)/dt = &minus;(&part;f/&part;&theta;)<sup>T</sup> a(t)</code><br>
+        Watch the cyan continuous trajectory bend directly onto the golden ground-truth points as the underlying vector field arrows align across the entire plane! Click anywhere in phase space to drop a pink test particle and watch the learned vector field carry it.
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const H = 12;
+  const N_PARAMS = 5 * H + 2;
+  let theta = new Float64Array(N_PARAMS);
+  let mV = new Float64Array(N_PARAMS);
+  let vV = new Float64Array(N_PARAMS);
+  let epoch = 0;
+  let running = true;
+  let lossHist = [];
+  let dynType = 'cubic';
+  let tsTrain = [], targetsTrain = [], tsExt = [], targetsExt = [];
+  let probeStarts = [];
+  let seed = 73201;
+
+  function rand() {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  }
+  function randn() {
+    return Math.sqrt(-2 * Math.log(Math.max(1e-12, rand()))) * Math.cos(2 * Math.PI * rand());
+  }
+
+  function trueRHS(z) {
+    const x = z[0], y = z[1];
+    if (dynType === 'cubic') {
+      const x3 = x * x * x, y3 = y * y * y;
+      return [-0.15 * x3 + 1.8 * y3, -1.8 * x3 - 0.15 * y3];
+    } else if (dynType === 'vdp') {
+      return [y, 0.75 * (1 - x * x) * y - x];
+    } else {
+      return [-0.22 * x + 1.6 * y, -1.2 * x - 0.12 * y];
+    }
+  }
+
+  function initDataset() {
+    const z0 = dynType === 'vdp' ? [1.35, 0.0] : [1.15, 0.12];
+    const T = dynType === 'vdp' ? 5.2 : 3.0;
+    tsTrain = [];
+    for (let i = 0; i <= 16; i++) tsTrain.push((T * i) / 16);
+    tsExt = [];
+    for (let i = 0; i <= 24; i++) tsExt.push((1.5 * T * i) / 24);
+
+    function roll(ts) {
+      const out = [z0.slice()];
+      let z = z0.slice();
+      for (let k = 0; k < ts.length - 1; k++) {
+        const dt = (ts[k + 1] - ts[k]) / 16;
+        for (let s = 0; s < 16; s++) {
+          const k1 = trueRHS(z);
+          const k2 = trueRHS([z[0] + 0.5 * dt * k1[0], z[1] + 0.5 * dt * k1[1]]);
+          const k3 = trueRHS([z[0] + 0.5 * dt * k2[0], z[1] + 0.5 * dt * k2[1]]);
+          const k4 = trueRHS([z[0] + dt * k3[0], z[1] + dt * k3[1]]);
+          z = [z[0] + (dt / 6) * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]),
+               z[1] + (dt / 6) * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1])];
+        }
+        out.push(z.slice());
+      }
+      return out;
+    }
+    targetsTrain = roll(tsTrain);
+    targetsExt = roll(tsExt);
+    probeStarts = [];
+  }
+
+  function initWeights() {
+    const s1 = Math.sqrt(2 / (2 + H));
+    for (let i = 0; i < 2 * H; i++) theta[i] = randn() * s1;
+    for (let i = 2 * H; i < 3 * H; i++) theta[i] = 0;
+    for (let i = 3 * H; i < 5 * H; i++) theta[i] = randn() * s1;
+    theta[5 * H] = 0; theta[5 * H + 1] = 0;
+    mV.fill(0); vV.fill(0);
+    epoch = 0;
+    lossHist = [];
+    render();
+  }
+
+  function evalF(z) {
+    const x = z[0], y = z[1];
+    let o0 = theta[5 * H], o1 = theta[5 * H + 1];
+    const b1 = 2 * H, w2 = 3 * H;
+    for (let i = 0; i < H; i++) {
+      const h = Math.tanh(theta[2 * i] * x + theta[2 * i + 1] * y + theta[b1 + i]);
+      o0 += theta[w2 + i] * h;
+      o1 += theta[w2 + H + i] * h;
+    }
+    return [o0, o1];
+  }
+
+  function vjp(z, a) {
+    const x = z[0], y = z[1], a0 = a[0], a1 = a[1];
+    const b1 = 2 * H, w2 = 3 * H;
+    const g = new Float64Array(N_PARAMS);
+    g[5 * H] = a0; g[5 * H + 1] = a1;
+    let gz0 = 0, gz1 = 0;
+    for (let i = 0; i < H; i++) {
+      const w10 = theta[2 * i], w11 = theta[2 * i + 1];
+      const h = Math.tanh(w10 * x + w11 * y + theta[b1 + i]);
+      const dh = 1 - h * h;
+      g[w2 + i] = a0 * h;
+      g[w2 + H + i] = a1 * h;
+      const dpre = (a0 * theta[w2 + i] + a1 * theta[w2 + H + i]) * dh;
+      g[2 * i] = dpre * x;
+      g[2 * i + 1] = dpre * y;
+      g[b1 + i] = dpre;
+      gz0 += dpre * w10;
+      gz1 += dpre * w11;
+    }
+    return [[gz0, gz1], g];
+  }
+
+  function integrateNet(z0, ts, sub = 6) {
+    const out = [z0.slice()];
+    let z = z0.slice();
+    for (let k = 0; k < ts.length - 1; k++) {
+      const dt = (ts[k + 1] - ts[k]) / sub;
+      for (let s = 0; s < sub; s++) {
+        const k1 = evalF(z);
+        const k2 = evalF([z[0] + 0.5 * dt * k1[0], z[1] + 0.5 * dt * k1[1]]);
+        const k3 = evalF([z[0] + 0.5 * dt * k2[0], z[1] + 0.5 * dt * k2[1]]);
+        const k4 = evalF([z[0] + dt * k3[0], z[1] + dt * k3[1]]);
+        z = [z[0] + (dt / 6) * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]),
+             z[1] + (dt / 6) * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1])];
+      }
+      out.push(z.slice());
+    }
+    return out;
+  }
+
+  function adjointTrainStep() {
+    const z0 = targetsTrain[0];
+    const m = tsTrain.length;
+    const sub = 5;
+    const traj = integrateNet(z0, tsTrain, sub);
+    let loss = 0;
+    for (let k = 0; k < m; k++) {
+      const dx = traj[k][0] - targetsTrain[k][0], dy = traj[k][1] - targetsTrain[k][1];
+      loss += 0.5 * (dx * dx + dy * dy) / m;
+    }
+
+    const grad = new Float64Array(N_PARAMS);
+    let z = traj[m - 1].slice();
+    let a = [(z[0] - targetsTrain[m - 1][0]) / m, (z[1] - targetsTrain[m - 1][1]) / m];
+
+    function aug(zc, ac) {
+      const f = evalF(zc);
+      const [vz, vth] = vjp(zc, ac);
+      return [f, [-vz[0], -vz[1]], vth];
+    }
+
+    for (let k = m - 1; k > 0; k--) {
+      const h = (tsTrain[k - 1] - tsTrain[k]) / sub;
+      for (let s = 0; s < sub; s++) {
+        const [z1, a1, g1] = aug(z, a);
+        const [z2, a2, g2] = aug([z[0] + 0.5 * h * z1[0], z[1] + 0.5 * h * z1[1]], [a[0] + 0.5 * h * a1[0], a[1] + 0.5 * h * a1[1]]);
+        const [z3, a3, g3] = aug([z[0] + 0.5 * h * z2[0], z[1] + 0.5 * h * z2[1]], [a[0] + 0.5 * h * a2[0], a[1] + 0.5 * h * a2[1]]);
+        const [z4, a4, g4] = aug([z[0] + h * z3[0], z[1] + h * z3[1]], [a[0] + h * a3[0], a[1] + h * a3[1]]);
+        const sc = h / 6;
+        z = [z[0] + sc * (z1[0] + 2 * z2[0] + 2 * z3[0] + z4[0]), z[1] + sc * (z1[1] + 2 * z2[1] + 2 * z3[1] + z4[1])];
+        a = [a[0] + sc * (a1[0] + 2 * a2[0] + 2 * a3[0] + a4[0]), a[1] + sc * (a1[1] + 2 * a2[1] + 2 * a3[1] + a4[1])];
+        for (let j = 0; j < N_PARAMS; j++) {
+          grad[j] -= sc * (g1[j] + 2 * g2[j] + 2 * g3[j] + g4[j]);
+        }
+      }
+      if (k - 1 > 0) {
+        a[0] += (traj[k - 1][0] - targetsTrain[k - 1][0]) / m;
+        a[1] += (traj[k - 1][1] - targetsTrain[k - 1][1]) / m;
+      }
+    }
+
+    epoch++;
+    const lr = epoch > 120 ? 0.015 : 0.035;
+    const b1 = 0.9, b2 = 0.999;
+    const c1 = 1 - Math.pow(b1, epoch), c2 = 1 - Math.pow(b2, epoch);
+    for (let j = 0; j < N_PARAMS; j++) {
+      const gj = Math.max(-5, Math.min(5, grad[j]));
+      mV[j] = b1 * mV[j] + (1 - b1) * gj;
+      vV[j] = b2 * vV[j] + (1 - b2) * gj * gj;
+      theta[j] -= lr * (mV[j] / c1) / (Math.sqrt(vV[j] / c2) + 1e-8);
+    }
+    lossHist.push(loss);
+    if (lossHist.length > 260) lossHist.shift();
+  }
+
+  function render() {
+    const predExt = integrateNet(targetsTrain[0], tsExt, 8);
+    let trLoss = 0;
+    for (let k = 0; k < tsTrain.length; k++) {
+      const dx = predExt[k][0] - targetsExt[k][0], dy = predExt[k][1] - targetsExt[k][1];
+      trLoss += 0.5 * (dx * dx + dy * dy) / tsTrain.length;
+    }
+    let extErr = 0;
+    for (let k = 17; k < tsExt.length; k++) {
+      const dx = predExt[k][0] - targetsExt[k][0], dy = predExt[k][1] - targetsExt[k][1];
+      extErr += dx * dx + dy * dy;
+    }
+    extErr = Math.sqrt(extErr / Math.max(1, tsExt.length - 17));
+
+    document.getElementById('mEpoch').textContent = String(epoch);
+    document.getElementById('mLoss').textContent = trLoss.toExponential(2);
+    document.getElementById('mExt').textContent = extErr.toFixed(4);
+
+    // Phase canvas
+    const cv = document.getElementById('phaseCanvas');
+    const ctx = cv.getContext('2d');
+    const W = cv.width, Hc = cv.height;
+    ctx.clearRect(0, 0, W, Hc);
+    const lim = 2.0;
+    const toX = x => W / 2 + (x / lim) * (W * 0.44);
+    const toY = y => Hc / 2 - (y / lim) * (Hc * 0.44);
+
+    // Axes
+    ctx.strokeStyle = '#1d2c4a'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, Hc / 2); ctx.lineTo(W, Hc / 2); ctx.moveTo(W / 2, 0); ctx.lineTo(W / 2, Hc); ctx.stroke();
+
+    // Learned vector field arrows
+    ctx.strokeStyle = 'rgba(148,163,184,0.32)';
+    ctx.lineWidth = 1.1;
+    for (let gx = -1.7; gx <= 1.71; gx += 0.34) {
+      for (let gy = -1.7; gy <= 1.71; gy += 0.34) {
+        const f = evalF([gx, gy]);
+        const n = Math.hypot(f[0], f[1]) || 1;
+        const len = Math.min(0.22, 0.09 + 0.06 * Math.log1p(n));
+        const px = toX(gx), py = toY(gy);
+        const qx = toX(gx + (f[0] / n) * len), qy = toY(gy + (f[1] / n) * len);
+        ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(qx, qy); ctx.stroke();
+      }
+    }
+
+    // True trajectory (dashed gold)
+    ctx.strokeStyle = 'rgba(250,204,21,0.45)';
+    ctx.setLineDash([5, 4]);
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    targetsExt.forEach((p, i) => { if (i === 0) ctx.moveTo(toX(p[0]), toY(p[1])); else ctx.lineTo(toX(p[0]), toY(p[1])); });
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Learned trajectory [0, T] (cyan) and Extrapolation (T, 1.5T] (emerald)
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    for (let i = 0; i <= 16; i++) {
+      const p = predExt[i];
+      if (i === 0) ctx.moveTo(toX(p[0]), toY(p[1])); else ctx.lineTo(toX(p[0]), toY(p[1]));
+    }
+    ctx.stroke();
+
+    ctx.strokeStyle = '#34d399'; ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    for (let i = 16; i < predExt.length; i++) {
+      const p = predExt[i];
+      if (i === 16) ctx.moveTo(toX(p[0]), toY(p[1])); else ctx.lineTo(toX(p[0]), toY(p[1]));
+    }
+    ctx.stroke();
+
+    // True observation dots
+    for (const p of targetsTrain) {
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath(); ctx.arc(toX(p[0]), toY(p[1]), 4, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // User probe particles
+    for (const ps of probeStarts) {
+      const ptr = integrateNet(ps, tsTrain, 6);
+      ctx.strokeStyle = '#fb7185'; ctx.lineWidth = 2;
+      ctx.beginPath();
+      ptr.forEach((p, i) => { if (i === 0) ctx.moveTo(toX(p[0]), toY(p[1])); else ctx.lineTo(toX(p[0]), toY(p[1])); });
+      ctx.stroke();
+      ctx.fillStyle = '#fb7185';
+      ctx.beginPath(); ctx.arc(toX(ps[0]), toY(ps[1]), 4.5, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Loss chart
+    const lc = document.getElementById('lossCanvas');
+    const lctx = lc.getContext('2d');
+    const Lw = lc.width, Lh = lc.height;
+    lctx.clearRect(0, 0, Lw, Lh);
+    if (lossHist.length > 1) {
+      const logs = lossHist.map(v => Math.log10(Math.max(1e-6, v)));
+      const mn = Math.min(-4, ...logs), mx = Math.max(0.2, ...logs);
+      lctx.strokeStyle = '#1e2f52'; lctx.lineWidth = 1;
+      for (let g = Math.ceil(mn); g <= Math.floor(mx); g++) {
+        const y = Lh - 22 - ((g - mn) / (mx - mn)) * (Lh - 36);
+        lctx.beginPath(); lctx.moveTo(34, y); lctx.lineTo(Lw - 10, y); lctx.stroke();
+        lctx.fillStyle = '#64748b'; lctx.font = '10px Consolas, monospace';
+        lctx.fillText(`1e${g}`, 4, y + 3);
+      }
+      lctx.strokeStyle = '#38bdf8'; lctx.lineWidth = 2.2;
+      lctx.beginPath();
+      logs.forEach((lv, i) => {
+        const x = 36 + (i / (logs.length - 1)) * (Lw - 48);
+        const y = Lh - 22 - ((lv - mn) / (mx - mn)) * (Lh - 36);
+        if (i === 0) lctx.moveTo(x, y); else lctx.lineTo(x, y);
+      });
+      lctx.stroke();
+    }
+  }
+
+  function tick() {
+    if (running && epoch < 260) {
+      adjointTrainStep();
+      render();
+    }
+    requestAnimationFrame(tick);
+  }
+
+  document.getElementById('phaseCanvas').addEventListener('click', e => {
+    const cv = document.getElementById('phaseCanvas');
+    const r = cv.getBoundingClientRect();
+    const px = ((e.clientX - r.left) / r.width) * cv.width;
+    const py = ((e.clientY - r.top) / r.height) * cv.height;
+    const x = ((px - cv.width / 2) / (cv.width * 0.44)) * 2.0;
+    const y = -((py - cv.height / 2) / (cv.height * 0.44)) * 2.0;
+    probeStarts.push([x, y]);
+    if (probeStarts.length > 6) probeStarts.shift();
+    render();
+  });
+
+  document.getElementById('btnToggle').addEventListener('click', e => {
+    running = !running;
+    e.target.textContent = running ? 'Pause Training' : 'Resume Training';
+    e.target.classList.toggle('active', running);
+  });
+  document.getElementById('btnStep10').addEventListener('click', () => {
+    for (let i = 0; i < 10; i++) adjointTrainStep();
+    render();
+  });
+  document.getElementById('btnReset').addEventListener('click', initWeights);
+  document.getElementById('dynSel').addEventListener('change', e => {
+    dynType = e.target.value;
+    initDataset();
+    initWeights();
+  });
+
+  initDataset();
+  initWeights();
+  tick();
+})();
+</script>
+</body>
+</html>

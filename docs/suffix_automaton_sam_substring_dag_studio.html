@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Act 1,820 - Suffix Automaton (SAM) DAWG &amp; Suffix-Link Observatory</title>
+<style>
+:root { --bg:#0a0f18; --card:#121b2a; --border:#283a57; --gold:#f5c451; --cyan:#38bdf8; --purp:#c084fc; --eme:#34d399; --text:#eef5ff; --muted:#97acc9; }
+* { box-sizing:border-box; }
+body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:radial-gradient(circle at top,#152236,var(--bg) 70%); color:var(--text); padding:20px; }
+.wrap { max-width:1100px; margin:0 auto; }
+.head { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:16px 20px; margin-bottom:14px; }
+h1 { margin:0; font-family:Georgia,serif; color:var(--gold); font-size:23px; }
+.sub { color:var(--muted); font-size:13px; margin-top:4px; }
+.bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px; }
+input[type=text] { background:#0c1320; color:var(--text); border:1px solid #3c547a; border-radius:8px; padding:8px 12px; font-size:15px; font-family:Consolas,monospace; width:220px; }
+button { background:#1d2a40; color:var(--text); border:1px solid #384f73; border-radius:8px; padding:7px 12px; font-size:13px; font-weight:600; cursor:pointer; }
+button:hover { background:#2a3c5a; border-color:var(--gold); }
+button.pri { background:var(--gold); color:#111; border-color:var(--gold); }
+.kpi { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:10px; margin-bottom:12px; }
+.k { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:10px; text-align:center; }
+.k b { display:block; font-size:20px; color:var(--cyan); }
+.k span { font-size:11px; color:var(--muted); text-transform:uppercase; }
+.card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:14px; }
+canvas { width:100%; height:auto; display:block; background:#080c14; border:1px solid var(--border); border-radius:10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <h1>Suffix Automaton (SAM) Minimal DAWG Observatory</h1>
+    <div class="sub">Act 1,820 | Cyan solid arrows = character transitions | Dashed purple arcs = suffix links | Every state encodes an exact endpos equivalence class!</div>
+  </div>
+  <div class="bar">
+    <input id="txtIn" type="text" value="abcbc" maxlength="12">
+    <button class="pri" onclick="setStr('abcbc')">abcbc</button>
+    <button onclick="setStr('banana')">banana</button>
+    <button onclick="setStr('abaababa')">Fib: abaababa</button>
+    <button onclick="setStr('abracadabra')">abracadabra</button>
+    <input id="patIn" type="text" value="bc" maxlength="12" style="width:140px;" placeholder="Query pattern">
+    <span id="patRes" class="sub" style="color:var(--eme);font-weight:700;"></span>
+  </div>
+  <div class="kpi">
+    <div class="k"><b id="kN">-</b><span>String Length N</span></div>
+    <div class="k"><b id="kSt">-</b><span>SAM States (&lt;= 2N-1)</span></div>
+    <div class="k"><b id="kTr">-</b><span>Transitions (&lt;= 3N-4)</span></div>
+    <div class="k"><b id="kSub">-</b><span>Distinct Substrings</span></div>
+  </div>
+  <div class="card">
+    <canvas id="cv" width="1040" height="440"></canvas>
+  </div>
+</div>
+<script>
+function buildSAM(s) {
+  const st = [{ next: {}, link: -1, len: 0, occ: 0, clone: false }];
+  let last = 0;
+  for (const ch of s) {
+    const cur = st.length;
+    st.push({ next: {}, link: 0, len: st[last].len + 1, occ: 1, clone: false });
+    let p = last;
+    while (p !== -1 && !(ch in st[p].next)) {
+      st[p].next[ch] = cur;
+      p = st[p].link;
+    }
+    if (p === -1) {
+      st[cur].link = 0;
+    } else {
+      const q = st[p].next[ch];
+      if (st[p].len + 1 === st[q].len) {
+        st[cur].link = q;
+      } else {
+        const cl = st.length;
+        st.push({ next: { ...st[q].next }, link: st[q].link, len: st[p].len + 1, occ: 0, clone: true });
+        while (p !== -1 && st[p].next[ch] === q) {
+          st[p].next[ch] = cl;
+          p = st[p].link;
+        }
+        st[q].link = st[cur].link = cl;
+      }
+    }
+    last = cur;
+  }
+  const ord = st.map((_, i) => i).sort((a, b) => st[b].len - st[a].len);
+  for (const u of ord) if (st[u].link !== -1) st[st[u].link].occ += st[u].occ;
+  return st;
+}
+
+function setStr(val) {
+  document.getElementById("txtIn").value = val;
+  render();
+}
+
+function render() {
+  const s = (document.getElementById("txtIn").value || "a").slice(0, 12);
+  const pat = document.getElementById("patIn").value || "";
+  const st = buildSAM(s);
+  const n = s.length;
+  const nTr = st.reduce((a, u) => a + Object.keys(u.next).length, 0);
+  const nSub = st.slice(1).reduce((a, u) => a + (u.len - st[u.link].len), 0);
+
+  document.getElementById("kN").textContent = String(n);
+  document.getElementById("kSt").textContent = String(st.length);
+  document.getElementById("kTr").textContent = String(nTr);
+  document.getElementById("kSub").textContent = String(nSub);
+
+  // Trace pattern query
+  const hitPath = new Set([0]);
+  let cur = 0, ok = true;
+  for (const ch of pat) {
+    if (ch in st[cur].next) { cur = st[cur].next[ch]; hitPath.add(cur); }
+    else { ok = false; break; }
+  }
+  document.getElementById("patRes").textContent = pat
+    ? (ok ? ("Pattern '" + pat + "' occurs " + st[cur].occ + " time(s) at state #" + cur) : ("Pattern '" + pat + "' not found (0)"))
+    : "";
+
+  // Layout by longest-path length
+  const layers = new Map();
+  for (let i = 0; i < st.length; i++) {
+    const L = st[i].len;
+    if (!layers.has(L)) layers.set(L, []);
+    layers.get(L).push(i);
+  }
+  const maxL = Math.max(1, ...layers.keys());
+  const cv = document.getElementById("cv");
+  const ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+
+  const pos = [];
+  for (const [L, list] of layers.entries()) {
+    const x = 55 + (L / maxL) * (cv.width - 110);
+    list.forEach((id, idx) => {
+      const y = ((idx + 1) / (list.length + 1)) * (cv.height - 80) + 40;
+      pos[id] = [x, y];
+    });
+  }
+
+  // Draw suffix links (dashed purple curves)
+  for (let u = 1; u < st.length; u++) {
+    const v = st[u].link;
+    const [x1, y1] = pos[u], [x2, y2] = pos[v];
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    const cy = Math.min(y1, y2) - 26 - (u % 3) * 10;
+    ctx.quadraticCurveTo((x1 + x2) / 2, cy, x2, y2);
+    ctx.strokeStyle = "rgba(192,132,252,0.55)";
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([4, 4]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Draw DAWG character transitions
+  for (let u = 0; u < st.length; u++) {
+    const [x1, y1] = pos[u];
+    for (const [ch, v] of Object.entries(st[u].next)) {
+      const [x2, y2] = pos[v];
+      const hi = pat && ok && hitPath.has(u) && hitPath.has(v) && st[u].len < st[v].len;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.strokeStyle = hi ? "#34d399" : "rgba(56,189,248,0.65)";
+      ctx.lineWidth = hi ? 2.6 : 1.5;
+      ctx.stroke();
+
+      const mx = x1 * 0.42 + x2 * 0.58, my = y1 * 0.42 + y2 * 0.58 - 4;
+      ctx.fillStyle = hi ? "#34d399" : "#f5c451";
+      ctx.font = "bold 11px Consolas, monospace";
+      ctx.textAlign = "center";
+      ctx.fillText(ch, mx, my);
+    }
+  }
+
+  // Draw states
+  for (let u = 0; u < st.length; u++) {
+    const [x, y] = pos[u];
+    const isHit = pat && ok && u === cur;
+    ctx.beginPath();
+    ctx.arc(x, y, 17, 0, Math.PI * 2);
+    ctx.fillStyle = isHit ? "#34d399" : (st[u].clone ? "#2b2144" : "#152338");
+    ctx.fill();
+    ctx.lineWidth = isHit ? 3 : 2;
+    ctx.strokeStyle = isHit ? "#f5c451" : (st[u].clone ? "#c084fc" : "#38bdf8");
+    ctx.stroke();
+    ctx.fillStyle = isHit ? "#0a0f18" : "#eef5ff";
+    ctx.font = "bold 11px Consolas, monospace";
+    ctx.textAlign = "center";
+    ctx.fillText("#" + u, x, y + 1);
+    ctx.fillStyle = isHit ? "#0a0f18" : "#97acc9";
+    ctx.font = "9px Consolas, monospace";
+    ctx.fillText("x" + st[u].occ, x, y + 12);
+  }
+}
+
+document.getElementById("txtIn").addEventListener("input", render);
+document.getElementById("patIn").addEventListener("input", render);
+render();
+</script>
+</body>
+</html>

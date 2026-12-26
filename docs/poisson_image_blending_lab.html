@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 813 — Seamless Poisson Image Editing Studio (Matrix-Free CG)</title>
+<style>
+  :root { --bg:#070c15; --panel:#111827; --ink:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; --gold:#fbbf24; --green:#34d399; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; padding:18px; }
+  h1 { margin:0 0 4px; font-size:1.32rem; color:var(--accent); }
+  .sub { color:var(--muted); font-size:0.85rem; margin-bottom:14px; }
+  .grid { display:grid; grid-template-columns:1fr 315px; gap:14px; max-width:1120px; }
+  .card { background:var(--panel); border:1px solid #1f2937; border-radius:12px; padding:14px; }
+  canvas { display:block; width:100%; border-radius:8px; image-rendering:auto; border:1px solid #1f2937; cursor:grab; }
+  canvas:active { cursor:grabbing; }
+  .btns { display:grid; grid-template-columns:1fr; gap:7px; margin:8px 0; }
+  button { background:#1e293b; color:var(--ink); border:1px solid #334155; border-radius:8px; padding:9px; font-size:0.82rem; font-weight:600; cursor:pointer; text-align:left; }
+  button.active { background:#0284c7; border-color:#38bdf8; color:#fff; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:8px 0; font-size:0.82rem; }
+  input[type=range] { width:135px; accent-color:var(--accent); }
+  .stats { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }
+  .stat { background:#09101d; border:1px solid #1e293b; border-radius:8px; padding:8px; }
+  .stat .k { color:var(--muted); font-size:0.68rem; text-transform:uppercase; }
+  .stat .v { font-size:0.98rem; font-weight:700; margin-top:2px; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<h1>Act DCCCXIII (813) — Seamless Poisson Image Editing Studio</h1>
+<div class="sub">Drag the circular sun-emblem patch anywhere across the twilight mountain &amp; ocean canvas! Live <b>Matrix-Free Conjugate Gradient</b> solves <code>Δf = div v</code> per RGB channel to dissolve exposure seams in milliseconds.</div>
+
+<div class="grid">
+  <div class="card">
+    <canvas id="cv" width="160" height="112" style="height:460px;object-fit:contain;background:#05080f"></canvas>
+  </div>
+  <div class="card">
+    <div style="font-size:0.75rem;color:var(--muted);text-transform:uppercase;margin-bottom:4px">Blending Mode</div>
+    <div class="btns">
+      <button id="mPoisson" class="active">1. Standard Poisson Seamless Cloning</button>
+      <button id="mMixed">2. Mixed-Gradient Transparent Cloning</button>
+      <button id="mNaive">3. Naive Cut-and-Paste (Raw Exposure Cliff)</button>
+    </div>
+
+    <div class="row"><span>Source Exposure Shift</span><input id="expShift" type="range" min="-80" max="110" step="5" value="85"><span id="expV">+85</span></div>
+    <div class="row"><span>Patch Radius (px)</span><input id="rad" type="range" min="14" max="30" step="2" value="22"><span id="radV">22</span></div>
+
+    <div class="stats">
+      <div class="stat"><div class="k">Interior Pixels |Ω|</div><div class="v" id="stPix">—</div></div>
+      <div class="stat"><div class="k">CG Solve Time</div><div class="v" id="stMs" style="color:var(--accent)">—</div></div>
+      <div class="stat"><div class="k">CG Iterations (RGB)</div><div class="v" id="stIt" style="color:var(--gold)">—</div></div>
+      <div class="stat"><div class="k">Boundary Seam Jump</div><div class="v" id="stSeam" style="color:var(--green)">—</div></div>
+    </div>
+
+    <div style="margin-top:12px;font-size:0.77rem;color:var(--muted);line-height:1.45">
+      <b>Tip:</b> Drag the emblem right over the glowing horizon line or moonlit mountain ridge and toggle between <b>Standard Poisson</b> and <b>Mixed-Gradient</b> to watch background edges pass cleanly through the cloned sun emblem!
+    </div>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+
+// Synthesize rich twilight mountain + starry sky + rippling sea background (3 channels float 0..255)
+const bg = [new Float64Array(W*H), new Float64Array(W*H), new Float64Array(W*H)];
+for (let y = 0; y < H; y++) {
+  for (let x = 0; x < W; x++) {
+    const i = y*W + x;
+    let r, g, b;
+    const ridge = 66 - 18*Math.exp(-(((x-42)/24)**2)) - 24*Math.exp(-(((x-112)/28)**2)) - 8*Math.sin(x*0.11);
+    if (y < 68) {
+      // Twilight sky gradient
+      const t = y / 68;
+      r = 12 + 52*t*t; g = 18 + 38*t; b = 58 + 54*t - 18*t*t;
+      if (y > ridge) { r = 18; g = 22; b = 36; } // Dark silhouette mountain ridge
+      else if (((x*37 + y*73) % 199) === 0 && y < 44) { r = 235; g = 240; b = 255; } // Stars
+    } else {
+      // Shimmering ocean with horizontal horizon reflection bands
+      const t = (y - 68) / (H - 68);
+      const rip = 12 * Math.sin(y * 1.15 + Math.sin(x * 0.14));
+      r = 14 + 28*(1-t) + rip*0.6; g = 26 + 44*(1-t) + rip*0.8; b = 52 + 55*(1-t) + rip;
+    }
+    bg[0][i] = r; bg[1][i] = g; bg[2][i] = b;
+  }
+}
+
+let mode = 'poisson', cx = 80, cy = 44, dragging = false;
+
+function buildSource(R, shift) {
+  const S = [new Float64Array(W*H), new Float64Array(W*H), new Float64Array(W*H)];
+  const mask = new Uint8Array(W*H);
+  for (let y = 1; y < H - 1; y++) {
+    for (let x = 1; x < W - 1; x++) {
+      const dx = x - cx, dy = y - cy, d = Math.hypot(dx, dy);
+      const i = y*W + x;
+      if (d <= R) mask[i] = 1;
+      // Golden geometric sun emblem on bright daylight parchment (+shift exposure!)
+      const ang = Math.atan2(dy, dx);
+      const rays = 0.5 + 0.5 * Math.cos(10 * ang);
+      const ring = Math.exp(-(((d - R*0.58)**2) / 6.0));
+      const core = Math.exp(-(d*d) / (R*R*0.14));
+      const base = 115 + shift;
+      S[0][i] = base + 95*core + 65*ring*(0.6 + 0.4*rays);
+      S[1][i] = base - 8 + 75*core + 42*ring*(0.6 + 0.4*rays);
+      S[2][i] = base - 25 + 15*core + 8*ring;
+    }
+  }
+  return {S, mask};
+}
+
+function solveChannelCG(target, source, mask, coords, idxMap, mixed) {
+  const n = coords.length;
+  const nbrs = new Array(n);
+  const b = new Float64Array(n);
+  for (let k = 0; k < n; k++) {
+    const idx = coords[k];
+    const ns = [idx-W, idx+W, idx-1, idx+1];
+    const loc = [];
+    let bv = 0;
+    for (const q of ns) {
+      const gs = source[idx] - source[q];
+      const gt = target[idx] - target[q];
+      bv += (mixed && Math.abs(gt) > Math.abs(gs)) ? gt : gs;
+      const j = idxMap[q];
+      if (j >= 0) loc.push(j);
+      else bv += target[q];
+    }
+    nbrs[k] = loc; b[k] = bv;
+  }
+
+  const x = new Float64Array(n);
+  for (let k = 0; k < n; k++) x[k] = target[coords[k]];
+  const r = new Float64Array(n), p = new Float64Array(n), Ap = new Float64Array(n);
+  let rr = 0;
+  for (let k = 0; k < n; k++) {
+    let ax = 4 * x[k];
+    for (const j of nbrs[k]) ax -= x[j];
+    r[k] = b[k] - ax; p[k] = r[k]; rr += r[k]*r[k];
+  }
+
+  let it = 0;
+  for (; it < 160 && rr > 1e-6; it++) {
+    let pAp = 0;
+    for (let k = 0; k < n; k++) {
+      let v = 4 * p[k];
+      for (const j of nbrs[k]) v -= p[j];
+      Ap[k] = v; pAp += p[k]*v;
+    }
+    const alpha = rr / (pAp + 1e-18);
+    let rrNew = 0;
+    for (let k = 0; k < n; k++) {
+      x[k] += alpha * p[k];
+      r[k] -= alpha * Ap[k];
+      rrNew += r[k]*r[k];
+    }
+    const beta = rrNew / (rr + 1e-18);
+    for (let k = 0; k < n; k++) p[k] = r[k] + beta * p[k];
+    rr = rrNew;
+  }
+  const out = Float64Array.from(target);
+  for (let k = 0; k < n; k++) out[coords[k]] = x[k];
+  return {out, it};
+}
+
+function render() {
+  const t0 = performance.now();
+  const R = +document.getElementById('rad').value;
+  const shift = +document.getElementById('expShift').value;
+  document.getElementById('radV').textContent = String(R);
+  document.getElementById('expV').textContent = (shift >= 0 ? '+' : '') + shift;
+
+  const {S, mask} = buildSource(R, shift);
+  const coords = [], idxMap = new Int32Array(W*H).fill(-1);
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+    const i = y*W + x;
+    if (mask[i]) { idxMap[i] = coords.length; coords.push(i); }
+  }
+
+  let outC = [null, null, null], totIt = 0;
+  if (mode === 'naive') {
+    for (let c = 0; c < 3; c++) {
+      outC[c] = Float64Array.from(bg[c]);
+      for (const i of coords) outC[c][i] = S[c][i];
+    }
+  } else {
+    const mixed = mode === 'mixed';
+    for (let c = 0; c < 3; c++) {
+      const res = solveChannelCG(bg[c], S[c], mask, coords, idxMap, mixed);
+      outC[c] = res.out; totIt += res.it;
+    }
+  }
+
+  // Compute boundary seam jump across dOmega
+  let sSum = 0, sCnt = 0;
+  for (const i of coords) {
+    for (const q of [i-W, i+W, i-1, i+1]) if (!mask[q]) {
+      sSum += (Math.abs(outC[0][i]-outC[0][q]) + Math.abs(outC[1][i]-outC[1][q]) + Math.abs(outC[2][i]-outC[2][q])) / 3;
+      sCnt++;
+    }
+  }
+
+  const img = ctx.createImageData(W, H);
+  for (let i = 0; i < W*H; i++) {
+    img.data[4*i]   = Math.max(0, Math.min(255, outC[0][i]));
+    img.data[4*i+1] = Math.max(0, Math.min(255, outC[1][i]));
+    img.data[4*i+2] = Math.max(0, Math.min(255, outC[2][i]));
+    img.data[4*i+3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+
+  const ms = performance.now() - t0;
+  document.getElementById('stPix').textContent = String(coords.length);
+  document.getElementById('stMs').textContent = ms.toFixed(1) + ' ms';
+  document.getElementById('stIt').textContent = mode === 'naive' ? '0 (copy)' : `${Math.round(totIt/3)} / ch`;
+  document.getElementById('stSeam').textContent = (sSum / Math.max(1, sCnt)).toFixed(2) + ' px';
+}
+
+function setPos(e) {
+  const r = cv.getBoundingClientRect();
+  const R = +document.getElementById('rad').value;
+  cx = Math.max(R+2, Math.min(W-R-2, Math.round((e.clientX - r.left) * W / r.width)));
+  cy = Math.max(R+2, Math.min(H-R-2, Math.round((e.clientY - r.top) * H / r.height)));
+  render();
+}
+cv.addEventListener('pointerdown', e => { dragging = true; setPos(e); });
+cv.addEventListener('pointermove', e => { if (dragging) setPos(e); });
+window.addEventListener('pointerup', () => { dragging = false; });
+
+function setMode(m) {
+  mode = m;
+  document.getElementById('mPoisson').className = m === 'poisson' ? 'active' : '';
+  document.getElementById('mMixed').className = m === 'mixed' ? 'active' : '';
+  document.getElementById('mNaive').className = m === 'naive' ? 'active' : '';
+  render();
+}
+document.getElementById('mPoisson').onclick = () => setMode('poisson');
+document.getElementById('mMixed').onclick = () => setMode('mixed');
+document.getElementById('mNaive').onclick = () => setMode('naive');
+document.getElementById('expShift').oninput = render;
+document.getElementById('rad').oninput = render;
+render();
+</script>
+</body>
+</html>

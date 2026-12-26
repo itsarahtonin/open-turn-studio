@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>3D SDF Sphere-Tracing &amp; Smooth-CSG Raymarcher (Act 1,184)</title>
+<style>
+  :root { --bg: #080b12; --panel: #111624; --border: #25304a; --cyan: #38bdf8; --gold: #fbbf24; --ink: #edf3ff; --muted: #90a3c4; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--ink); padding: 16px; }
+  header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px; }
+  h1 { margin: 0; font-size: 1.35rem; color: var(--cyan); }
+  .sub { color: var(--muted); font-size: 0.85rem; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; max-width: 820px; margin: 0 auto; }
+  canvas { width: 100%; height: auto; display: block; border-radius: 8px; background: #04060c; }
+  .ctrls { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; align-items: center; }
+  button, select { background: #1a2438; color: var(--ink); border: 1px solid var(--border); padding: 7px 12px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 0.84rem; }
+  button:hover { border-color: var(--cyan); color: var(--cyan); }
+  .sg { display: flex; flex-direction: column; gap: 2px; font-size: 0.8rem; color: var(--muted); }
+  input[type="range"] { accent-color: var(--cyan); width: 125px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>3D SDF Sphere-Tracing &amp; Quilez Smooth-CSG Raymarcher (Act 1,184)</h1>
+    <div class="sub">Real-time CPU pixel-shader raymarcher with Eikonal sphere-tracing, C¹ polynomial smooth union, soft penumbra shadows &amp; AO</div>
+  </div>
+  <div class="ctrls" style="margin:0;">
+    <select id="selScene">
+      <option value="blend">Smooth-Union Metaball + Torus</option>
+      <option value="carve">CSG Boolean Sphere-Carved Cube</option>
+    </select>
+    <button id="btnSpin">Orbit: ON</button>
+  </div>
+</header>
+
+<div class="card">
+  <canvas id="rayCanvas" width="320" height="220"></canvas>
+  <div class="ctrls">
+    <div class="sg"><label>Smooth Blend k: <span id="lblK">0.45</span></label><input type="range" id="rngK" min="0.02" max="0.90" step="0.02" value="0.45"></div>
+    <div class="sg"><label>Shadow Softness: <span id="lblSh">10</span></label><input type="range" id="rngSh" min="2" max="24" step="1" value="10"></div>
+    <div class="sg"><label>Camera Angle: <span id="lblAng">0.6</span></label><input type="range" id="rngAng" min="0" max="6.28" step="0.05" value="0.6"></div>
+    <span style="margin-left:auto;font-family:monospace;font-size:0.83rem;color:var(--gold);" id="stFps">Frame: 0 ms</span>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById("rayCanvas");
+const ctx = cv.getContext("2d");
+const W = cv.width, H = cv.height;
+const img = ctx.createImageData(W, H);
+let spinning = true, tSec = 0;
+
+function smin(a, b, k) {
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.min(a, b) - h * h * k * 0.25;
+}
+
+function mapScene(px, py, pz, kBlend, mode) {
+  const dFloor = py + 1.05;
+  let dObj;
+  if (mode === "blend") {
+    const sx = Math.sin(tSec * 1.1) * 0.85;
+    const d1 = Math.hypot(px - sx, py - 0.05, pz) - 0.62;
+    const qx = Math.hypot(px, pz) - 0.95;
+    const d2 = Math.hypot(qx, py - 0.05) - 0.28;
+    dObj = smin(d1, d2, kBlend);
+  } else {
+    const bx = Math.abs(px) - 0.72, by = Math.abs(py - 0.05) - 0.72, bz = Math.abs(pz) - 0.72;
+    const dBox = Math.hypot(Math.max(bx,0), Math.max(by,0), Math.max(bz,0)) + Math.min(Math.max(bx, by, bz), 0) - 0.06;
+    const dCarve = Math.hypot(px, py - 0.05, pz) - (0.85 + 0.12 * Math.sin(tSec * 1.4));
+    const dCore = Math.hypot(px, py - 0.05, pz) - 0.42;
+    dObj = Math.min(Math.max(dBox, -dCarve), dCore);
+  }
+  return dObj < dFloor ? [dObj, 1] : [dFloor, 0];
+}
+
+function calcNormal(px, py, pz, kBlend, mode) {
+  const e = 0.002;
+  const dx = mapScene(px+e,py,pz,kBlend,mode)[0] - mapScene(px-e,py,pz,kBlend,mode)[0];
+  const dy = mapScene(px,py+e,pz,kBlend,mode)[0] - mapScene(px,py-e,pz,kBlend,mode)[0];
+  const dz = mapScene(px,py,pz+e,kBlend,mode)[0] - mapScene(px,py,pz-e,kBlend,mode)[0];
+  const l = Math.hypot(dx, dy, dz) || 1;
+  return [dx/l, dy/l, dz/l];
+}
+
+function softShadow(ox, oy, oz, lx, ly, lz, kSh, kBlend, mode) {
+  let res = 1.0, t = 0.04;
+  for (let i = 0; i < 24; i++) {
+    const h = mapScene(ox + lx*t, oy + ly*t, oz + lz*t, kBlend, mode)[0];
+    if (h < 0.002) return 0.0;
+    const v = kSh * h / t;
+    if (v < res) res = v;
+    t += Math.max(h, 0.04);
+    if (t > 7.5) break;
+  }
+  return Math.max(0, Math.min(1, res));
+}
+
+function renderFrame() {
+  const t0 = performance.now();
+  const kBlend = Number(document.getElementById("rngK").value);
+  const kSh = Number(document.getElementById("rngSh").value);
+  const mode = document.getElementById("selScene").value;
+  if (spinning) {
+    tSec += 0.04;
+    const angEl = document.getElementById("rngAng");
+    angEl.value = ((Number(angEl.value) + 0.025) % 6.28).toFixed(2);
+  }
+  const ang = Number(document.getElementById("rngAng").value);
+  document.getElementById("lblK").textContent = kBlend.toFixed(2);
+  document.getElementById("lblSh").textContent = String(kSh);
+  document.getElementById("lblAng").textContent = ang.toFixed(2);
+
+  const camDist = 3.6;
+  const rox = Math.sin(ang) * camDist, roy = 1.15, roz = Math.cos(ang) * camDist;
+  // Look at (0, -0.1, 0)
+  let fx = -rox, fy = -0.1 - roy, fz = -roz;
+  const fl = Math.hypot(fx, fy, fz); fx /= fl; fy /= fl; fz /= fl;
+  let rx = fz, ry = 0, rz = -fx;
+  const rl = Math.hypot(rx, rz); rx /= rl; rz /= rl;
+  const ux = ry*fz - rz*fy, uy = rz*fx - rx*fz, uz = rx*fy - ry*fx;
+
+  const lx = 0.52, ly = 0.78, lz = 0.35;
+  const data = img.data;
+  const asp = W / H;
+
+  for (let py = 0; py < H; py++) {
+    const ny = (1 - 2 * (py + 0.5) / H);
+    for (let px = 0; px < W; px++) {
+      const nx = (2 * (px + 0.5) / W - 1) * asp;
+      let rdx = fx * 1.55 + rx * nx + ux * ny;
+      let rdy = fy * 1.55 + ry * nx + uy * ny;
+      let rdz = fz * 1.55 + rz * nx + uz * ny;
+      const rdl = Math.hypot(rdx, rdy, rdz); rdx /= rdl; rdy /= rdl; rdz /= rdl;
+
+      let t = 0, mat = -1;
+      for (let st = 0; st < 48; st++) {
+        const res = mapScene(rox + rdx*t, roy + rdy*t, roz + rdz*t, kBlend, mode);
+        if (res[0] < 0.003) { mat = res[1]; break; }
+        t += res[0];
+        if (t > 14) break;
+      }
+
+      const idx = (py * W + px) * 4;
+      if (mat < 0) {
+        const sky = Math.max(0, rdy * 0.5 + 0.5);
+        data[idx] = 10 + 18 * sky; data[idx+1] = 16 + 34 * sky; data[idx+2] = 28 + 64 * sky; data[idx+3] = 255;
+      } else {
+        const hx = rox + rdx*t, hy = roy + rdy*t, hz = roz + rdz*t;
+        const [nmx, nmy, nmz] = calcNormal(hx, hy, hz, kBlend, mode);
+        const diff = Math.max(0, nmx*lx + nmy*ly + nmz*lz);
+        const sh = diff > 0.01 ? softShadow(hx + nmx*0.01, hy + nmy*0.01, hz + nmz*0.01, lx, ly, lz, kSh, kBlend, mode) : 0;
+        const ao = Math.max(0.25, Math.min(1, 0.5 + 0.5 * mapScene(hx + nmx*0.25, hy + nmy*0.25, hz + nmz*0.25, kBlend, mode)[0] / 0.25));
+        let cr, cg, cb;
+        if (mat === 0) {
+          const chk = ((Math.floor(hx * 1.5) + Math.floor(hz * 1.5)) & 1) ? 0.58 : 0.24;
+          cr = chk; cg = chk * 1.05; cb = chk * 1.15;
+        } else {
+          const fres = Math.pow(1 - Math.max(0, -(rdx*nmx + rdy*nmy + rdz*nmz)), 3);
+          cr = 0.22 + 0.65 * fres; cg = 0.72 + 0.22 * fres; cb = 0.96;
+        }
+        const lit = (0.22 * ao + 0.85 * diff * sh);
+        const fog = Math.exp(-0.009 * t * t);
+        data[idx]   = Math.min(255, (cr * lit * fog + 0.05 * (1 - fog)) * 255);
+        data[idx+1] = Math.min(255, (cg * lit * fog + 0.08 * (1 - fog)) * 255);
+        data[idx+2] = Math.min(255, (cb * lit * fog + 0.14 * (1 - fog)) * 255);
+        data[idx+3] = 255;
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  document.getElementById("stFps").textContent = `Frame: ${(performance.now() - t0).toFixed(1)} ms`;
+  requestAnimationFrame(renderFrame);
+}
+
+document.getElementById("btnSpin").addEventListener("click", (ev) => {
+  spinning = !spinning;
+  ev.currentTarget.textContent = spinning ? "Orbit: ON" : "Orbit: PAUSED";
+});
+requestAnimationFrame(renderFrame);
+</script>
+</body>
+</html>

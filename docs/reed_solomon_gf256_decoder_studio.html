@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act CMLXXXVII (987) — GF(2⁸) Reed–Solomon Berlekamp–Welch Error-Healing Studio</title>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --gold:#f0b94a; --cyan:#58a6ff; --green:#3fb950; --pink:#f778ba; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; }
+  body { background:var(--bg); color:var(--text); padding:18px; }
+  h1 { font-size:1.22rem; color:var(--gold); margin-bottom:4px; }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .bar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; background:var(--card); border:1px solid var(--border); padding:12px; border-radius:10px; margin-bottom:14px; }
+  input[type=text] { background:#0d1117; color:var(--text); border:1px solid var(--border); padding:7px 10px; border-radius:6px; font-family:monospace; font-size:0.95rem; width:190px; }
+  button { background:#21262d; color:var(--text); border:1px solid var(--border); padding:7px 12px; border-radius:6px; font-size:0.82rem; cursor:pointer; }
+  button:hover { border-color:var(--gold); }
+  button.primary { background:#238636; border-color:#2ea043; font-weight:600; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; margin-bottom:14px; }
+  .card h2 { font-size:0.82rem; text-transform:uppercase; letter-spacing:0.07em; color:var(--muted); margin-bottom:10px; }
+  .bytes { display:grid; grid-template-columns:repeat(10, 1fr); gap:8px; }
+  .byte { background:#0d1117; border:1px solid var(--border); border-radius:8px; padding:9px 4px; text-align:center; font-family:monospace; cursor:pointer; transition:all 0.15s; }
+  .byte:hover { border-color:var(--gold); transform:translateY(-1px); }
+  .byte.corrupt { background:rgba(247, 120, 186, 0.22); border-color:var(--pink); color:#fff; }
+  .byte .idx { font-size:0.68rem; color:var(--muted); }
+  .byte .hex { font-size:0.95rem; font-weight:700; color:var(--cyan); margin:2px 0; }
+  .byte.corrupt .hex { color:var(--pink); }
+  .outBox { font-family:monospace; font-size:1.15rem; padding:12px 14px; border-radius:8px; background:#090d12; border:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+</style>
+</head>
+<body>
+<h1>Act CMLXXXVII (987) — GF(2⁸) Reed–Solomon Berlekamp–Welch Error-Healing Studio</h1>
+<div class="sub">RS(n=20, k=12, t=4) over GF(256) mod 0x11D (exact QR-Code &amp; Voyager field!) — click up to 4 codeword bytes to blast them with arbitrary noise and watch Berlekamp–Welch algebraically pinpoint &amp; heal every byte!</div>
+<div class="bar">
+  <label style="font-size:0.83rem;color:var(--muted)">12-Byte Secret Message:
+    <input id="msgIn" type="text" maxlength="12" value="ACT_M_1000!!">
+  </label>
+  <button id="btnZ4" class="primary">Inject 4 Random Errors (Max t=4)</button>
+  <button id="btnZ5" style="border-color:var(--pink)">Inject 5 Errors (Over-Capacity Test!)</button>
+  <button id="btnHeal">Clear All Noise</button>
+</div>
+<div class="card">
+  <h2>Transmitted 20-Byte Reed–Solomon Codeword (Click any byte to corrupt / restore!)</h2>
+  <div id="cwGrid" class="bytes"></div>
+</div>
+<div class="card">
+  <h2>Live Berlekamp–Welch Algebraic Decoder Output</h2>
+  <div class="outBox">
+    <div>Recovered String: <strong id="recStr" style="color:var(--green)">—</strong></div>
+    <div id="statusBadge" style="font-size:0.85rem;color:var(--gold)">0 / 4 errors injected</div>
+  </div>
+  <div id="locInfo" style="margin-top:10px;font-size:0.8rem;color:var(--muted);font-family:monospace;"></div>
+</div>
+<script>
+// Exact GF(2^8) tables mod 0x11D
+const EXP = new Uint8Array(512), LOG = new Uint8Array(256);
+let x = 1;
+for (let i = 0; i < 255; i++) {
+  EXP[i] = x; LOG[x] = i;
+  x <<= 1; if (x & 0x100) x ^= 0x11D;
+}
+for (let i = 255; i < 512; i++) EXP[i] = EXP[i - 255];
+
+const gMul = (a, b) => (a === 0 || b === 0) ? 0 : EXP[LOG[a] + LOG[b]];
+const gInv = a => EXP[255 - LOG[a]];
+const gDiv = (a, b) => a === 0 ? 0 : EXP[(LOG[a] - LOG[b] + 255) % 255];
+const polyEval = (c, v) => { let r = 0; for (let i = c.length - 1; i >= 0; i--) r = gMul(r, v) ^ c[i]; return r; };
+
+function polyDiv(num, den) {
+  let a = [...num];
+  while (den.length > 1 && den[den.length - 1] === 0) den = den.slice(0, -1);
+  const dd = den.length - 1, ld = den[dd];
+  if (a.length < den.length) return [[0], a];
+  const q = new Array(a.length - den.length + 1).fill(0);
+  for (let s = a.length - den.length; s >= 0; s--) {
+    const c = a[s + dd];
+    if (c !== 0) {
+      const f = gDiv(c, ld); q[s] = f;
+      for (let j = 0; j < den.length; j++) a[s + j] ^= gMul(f, den[j]);
+    }
+  }
+  while (a.length > 1 && a[a.length - 1] === 0) a.pop();
+  return [q, a];
+}
+
+function gfSolve(A, b) {
+  const m = A.length, n = A[0].length;
+  const M = A.map((r, i) => [...r, b[i]]);
+  const pivs = [];
+  let r = 0;
+  for (let c = 0; c < n && r < m; c++) {
+    let p = -1;
+    for (let i = r; i < m; i++) if (M[i][c] !== 0) { p = i; break; }
+    if (p === -1) continue;
+    [M[r], M[p]] = [M[p], M[r]];
+    const inv = gInv(M[r][c]);
+    for (let j = c; j <= n; j++) M[r][j] = gMul(M[r][j], inv);
+    for (let i = 0; i < m; i++) {
+      if (i !== r && M[i][c] !== 0) {
+        const f = M[i][c];
+        for (let j = c; j <= n; j++) M[i][j] ^= gMul(f, M[r][j]);
+      }
+    }
+    pivs.push(c); r++;
+  }
+  const sol = new Array(n).fill(0);
+  pivs.forEach((c, i) => { sol[c] = M[i][n]; });
+  return sol;
+}
+
+const N = 20, K = 12, T = 4;
+const XS = Array.from({length: N}, (_, i) => EXP[i]);
+let origBytes = [], cleanCW = [], noise = new Uint8Array(N);
+
+function encodeMessage() {
+  const txt = document.getElementById("msgIn").value.padEnd(K, " ").slice(0, K);
+  origBytes = [...txt].map(ch => ch.charCodeAt(0) & 0xFF);
+  cleanCW = XS.map(xi => polyEval(origBytes, xi));
+  render();
+}
+
+function decodeBW(ys) {
+  const numQ = K + T;
+  const A = [], b = [];
+  for (let i = 0; i < N; i++) {
+    const xi = XS[i], yi = ys[i];
+    const row = new Array(numQ + T).fill(0);
+    let xp = 1;
+    for (let j = 0; j < numQ; j++) { row[j] = xp; xp = gMul(xp, xi); }
+    xp = 1;
+    for (let j = 0; j < T; j++) { row[numQ + j] = gMul(yi, xp); xp = gMul(xp, xi); }
+    A.push(row); b.push(gMul(yi, xp));
+  }
+  const sol = gfSolve(A, b);
+  const Q = sol.slice(0, numQ), E = [...sol.slice(numQ), 1];
+  const [P, rem] = polyDiv(Q, E);
+  const okRem = rem.every(v => v === 0);
+  const padded = Array.from({length: K}, (_, i) => P[i] || 0);
+  const locs = [];
+  for (let i = 0; i < N; i++) if (polyEval(E, XS[i]) === 0) locs.push(i);
+  return { P: padded, okRem, locs };
+}
+
+function render() {
+  const rx = cleanCW.map((v, i) => v ^ noise[i]);
+  const grid = document.getElementById("cwGrid");
+  grid.innerHTML = "";
+  let nErr = 0;
+  for (let i = 0; i < N; i++) {
+    const isC = noise[i] !== 0;
+    if (isC) nErr++;
+    const d = document.createElement("div");
+    d.className = "byte" + (isC ? " corrupt" : "");
+    d.innerHTML = `<div class="idx">x^${i}</div><div class="hex">0x${rx[i].toString(16).padStart(2,"0").toUpperCase()}</div><div class="idx">${isC ? "NOISE!" : "OK"}</div>`;
+    d.onclick = () => {
+      noise[i] = noise[i] ? 0 : (1 + Math.floor(Math.random() * 254));
+      render();
+    };
+    grid.appendChild(d);
+  }
+  const { P, okRem, locs } = decodeBW(rx);
+  const exact = P.every((v, i) => v === origBytes[i]);
+  const str = P.map(b => (b >= 32 && b <= 126) ? String.fromCharCode(b) : "·").join("");
+  document.getElementById("recStr").textContent = okRem ? `"${str}"` : "[DECODE FAILURE: > t=4 ERRORS]";
+  document.getElementById("recStr").style.color = exact ? "#3fb950" : "#f778ba";
+  document.getElementById("statusBadge").textContent =
+    `${nErr} / ${T} byte errors injected — ` + (exact ? "100% PERFECTLY HEALED!" : "CAPACITY EXCEEDED (t=4)");
+  document.getElementById("locInfo").textContent =
+    `Error-Locator Roots E(α^i) = 0 found at positions: [${locs.join(", ")}] | Q(x) mod E(x) == 0: ${okRem}`;
+}
+
+document.getElementById("msgIn").oninput = () => { noise.fill(0); encodeMessage(); };
+document.getElementById("btnHeal").onclick = () => { noise.fill(0); render(); };
+const blast = count => {
+  noise.fill(0);
+  const idxs = Array.from({length: N}, (_, i) => i).sort(() => Math.random() - 0.5).slice(0, count);
+  for (const i of idxs) noise[i] = 1 + Math.floor(Math.random() * 254);
+  render();
+};
+document.getElementById("btnZ4").onclick = () => blast(4);
+document.getElementById("btnZ5").onclick = () => blast(5);
+encodeMessage();
+</script>
+</body>
+</html>

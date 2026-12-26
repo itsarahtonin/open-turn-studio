@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tearable Verlet Cloth &amp; Jakobsen Physics Studio (Act 1,167)</title>
+<style>
+  :root { --bg: #0c0e14; --panel: #151924; --border: #2a3247; --cyan: #38bdf8; --rose: #fb7185; --gold: #fbbf24; --ink: #eef4ff; --muted: #93a3c0; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--ink); padding: 16px; }
+  header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px; }
+  h1 { margin: 0; font-size: 1.35rem; color: var(--cyan); }
+  .sub { color: var(--muted); font-size: 0.85rem; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; max-width: 980px; margin: 0 auto; }
+  canvas { width: 100%; height: auto; display: block; border-radius: 8px; background: radial-gradient(circle at 50% 20%, #1a2133, #090b10 80%); cursor: crosshair; }
+  .ctrls { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 12px; align-items: center; }
+  button { background: #1e2638; color: var(--ink); border: 1px solid var(--border); padding: 7px 12px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 0.84rem; }
+  button:hover { border-color: var(--cyan); color: var(--cyan); }
+  button.active { background: #7f1d1d; border-color: var(--rose); color: #fff; }
+  .sg { display: flex; flex-direction: column; gap: 2px; font-size: 0.8rem; color: var(--muted); }
+  input[type="range"] { accent-color: var(--cyan); width: 120px; }
+  .stat { margin-left: auto; font-family: monospace; font-size: 0.85rem; color: var(--gold); }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Tearable Verlet Cloth &amp; Jakobsen Physics Studio (Act 1,167)</h1>
+    <div class="sub">Left-drag to pull cloth · Switch to Slice Mode (or right-drag) to cut links · Over-stretching &gt; 2.8× tears fabric dynamically</div>
+  </div>
+  <div class="ctrls" style="margin:0;">
+    <button id="btnSlice">Mode: Pull Fabric</button>
+    <button id="btnSphere">Sphere Obstacle: ON</button>
+    <button id="btnReset">Reset Curtain</button>
+  </div>
+</header>
+
+<div class="card">
+  <canvas id="clothCanvas" width="900" height="540"></canvas>
+  <div class="ctrls">
+    <div class="sg"><label>Wind Gust: <span id="lblWind">0.18</span></label><input type="range" id="rngWind" min="0" max="0.8" step="0.02" value="0.18"></div>
+    <div class="sg"><label>Gravity: <span id="lblGrav">0.42</span></label><input type="range" id="rngGrav" min="0.05" max="0.9" step="0.05" value="0.42"></div>
+    <div class="sg"><label>Jakobsen Iters: <span id="lblIter">6</span></label><input type="range" id="rngIter" min="1" max="14" step="1" value="6"></div>
+    <div class="stat" id="stLinks">Links intact: 0</div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById("clothCanvas");
+const ctx = canvas.getContext("2d");
+
+const COLS = 34, ROWS = 20, SPACING = 21;
+let nodes = [], links = [];
+let sliceMode = false, showSphere = true;
+let mouse = { down: false, right: false, x: 0, y: 0, px: 0, py: 0, grabbed: null };
+let sphere = { x: 450, y: 345, r: 66 };
+let tClock = 0;
+
+function initCloth() {
+  nodes = []; links = [];
+  const startX = (canvas.width - (COLS - 1) * SPACING) / 2;
+  const startY = 38;
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const x = startX + c * SPACING, y = startY + r * SPACING;
+      const pin = (r === 0 && (c % 5 === 0 || c === COLS - 1));
+      nodes.push({ x, y, ox: x, oy: y, pin });
+    }
+  }
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const i = r * COLS + c;
+      if (c + 1 < COLS) links.push({ a: i, b: i + 1, rest: SPACING, alive: true });
+      if (r + 1 < ROWS) links.push({ a: i, b: i + COLS, rest: SPACING, alive: true });
+    }
+  }
+}
+
+function segDist(px, py, x1, y1, x2, y2) {
+  const dx = x2 - x1, dy = y2 - y1;
+  const len2 = dx * dx + dy * dy || 1e-6;
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / len2));
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function update() {
+  const windAmp = Number(document.getElementById("rngWind").value);
+  const grav = Number(document.getElementById("rngGrav").value);
+  const iters = Number(document.getElementById("rngIter").value);
+  tClock += 0.04;
+
+  // Verlet integration
+  for (const p of nodes) {
+    if (p.pin) continue;
+    const vx = (p.x - p.ox) * 0.988;
+    const vy = (p.y - p.oy) * 0.988;
+    p.ox = p.x; p.oy = p.y;
+    const wind = windAmp * (0.65 + 0.55 * Math.sin(tClock + p.y * 0.018));
+    p.x += vx + wind;
+    p.y += vy + grav;
+  }
+
+  if (mouse.down && !sliceMode && !mouse.right && mouse.grabbed !== null) {
+    const g = nodes[mouse.grabbed];
+    if (!g.pin) { g.x = mouse.x; g.y = mouse.y; }
+  }
+
+  // Jakobsen distance constraints + dynamic tear
+  for (let it = 0; it < iters; it++) {
+    for (const lk of links) {
+      if (!lk.alive) continue;
+      const a = nodes[lk.a], b = nodes[lk.b];
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const d = Math.hypot(dx, dy) || 1e-6;
+      if (it === 0 && d > lk.rest * 2.85) { lk.alive = false; continue; }
+      const diff = (d - lk.rest) / d;
+      if (a.pin && !b.pin) { b.x -= dx * diff; b.y -= dy * diff; }
+      else if (b.pin && !a.pin) { a.x += dx * diff; a.y += dy * diff; }
+      else if (!a.pin && !b.pin) {
+        a.x += 0.5 * dx * diff; a.y += 0.5 * dy * diff;
+        b.x -= 0.5 * dx * diff; b.y -= 0.5 * dy * diff;
+      }
+    }
+    // Sphere collision & floor bounds
+    for (const p of nodes) {
+      if (p.pin) continue;
+      if (showSphere) {
+        const dx = p.x - sphere.x, dy = p.y - sphere.y;
+        const d = Math.hypot(dx, dy);
+        if (d < sphere.r) {
+          const s = sphere.r / (d || 1e-6);
+          p.x = sphere.x + dx * s;
+          p.y = sphere.y + dy * s;
+        }
+      }
+      if (p.y > canvas.height - 6) p.y = canvas.height - 6;
+      if (p.x < 6) p.x = 6;
+      if (p.x > canvas.width - 6) p.x = canvas.width - 6;
+    }
+  }
+}
+
+function draw() {
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  if (showSphere) {
+    const grad = ctx.createRadialGradient(sphere.x - 18, sphere.y - 18, 8, sphere.x, sphere.y, sphere.r);
+    grad.addColorStop(0, "#475569");
+    grad.addColorStop(1, "#1e293b");
+    ctx.fillStyle = grad;
+    ctx.beginPath(); ctx.arc(sphere.x, sphere.y, sphere.r - 2, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#64748b"; ctx.lineWidth = 2; ctx.stroke();
+  }
+
+  let intact = 0;
+  ctx.lineWidth = 1.4;
+  for (const lk of links) {
+    if (!lk.alive) continue;
+    intact++;
+    const a = nodes[lk.a], b = nodes[lk.b];
+    const strain = Math.min(1, Math.max(0, (Math.hypot(b.x - a.x, b.y - a.y) - lk.rest) / (lk.rest * 0.9)));
+    ctx.strokeStyle = strain > 0.45 ? "#fb7185" : (strain > 0.2 ? "#fbbf24" : "#38bdf8");
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  }
+
+  // Draw pins
+  ctx.fillStyle = "#fbbf24";
+  for (const p of nodes) {
+    if (p.pin) { ctx.beginPath(); ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2); ctx.fill(); }
+  }
+  document.getElementById("stLinks").textContent = `Links intact: ${intact} / ${links.length}`;
+}
+
+function loop() { update(); draw(); requestAnimationFrame(loop); }
+
+function getPos(ev) {
+  const r = canvas.getBoundingClientRect();
+  return { x: (ev.clientX - r.left) * (canvas.width / r.width), y: (ev.clientY - r.top) * (canvas.height / r.height) };
+}
+
+function cutNear(mx, my) {
+  for (const lk of links) {
+    if (!lk.alive) continue;
+    const a = nodes[lk.a], b = nodes[lk.b];
+    if (segDist(mx, my, a.x, a.y, b.x, b.y) < 12) lk.alive = false;
+  }
+}
+
+canvas.addEventListener("contextmenu", e => e.preventDefault());
+canvas.addEventListener("mousedown", (ev) => {
+  const p = getPos(ev);
+  mouse.down = true; mouse.right = ev.button === 2; mouse.x = p.x; mouse.y = p.y;
+  if (sliceMode || mouse.right) { cutNear(p.x, p.y); return; }
+  let best = null, bd = 32;
+  nodes.forEach((nd, i) => { const d = Math.hypot(nd.x - p.x, nd.y - p.y); if (d < bd) { bd = d; best = i; } });
+  mouse.grabbed = best;
+});
+canvas.addEventListener("mousemove", (ev) => {
+  const p = getPos(ev);
+  mouse.x = p.x; mouse.y = p.y;
+  if (mouse.down && (sliceMode || mouse.right)) cutNear(p.x, p.y);
+});
+window.addEventListener("mouseup", () => { mouse.down = false; mouse.grabbed = null; });
+
+document.getElementById("btnSlice").addEventListener("click", (ev) => {
+  sliceMode = !sliceMode;
+  ev.currentTarget.textContent = sliceMode ? "Mode: Slice / Tear Fabric" : "Mode: Pull Fabric";
+  ev.currentTarget.classList.toggle("active", sliceMode);
+});
+document.getElementById("btnSphere").addEventListener("click", (ev) => {
+  showSphere = !showSphere;
+  ev.currentTarget.textContent = showSphere ? "Sphere Obstacle: ON" : "Sphere Obstacle: OFF";
+});
+document.getElementById("btnReset").addEventListener("click", initCloth);
+["rngWind", "rngGrav", "rngIter"].forEach(id => {
+  document.getElementById(id).addEventListener("input", () => {
+    document.getElementById("lblWind").textContent = Number(document.getElementById("rngWind").value).toFixed(2);
+    document.getElementById("lblGrav").textContent = Number(document.getElementById("rngGrav").value).toFixed(2);
+    document.getElementById("lblIter").textContent = document.getElementById("rngIter").value;
+  });
+});
+
+initCloth();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

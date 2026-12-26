@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,107 — EKF vs UKF Unscented Transform Banana-Distribution Studio</title>
+<style>
+  :root { --bg:#070b14; --panel:#101729; --line:#213152; --ink:#eef2ff; --muted:#93a5c9; --cyan:#38bdf8; --emerald:#34d399; --amber:#fbbf24; --rose:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); padding:18px; display:flex; justify-content:center; }
+  .wrap { width:min(1080px,100%); display:flex; flex-direction:column; gap:14px; }
+  header { background:linear-gradient(135deg,#131e38,#0b1121); border:1px solid var(--line); border-radius:14px; padding:16px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+  h1 { margin:0; font-size:1.22rem; }
+  .sub { color:var(--muted); font-size:0.86rem; margin-top:4px; }
+  .grid { display:grid; grid-template-columns:1fr 300px; gap:14px; }
+  @media (max-width:860px) { .grid { grid-template-columns:1fr; } }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px; display:flex; flex-direction:column; gap:12px; }
+  canvas { width:100%; height:460px; background:#050811; border:1px solid #1d2b49; border-radius:10px; display:block; }
+  label { display:flex; justify-content:space-between; font-size:0.82rem; color:var(--muted); margin-bottom:4px; }
+  label b { color:var(--ink); }
+  input[type=range] { width:100%; accent-color:var(--cyan); }
+  .stat { background:#090f1e; border:1px solid #1e2d4d; border-radius:9px; padding:9px 11px; }
+  .stat .k { font-size:0.7rem; color:var(--muted); text-transform:uppercase; }
+  .stat .v { font-size:1.0rem; font-weight:700; margin-top:3px; font-variant-numeric:tabular-nums; }
+  .legend { display:flex; gap:14px; flex-wrap:wrap; font-size:0.8rem; color:var(--muted); }
+  .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-right:5px; vertical-align:-1px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,107 — EKF vs UKF Unscented Transform Banana-Distribution Studio</h1>
+      <div class="sub">Watch why 1st-order EKF linearization misses polar curvature while Julier-Uhlmann <b>UKF Sigma Points</b> nail the true banana mean &amp; covariance!</div>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <canvas id="cv" width="740" height="460"></canvas>
+      <div class="legend">
+        <span><i class="dot" style="background:rgba(56,189,248,0.6)"></i>2,000 Monte Carlo Ground Truth</span>
+        <span><i class="dot" style="background:#fb7185"></i>EKF 1st-Order Jacobian (2&sigma;)</span>
+        <span><i class="dot" style="background:#34d399"></i>UKF Sigma-Point Ellipse (2&sigma;)</span>
+        <span><i class="dot" style="background:#fbbf24"></i>5 Propagated Sigma Points</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <div>
+        <label><span>Range r&#8320;</span><b id="lR">10.0</b></label>
+        <input id="sR" type="range" min="4.0" max="14.0" step="0.5" value="10.0" />
+      </div>
+      <div>
+        <label><span>Range Noise &sigma;<sub>r</sub></span><b id="lSr">0.30</b></label>
+        <input id="sSr" type="range" min="0.05" max="1.20" step="0.05" value="0.30" />
+      </div>
+      <div>
+        <label><span>Bearing Noise &sigma;<sub>&theta;</sub> (rad)</span><b id="lSt">0.42</b></label>
+        <input id="sSt" type="range" min="0.05" max="0.85" step="0.02" value="0.42" />
+      </div>
+
+      <div class="stat"><div class="k">Exact Analytic E[x] = r&#8320;e<sup>&minus;&sigma;&theta;&sup2;/2</sup></div><div class="v" id="vEx" style="color:var(--cyan)">0.000</div></div>
+      <div class="stat"><div class="k">EKF Mean Error (Bias!)</div><div class="v" id="vEkf" style="color:var(--rose)">0.000</div></div>
+      <div class="stat"><div class="k">UKF Sigma-Point Mean Error</div><div class="v" id="vUkf" style="color:var(--emerald)">0.000</div></div>
+      <div class="stat"><div class="k">UKF Accuracy Gain vs EKF</div><div class="v" id="vGain" style="color:var(--amber)">0.0x</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const sR = document.getElementById('sR'), sSr = document.getElementById('sSr'), sSt = document.getElementById('sSt');
+
+// Deterministic Box-Muller standard normals for smooth jitter-free slider dragging
+const Z1 = new Float64Array(2000), Z2 = new Float64Array(2000);
+let seed = 1107;
+function rnd() { seed = (seed * 1664525 + 1013904223) >>> 0; return (seed + 0.5) / 4294967296; }
+for (let i = 0; i < 2000; i++) {
+  const u1 = Math.max(1e-9, rnd()), u2 = rnd();
+  const mag = Math.sqrt(-2 * Math.log(u1));
+  Z1[i] = mag * Math.cos(2 * Math.PI * u2);
+  Z2[i] = mag * Math.sin(2 * Math.PI * u2);
+}
+
+function drawEllipse(cx, cy, P, toX, toY, color, dashed) {
+  // 2x2 eigendecomposition for 2-sigma contour
+  const a = P[0][0], b = P[0][1], d = P[1][1];
+  const tr = a + d, det = Math.max(1e-12, a * d - b * b);
+  const disc = Math.sqrt(Math.max(0, 0.25 * tr * tr - det));
+  const l1 = Math.max(1e-9, 0.5 * tr + disc), l2 = Math.max(1e-9, 0.5 * tr - disc);
+  const ang = Math.abs(b) > 1e-12 ? Math.atan2(l1 - a, b) : (a >= d ? 0 : Math.PI / 2);
+  const r1 = 2 * Math.sqrt(l1), r2 = 2 * Math.sqrt(l2);
+  ctx.strokeStyle = color; ctx.lineWidth = 2.4;
+  if (dashed) ctx.setLineDash([7, 5]); else ctx.setLineDash([]);
+  ctx.beginPath();
+  for (let i = 0; i <= 96; i++) {
+    const t = (2 * Math.PI * i) / 96;
+    const lx = r1 * Math.cos(t), ly = r2 * Math.sin(t);
+    const wx = cx + lx * Math.cos(ang) - ly * Math.sin(ang);
+    const wy = cy + lx * Math.sin(ang) + ly * Math.cos(ang);
+    i === 0 ? ctx.moveTo(toX(wx), toY(wy)) : ctx.lineTo(toX(wx), toY(wy));
+  }
+  ctx.closePath(); ctx.stroke(); ctx.setLineDash([]);
+}
+
+function render() {
+  const r0 = parseFloat(sR.value), sr = parseFloat(sSr.value), st = parseFloat(sSt.value);
+  document.getElementById('lR').textContent = r0.toFixed(1);
+  document.getElementById('lSr').textContent = sr.toFixed(2);
+  document.getElementById('lSt').textContent = st.toFixed(2);
+
+  const W = cv.width, H = cv.height;
+  ctx.fillStyle = '#050811'; ctx.fillRect(0, 0, W, H);
+  const scale = 30;
+  const ox = 150, oy = H / 2;
+  const toX = x => ox + x * scale;
+  const toY = y => oy - y * scale;
+
+  // Grid & Radar origin
+  ctx.strokeStyle = '#131e36'; ctx.lineWidth = 1;
+  for (let gx = -2; gx <= 18; gx += 2) { ctx.beginPath(); ctx.moveTo(toX(gx), 0); ctx.lineTo(toX(gx), H); ctx.stroke(); }
+  for (let gy = -8; gy <= 8; gy += 2) { ctx.beginPath(); ctx.moveTo(0, toY(gy)); ctx.lineTo(W, toY(gy)); ctx.stroke(); }
+  ctx.fillStyle = '#94a3b8'; ctx.beginPath(); ctx.arc(toX(0), toY(0), 5, 0, Math.PI * 2); ctx.fill();
+  ctx.font = '11px system-ui'; ctx.fillText('Radar (0,0)', toX(0) - 28, toY(0) + 18);
+
+  // Monte Carlo banana cloud
+  ctx.fillStyle = 'rgba(56,189,248,0.28)';
+  for (let i = 0; i < 2000; i++) {
+    const rr = r0 + sr * Z1[i], tt = st * Z2[i];
+    ctx.fillRect(toX(rr * Math.cos(tt)) - 1, toY(rr * Math.sin(tt)) - 1, 2.3, 2.3);
+  }
+
+  // Exact analytic mean
+  const exX = r0 * Math.exp(-0.5 * st * st);
+
+  // EKF 1st-order: mean = (r0, 0), P = diag(sr^2, (r0*st)^2)
+  const ekfP = [[sr * sr, 0], [0, (r0 * st) ** 2]];
+  drawEllipse(r0, 0, ekfP, toX, toY, '#fb7185', true);
+
+  // UKF Julier-Uhlmann sigma points (n=2, alpha=0.5, beta=2, kappa=0)
+  const n = 2, alpha = 0.5, beta = 2.0, lam = alpha * alpha * n - n;
+  const fac = Math.sqrt(n + lam);
+  const sigPolar = [
+    [r0, 0], [r0 + fac * sr, 0], [r0 - fac * sr, 0], [r0, fac * st], [r0, -fac * st]
+  ];
+  const wm = [lam / (n + lam), 0.5 / (n + lam), 0.5 / (n + lam), 0.5 / (n + lam), 0.5 / (n + lam)];
+  const wc = wm.slice(); wc[0] += (1 - alpha * alpha + beta);
+  const sigCart = sigPolar.map(([r, t]) => [r * Math.cos(t), r * Math.sin(t)]);
+
+  let ux = 0, uy = 0;
+  for (let i = 0; i < 5; i++) { ux += wm[i] * sigCart[i][0]; uy += wm[i] * sigCart[i][1]; }
+  const ukfP = [[0, 0], [0, 0]];
+  for (let i = 0; i < 5; i++) {
+    const dx = sigCart[i][0] - ux, dy = sigCart[i][1] - uy;
+    ukfP[0][0] += wc[i] * dx * dx; ukfP[0][1] += wc[i] * dx * dy;
+    ukfP[1][0] += wc[i] * dy * dx; ukfP[1][1] += wc[i] * dy * dy;
+  }
+  drawEllipse(ux, uy, ukfP, toX, toY, '#34d399', false);
+
+  // Plot propagated sigma points
+  for (const [sx, sy] of sigCart) {
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath(); ctx.arc(toX(sx), toY(sy), 5.2, 0, Math.PI * 2); ctx.fill();
+  }
+  // Exact true mean cross
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(toX(exX) - 7, toY(0)); ctx.lineTo(toX(exX) + 7, toY(0));
+  ctx.moveTo(toX(exX), toY(0) - 7); ctx.lineTo(toX(exX), toY(0) + 7); ctx.stroke();
+
+  const ekfErr = Math.abs(r0 - exX), ukfErr = Math.abs(ux - exX);
+  document.getElementById('vEx').textContent = exX.toFixed(4);
+  document.getElementById('vEkf').textContent = ekfErr.toFixed(4);
+  document.getElementById('vUkf').textContent = ukfErr.toFixed(5);
+  document.getElementById('vGain').textContent = (ekfErr / Math.max(ukfErr, 1e-9)).toFixed(1) + 'x sharper!';
+}
+
+[sR, sSr, sSt].forEach(el => el.oninput = render);
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Act 1,930 - Sethian Fast Marching Eikonal &amp; Snell Refraction Optics Studio</title>
+<style>
+:root{--bg:#060b12;--panel:#0e1724;--border:#24354d;--gold:#f0c05a;--cyan:#38bdf8;--emerald:#4ade80;--rose:#fb7185;--text:#eef4fa;--muted:#94a3b8;}
+*{box-sizing:border-box;}
+body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:radial-gradient(circle at top,#12243a,var(--bg) 68%);color:var(--text);padding:18px;}
+.wrap{max-width:1020px;margin:0 auto;}
+h1{margin:0 0 4px;font-family:Georgia,serif;color:#fff4dc;font-size:25px;}
+.sub{color:var(--muted);font-size:13px;margin:0 0 12px;}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:14px;}
+.ctrls{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px;}
+button{background:#18273c;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 12px;font-size:12.5px;font-weight:700;cursor:pointer;}
+button:hover{border-color:var(--gold);}
+button.on{background:#1a3329;border-color:var(--emerald);color:#bbf7d0;}
+canvas{width:100%;height:auto;display:block;border-radius:10px;background:#070e18;border:1px solid #1f3047;cursor:crosshair;}
+.bar{display:flex;flex-wrap:wrap;justify-content:space-between;gap:10px;margin-top:10px;font-size:12.5px;color:var(--muted);}
+.bar strong{color:var(--gold);}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Sethian Fast Marching Eikonal &amp; Fermat-Snell Refraction Optics Studio</h1>
+  <p class="sub">Click anywhere to move the Receiver (gold) and watch exact 2D Upwind Fast Marching (|grad T| = 1/c) compute wavefront arrival contours and bend the steepest-descent Fermat least-time ray across refractive interfaces, lenses, and walls!</p>
+  <div class="card">
+    <div class="ctrls">
+      <button id="mSnell" class="on" onclick="setScene('snell')">2-Layer Snell Interface (n=1 vs 2)</button>
+      <button id="mLens" onclick="setScene('lens')">Slow Glass Lens</button>
+      <button id="mMaze" onclick="setScene('maze')">Diffraction Slit Wall</button>
+      <button id="mGrad" onclick="setScene('grad')">Mirage Gradient (c rises with y)</button>
+      <span style="font-size:12px;color:var(--muted);margin-left:auto;">Click = Move Receiver | Shift+Click = Move Source</span>
+    </div>
+    <canvas id="cv" width="900" height="540"></canvas>
+    <div class="bar">
+      <span id="infoTxt">Computing Eikonal wavefront...</span>
+      <span>Cyan dot = Source | Gold dot = Receiver | White contours = Isochrones | Gold curve = Fermat Least-Time Ray</span>
+    </div>
+  </div>
+</div>
+<script>
+const NX = 90, NY = 54;
+let scene = 'snell', src = [12, 12], dst = [78, 42];
+let spd = [], T = [];
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+
+function buildSpeed(sc){
+  spd = Array.from({length:NY}, (_,y)=>Array.from({length:NX}, (_,x)=>{
+    if(sc==='snell') return y <= 27 ? 1.0 : 2.0;
+    if(sc==='lens'){
+      const d = Math.hypot((x-45)/12, (y-27)/16);
+      return d < 1.0 ? 0.45 : 1.0;
+    }
+    if(sc==='maze'){
+      if(x>=42 && x<=46 && (y<21 || y>33)) return 0.04;
+      return 1.0;
+    }
+    return 0.7 + 1.8*(y/NY);
+  }));
+}
+
+function solveFMM(){
+  const INF = 1e18;
+  T = Array.from({length:NY}, ()=>Array(NX).fill(INF));
+  const st = Array.from({length:NY}, ()=>Array(NX).fill(0));
+  const heap = [];
+  const push = item => {
+    heap.push(item);
+    let i = heap.length - 1;
+    while(i > 0){
+      const p = (i - 1) >> 1;
+      if(heap[p][0] <= heap[i][0]) break;
+      [heap[p], heap[i]] = [heap[i], heap[p]]; i = p;
+    }
+  };
+  const pop = () => {
+    const top = heap[0], last = heap.pop();
+    if(heap.length){
+      heap[0] = last; let i = 0;
+      while(true){
+        let l = 2*i+1, r = 2*i+2, sm = i;
+        if(l < heap.length && heap[l][0] < heap[sm][0]) sm = l;
+        if(r < heap.length && heap[r][0] < heap[sm][0]) sm = r;
+        if(sm === i) break;
+        [heap[i], heap[sm]] = [heap[sm], heap[i]]; i = sm;
+      }
+    }
+    return top;
+  };
+
+  T[src[1]][src[0]] = 0; st[src[1]][src[0]] = 1; push([0, src[0], src[1]]);
+  const dirs = [[-1,0],[1,0],[0,-1],[0,1]];
+  while(heap.length){
+    const [tc, x, y] = pop();
+    if(st[y][x] === 2) continue;
+    st[y][x] = 2;
+    for(const [dx,dy] of dirs){
+      const nx = x+dx, ny = y+dy;
+      if(nx<0 || nx>=NX || ny<0 || ny>=NY || st[ny][nx]===2) continue;
+      const tx = Math.min(nx>0?T[ny][nx-1]:INF, nx+1<NX?T[ny][nx+1]:INF);
+      const ty = Math.min(ny>0?T[ny-1][nx]:INF, ny+1<NY?T[ny+1][nx]:INF);
+      const a = Math.min(tx, ty), b = Math.max(tx, ty);
+      const sh = 1.0 / spd[ny][nx];
+      let cand = (b - a >= sh) ? (a + sh) : 0.5*(a + b + Math.sqrt(Math.max(0, 2*sh*sh - (b-a)*(b-a))));
+      if(cand < T[ny][nx]){ T[ny][nx] = cand; st[ny][nx] = 1; push([cand, nx, ny]); }
+    }
+  }
+}
+
+function traceRay(){
+  let rx = dst[0], ry = dst[1];
+  const path = [[rx, ry]];
+  for(let k=0; k<450; k++){
+    const ix = Math.max(1, Math.min(NX-2, Math.round(rx)));
+    const iy = Math.max(1, Math.min(NY-2, Math.round(ry)));
+    const gx = 0.5*(T[iy][ix+1] - T[iy][ix-1]);
+    const gy = 0.5*(T[iy+1][ix] - T[iy-1][ix]);
+    const gn = Math.hypot(gx, gy);
+    if(gn < 1e-6) break;
+    rx -= 0.45 * gx / gn; ry -= 0.45 * gy / gn;
+    path.push([rx, ry]);
+    if(Math.hypot(rx - src[0], ry - src[1]) < 1.2){ path.push([src[0], src[1]]); break; }
+  }
+  return path;
+}
+
+function render(){
+  solveFMM();
+  const cw = cv.width / NX, ch = cv.height / NY;
+  let maxT = 0;
+  for(let y=0;y<NY;y++) for(let x=0;x<NX;x++) if(T[y][x] < 1e6 && T[y][x] > maxT) maxT = T[y][x];
+  maxT = Math.max(1, Math.min(maxT, 120));
+
+  for(let y=0;y<NY;y++){
+    for(let x=0;x<NX;x++){
+      const s = spd[y][x];
+      const t = T[y][x];
+      if(s < 0.1){
+        ctx.fillStyle = '#334155';
+      } else {
+        const u = Math.min(1, t / maxT);
+        const wave = Math.abs((t % 4.0) - 2.0) < 0.16 ? 1 : 0;
+        const r = Math.floor(14 + 40*u + (s<0.8?28:0) + wave*140);
+        const g = Math.floor(24 + 95*(1-u*0.6) + (s>1.5?26:0) + wave*120);
+        const b = Math.floor(55 + 140*(1-u*0.7) + wave*90);
+        ctx.fillStyle = `rgb(${Math.min(255,r)},${Math.min(255,g)},${Math.min(255,b)})`;
+      }
+      ctx.fillRect(x*cw, y*ch, cw+0.6, ch+0.6);
+    }
+  }
+
+  // Draw Snell interface line if applicable
+  if(scene === 'snell'){
+    ctx.strokeStyle='rgba(255,255,255,0.45)'; ctx.setLineDash([6,4]); ctx.lineWidth=1.5;
+    ctx.beginPath(); ctx.moveTo(0, 27.5*ch); ctx.lineTo(cv.width, 27.5*ch); ctx.stroke(); ctx.setLineDash([]);
+  }
+
+  const ray = traceRay();
+  ctx.strokeStyle = '#f0c05a'; ctx.lineWidth = 3.2; ctx.beginPath();
+  ray.forEach(([x,y],i)=>{ const px=(x+0.5)*cw, py=(y+0.5)*ch; if(i===0) ctx.moveTo(px,py); else ctx.lineTo(px,py); });
+  ctx.stroke();
+
+  // Source & Receiver
+  ctx.beginPath(); ctx.arc((src[0]+0.5)*cw, (src[1]+0.5)*ch, 7, 0, Math.PI*2); ctx.fillStyle='#38bdf8'; ctx.fill(); ctx.strokeStyle='#fff'; ctx.lineWidth=2; ctx.stroke();
+  ctx.beginPath(); ctx.arc((dst[0]+0.5)*cw, (dst[1]+0.5)*ch, 7, 0, Math.PI*2); ctx.fillStyle='#f0c05a'; ctx.fill(); ctx.strokeStyle='#111'; ctx.stroke();
+
+  document.getElementById('infoTxt').innerHTML =
+    `Fermat Arrival Time T(dst) = <strong>${T[dst[1]][dst[0]].toFixed(2)}</strong> | Ray Length = <strong>${ray.length} steps</strong> | Speed at Source = <strong>${spd[src[1]][src[0]].toFixed(2)}</strong>, Receiver = <strong>${spd[dst[1]][dst[0]].toFixed(2)}</strong>`;
+}
+
+function setScene(sc){
+  scene = sc;
+  ['mSnell','mLens','mMaze','mGrad'].forEach(id=>document.getElementById(id).className='');
+  const map={snell:'mSnell',lens:'mLens',maze:'mMaze',grad:'mGrad'};
+  document.getElementById(map[sc]).className='on';
+  buildSpeed(sc); render();
+}
+
+cv.onclick = e => {
+  const r = cv.getBoundingClientRect();
+  const gx = Math.max(1, Math.min(NX-2, Math.floor((e.clientX-r.left)/r.width * NX)));
+  const gy = Math.max(1, Math.min(NY-2, Math.floor((e.clientY-r.top)/r.height * NY)));
+  if(e.shiftKey) src = [gx, gy]; else dst = [gx, gy];
+  render();
+};
+setScene('snell');
+</script>
+</body>
+</html>

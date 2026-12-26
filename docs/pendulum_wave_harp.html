@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pendulum Wave Phase Harp</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #63b3ed;
+    --gold: #f6ad55;
+    --canvas-bg: #080b10;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #2563eb;
+      --gold: #d97706;
+      --canvas-bg: #0f1420;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.active {
+    background: color-mix(in srgb, var(--gold) 20%, transparent);
+    border-color: var(--gold);
+    color: var(--gold);
+  }
+  canvas {
+    width: 100%;
+    height: 258px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+  }
+  .scrub {
+    margin-top: 8px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  input[type=range] { flex: 1; accent-color: var(--accent); cursor: pointer; }
+  .footer {
+    margin-top: 6px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">Pendulum Wave Phase Harp (15 Uncoupled Pendulums)</div>
+      <div class="sub">Consecutive integer frequencies n = 16..30 · rational phase fractions split into exact 2, 3, and 4 braided strands!</div>
+    </div>
+    <div class="btns">
+      <button id="btnAudio" class="primary">Chimes: Off</button>
+      <button id="btnJ0">Unison (0)</button>
+      <button id="btnJ4">1/4 Quad</button>
+      <button id="btnJ3">1/3 Triple</button>
+      <button id="btnJ2">1/2 Twin Comb</button>
+      <button id="btnPause">Pause</button>
+    </div>
+  </div>
+
+  <canvas id="cv" width="756" height="258" aria-label="15-pendulum wave phase harp canvas"></canvas>
+
+  <div class="scrub">
+    <span>Cycle Phase τ ∈ [0, 1)</span>
+    <input id="slPhase" type="range" min="0" max="1" step="0.0005" value="0">
+    <span class="badge" id="stats">τ = 0.000 · Pattern: Unison Line</span>
+  </div>
+
+  <div class="footer">
+    <span>No springs link the bobs — every snake, helix, and anti-phase comb is pure modular arithmetic: cos(2π(16+k)τ)</span>
+    <span>Silent until Chimes: On is clicked</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const btnAudio = document.getElementById('btnAudio');
+  const btnJ0 = document.getElementById('btnJ0');
+  const btnJ4 = document.getElementById('btnJ4');
+  const btnJ3 = document.getElementById('btnJ3');
+  const btnJ2 = document.getElementById('btnJ2');
+  const btnPause = document.getElementById('btnPause');
+  const slPhase = document.getElementById('slPhase');
+  const stats = document.getElementById('stats');
+
+  const W = cv.width, H = cv.height;
+  const N = 15;
+  const BASE_FREQ = 16; // pendulum k makes (16 + k) oscillations per full macro-cycle T = 48s
+  const CYCLE_SEC = 48.0;
+
+  // 15-note C-major pentatonic spanning 3 octaves (C4..C7) for shimmering phase chimes
+  const PENTA_SEMI = [0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26, 28, 31, 33];
+  const FREQS = PENTA_SEMI.map(s => 261.6256 * Math.pow(2, s / 12));
+
+  let tau = 0; // phase in [0, 1)
+  let prevSin = new Float64Array(N);
+  let flash = new Float32Array(N);
+  let paused = false;
+  let audioOn = false;
+  let actx = null;
+  let visible = true;
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function ensureAudio() {
+    if (!actx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      actx = new AC();
+    }
+    if (actx.state === 'suspended') actx.resume();
+  }
+
+  function ping(k) {
+    if (!audioOn || !actx) return;
+    const now = actx.currentTime;
+    const osc = actx.createOscillator();
+    const g = actx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(FREQS[k], now);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.055, now + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+    osc.connect(g);
+    g.connect(actx.destination);
+    osc.start(now);
+    osc.stop(now + 0.36);
+  }
+
+  function describePhase(t) {
+    const near = (target, eps = 0.015) => Math.min(Math.abs(t - target), Math.abs(t - target - 1), Math.abs(t - target + 1)) < eps;
+    if (near(0, 0.018)) return 'Unison Line';
+    if (near(0.5, 0.018)) return '1/2 Twin Anti-Phase Comb';
+    if (near(1 / 3, 0.018) || near(2 / 3, 0.018)) return '1/3 Triple Braided Helix';
+    if (near(0.25, 0.018) || near(0.75, 0.018)) return '1/4 Quadruple Dance';
+    if (near(0.2, 0.015) || near(0.8, 0.015)) return '1/5 Five-Strand Lattice';
+    return 'Travelling Phase Snake';
+  }
+
+  function render() {
+    ctx.fillStyle = '#080b10';
+    ctx.fillRect(0, 0, W, H);
+
+    const cx = W * 0.5;
+    const ampX = 285;
+    const topY = 20, botY = H - 20;
+    const stepY = (botY - topY) / (N - 1);
+
+    // Center harp string (chime crossing line!)
+    ctx.strokeStyle = 'rgba(246, 173, 85, 0.28)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(cx, 10); ctx.lineTo(cx, H - 10);
+    ctx.stroke();
+
+    // Compute bob coordinates
+    const pts = [];
+    for (let k = 0; k < N; k++) {
+      const ang = 2 * Math.PI * (BASE_FREQ + k) * tau;
+      const x = cx + Math.cos(ang) * ampX;
+      const y = topY + k * stepY;
+      pts.push({ x, y, k });
+    }
+
+    // Connect consecutive bobs with a soft ribbon to reveal snakes
+    ctx.strokeStyle = 'rgba(99, 179, 237, 0.22)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    for (let k = 0; k < N; k++) {
+      if (k === 0) ctx.moveTo(pts[k].x, pts[k].y); else ctx.lineTo(pts[k].x, pts[k].y);
+    }
+    ctx.stroke();
+
+    // Also connect parity pairs softly when near 1/2
+    for (let k = 0; k < N; k++) {
+      const p = pts[k];
+      // Horizontal track
+      ctx.strokeStyle = 'rgba(71, 85, 105, 0.22)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx - ampX, p.y); ctx.lineTo(cx + ampX, p.y);
+      ctx.stroke();
+
+      // Frequency label left
+      ctx.fillStyle = '#64748b';
+      ctx.font = '9.5px system-ui, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`f=${BASE_FREQ + k}`, cx - ampX - 10, p.y);
+
+      const hue = 190 + (k / (N - 1)) * 145;
+      const fl = flash[k];
+      if (fl > 0.02) {
+        ctx.fillStyle = `hsla(${hue.toFixed(0)}, 90%, 72%, ${(fl * 0.45).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 13 + fl * 6, 0, Math.PI * 2);
+        ctx.fill();
+        flash[k] *= 0.86;
+      }
+
+      ctx.fillStyle = `hsl(${hue.toFixed(0)}, 85%, 64%)`;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 6.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+    }
+
+    slPhase.value = tau.toFixed(4);
+    stats.textContent = `τ = ${tau.toFixed(3)} · ${describePhase(tau)}`;
+  }
+
+  function jumpTo(t) {
+    tau = t;
+    for (let k = 0; k < N; k++) {
+      prevSin[k] = Math.cos(2 * Math.PI * (BASE_FREQ + k) * tau);
+    }
+    render();
+  }
+
+  btnAudio.addEventListener('click', () => {
+    audioOn = !audioOn;
+    btnAudio.textContent = audioOn ? 'Chimes: On' : 'Chimes: Off';
+    btnAudio.classList.toggle('active', audioOn);
+    if (audioOn) ensureAudio();
+  });
+  btnJ0.addEventListener('click', () => jumpTo(0));
+  btnJ4.addEventListener('click', () => jumpTo(0.25));
+  btnJ3.addEventListener('click', () => jumpTo(1 / 3));
+  btnJ2.addEventListener('click', () => jumpTo(0.5));
+  btnPause.addEventListener('click', () => {
+    paused = !paused;
+    btnPause.textContent = paused ? 'Resume' : 'Pause';
+    btnPause.classList.toggle('active', paused);
+  });
+  slPhase.addEventListener('input', () => jumpTo(parseFloat(slPhase.value)));
+
+  let lastT = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.04, (now - lastT) / 1000);
+    lastT = now;
+    if (visible && !paused && !reducedMotion) {
+      tau = (tau + dt / CYCLE_SEC) % 1.0;
+      for (let k = 0; k < N; k++) {
+        const cur = Math.cos(2 * Math.PI * (BASE_FREQ + k) * tau);
+        if ((prevSin[k] <= 0 && cur > 0) || (prevSin[k] >= 0 && cur < 0)) {
+          flash[k] = 1.0;
+          ping(k);
+        }
+        prevSin[k] = cur;
+      }
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; }).observe(cv);
+  }
+
+  jumpTo(0.015);
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

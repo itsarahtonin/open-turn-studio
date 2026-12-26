@@ -1,0 +1,501 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Elliptical Whispering Gallery & Confocal Caustics — Open Turn Studio Act XLVII</title>
+<style>
+  :root {
+    --fg: var(--foreground, #e8edf8);
+    --muted: var(--muted-foreground, #94a3b8);
+    --panel: var(--card, rgba(17, 24, 39, 0.74));
+    --border: var(--card-border, rgba(148, 163, 184, 0.22));
+    --accent: var(--primary, #38bdf8);
+    --amber: #f59e0b;
+    --coral: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--fg);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.35;
+    overflow: hidden;
+  }
+  .shell {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    content-visibility: auto;
+    contain-intrinsic-size: 380px;
+  }
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  h1 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .readout {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .readout strong { color: var(--fg); }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  button {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: rgba(148, 163, 184, 0.10);
+    color: var(--fg);
+    border-radius: 7px;
+    padding: 4px 9px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  button:hover {
+    background: rgba(148, 163, 184, 0.22);
+    border-color: var(--accent);
+  }
+  button.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--accent);
+  }
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  input[type="range"] {
+    width: 100px;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .canvas-box {
+    width: 100%;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #070c18;
+    touch-action: none;
+  }
+  canvas {
+    width: 100%;
+    height: 256px;
+    display: block;
+    cursor: crosshair;
+  }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<div class="shell" id="widgetRoot">
+  <div class="top">
+    <h1>Elliptical Whispering Gallery &amp; Confocal Caustics</h1>
+    <div class="readout" id="invReadout">J = <strong>+0.000</strong> · Caustic: <strong>—</strong></div>
+  </div>
+
+  <div class="controls">
+    <button id="btnEllipse" type="button" class="active">Ellipse Caustic (J&gt;0)</button>
+    <button id="btnHyperbola" type="button">Hyperbola Caustic (J&lt;0)</button>
+    <button id="btnFocal" type="button">Focal Collapse (J=0)</button>
+    <button id="btnWhisper" type="button">Pulse F₁ → F₂</button>
+    <div class="slider-row">
+      <label for="eccSlider">e=<span id="eccVal">0.78</span></label>
+      <input id="eccSlider" type="range" min="0.15" max="0.88" step="0.01" value="0.78" />
+    </div>
+  </div>
+
+  <div class="canvas-box">
+    <canvas id="gallery" width="700" height="280" aria-label="Interactive elliptical billiard showing confocal ellipse and hyperbola caustics"></canvas>
+  </div>
+
+  <div class="foot">
+    <span>Drag the white source dot or drag anywhere to aim the beam across F₁ &amp; F₂.</span>
+    <span id="causticNote">Every chord kisses the dashed confocal conic</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById("gallery");
+  const ctx = canvas.getContext("2d");
+  const root = document.getElementById("widgetRoot");
+  const invReadout = document.getElementById("invReadout");
+  const causticNote = document.getElementById("causticNote");
+  const eccSlider = document.getElementById("eccSlider");
+  const eccVal = document.getElementById("eccVal");
+
+  const btnEllipse = document.getElementById("btnEllipse");
+  const btnHyperbola = document.getElementById("btnHyperbola");
+  const btnFocal = document.getElementById("btnFocal");
+  const btnWhisper = document.getElementById("btnWhisper");
+
+  const W = canvas.width;
+  const H = canvas.height;
+  const CX = W * 0.5;
+  const CY = H * 0.5;
+  const SCALE = 122; // 1 world unit = 122px; b=1.0 -> 244px tall, a up to 2.1
+
+  let ecc = 0.78;
+  const b = 1.0;
+  function getA() { return b / Math.sqrt(1 - ecc * ecc); }
+  function getC() { const a = getA(); return Math.sqrt(Math.max(0, a * a - b * b)); }
+
+  let src = { x: 0.0, y: 0.74 };
+  let aimAngle = 0.16;
+  let preset = "ellipse";
+  let draggingSrc = false;
+  let draggingAim = false;
+  let isVisible = true;
+  const prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  // Whispering pulse state: 24 photons launched simultaneously from F1 = (-c, 0)
+  let pulseActive = false;
+  let pulseDist = 0; // total path length traveled (0 .. 2a)
+
+  function worldToPx(x, y) { return [CX + x * SCALE, CY - y * SCALE]; }
+  function pxToWorld(px, py) { return [(px - CX) / SCALE, -(py - CY) / SCALE]; }
+
+  function clampInside(x, y) {
+    const a = getA();
+    const r = Math.hypot(x / a, y / b);
+    if (r > 0.94) return { x: (x / r) * 0.94, y: (y / r) * 0.94 };
+    return { x, y };
+  }
+
+  function traceRay(x0, y0, ang, bounces) {
+    const a = getA();
+    const c = getC();
+    let vx = Math.cos(ang), vy = Math.sin(ang);
+    let x = x0, y = y0;
+    const d1 = (x + c) * vy - y * vx;
+    const d2 = (x - c) * vy - y * vx;
+    const J = d1 * d2;
+    const pts = [[x, y]];
+    for (let i = 0; i < bounces; i++) {
+      const A = (vx * vx) / (a * a) + (vy * vy) / (b * b);
+      const B = 2 * ((x * vx) / (a * a) + (y * vy) / (b * b));
+      const C = (x * x) / (a * a) + (y * y) / (b * b) - 1;
+      const disc = Math.max(0, B * B - 4 * A * C);
+      let t = (-B + Math.sqrt(disc)) / (2 * A);
+      if (t < 1e-9) t = (-B - Math.sqrt(disc)) / (2 * A);
+      x += t * vx;
+      y += t * vy;
+      pts.push([x, y]);
+      const nx0 = x / (a * a), ny0 = y / (b * b);
+      const nn = Math.hypot(nx0, ny0);
+      const nx = nx0 / nn, ny = ny0 / nn;
+      const dot = vx * nx + vy * ny;
+      vx -= 2 * dot * nx;
+      vy -= 2 * dot * ny;
+    }
+    return { pts, J };
+  }
+
+  function isLightTheme() {
+    const bg = getComputedStyle(document.documentElement).getPropertyValue("--background").trim();
+    const m = bg && bg.match(/#([0-9a-f]{6})/i);
+    if (!m) return false;
+    const n = parseInt(m[1], 16);
+    return (((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114) > 150;
+  }
+
+  function render() {
+    const a = getA();
+    const c = getC();
+    const light = isLightTheme();
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = light ? "#f8fafc" : "#070c18";
+    ctx.fillRect(0, 0, W, H);
+
+    // Outer gallery ellipse
+    ctx.save();
+    ctx.beginPath();
+    ctx.ellipse(CX, CY, a * SCALE, b * SCALE, 0, 0, Math.PI * 2);
+    ctx.fillStyle = light ? "#ffffff" : "#0b1224";
+    ctx.fill();
+    ctx.lineWidth = 2.2;
+    ctx.strokeStyle = light ? "#334155" : "#475569";
+    ctx.stroke();
+    ctx.clip();
+
+    if (pulseActive) {
+      // Draw 28 synchronized photons from F1 = (-c, 0) bouncing to F2 = (+c, 0)
+      const N = 28;
+      const totalL = 2 * a;
+      for (let i = 0; i < N; i++) {
+        const th = (2 * Math.PI * i) / N + 0.08;
+        const dx = Math.cos(th), dy = Math.sin(th);
+        // Distance from F1=(-c, 0) to ellipse wall
+        const A = (dx * dx) / (a * a) + (dy * dy) / (b * b);
+        const B = 2 * ((-c) * dx) / (a * a);
+        const C = (c * c) / (a * a) - 1;
+        const tHit = (-B + Math.sqrt(Math.max(0, B * B - 4 * A * C))) / (2 * A);
+        const hx = -c + tHit * dx, hy = tHit * dy;
+        const [f1x, f1y] = worldToPx(-c, 0);
+        const [hpx, hpy] = worldToPx(hx, hy);
+        const [f2x, f2y] = worldToPx(c, 0);
+
+        // Faint path
+        ctx.beginPath();
+        ctx.moveTo(f1x, f1y);
+        ctx.lineTo(hpx, hpy);
+        ctx.lineTo(f2x, f2y);
+        ctx.strokeStyle = light ? "rgba(14, 165, 233, 0.16)" : "rgba(56, 189, 248, 0.16)";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // Current photon position at distance pulseDist
+        let px, py;
+        if (pulseDist <= tHit) {
+          const frac = pulseDist / tHit;
+          px = -c + frac * (hx + c);
+          py = frac * hy;
+        } else {
+          const rem = pulseDist - tHit;
+          const leg2 = Math.max(1e-6, totalL - tHit);
+          const frac = Math.min(1, rem / leg2);
+          px = hx + frac * (c - hx);
+          py = hy + frac * (0 - hy);
+        }
+        const [gx, gy] = worldToPx(px, py);
+        ctx.beginPath();
+        ctx.arc(gx, gy, 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = pulseDist <= tHit ? "#38bdf8" : "#f59e0b";
+        ctx.fill();
+      }
+      invReadout.innerHTML = `Whisper Wave · <strong>d(F₁,P)+d(P,F₂) = 2a = ${(2 * a).toFixed(2)}</strong>`;
+      causticNote.textContent = "All 28 rays arrive at F₂ simultaneously!";
+    } else {
+      const bounces = preset === "focal" ? 14 : 75;
+      const { pts, J } = traceRay(src.x, src.y, aimAngle, bounces);
+      const isEll = J > 0.008;
+      const isHyp = J < -0.008;
+
+      // Draw ray web
+      for (let i = 0; i < pts.length - 1; i++) {
+        const [x1, y1] = worldToPx(pts[i][0], pts[i][1]);
+        const [x2, y2] = worldToPx(pts[i + 1][0], pts[i + 1][1]);
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        const alpha = i < 4 ? 0.85 : 0.28;
+        if (isEll) ctx.strokeStyle = light ? `rgba(2, 132, 199, ${alpha})` : `rgba(56, 189, 248, ${alpha})`;
+        else if (isHyp) ctx.strokeStyle = light ? `rgba(217, 119, 6, ${alpha})` : `rgba(245, 158, 11, ${alpha})`;
+        else ctx.strokeStyle = light ? `rgba(225, 29, 72, ${alpha + 0.1})` : `rgba(251, 113, 133, ${alpha + 0.1})`;
+        ctx.lineWidth = i === 0 ? 1.8 : 1.0;
+        ctx.stroke();
+      }
+
+      // Draw exact analytical confocal caustic!
+      ctx.save();
+      ctx.setLineDash([5, 4]);
+      ctx.lineWidth = 1.8;
+      if (isEll) {
+        const bc = Math.sqrt(J);
+        const ac = Math.sqrt(J + c * c);
+        ctx.beginPath();
+        ctx.ellipse(CX, CY, ac * SCALE, bc * SCALE, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = "#f59e0b";
+        ctx.stroke();
+        invReadout.innerHTML = `J = <strong>+${J.toFixed(3)}</strong> · Caustic: <strong>Confocal Ellipse</strong>`;
+        causticNote.textContent = `Forbidden inner oval: a'=${ac.toFixed(2)}, b'=${bc.toFixed(2)}`;
+      } else if (isHyp) {
+        const Bh = Math.sqrt(-J);
+        const Ah = Math.sqrt(Math.max(1e-6, c * c + J));
+        ctx.strokeStyle = "#38bdf8";
+        for (const sign of [-1, 1]) {
+          ctx.beginPath();
+          let started = false;
+          for (let t = -1.7; t <= 1.7; t += 0.04) {
+            const hx = sign * Ah * Math.cosh(t);
+            const hy = Bh * Math.sinh(t);
+            const [px, py] = worldToPx(hx, hy);
+            if (!started) { ctx.moveTo(px, py); started = true; }
+            else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+        }
+        invReadout.innerHTML = `J = <strong>${J.toFixed(3)}</strong> · Caustic: <strong>Confocal Hyperbola</strong>`;
+        causticNote.textContent = `Forbidden wings: hyperbola a'=${Ah.toFixed(2)}, b'=${Bh.toFixed(2)}`;
+      } else {
+        // Major axis collapse target
+        const [lx, ly] = worldToPx(-a, 0);
+        const [rx, ry] = worldToPx(a, 0);
+        ctx.beginPath();
+        ctx.moveTo(lx, ly);
+        ctx.lineTo(rx, ry);
+        ctx.strokeStyle = "#fb7185";
+        ctx.stroke();
+        const ratio = ((a - c) / (a + c)).toFixed(3);
+        invReadout.innerHTML = `J = <strong>${J.toFixed(4)}</strong> · <strong>Focal Separatrix</strong>`;
+        causticNote.textContent = `tan(θ/2) collapses ×${ratio} per bounce onto major axis`;
+      }
+      ctx.restore();
+
+      // Source handle & aim arrow
+      const [sx, sy] = worldToPx(src.x, src.y);
+      const ax = sx + Math.cos(aimAngle) * 34;
+      const ay = sy - Math.sin(aimAngle) * 34;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(ax, ay);
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(sx, sy, 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = "#ffffff";
+      ctx.fill();
+      ctx.strokeStyle = "#0f172a";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+
+    // Draw F1 and F2 glowing foci
+    for (const [fx, label] of [[-c, "F₁"], [c, "F₂"]]) {
+      const [px, py] = worldToPx(fx, 0);
+      ctx.beginPath();
+      ctx.arc(px, py, 5, 0, Math.PI * 2);
+      ctx.fillStyle = "#fb7185";
+      ctx.fill();
+      ctx.font = "600 12px ui-sans-serif, system-ui, sans-serif";
+      ctx.fillStyle = light ? "#0f172a" : "#f8fafc";
+      ctx.fillText(label, px - 6, py + 18);
+    }
+    ctx.restore();
+  }
+
+  function applyPreset(name) {
+    preset = name;
+    pulseActive = name === "whisper";
+    const c = getC();
+    if (name === "ellipse") {
+      src = { x: 0.0, y: 0.74 };
+      aimAngle = 0.16;
+    } else if (name === "hyperbola") {
+      src = { x: 0.12, y: 0.0 };
+      aimAngle = 1.22;
+    } else if (name === "focal") {
+      src = { x: -c, y: 0.0 };
+      aimAngle = Math.PI / 3;
+    } else if (name === "whisper") {
+      pulseDist = 0;
+    }
+    btnEllipse.classList.toggle("active", name === "ellipse");
+    btnHyperbola.classList.toggle("active", name === "hyperbola");
+    btnFocal.classList.toggle("active", name === "focal");
+    btnWhisper.classList.toggle("active", name === "whisper");
+    render();
+  }
+
+  function canvasCoords(ev) {
+    const rect = canvas.getBoundingClientRect();
+    return [((ev.clientX - rect.left) / rect.width) * W, ((ev.clientY - rect.top) / rect.height) * H];
+  }
+
+  canvas.addEventListener("pointerdown", (ev) => {
+    const [px, py] = canvasCoords(ev);
+    if (pulseActive) applyPreset("ellipse");
+    canvas.setPointerCapture(ev.pointerId);
+    const [sx, sy] = worldToPx(src.x, src.y);
+    if (Math.hypot(px - sx, py - sy) < 18) {
+      draggingSrc = true;
+    } else {
+      draggingAim = true;
+      const [wx, wy] = pxToWorld(px, py);
+      aimAngle = Math.atan2(wy - src.y, wx - src.x);
+      preset = "custom";
+      render();
+    }
+  });
+
+  canvas.addEventListener("pointermove", (ev) => {
+    if (!draggingSrc && !draggingAim) return;
+    const [px, py] = canvasCoords(ev);
+    const [wx, wy] = pxToWorld(px, py);
+    if (draggingSrc) {
+      src = clampInside(wx, wy);
+    } else {
+      aimAngle = Math.atan2(wy - src.y, wx - src.x);
+    }
+    preset = "custom";
+    btnEllipse.classList.remove("active");
+    btnHyperbola.classList.remove("active");
+    btnFocal.classList.remove("active");
+    btnWhisper.classList.remove("active");
+    render();
+  });
+
+  canvas.addEventListener("pointerup", () => { draggingSrc = false; draggingAim = false; });
+
+  btnEllipse.addEventListener("click", () => applyPreset("ellipse"));
+  btnHyperbola.addEventListener("click", () => applyPreset("hyperbola"));
+  btnFocal.addEventListener("click", () => applyPreset("focal"));
+  btnWhisper.addEventListener("click", () => applyPreset("whisper"));
+  eccSlider.addEventListener("input", () => {
+    ecc = Number(eccSlider.value);
+    eccVal.textContent = ecc.toFixed(2);
+    if (preset === "focal") src = { x: -getC(), y: 0.0 };
+    else src = clampInside(src.x, src.y);
+    render();
+  });
+
+  let lastTs = 0;
+  function tick(ts) {
+    const dt = Math.min(0.05, lastTs ? (ts - lastTs) / 1000 : 0.016);
+    lastTs = ts;
+    if (isVisible && pulseActive) {
+      const speed = prefersReduced ? 0.55 : 1.15;
+      pulseDist += dt * speed;
+      const totalL = 2 * getA();
+      if (pulseDist > totalL + 0.35) pulseDist = 0;
+      render();
+    }
+    requestAnimationFrame(tick);
+  }
+
+  root.addEventListener("contentvisibilityautostatechange", (e) => { isVisible = !e.skipped; });
+  if (typeof IntersectionObserver !== "undefined") {
+    new IntersectionObserver((entries) => { if (entries[0]) isVisible = entries[0].isIntersecting; }).observe(root);
+  }
+  window.addEventListener("themechange", () => render());
+  applyPreset("ellipse");
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

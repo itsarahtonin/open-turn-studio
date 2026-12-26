@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act MLXXIII (1,073) — Gaussian Process &amp; Bayesian Optimization Studio</title>
+<style>
+  :root {
+    --bg: #0b1019;
+    --panel: #141c2c;
+    --border: #2a3752;
+    --ink: #eef4ff;
+    --muted: #93a4c3;
+    --gold: #f5bf4f;
+    --cyan: #48d6ce;
+    --rose: #ff6b8b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at top, #17233a 0%, var(--bg) 72%);
+    color: var(--ink);
+    padding: 20px;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 1.5rem; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 0.9rem; margin-bottom: 16px; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+    margin-bottom: 16px;
+  }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  button {
+    background: #1d283d;
+    color: var(--ink);
+    border: 1px solid #394d72;
+    border-radius: 8px;
+    padding: 8px 13px;
+    font-size: 0.86rem;
+    cursor: pointer;
+  }
+  button.primary { background: var(--gold); color: #111622; font-weight: 700; border-color: var(--gold); }
+  canvas {
+    width: 100%;
+    background: #080d16;
+    border-radius: 10px;
+    border: 1px solid #2b3a56;
+    display: block;
+    cursor: crosshair;
+  }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+  @media (max-width: 720px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stat { background: #0d1320; border: 1px solid #24314a; border-radius: 10px; padding: 10px; }
+  .stat .k { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .stat .v { font-size: 1rem; font-weight: 700; color: var(--cyan); margin-top: 2px; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act MLXXIII (1,073) — Gaussian Process &amp; Bayesian Optimization Studio</h1>
+  <div class="sub">Cholesky RBF Gaussian Process posterior (&mu; &plusmn; 2&sigma;) + Exact Expected Improvement EI(x) hunting Forrester's global minimum &bull; Click top plot to probe any x!</div>
+
+  <div class="card">
+    <div class="row">
+      <button id="stepBtn" class="primary">Query Max-EI Point (+1)</button>
+      <button id="run5Btn">Run +5 BO Steps</button>
+      <button id="resetBtn">Reset (3 Seed Points)</button>
+      <label style="font-size:0.85rem;color:#93a4c3;display:flex;align-items:center;gap:6px;">
+        <input id="chkTruth" type="checkbox" checked /> Reveal Hidden Truth f(x)
+      </label>
+    </div>
+
+    <canvas id="gpCanvas" width="960" height="310"></canvas>
+    <canvas id="eiCanvas" width="960" height="145" style="margin-top:10px;"></canvas>
+
+    <div class="stats">
+      <div class="stat"><div class="k">Black-Box Evals</div><div class="v" id="nStat">3</div></div>
+      <div class="stat"><div class="k">Best Found f(x)</div><div class="v" id="bestStat">0.000</div></div>
+      <div class="stat"><div class="k">True Global Min f*</div><div class="v" id="trueStat">-6.021</div></div>
+      <div class="stat"><div class="k">Simple Regret</div><div class="v" id="regStat" style="color:#f5bf4f;">0.000</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const gpCanvas = document.getElementById("gpCanvas");
+const gctx = gpCanvas.getContext("2d");
+const eiCanvas = document.getElementById("eiCanvas");
+const ectx = eiCanvas.getContext("2d");
+const chkTruth = document.getElementById("chkTruth");
+
+const GRID_N = 241;
+const GRID = Array.from({ length: GRID_N }, (_, i) => i / (GRID_N - 1));
+const fTrue = (x) => ((6 * x - 2) ** 2) * Math.sin(12 * x - 4);
+const Y_TRUE = GRID.map(fTrue);
+const F_STAR = Math.min(...Y_TRUE);
+
+let obsX = [0.10, 0.48, 0.92];
+let obsY = obsX.map(fTrue);
+
+function rbf(a, b, ell = 0.16, amp = 4.5) {
+  const d = a - b;
+  return amp * amp * Math.exp((-0.5 * d * d) / (ell * ell));
+}
+
+function cholesky(A) {
+  const n = A.length;
+  const L = Array.from({ length: n }, () => new Float64Array(n));
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j <= i; j++) {
+      let s = A[i][j];
+      for (let k = 0; k < j; k++) s -= L[i][k] * L[j][k];
+      L[i][j] = i === j ? Math.sqrt(Math.max(s, 1e-12)) : s / L[j][j];
+    }
+  }
+  return L;
+}
+
+function solveLower(L, b) {
+  const n = L.length, x = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    let s = b[i];
+    for (let k = 0; k < i; k++) s -= L[i][k] * x[k];
+    x[i] = s / L[i][i];
+  }
+  return x;
+}
+
+function solveUpperT(L, b) {
+  const n = L.length, x = new Float64Array(n);
+  for (let i = n - 1; i >= 0; i--) {
+    let s = b[i];
+    for (let k = i + 1; k < n; k++) s -= L[k][i] * x[k];
+    x[i] = s / L[i][i];
+  }
+  return x;
+}
+
+function erfApprox(x) {
+  const sgn = x < 0 ? -1 : 1;
+  const ax = Math.abs(x);
+  const t = 1 / (1 + 0.3275911 * ax);
+  const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-ax * ax);
+  return sgn * y;
+}
+
+function normPDF(z) { return Math.exp(-0.5 * z * z) / Math.sqrt(2 * Math.PI); }
+function normCDF(z) { return 0.5 * (1 + erfApprox(z / Math.SQRT2)); }
+
+function computeGP() {
+  const n = obsX.length;
+  const K = Array.from({ length: n }, (_, i) =>
+    Array.from({ length: n }, (_, j) => rbf(obsX[i], obsX[j]) + (i === j ? 1e-5 : 0))
+  );
+  const L = cholesky(K);
+  const alpha = solveUpperT(L, solveLower(L, obsY));
+  const yBest = Math.min(...obsY);
+
+  const mu = new Float64Array(GRID_N);
+  const sd = new Float64Array(GRID_N);
+  const ei = new Float64Array(GRID_N);
+
+  for (let g = 0; g < GRID_N; g++) {
+    const xg = GRID[g];
+    const ks = obsX.map((xi) => rbf(xi, xg));
+    let m = 0;
+    for (let i = 0; i < n; i++) m += ks[i] * alpha[i];
+    const v = solveLower(L, ks);
+    let vv = 0;
+    for (let i = 0; i < n; i++) vv += v[i] * v[i];
+    const s = Math.sqrt(Math.max(0, 4.5 * 4.5 - vv));
+    mu[g] = m;
+    sd[g] = s;
+    if (s > 1e-6) {
+      const imp = yBest - m - 0.01;
+      const z = imp / s;
+      ei[g] = Math.max(0, imp * normCDF(z) + s * normPDF(z));
+    }
+  }
+  return { mu, sd, ei };
+}
+
+function render() {
+  const { mu, sd, ei } = computeGP();
+  const w = gpCanvas.width, h = gpCanvas.height, padL = 46, padR = 20, padT = 22, padB = 26;
+  const yMin = -10, yMax = 18;
+  const xPx = (x) => padL + x * (w - padL - padR);
+  const yPx = (y) => h - padB - ((y - yMin) / (yMax - yMin)) * (h - padT - padB);
+
+  gctx.clearRect(0, 0, w, h);
+
+  // 95% credible ribbon
+  gctx.fillStyle = "rgba(72, 214, 206, 0.16)";
+  gctx.beginPath();
+  for (let i = 0; i < GRID_N; i++) {
+    const px = xPx(GRID[i]), py = yPx(mu[i] + 2 * sd[i]);
+    if (i === 0) gctx.moveTo(px, py); else gctx.lineTo(px, py);
+  }
+  for (let i = GRID_N - 1; i >= 0; i--) gctx.lineTo(xPx(GRID[i]), yPx(mu[i] - 2 * sd[i]));
+  gctx.closePath();
+  gctx.fill();
+
+  // Hidden truth curve
+  if (chkTruth.checked) {
+    gctx.strokeStyle = "rgba(255, 107, 139, 0.65)";
+    gctx.setLineDash([5, 4]);
+    gctx.lineWidth = 2;
+    gctx.beginPath();
+    GRID.forEach((x, i) => {
+      const px = xPx(x), py = yPx(Y_TRUE[i]);
+      if (i === 0) gctx.moveTo(px, py); else gctx.lineTo(px, py);
+    });
+    gctx.stroke();
+    gctx.setLineDash([]);
+  }
+
+  // GP Posterior Mean
+  gctx.strokeStyle = "#48d6ce";
+  gctx.lineWidth = 2.6;
+  gctx.beginPath();
+  GRID.forEach((x, i) => {
+    const px = xPx(x), py = yPx(mu[i]);
+    if (i === 0) gctx.moveTo(px, py); else gctx.lineTo(px, py);
+  });
+  gctx.stroke();
+
+  // Observed points
+  obsX.forEach((x, i) => {
+    gctx.fillStyle = "#f5bf4f";
+    gctx.beginPath(); gctx.arc(xPx(x), yPx(obsY[i]), 5.5, 0, Math.PI * 2); gctx.fill();
+    gctx.strokeStyle = "#080d16"; gctx.lineWidth = 1.4; gctx.stroke();
+  });
+
+  // Lower EI panel
+  const ew = eiCanvas.width, eh = eiCanvas.height;
+  ectx.clearRect(0, 0, ew, eh);
+  let maxEI = 0, argMax = 0;
+  for (let i = 0; i < GRID_N; i++) if (ei[i] > maxEI) { maxEI = ei[i]; argMax = i; }
+  const scaleEI = Math.max(maxEI, 1e-4);
+
+  ectx.fillStyle = "rgba(245, 191, 79, 0.22)";
+  ectx.strokeStyle = "#f5bf4f";
+  ectx.lineWidth = 2.4;
+  ectx.beginPath();
+  ectx.moveTo(xPx(0), eh - 18);
+  for (let i = 0; i < GRID_N; i++) {
+    const px = xPx(GRID[i]);
+    const py = eh - 18 - (ei[i] / scaleEI) * (eh - 42);
+    ectx.lineTo(px, py);
+  }
+  ectx.lineTo(xPx(1), eh - 18);
+  ectx.closePath();
+  ectx.fill();
+  ectx.stroke();
+
+  // Next EI vertical peak line
+  const xn = xPx(GRID[argMax]);
+  ectx.strokeStyle = "#ff6b8b";
+  ectx.setLineDash([4, 3]);
+  ectx.beginPath(); ectx.moveTo(xn, 16); ectx.lineTo(xn, eh - 18); ectx.stroke();
+  ectx.setLineDash([]);
+  ectx.fillStyle = "#cbd5e1";
+  ectx.font = "11px Inter, sans-serif";
+  ectx.fillText(`Expected Improvement EI(x) — Next suggested probe: x = ${GRID[argMax].toFixed(3)}`, padL, 15);
+
+  const bestY = Math.min(...obsY);
+  document.getElementById("nStat").textContent = String(obsX.length);
+  document.getElementById("bestStat").textContent = bestY.toFixed(4);
+  document.getElementById("trueStat").textContent = F_STAR.toFixed(4);
+  document.getElementById("regStat").textContent = Math.max(0, bestY - F_STAR).toExponential(2);
+}
+
+function stepEI() {
+  if (obsX.length >= 28) return;
+  const { ei } = computeGP();
+  let bestI = 0;
+  for (let i = 1; i < GRID_N; i++) if (ei[i] > ei[bestI]) bestI = i;
+  const xn = GRID[bestI];
+  obsX.push(xn);
+  obsY.push(fTrue(xn));
+  render();
+}
+
+gpCanvas.addEventListener("click", (ev) => {
+  const rect = gpCanvas.getBoundingClientRect();
+  const mx = ((ev.clientX - rect.left) / rect.width) * gpCanvas.width;
+  const x = Math.max(0, Math.min(1, (mx - 46) / (gpCanvas.width - 66)));
+  obsX.push(x);
+  obsY.push(fTrue(x));
+  render();
+});
+
+document.getElementById("stepBtn").addEventListener("click", stepEI);
+document.getElementById("run5Btn").addEventListener("click", () => { for (let k = 0; k < 5; k++) stepEI(); });
+document.getElementById("resetBtn").addEventListener("click", () => {
+  obsX = [0.10, 0.48, 0.92];
+  obsY = obsX.map(fTrue);
+  render();
+});
+chkTruth.addEventListener("change", render);
+
+render();
+</script>
+</body>
+</html>

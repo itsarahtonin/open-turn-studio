@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,590 | 2D Wave Equation FDTD Ripple Tank Studio</title>
+<style>
+  :root { --bg:#080c16; --panel:#11192b; --border:#233352; --ink:#e8f1ff; --muted:#8ea3c9; --accent:#38bdf8; --mint:#34d399; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--ink); display:flex; flex-direction:column; min-height:100vh; }
+  header { padding:14px 22px; background:var(--panel); border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+  h1 { margin:0; font-size:18px; color:#7dd3fc; }
+  .sub { font-size:12px; color:var(--muted); }
+  main { display:grid; grid-template-columns:1fr 300px; gap:16px; padding:16px; flex:1; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px; }
+  canvas { width:100%; height:520px; display:block; border-radius:8px; background:#050811; cursor:crosshair; image-rendering:auto; }
+  label { display:block; font-size:12px; color:var(--muted); margin-top:10px; }
+  select, input[type=range] { width:100%; margin-top:4px; }
+  select { background:#18243d; color:var(--ink); border:1px solid #355084; border-radius:6px; padding:6px; }
+  .btn-row { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
+  button { background:#1e2c4a; color:var(--ink); border:1px solid #355084; border-radius:8px; padding:7px 11px; font-size:12px; cursor:pointer; }
+  button:hover { background:#2a3e68; }
+  .kpi { background:#0b1222; border:1px solid var(--border); border-radius:8px; padding:10px; margin-top:10px; }
+  .kpi .k { font-size:11px; color:var(--muted); }
+  .kpi .v { font-size:18px; font-weight:700; color:var(--mint); margin-top:2px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act 1,590 | 2D Acoustic Wave Equation FDTD Ripple Tank Studio</h1>
+    <div class="sub">Click or drag anywhere to launch wave packets | Symplectic leapfrog solver (u_tt = c^2 laplacian u)</div>
+  </div>
+  <div class="sub">Century XVI Interactive Studio</div>
+</header>
+<main>
+  <div class="card">
+    <canvas id="cv" width="520" height="520"></canvas>
+  </div>
+  <div class="card">
+    <div class="kpi"><div class="k">Symplectic Discrete Wave Energy</div><div class="v" id="eOut">0.0000</div></div>
+    <div class="kpi"><div class="k">Simulation Step / CFL Number</div><div class="v" id="stOut">0 / 0.55</div></div>
+
+    <label>Obstacle Geometry:</label>
+    <select id="geom">
+      <option value="box" selected>Open Reflecting Box</option>
+      <option value="slit">Young Double-Slit Barrier</option>
+      <option value="mirror">Parabolic Focusing Mirror</option>
+    </select>
+
+    <label>Damping (0 = Pure Symplectic): <b id="dampVal">0.000</b></label>
+    <input id="damp" type="range" min="0.000" max="0.015" step="0.001" value="0.000">
+
+    <div class="btn-row">
+      <button id="btnDrop">Center Pulse</button>
+      <button id="btnMode">Eigenmode (2,3)</button>
+      <button id="btnPause">Pause / Play</button>
+      <button id="btnClear">Clear Tank</button>
+    </div>
+    <p class="sub" style="margin-top:14px;line-height:1.5;">
+      With Damping = 0.000, the 2D leapfrog FDTD solver preserves discrete Hamiltonian energy to machine precision across reflections, diffraction slits, and parabolic focal points!
+    </p>
+  </div>
+</main>
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const geomEl = document.getElementById('geom');
+const dampEl = document.getElementById('damp');
+const dampVal = document.getElementById('dampVal');
+const eOut = document.getElementById('eOut');
+const stOut = document.getElementById('stOut');
+
+const N = 130;
+const cfl = 0.55;
+const r2 = cfl * cfl;
+let uPrev = new Float64Array(N * N);
+let uCur = new Float64Array(N * N);
+let uNext = new Float64Array(N * N);
+let wall = new Uint8Array(N * N);
+let stepCount = 0;
+let running = true;
+let dragging = false;
+
+const off = document.createElement('canvas');
+off.width = N; off.height = N;
+const octx = off.getContext('2d');
+const img = octx.createImageData(N, N);
+
+function buildWalls() {
+  wall.fill(0);
+  const g = geomEl.value;
+  for (let i = 0; i < N; i++) {
+    wall[i] = wall[(N - 1) * N + i] = wall[i * N] = wall[i * N + (N - 1)] = 1;
+  }
+  if (g === 'slit') {
+    const x = Math.floor(N * 0.48);
+    for (let y = 1; y < N - 1; y++) {
+      const gap1 = Math.abs(y - Math.floor(N * 0.38)) <= 4;
+      const gap2 = Math.abs(y - Math.floor(N * 0.62)) <= 4;
+      if (!gap1 && !gap2) { wall[y * N + x] = 1; wall[y * N + x + 1] = 1; }
+    }
+  } else if (g === 'mirror') {
+    for (let y = 18; y < N - 18; y++) {
+      const dy = (y - N / 2) / (N * 0.42);
+      const x = Math.floor(N * 0.78 - 22 * (1 - dy * dy));
+      if (x > 2 && x < N - 2) { wall[y * N + x] = 1; wall[y * N + x + 1] = 1; }
+    }
+  }
+  for (let k = 0; k < N * N; k++) if (wall[k]) { uPrev[k] = 0; uCur[k] = 0; }
+}
+
+function addPulse(cx, cy, amp) {
+  for (let y = 1; y < N - 1; y++) {
+    for (let x = 1; x < N - 1; x++) {
+      const k = y * N + x;
+      if (wall[k]) continue;
+      const d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+      if (d2 < 120) {
+        const g = amp * Math.exp(-d2 / 14.0);
+        uPrev[k] += g;
+        uCur[k] += g;
+      }
+    }
+  }
+}
+
+function loadMode23() {
+  uPrev.fill(0); uCur.fill(0); stepCount = 0;
+  for (let y = 1; y < N - 1; y++) {
+    for (let x = 1; x < N - 1; x++) {
+      const k = y * N + x;
+      if (wall[k]) continue;
+      const v = 0.85 * Math.sin(2 * Math.PI * x / (N - 1)) * Math.sin(3 * Math.PI * y / (N - 1));
+      uPrev[k] = v; uCur[k] = v;
+    }
+  }
+}
+
+function stepSim() {
+  const damp = 1.0 - parseFloat(dampEl.value);
+  for (let y = 1; y < N - 1; y++) {
+    const row = y * N;
+    for (let x = 1; x < N - 1; x++) {
+      const k = row + x;
+      if (wall[k]) { uNext[k] = 0; continue; }
+      const lap = uCur[k - 1] + uCur[k + 1] + uCur[k - N] + uCur[k + N] - 4 * uCur[k];
+      uNext[k] = damp * (2 * uCur[k] - uPrev[k] + r2 * lap);
+    }
+  }
+  const tmp = uPrev; uPrev = uCur; uCur = uNext; uNext = tmp;
+  stepCount++;
+}
+
+function computeEnergy() {
+  let kin = 0, pot = 0;
+  for (let y = 1; y < N - 1; y++) {
+    for (let x = 1; x < N - 1; x++) {
+      const k = y * N + x;
+      const du = uCur[k] - uPrev[k];
+      kin += 0.5 * du * du / r2;
+      const gxC = uCur[k + 1] - uCur[k], gxP = uPrev[k + 1] - uPrev[k];
+      const gyC = uCur[k + N] - uCur[k], gyP = uPrev[k + N] - uPrev[k];
+      pot += 0.5 * (gxC * gxP + gyC * gyP);
+    }
+  }
+  return kin + pot;
+}
+
+function draw() {
+  const d = img.data;
+  for (let k = 0; k < N * N; k++) {
+    const idx = k * 4;
+    if (wall[k]) {
+      d[idx] = 245; d[idx + 1] = 158; d[idx + 2] = 11; d[idx + 3] = 255;
+      continue;
+    }
+    const v = Math.max(-1, Math.min(1, uCur[k] * 1.8));
+    if (v >= 0) {
+      d[idx] = Math.floor(15 + v * 75);
+      d[idx + 1] = Math.floor(28 + v * 195);
+      d[idx + 2] = Math.floor(55 + v * 200);
+    } else {
+      const m = -v;
+      d[idx] = Math.floor(15 + m * 230);
+      d[idx + 1] = Math.floor(28 + m * 65);
+      d[idx + 2] = Math.floor(55 + m * 120);
+    }
+    d[idx + 3] = 255;
+  }
+  octx.putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(off, 0, 0, cv.width, cv.height);
+  eOut.textContent = computeEnergy().toFixed(4);
+  stOut.textContent = stepCount + ' / ' + cfl.toFixed(2);
+}
+
+function loop() {
+  dampVal.textContent = parseFloat(dampEl.value).toFixed(3);
+  if (running) { stepSim(); stepSim(); }
+  draw();
+  requestAnimationFrame(loop);
+}
+
+function pointerDrop(e) {
+  const r = cv.getBoundingClientRect();
+  const gx = Math.floor(((e.clientX - r.left) / r.width) * N);
+  const gy = Math.floor(((e.clientY - r.top) / r.height) * N);
+  addPulse(gx, gy, 0.9);
+}
+
+cv.addEventListener('pointerdown', (e) => { dragging = true; pointerDrop(e); });
+cv.addEventListener('pointermove', (e) => { if (dragging) pointerDrop(e); });
+window.addEventListener('pointerup', () => { dragging = false; });
+
+geomEl.onchange = () => { buildWalls(); };
+document.getElementById('btnDrop').onclick = () => addPulse(Math.floor(N * 0.25), Math.floor(N * 0.5), 1.0);
+document.getElementById('btnMode').onclick = loadMode23;
+document.getElementById('btnPause').onclick = () => { running = !running; };
+document.getElementById('btnClear').onclick = () => { uPrev.fill(0); uCur.fill(0); stepCount = 0; };
+
+buildWalls();
+addPulse(Math.floor(N * 0.26), Math.floor(N * 0.5), 1.0);
+loop();
+</script>
+</body>
+</html>

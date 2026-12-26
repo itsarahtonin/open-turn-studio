@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act MX (1,010) — Exact Modular Number-Theoretic Transform (NTT) Butterfly Studio</title>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --gold:#f0b94a; --cyan:#58a6ff; --green:#3fb950; --pink:#f778ba; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; }
+  body { background:var(--bg); color:var(--text); padding:18px; }
+  h1 { font-size:1.22rem; color:var(--gold); margin-bottom:4px; }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .bar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; background:var(--card); border:1px solid var(--border); padding:12px; border-radius:10px; margin-bottom:14px; }
+  input[type=text] { background:#0d1117; color:var(--text); border:1px solid var(--border); padding:7px 10px; border-radius:6px; font-family:monospace; font-size:0.9rem; width:165px; }
+  button { background:#238636; color:#fff; border:1px solid #2ea043; padding:7px 12px; border-radius:6px; font-size:0.82rem; font-weight:600; cursor:pointer; }
+  .grid { display:grid; grid-template-columns: 1.3fr 1fr; gap:14px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; }
+  .card h2 { font-size:0.82rem; text-transform:uppercase; letter-spacing:0.07em; color:var(--muted); margin-bottom:10px; }
+  canvas { width:100%; height:310px; display:block; background:#090d12; border-radius:8px; border:1px solid #21262d; }
+  .mono { font-family:monospace; font-size:0.84rem; background:#0d1117; border:1px solid var(--border); border-radius:8px; padding:10px; margin-top:10px; line-height:1.6; word-break:break-all; }
+</style>
+</head>
+<body>
+<h1>Act MX (1,010) — Exact Modular Number-Theoretic Transform (NTT) Butterfly Studio</h1>
+<div class="sub">Multiply two degree-3 polynomials (or 4-digit integers!) over the finite field F_97 (primitive 8th root of unity ω = 22, where 22⁸ ≡ 1 mod 97!) with ZERO floating-point error — inspect every radix-2 butterfly stage live!</div>
+<div class="bar">
+  <label style="font-size:0.82rem;color:var(--muted)">Poly A(x) coeffs: <input id="inA" type="text" value="3, 1, 4, 1"></label>
+  <label style="font-size:0.82rem;color:var(--muted)">Poly B(x) coeffs: <input id="inB" type="text" value="2, 7, 1, 8"></label>
+  <button id="btnRand">Randomize Polys</button>
+</div>
+<div class="grid">
+  <div class="card">
+    <h2>8-Point Radix-2 Cooley–Tukey NTT Butterfly Diagram for A(x) mod 97 (ω = 22)</h2>
+    <canvas id="bfCanvas" width="580" height="310"></canvas>
+  </div>
+  <div class="card">
+    <h2>Exact Pointwise Modular Product &amp; Inverse NTT Verification</h2>
+    <div id="outBox" class="mono"></div>
+    <div style="margin-top:10px;font-size:0.8rem;color:var(--muted);line-height:1.5;">
+      Because <code>97 − 1 = 96 = 12 · 8</code>, the finite field <strong>𝔽₉₇</strong> contains an exact primitive 8th root of unity <strong>ω = 22</strong> (<code>22⁴ ≡ 96 ≡ −1 mod 97</code>, <code>22⁸ ≡ 1 mod 97</code>)! Replacing complex <code>e^{-2πi/N}</code> with integer <code>ω mod p</code> turns FFT into an exact, rounding-free algebraic engine!
+    </div>
+  </div>
+</div>
+<script>
+const P = 97, W8 = 22, INV_W8 = 75, INV_8 = 85; // 22*75 = 1650 = 17*97 + 1; 8*85 = 680 = 7*97 + 1!
+const mod = x => ((x % P) + P) % P;
+const powMod = (a, e) => { let r = 1, b = mod(a); while (e > 0) { if (e & 1) r = (r * b) % P; b = (b * b) % P; e >>= 1; } return r; };
+
+function ntt8Stages(arrIn, inv = false) {
+  const bitRev = [0, 4, 2, 6, 1, 5, 3, 7];
+  let cur = bitRev.map(i => mod(arrIn[i] || 0));
+  const stages = [[...cur]];
+  const wRoot = inv ? INV_W8 : W8;
+  for (let len = 2; len <= 8; len <<= 1) {
+    const stepW = powMod(wRoot, 8 / len);
+    const next = [...cur];
+    const half = len >> 1;
+    for (let i = 0; i < 8; i += len) {
+      let w = 1;
+      for (let k = 0; k < half; k++) {
+        const u = cur[i + k], v = (cur[i + k + half] * w) % P;
+        next[i + k] = (u + v) % P;
+        next[i + k + half] = mod(u - v);
+        w = (w * stepW) % P;
+      }
+    }
+    cur = next;
+    stages.push([...cur]);
+  }
+  if (inv) cur = cur.map(v => (v * INV_8) % P);
+  return { out: cur, stages };
+}
+
+function parseCoeffs(id) {
+  return document.getElementById(id).value.split(",").map(s => parseInt(s.trim(), 10) || 0).slice(0, 4);
+}
+
+function render() {
+  const a = parseCoeffs("inA"), b = parseCoeffs("inB");
+  while (a.length < 4) a.push(0); while (b.length < 4) b.push(0);
+  const A8 = [...a, 0, 0, 0, 0], B8 = [...b, 0, 0, 0, 0];
+  const nA = ntt8Stages(A8, false), nB = ntt8Stages(B8, false);
+  const prodHat = nA.out.map((v, i) => (v * nB.out[i]) % P);
+  const nC = ntt8Stages(prodHat, true).out.slice(0, 7);
+
+  // Exact schoolbook check mod 97
+  const sb = new Array(7).fill(0);
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) sb[i + j] = mod(sb[i + j] + a[i] * b[j]);
+  const exactOK = nC.every((v, i) => v === sb[i]);
+
+  document.getElementById("outBox").innerHTML =
+    `<span style="color:#58a6ff">NTT(A) mod 97 :</span> [${nA.out.join(", ")}]<br>` +
+    `<span style="color:#f0b94a">NTT(B) mod 97 :</span> [${nB.out.join(", ")}]<br>` +
+    `<span style="color:#f778ba">Pointwise A·B :</span> [${prodHat.join(", ")}]<br>` +
+    `<span style="color:#3fb950">INTT(A·B)     :</span> [${nC.join(", ")}]<br>` +
+    `<span style="color:#8b949e">Schoolbook    :</span> [${sb.join(", ")}]<br>` +
+    `<strong style="color:${exactOK ? '#3fb950' : '#f85149'}">Exact Integer Parity: ${exactOK ? '7/7 COEFFS EXACT (0 rounding error!)' : 'ERR'}</strong>`;
+
+  // Draw 4-column Butterfly Diagram
+  const cv = document.getElementById("bfCanvas"), ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const xs = [64, 215, 366, 516];
+  const yOf = r => 30 + r * 36;
+  const cols = ["#58a6ff", "#f0b94a", "#3fb950"];
+  for (let st = 0; st < 3; st++) {
+    const len = 1 << (st + 1), half = len >> 1;
+    ctx.strokeStyle = cols[st]; ctx.globalAlpha = 0.55; ctx.lineWidth = 1.6;
+    for (let i = 0; i < 8; i += len) {
+      for (let k = 0; k < half; k++) {
+        const r1 = i + k, r2 = i + k + half;
+        ctx.beginPath();
+        ctx.moveTo(xs[st], yOf(r1)); ctx.lineTo(xs[st + 1], yOf(r1));
+        ctx.moveTo(xs[st], yOf(r2)); ctx.lineTo(xs[st + 1], yOf(r2));
+        ctx.moveTo(xs[st], yOf(r1)); ctx.lineTo(xs[st + 1], yOf(r2));
+        ctx.moveTo(xs[st], yOf(r2)); ctx.lineTo(xs[st + 1], yOf(r1));
+        ctx.stroke();
+      }
+    }
+  }
+  ctx.globalAlpha = 1.0;
+  const titles = ["Bit-Rev In", "Stage 1 (L=2)", "Stage 2 (L=4)", "NTT(A) Out"];
+  for (let st = 0; st < 4; st++) {
+    ctx.fillStyle = "#8b949e"; ctx.font = "11px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText(titles[st], xs[st], 13);
+    for (let r = 0; r < 8; r++) {
+      ctx.fillStyle = "#161b22"; ctx.strokeStyle = st === 3 ? "#3fb950" : "#58a6ff"; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(xs[st], yOf(r), 13, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#e6edf3"; ctx.font = "bold 11px monospace"; ctx.textBaseline = "middle";
+      ctx.fillText(nA.stages[st][r], xs[st], yOf(r));
+    }
+  }
+}
+
+document.getElementById("inA").oninput = render;
+document.getElementById("inB").oninput = render;
+document.getElementById("btnRand").onclick = () => {
+  const r4 = () => Array.from({length: 4}, () => Math.floor(Math.random() * 9) + 1).join(", ");
+  document.getElementById("inA").value = r4();
+  document.getElementById("inB").value = r4();
+  render();
+};
+render();
+</script>
+</body>
+</html>

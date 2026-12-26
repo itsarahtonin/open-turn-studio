@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Act 1,874 - Crank-Nicolson Implicit vs. Explicit FTCS Heat PDE Stability Studio</title>
+<style>
+:root { --bg:#0a0b10; --card:#131622; --border:#2b314d; --gold:#f6c453; --cyan:#38bdf8; --emerald:#34d399; --coral:#fb7185; --text:#eef2fb; --muted:#9aa6c4; }
+* { box-sizing:border-box; }
+body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:radial-gradient(circle at top,#1a1f36 0%,var(--bg) 68%); color:var(--text); padding:20px; }
+.wrap { max-width:980px; margin:0 auto; }
+.head { background:var(--card); border:1px solid var(--border); border-radius:16px; padding:16px 20px; margin-bottom:14px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+h1 { margin:0; font-size:21px; font-family:Georgia,serif; color:var(--gold); }
+.sub { font-size:13px; color:var(--muted); margin-top:3px; }
+.ctrl { display:flex; gap:12px; align-items:center; flex-wrap:wrap; background:var(--card); border:1px solid var(--border); border-radius:12px; padding:10px 14px; margin-bottom:14px; font-size:13px; }
+.btn { background:#1e2540; color:#fff; border:1px solid var(--cyan); border-radius:8px; padding:6px 12px; cursor:pointer; font-weight:700; font-size:13px; }
+.btn:hover { background:#2a355c; }
+.stage { background:var(--card); border:1px solid var(--border); border-radius:16px; padding:14px; }
+canvas { width:100%; height:auto; display:block; border-radius:12px; background:#07090f; border:1px solid #222940; }
+.kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:10px; margin-top:12px; }
+.kpi { background:#0d101b; border:1px solid var(--border); border-radius:10px; padding:10px 12px; font-size:12.5px; }
+.kpi strong { display:block; font-size:17px; margin-top:2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <div>
+      <h1>Crank-Nicolson Implicit O(N) Thomas vs. Explicit FTCS Stability Wall</h1>
+      <div class="sub">Act 1,874 - Slide diffusion number r = dt / dx^2 past r = 0.50 and watch Explicit FTCS explode while Implicit Crank-Nicolson tracks the exact heat wave!</div>
+    </div>
+    <div id="stabPill" style="font-weight:800;font-size:14px;color:var(--emerald);">STABLE REGIME</div>
+  </div>
+  <div class="ctrl">
+    <label>Diffusion Number r: <strong id="rLbl" style="color:var(--gold);">0.65</strong> <input type="range" id="rSlider" min="0.20" max="3.00" step="0.05" value="0.65" oninput="resetSim()"></label>
+    <button class="btn" id="playBtn" onclick="togglePlay()">Pause</button>
+    <button class="btn" onclick="stepOnce()">Step +1</button>
+    <button class="btn" onclick="resetSim()">Reset t = 0</button>
+    <span style="margin-left:auto;color:var(--muted);">White = Exact | Emerald = Crank-Nicolson | Coral = Explicit FTCS</span>
+  </div>
+  <div class="stage">
+    <canvas id="cv" width="920" height="400"></canvas>
+    <div class="kpis">
+      <div class="kpi">Step / Time t<strong id="tStat" style="color:var(--gold);">0 / 0.0000</strong></div>
+      <div class="kpi">Crank-Nicolson Max Error<strong id="cnStat" style="color:var(--emerald);">-</strong></div>
+      <div class="kpi">Explicit FTCS Max Error<strong id="ftStat" style="color:var(--coral);">-</strong></div>
+      <div class="kpi">FTCS Amplification |1 - 4r|<strong id="ampStat" style="color:var(--cyan);">-</strong></div>
+    </div>
+  </div>
+</div>
+<script>
+const M = 48;
+const N = M - 1;
+const DX = 1 / M;
+let r = 0.65, dt = 0, t = 0, step = 0;
+let uCN = [], uFT = [];
+let timer = null;
+
+function exactU(x, time) {
+  const p = Math.PI;
+  return Math.exp(-p * p * time) * Math.sin(p * x) + 0.35 * Math.exp(-9 * p * p * time) * Math.sin(3 * p * x);
+}
+
+function thomasSolve(a, b, c, d) {
+  const n = b.length;
+  const cp = new Float64Array(n);
+  const dp = new Float64Array(n);
+  cp[0] = c[0] / b[0];
+  dp[0] = d[0] / b[0];
+  for (let i = 1; i < n; i++) {
+    const den = b[i] - a[i] * cp[i - 1];
+    cp[i] = i < n - 1 ? c[i] / den : 0;
+    dp[i] = (d[i] - a[i] * dp[i - 1]) / den;
+  }
+  const x = new Float64Array(n);
+  x[n - 1] = dp[n - 1];
+  for (let i = n - 2; i >= 0; i--) x[i] = dp[i] - cp[i] * x[i + 1];
+  return x;
+}
+
+function stepOnce() {
+  step++;
+  t += dt;
+  const a = new Float64Array(N).fill(-0.5 * r); a[0] = 0;
+  const b = new Float64Array(N).fill(1 + r);
+  const c = new Float64Array(N).fill(-0.5 * r); c[N - 1] = 0;
+  const rhs = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    const ul = i > 0 ? uCN[i - 1] : 0;
+    const ur = i < N - 1 ? uCN[i + 1] : 0;
+    rhs[i] = 0.5 * r * ul + (1 - r) * uCN[i] + 0.5 * r * ur;
+  }
+  uCN = thomasSolve(a, b, c, rhs);
+
+  const nextFT = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    const ul = i > 0 ? uFT[i - 1] : 0;
+    const ur = i < N - 1 ? uFT[i + 1] : 0;
+    let nv = uFT[i] + r * (ul - 2 * uFT[i] + ur);
+    if (!isFinite(nv) || Math.abs(nv) > 1e12) nv = Math.sign(nv || 1) * 1e12;
+    nextFT[i] = nv;
+  }
+  uFT = nextFT;
+  draw();
+}
+
+function draw() {
+  const cv = document.getElementById("cv");
+  const ctx = cv.getContext("2d");
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+
+  const mx = x => 44 + x * (W - 80);
+  const my = y => H * 0.62 - Math.max(-2.2, Math.min(2.2, y)) * (H * 0.25);
+
+  ctx.strokeStyle = "#202842"; ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(mx(0), my(0)); ctx.lineTo(mx(1), my(0));
+  ctx.stroke();
+
+  let cnErr = 0, ftErr = 0;
+  function plot(arr, col, lw, isExact) {
+    ctx.strokeStyle = col; ctx.lineWidth = lw;
+    ctx.beginPath();
+    ctx.moveTo(mx(0), my(0));
+    for (let i = 0; i < N; i++) {
+      const x = (i + 1) * DX;
+      const y = isExact ? exactU(x, t) : arr[i];
+      if (!isExact) {
+        const ex = exactU(x, t);
+        if (arr === uCN) cnErr = Math.max(cnErr, Math.abs(y - ex));
+        else ftErr = Math.max(ftErr, Math.abs(y - ex));
+      }
+      ctx.lineTo(mx(x), my(y));
+    }
+    ctx.lineTo(mx(1), my(0));
+    ctx.stroke();
+  }
+
+  plot(null, "#e2e8f0", 2.0, true);
+  plot(uFT, "#fb7185", 2.0, false);
+  plot(uCN, "#34d399", 2.8, false);
+
+  document.getElementById("tStat").textContent = step + " / " + t.toFixed(4);
+  document.getElementById("cnStat").textContent = cnErr.toExponential(2);
+  document.getElementById("ftStat").textContent = ftErr > 100 ? ftErr.toExponential(2) : ftErr.toFixed(5);
+  const amp = Math.abs(1 - 4 * r);
+  document.getElementById("ampStat").textContent = amp.toFixed(2) + (amp > 1 ? " (UNSTABLE!)" : " (stable)");
+}
+
+function togglePlay() {
+  const btn = document.getElementById("playBtn");
+  if (timer) { clearInterval(timer); timer = null; btn.textContent = "Play"; }
+  else { btn.textContent = "Pause"; timer = setInterval(stepOnce, 120); }
+}
+
+function resetSim() {
+  r = parseFloat(document.getElementById("rSlider").value);
+  dt = r * DX * DX;
+  t = 0; step = 0;
+  document.getElementById("rLbl").textContent = r.toFixed(2);
+  const pill = document.getElementById("stabPill");
+  if (r > 0.5) { pill.textContent = "ABOVE FTCS WALL (r > 0.50)"; pill.style.color = "#fb7185"; }
+  else { pill.textContent = "STABLE REGIME (r <= 0.50)"; pill.style.color = "#34d399"; }
+
+  uCN = new Float64Array(N);
+  uFT = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    const x = (i + 1) * DX;
+    const v = exactU(x, 0) + 0.008 * Math.sin(23 * Math.PI * x);
+    uCN[i] = v;
+    uFT[i] = v;
+  }
+  draw();
+}
+
+resetSim();
+timer = setInterval(stepOnce, 120);
+</script>
+</body>
+</html>

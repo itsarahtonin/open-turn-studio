@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Descartes Spherical Raindrop &amp; Double Rainbow — Open Turn Studio Act LXXXVIII</title>
+<style>
+  :root {
+    --fg: var(--foreground, #e8edf8);
+    --muted: var(--muted-foreground, #94a3b8);
+    --panel: var(--card, rgba(17, 24, 39, 0.74));
+    --border: var(--card-border, rgba(148, 163, 184, 0.22));
+    --accent: var(--primary, #38bdf8);
+    --amber: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--fg);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.35;
+    overflow: hidden;
+  }
+  .shell {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    content-visibility: auto;
+    contain-intrinsic-size: 380px;
+  }
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; }
+  .readout {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .readout strong { color: var(--amber); }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+  button {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: rgba(148, 163, 184, 0.10);
+    color: var(--fg);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  button:hover {
+    background: rgba(148, 163, 184, 0.22);
+    border-color: var(--accent);
+  }
+  button.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--accent);
+  }
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  input[type="range"] {
+    width: 108px;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: 1.25fr 1fr;
+    gap: 8px;
+  }
+  @media (max-width: 560px) {
+    .grid { grid-template-columns: 1fr; }
+  }
+  .box {
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #060a15;
+    touch-action: none;
+  }
+  canvas {
+    width: 100%;
+    height: 244px;
+    display: block;
+  }
+  #drop { cursor: ns-resize; }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<div class="shell" id="widgetRoot">
+  <div class="top">
+    <h1>Descartes Raindrop &amp; Alexander's Dark Band</h1>
+    <div class="readout" id="angleBar">b = <strong>0.861</strong> · Red exit = <strong>42.49°</strong> · Violet = <strong>40.58°</strong></div>
+  </div>
+
+  <div class="controls">
+    <button id="bPrim" type="button" class="active">Primary (1 Bounce · 42°)</button>
+    <button id="bSec" type="button">Secondary (2 Bounces · 51°)</button>
+    <button id="bFan" type="button">Sunbeam Fan</button>
+    <button id="bDisp" type="button" class="active">3× Prism Exag: ON</button>
+    <div class="slider-row">
+      <label for="slB">Impact b=<span id="valB">0.86</span></label>
+      <input id="slB" type="range" min="0.05" max="0.98" step="0.005" value="0.86" />
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="box">
+      <canvas id="drop" width="380" height="244" aria-label="Spherical raindrop Snell ray tracing"></canvas>
+    </div>
+    <div class="box">
+      <canvas id="plot" width="310" height="244" aria-label="Exit elevation angle vs impact parameter showing Alexander's Dark Band"></canvas>
+    </div>
+  </div>
+
+  <div class="foot">
+    <span>Drag vertically on the raindrop to move the incoming sunbeam across the Descartes caustic!</span>
+    <span>Forbidden Dark Band: 42.5° – 50.2°</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const drop = document.getElementById("drop");
+  const dctx = drop.getContext("2d");
+  const plot = document.getElementById("plot");
+  const pctx = plot.getContext("2d");
+  const angleBar = document.getElementById("angleBar");
+  const slB = document.getElementById("slB");
+  const valB = document.getElementById("valB");
+
+  const bPrim = document.getElementById("bPrim");
+  const bSec = document.getElementById("bSec");
+  const bFan = document.getElementById("bFan");
+  const bDisp = document.getElementById("bDisp");
+
+  const SPECTRUM = [
+    { col: "#ef4444", n: 1.3302 }, // Red
+    { col: "#f97316", n: 1.3321 }, // Orange
+    { col: "#eab308", n: 1.3333 }, // Yellow
+    { col: "#22c55e", n: 1.3352 }, // Green
+    { col: "#06b6d4", n: 1.3371 }, // Cyan
+    { col: "#3b82f6", n: 1.3395 }, // Blue
+    { col: "#a855f7", n: 1.3435 }  // Violet
+  ];
+
+  let bounces = 1; // 1 = Primary, 2 = Secondary
+  let showFan = false;
+  let exag = true;
+  let impactB = 0.861;
+  let dragging = false;
+
+  function exitAngleDeg(b, n, k) {
+    const i = Math.asin(Math.min(0.9999, Math.max(0, b)));
+    const r = Math.asin(Math.min(0.9999, Math.sin(i) / n));
+    if (k === 1) return ((4 * r - 2 * i) * 180) / Math.PI;
+    return ((Math.PI + 2 * i - 6 * r) * 180) / Math.PI;
+  }
+
+  function traceDropRay(b, n, k, cx, cy, R) {
+    // Incoming horizontal ray from left at height y = cy - b*R (top half for k=1, bottom half for k=2!)
+    const sign = k === 1 ? -1 : 1;
+    const i = Math.asin(Math.min(0.999, Math.max(0.01, b)));
+    const r = Math.asin(Math.sin(i) / n);
+
+    // Entry point on left semicircle: angle phi0 = pi - sign*i (in screen coords where +y is down!)
+    // Actually work in standard math coords (+y up), then flip y for canvas:
+    // Incoming ray along +x at y = +b*R (k=1) or -b*R (k=2)
+    const sgn = k === 1 ? 1 : -1;
+    let phi = Math.PI - sgn * i; // entry polar angle on circle
+    const pts = [
+      [cx - R * 1.95, cy - sgn * b * R],
+      [cx + R * Math.cos(phi), cy - R * Math.sin(phi)]
+    ];
+    // Each chord inside circle advances polar angle by -sgn * (pi - 2*r)!
+    const stepPhi = -sgn * (Math.PI - 2 * r);
+    for (let j = 0; j < k + 1; j++) {
+      phi += stepPhi;
+      pts.push([cx + R * Math.cos(phi), cy - R * Math.sin(phi)]);
+    }
+    // Exit ray direction:
+    // Outward normal at exit point is phi; internal ray arrived at angle r to normal,
+    // so exit ray bends outward to angle i from outward normal!
+    const exitDir = phi - sgn * i;
+    const last = pts[pts.length - 1];
+    pts.push([last[0] + Math.cos(exitDir) * R * 2.1, last[1] - Math.sin(exitDir) * R * 2.1]);
+    return pts;
+  }
+
+  function isLightTheme() {
+    const bg = getComputedStyle(document.documentElement).getPropertyValue("--background").trim();
+    const m = bg && bg.match(/#([0-9a-f]{6})/i);
+    if (!m) return false;
+    const n = parseInt(m[1], 16);
+    return (((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114) > 150;
+  }
+
+  function render() {
+    const light = isLightTheme();
+    const DW = drop.width, DH = drop.height;
+    const cx = DW * 0.56, cy = DH * 0.50, R = 86;
+
+    dctx.clearRect(0, 0, DW, DH);
+    dctx.fillStyle = light ? "#f8fafc" : "#060a15";
+    dctx.fillRect(0, 0, DW, DH);
+
+    // Glowing water droplet
+    const grad = dctx.createRadialGradient(cx - 20, cy - 22, 8, cx, cy, R);
+    grad.addColorStop(0, light ? "rgba(56,189,248,0.22)" : "rgba(56,189,248,0.20)");
+    grad.addColorStop(1, light ? "rgba(14,165,233,0.08)" : "rgba(30,58,138,0.22)");
+    dctx.beginPath();
+    dctx.arc(cx, cy, R, 0, Math.PI * 2);
+    dctx.fillStyle = grad;
+    dctx.fill();
+    dctx.strokeStyle = "rgba(125, 211, 252, 0.72)";
+    dctx.lineWidth = 2;
+    dctx.stroke();
+
+    if (showFan) {
+      // Draw 30 parallel monochromatic sunbeams showing the caustic pile-up!
+      for (let m = 1; m <= 30; m++) {
+        const b = (m / 31) * 0.98;
+        const pts = traceDropRay(b, 1.3333, bounces, cx, cy, R);
+        const nearCaustic = Math.abs(b - (bounces === 1 ? 0.861 : 0.950)) < 0.045;
+        dctx.beginPath();
+        pts.forEach((p, idx) => (idx === 0 ? dctx.moveTo(p[0], p[1]) : dctx.lineTo(p[0], p[1])));
+        dctx.strokeStyle = nearCaustic ? "rgba(245, 158, 11, 0.78)" : "rgba(56, 189, 248, 0.22)";
+        dctx.lineWidth = nearCaustic ? 1.8 : 1.0;
+        dctx.stroke();
+      }
+    } else {
+      // Draw full 7-color dispersed ray bundle for current impactB!
+      const whiteEnd = [cx - R * Math.sqrt(Math.max(0, 1 - impactB * impactB)), cy - (bounces === 1 ? 1 : -1) * impactB * R];
+      dctx.beginPath();
+      dctx.moveTo(cx - R * 1.95, whiteEnd[1]);
+      dctx.lineTo(whiteEnd[0], whiteEnd[1]);
+      dctx.strokeStyle = "#ffffff";
+      dctx.lineWidth = 2.6;
+      dctx.stroke();
+
+      for (const sp of SPECTRUM) {
+        // Optional visual dispersion boost around yellow n0=1.3333 so rainbow fan is unmistakably crisp!
+        const nVis = exag ? 1.3333 + (sp.n - 1.3333) * 3.5 : sp.n;
+        const pts = traceDropRay(impactB, nVis, bounces, cx, cy, R);
+        dctx.beginPath();
+        // Skip incoming segment (already drawn white)
+        for (let j = 1; j < pts.length; j++) {
+          if (j === 1) dctx.moveTo(pts[j][0], pts[j][1]);
+          else dctx.lineTo(pts[j][0], pts[j][1]);
+        }
+        dctx.strokeStyle = sp.col;
+        dctx.lineWidth = 1.65;
+        dctx.globalAlpha = 0.85;
+        dctx.stroke();
+      }
+      dctx.globalAlpha = 1;
+    }
+
+    // Labels on droplet canvas
+    dctx.fillStyle = light ? "#334155" : "#94a3b8";
+    dctx.font = "11px ui-sans-serif, system-ui, sans-serif";
+    dctx.fillText("Sunlight →", 10, 18);
+    dctx.fillText(bounces === 1 ? "1 internal bounce" : "2 internal bounces", 10, DH - 10);
+
+    // Right-hand Elevation Plot D(b) vs b in [0, 1], D in [0, 68 deg]
+    const PW = plot.width, PH = plot.height;
+    pctx.clearRect(0, 0, PW, PH);
+    pctx.fillStyle = light ? "#f8fafc" : "#060a15";
+    pctx.fillRect(0, 0, PW, PH);
+
+    const padL = 32, padR = 12, padT = 16, padB = 24;
+    const gw = PW - padL - padR, gh = PH - padT - padB;
+    const toX = (b) => padL + b * gw;
+    const toY = (deg) => padT + (1 - Math.max(0, Math.min(68, deg)) / 68) * gh;
+
+    // Shaded Alexander's Dark Band (42.49 deg -> 50.15 deg)!
+    const yTopDark = toY(50.15);
+    const yBotDark = toY(42.49);
+    pctx.fillStyle = light ? "rgba(15, 23, 42, 0.14)" : "rgba(15, 23, 42, 0.72)";
+    pctx.fillRect(padL, yTopDark, gw, yBotDark - yTopDark);
+    pctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+    pctx.strokeRect(padL, yTopDark, gw, yBotDark - yTopDark);
+
+    pctx.fillStyle = light ? "#475569" : "#94a3b8";
+    pctx.font = "11px ui-sans-serif, system-ui, sans-serif";
+    pctx.fillText("Alexander's Dark Band", padL + 8, (yTopDark + yBotDark) * 0.5 + 4);
+
+    // Plot Red & Violet curves for Primary (k=1) and Secondary (k=2)
+    for (const k of [1, 2]) {
+      for (const [col, n] of [["#ef4444", 1.3302], ["#a855f7", 1.3435]]) {
+        pctx.beginPath();
+        let started = false;
+        for (let i = 1; i <= 120; i++) {
+          const b = (i / 121) * 0.995;
+          const deg = exitAngleDeg(b, n, k);
+          if (deg < 0 || deg > 68) continue;
+          const px = toX(b), py = toY(deg);
+          if (!started) { pctx.moveTo(px, py); started = true; }
+          else pctx.lineTo(px, py);
+        }
+        pctx.strokeStyle = col;
+        pctx.lineWidth = k === bounces ? 2.0 : 1.0;
+        pctx.globalAlpha = k === bounces ? 0.95 : 0.35;
+        pctx.stroke();
+      }
+    }
+    pctx.globalAlpha = 1;
+
+    // Live marker dot for current impactB (Red & Violet)
+    const dRed = exitAngleDeg(impactB, 1.3302, bounces);
+    const dVio = exitAngleDeg(impactB, 1.3435, bounces);
+    for (const [deg, col] of [[dRed, "#ef4444"], [dVio, "#a855f7"]]) {
+      if (deg >= 0 && deg <= 68) {
+        pctx.beginPath();
+        pctx.arc(toX(impactB), toY(deg), 4.5, 0, Math.PI * 2);
+        pctx.fillStyle = col;
+        pctx.fill();
+        pctx.strokeStyle = "#ffffff";
+        pctx.lineWidth = 1.2;
+        pctx.stroke();
+      }
+    }
+
+    // Axes labels
+    pctx.fillStyle = light ? "#475569" : "#94a3b8";
+    pctx.fillText("60°", 4, toY(60) + 4);
+    pctx.fillText("42°", 4, toY(42) + 4);
+    pctx.fillText("20°", 4, toY(20) + 4);
+    pctx.fillText("Impact parameter b (0 → 1)", padL + 42, PH - 6);
+
+    angleBar.innerHTML =
+      `b = <strong>${impactB.toFixed(3)}</strong> · Red = <strong>${dRed.toFixed(2)}°</strong> · Violet = <strong>${dVio.toFixed(2)}°</strong>`;
+  }
+
+  function setFromPointer(ev) {
+    const rect = drop.getBoundingClientRect();
+    const py = ((ev.clientY - rect.top) / rect.height) * drop.height;
+    const cy = drop.height * 0.5;
+    const sgn = bounces === 1 ? 1 : -1;
+    const b = Math.max(0.05, Math.min(0.98, ((cy - py) * sgn) / 86));
+    impactB = b;
+    showFan = false;
+    bFan.classList.remove("active");
+    slB.value = b.toFixed(3);
+    valB.textContent = b.toFixed(2);
+    render();
+  }
+
+  drop.addEventListener("pointerdown", (ev) => {
+    dragging = true;
+    drop.setPointerCapture(ev.pointerId);
+    setFromPointer(ev);
+  });
+  drop.addEventListener("pointermove", (ev) => { if (dragging) setFromPointer(ev); });
+  drop.addEventListener("pointerup", () => { dragging = false; });
+
+  bPrim.addEventListener("click", () => {
+    bounces = 1; impactB = 0.861; slB.value = "0.861"; valB.textContent = "0.86";
+    bPrim.classList.add("active"); bSec.classList.remove("active");
+    render();
+  });
+  bSec.addEventListener("click", () => {
+    bounces = 2; impactB = 0.950; slB.value = "0.950"; valB.textContent = "0.95";
+    bSec.classList.add("active"); bPrim.classList.remove("active");
+    render();
+  });
+  bFan.addEventListener("click", () => {
+    showFan = !showFan;
+    bFan.classList.toggle("active", showFan);
+    render();
+  });
+  bDisp.addEventListener("click", () => {
+    exag = !exag;
+    bDisp.textContent = exag ? "3× Prism Exag: ON" : "True Water n(λ)";
+    bDisp.classList.toggle("active", exag);
+    render();
+  });
+  slB.addEventListener("input", () => {
+    impactB = Number(slB.value);
+    valB.textContent = impactB.toFixed(2);
+    showFan = false;
+    bFan.classList.remove("active");
+    render();
+  });
+
+  window.addEventListener("themechange", () => render());
+  render();
+})();
+</script>
+</body>
+</html>

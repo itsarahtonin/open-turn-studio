@@ -1,0 +1,469 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act CDXXVII — Boussinesq Thermal Convection &amp; Rayleigh–Bénard Tank</title>
+<style>
+  :root {
+    --bg: #07080d;
+    --panel: #10131f;
+    --border: #252c44;
+    --text: #eef2ff;
+    --muted: #8c98b8;
+    --amber: #f59e0b;
+    --cyan: #38e8ff;
+    --rose: #f43f5e;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 50% 0%, #171528 0%, var(--bg) 65%);
+    color: var(--text);
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    min-height: 100vh;
+    padding: 16px;
+  }
+  .wrap { max-width: 1060px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+    gap: 8px; margin-bottom: 12px;
+  }
+  h1 { font-size: 1.3rem; font-weight: 700; }
+  h1 span { color: var(--amber); }
+  .subtitle { color: var(--muted); font-size: 0.85rem; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.48);
+  }
+  .canvas-frame {
+    position: relative; width: 100%; aspect-ratio: 16 / 9;
+    background: #04050a; border: 1px solid #202840; border-radius: 9px; overflow: hidden;
+  }
+  canvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    margin-top: 12px;
+  }
+  button {
+    background: #182036; color: var(--text); border: 1px solid #2e3b5e;
+    border-radius: 7px; padding: 7px 11px; font-size: 0.82rem; font-weight: 600;
+    cursor: pointer; transition: all 0.14s ease;
+  }
+  button:hover { background: #243154; border-color: var(--amber); }
+  button.active { background: #332512; border-color: var(--amber); color: var(--amber); }
+  button.ice.active { background: #102a3c; border-color: var(--cyan); color: var(--cyan); }
+  .sep { width: 1px; height: 22px; background: var(--border); }
+  .slider-grp {
+    display: flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--muted);
+  }
+  input[type=range] { accent-color: var(--amber); width: 92px; }
+  .stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+    gap: 8px; margin-top: 10px;
+  }
+  .stat {
+    background: #0b0e18; border: 1px solid #1f2740; border-radius: 8px; padding: 8px 10px;
+  }
+  .stat .k { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .stat .v { font-size: 0.95rem; font-weight: 700; font-family: "JetBrains Mono", Consolas, monospace; margin-top: 2px; }
+  .legend {
+    display: flex; align-items: center; gap: 8px; margin-top: 10px;
+    font-size: 0.76rem; color: var(--muted);
+  }
+  .bar {
+    flex: 1; height: 9px; border-radius: 5px; border: 1px solid #28324d;
+    background: linear-gradient(90deg, #06183b 0%, #0ea5e9 25%, #131826 50%, #f97316 76%, #fef08a 100%);
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Act CDXXVII — <span>Boussinesq Thermal Convection</span> &amp; Rayleigh–Bénard Tank</h1>
+    <div class="subtitle">Incompressible Navier–Stokes + Buoyant Heat Advection · Drag to inject Heat or Ice plumes</div>
+  </header>
+
+  <div class="card">
+    <div class="canvas-frame">
+      <canvas id="tankCanvas" width="128" height="72"></canvas>
+      <canvas id="vecCanvas" width="960" height="540" style="position:absolute;inset:0;pointer-events:none;"></canvas>
+    </div>
+
+    <div class="legend">
+      <span style="color:#38e8ff;">Cold (-1.0)</span>
+      <div class="bar"></div>
+      <span style="color:#fef08a;">Hot (+1.0)</span>
+    </div>
+
+    <div class="controls">
+      <button id="btnRB" class="active">Rayleigh–Bénard Rolls</button>
+      <button id="btnPlume">Rising Thermal Plume</button>
+      <button id="btnInversion">Hot/Cold Clash</button>
+      <div class="sep"></div>
+      <button id="brushHeat" class="active">Brush: Heat Torch</button>
+      <button id="brushIce" class="ice">Brush: Ice Block</button>
+      <button id="btnVectors" class="active">Velocity Arrows</button>
+      <button id="btnPause">Pause</button>
+      <div class="sep"></div>
+      <div class="slider-grp">
+        <span>Buoyancy g&alpha;:</span>
+        <input id="buoySlider" type="range" min="0.5" max="4.0" step="0.1" value="2.1">
+        <span id="buoyVal">2.1</span>
+      </div>
+      <div class="slider-grp">
+        <span>Diffusivity &kappa;:</span>
+        <input id="diffSlider" type="range" min="0.0001" max="0.003" step="0.0001" value="0.0006">
+        <span id="diffVal">0.0006</span>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="k">Mode</div><div class="v" id="stMode" style="color:var(--amber);">Rayleigh–Bénard</div></div>
+      <div class="stat"><div class="k">Mean Kinetic Energy</div><div class="v" id="stKE" style="color:var(--cyan);">0.0000</div></div>
+      <div class="stat"><div class="k">Max Updraft Speed</div><div class="v" id="stMaxV">0.00</div></div>
+      <div class="stat"><div class="k">Nusselt Proxy &langle;v&middot;T&rangle;</div><div class="v" id="stNu" style="color:var(--rose);">0.0000</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const NX = 128, NY = 72;
+  const N = NX * NY;
+  const idx = (x, y) => x + y * NX;
+
+  const tankCanvas = document.getElementById('tankCanvas');
+  const tCtx = tankCanvas.getContext('2d');
+  const vecCanvas = document.getElementById('vecCanvas');
+  const vCtx = vecCanvas.getContext('2d');
+  const img = tCtx.createImageData(NX, NY);
+
+  let u = new Float32Array(N), u0 = new Float32Array(N);
+  let v = new Float32Array(N), v0 = new Float32Array(N);
+  let T = new Float32Array(N), T0 = new Float32Array(N);
+  let div = new Float32Array(N), p = new Float32Array(N);
+
+  let mode = 'rb'; // 'rb' | 'plume' | 'inversion'
+  let brush = 'heat';
+  let showVectors = true;
+  let paused = false;
+  let buoyancy = 2.1;
+  let kappa = 0.0006;
+
+  function setBounds(b, arr) {
+    for (let x = 1; x < NX - 1; x++) {
+      arr[idx(x, 0)] = b === 2 ? -arr[idx(x, 1)] : arr[idx(x, 1)];
+      arr[idx(x, NY - 1)] = b === 2 ? -arr[idx(x, NY - 2)] : arr[idx(x, NY - 2)];
+    }
+    for (let y = 1; y < NY - 1; y++) {
+      arr[idx(0, y)] = b === 1 ? -arr[idx(1, y)] : arr[idx(1, y)];
+      arr[idx(NX - 1, y)] = b === 1 ? -arr[idx(NX - 2, y)] : arr[idx(NX - 2, y)];
+    }
+    arr[idx(0, 0)] = 0.5 * (arr[idx(1, 0)] + arr[idx(0, 1)]);
+    arr[idx(NX - 1, 0)] = 0.5 * (arr[idx(NX - 2, 0)] + arr[idx(NX - 1, 1)]);
+    arr[idx(0, NY - 1)] = 0.5 * (arr[idx(1, NY - 1)] + arr[idx(0, NY - 2)]);
+    arr[idx(NX - 1, NY - 1)] = 0.5 * (arr[idx(NX - 2, NY - 1)] + arr[idx(NX - 1, NY - 2)]);
+  }
+
+  function diffuse(b, dst, src, diffRate, dt) {
+    const a = dt * diffRate * NX * NY;
+    const inv = 1.0 / (1.0 + 4.0 * a);
+    dst.set(src);
+    for (let it = 0; it < 6; it++) {
+      for (let y = 1; y < NY - 1; y++) {
+        const row = y * NX;
+        for (let x = 1; x < NX - 1; x++) {
+          const i = row + x;
+          dst[i] = (src[i] + a * (dst[i - 1] + dst[i + 1] + dst[i - NX] + dst[i + NX])) * inv;
+        }
+      }
+      setBounds(b, dst);
+    }
+  }
+
+  function advect(b, dst, src, ux, uy, dt) {
+    const dtX = dt * (NX - 2), dtY = dt * (NY - 2);
+    for (let y = 1; y < NY - 1; y++) {
+      const row = y * NX;
+      for (let x = 1; x < NX - 1; x++) {
+        const i = row + x;
+        let sx = x - dtX * ux[i];
+        let sy = y - dtY * uy[i];
+        if (sx < 0.5) sx = 0.5;
+        if (sx > NX - 1.5) sx = NX - 1.5;
+        if (sy < 0.5) sy = 0.5;
+        if (sy > NY - 1.5) sy = NY - 1.5;
+        const i0 = sx | 0, i1 = i0 + 1;
+        const j0 = sy | 0, j1 = j0 + 1;
+        const s1 = sx - i0, s0 = 1.0 - s1;
+        const t1 = sy - j0, t0 = 1.0 - t1;
+        dst[i] =
+          s0 * (t0 * src[idx(i0, j0)] + t1 * src[idx(i0, j1)]) +
+          s1 * (t0 * src[idx(i1, j0)] + t1 * src[idx(i1, j1)]);
+      }
+    }
+    setBounds(b, dst);
+  }
+
+  function project(ux, uy) {
+    const hx = 1.0 / NX, hy = 1.0 / NY;
+    for (let y = 1; y < NY - 1; y++) {
+      const row = y * NX;
+      for (let x = 1; x < NX - 1; x++) {
+        const i = row + x;
+        div[i] = -0.5 * (hx * (ux[i + 1] - ux[i - 1]) + hy * (uy[i + NX] - uy[i - NX]));
+        p[i] = 0;
+      }
+    }
+    setBounds(0, div);
+    setBounds(0, p);
+    for (let it = 0; it < 16; it++) {
+      for (let y = 1; y < NY - 1; y++) {
+        const row = y * NX;
+        for (let x = 1; x < NX - 1; x++) {
+          const i = row + x;
+          p[i] = (div[i] + p[i - 1] + p[i + 1] + p[i - NX] + p[i + NX]) * 0.25;
+        }
+      }
+      setBounds(0, p);
+    }
+    for (let y = 1; y < NY - 1; y++) {
+      const row = y * NX;
+      for (let x = 1; x < NX - 1; x++) {
+        const i = row + x;
+        ux[i] -= 0.5 * (p[i + 1] - p[i - 1]) * NX;
+        uy[i] -= 0.5 * (p[i + NX] - p[i - NX]) * NY;
+      }
+    }
+    setBounds(1, ux);
+    setBounds(2, uy);
+  }
+
+  function initMode(newMode) {
+    mode = newMode;
+    u.fill(0); v.fill(0); T.fill(0);
+    if (mode === 'rb') {
+      document.getElementById('stMode').textContent = 'Rayleigh–Bénard';
+      for (let y = 0; y < NY; y++) {
+        const frac = y / (NY - 1); // 0 = top (cold), 1 = bottom (hot)
+        const baseT = -1.0 + 2.0 * frac;
+        for (let x = 0; x < NX; x++) {
+          const seed = 0.08 * Math.sin(x * 0.26) * Math.sin(frac * Math.PI) + (Math.random() - 0.5) * 0.05;
+          T[idx(x, y)] = Math.max(-1, Math.min(1, baseT + seed));
+        }
+      }
+    } else if (mode === 'plume') {
+      document.getElementById('stMode').textContent = 'Thermal Plume';
+      T.fill(-0.15);
+    } else {
+      document.getElementById('stMode').textContent = 'Hot / Cold Clash';
+      for (let y = 0; y < NY; y++) {
+        for (let x = 0; x < NX; x++) {
+          const dHot = Math.hypot(x - NX * 0.34, y - NY * 0.74);
+          const dCold = Math.hypot(x - NX * 0.66, y - NY * 0.26);
+          if (dHot < 11) T[idx(x, y)] = 1.0;
+          else if (dCold < 11) T[idx(x, y)] = -1.0;
+        }
+      }
+    }
+    document.getElementById('btnRB').classList.toggle('active', mode === 'rb');
+    document.getElementById('btnPlume').classList.toggle('active', mode === 'plume');
+    document.getElementById('btnInversion').classList.toggle('active', mode === 'inversion');
+  }
+
+  function applyThermalBC() {
+    if (mode === 'rb') {
+      // Heated bottom plate (+1.0), cooled top plate (-1.0)
+      for (let x = 1; x < NX - 1; x++) {
+        T[idx(x, 0)] = -1.0;
+        T[idx(x, 1)] = -0.95;
+        T[idx(x, NY - 1)] = 1.0;
+        T[idx(x, NY - 2)] = 0.95;
+      }
+    } else if (mode === 'plume') {
+      // Focused heater vent at bottom center + slight ambient cooling
+      for (let x = Math.floor(NX * 0.44); x <= Math.floor(NX * 0.56); x++) {
+        T[idx(x, NY - 2)] = 1.0;
+        T[idx(x, NY - 3)] = 0.92;
+      }
+      for (let x = 1; x < NX - 1; x++) {
+        T[idx(x, 1)] *= 0.92;
+      }
+    }
+  }
+
+  function stepSim() {
+    const dt = 0.085;
+    applyThermalBC();
+
+    // Boussinesq buoyancy force: hot rises (negative screen y), cold sinks (positive screen y)
+    for (let y = 1; y < NY - 1; y++) {
+      const row = y * NX;
+      for (let x = 1; x < NX - 1; x++) {
+        const i = row + x;
+        v[i] -= dt * buoyancy * 0.085 * T[i];
+      }
+    }
+
+    // Mild viscosity + velocity advection + divergence-free projection
+    diffuse(1, u0, u, 0.00018, dt);
+    diffuse(2, v0, v, 0.00018, dt);
+    project(u0, v0);
+    advect(1, u, u0, u0, v0, dt);
+    advect(2, v, v0, u0, v0, dt);
+    project(u, v);
+
+    // Temperature diffusion + advection
+    diffuse(0, T0, T, kappa, dt);
+    advect(0, T, T0, u, v, dt);
+    for (let i = 0; i < N; i++) {
+      T[i] = Math.max(-1.05, Math.min(1.05, T[i] * (mode === 'plume' ? 0.996 : 0.9995)));
+    }
+    applyThermalBC();
+  }
+
+  function thermalColor(val) {
+    const t = Math.max(-1, Math.min(1, val));
+    if (t >= 0) {
+      // Neutral obsidian -> ember orange -> incandescent yellow
+      if (t < 0.55) {
+        const f = t / 0.55;
+        return [
+          Math.round(16 + f * 233),
+          Math.round(20 + f * 95),
+          Math.round(34 - f * 12),
+        ];
+      }
+      const f = (t - 0.55) / 0.45;
+      return [
+        Math.round(249 + f * 6),
+        Math.round(115 + f * 130),
+        Math.round(22 + f * 132),
+      ];
+    } else {
+      const a = -t;
+      if (a < 0.55) {
+        const f = a / 0.55;
+        return [
+          Math.round(16 - f * 4),
+          Math.round(20 + f * 125),
+          Math.round(34 + f * 195),
+        ];
+      }
+      const f = (a - 0.55) / 0.45;
+      return [
+        Math.round(12 + f * 110),
+        Math.round(145 + f * 95),
+        Math.round(229 + f * 26),
+      ];
+    }
+  }
+
+  function render() {
+    let ke = 0, maxV = 0, nuFlux = 0;
+    for (let i = 0; i < N; i++) {
+      const rgb = thermalColor(T[i]);
+      const p4 = i * 4;
+      img.data[p4] = rgb[0];
+      img.data[p4 + 1] = rgb[1];
+      img.data[p4 + 2] = rgb[2];
+      img.data[p4 + 3] = 255;
+
+      const sp2 = u[i] * u[i] + v[i] * v[i];
+      ke += sp2;
+      if (sp2 > maxV) maxV = sp2;
+      // Upward heat transport = (-v) * T (since upward is -y)
+      nuFlux += (-v[i]) * T[i];
+    }
+    tCtx.putImageData(img, 0, 0);
+
+    // Velocity vector overlay
+    vCtx.clearRect(0, 0, vecCanvas.width, vecCanvas.height);
+    if (showVectors) {
+      const sx = vecCanvas.width / NX, sy = vecCanvas.height / NY;
+      vCtx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+      vCtx.lineWidth = 1.1;
+      for (let y = 4; y < NY - 3; y += 6) {
+        for (let x = 4; x < NX - 3; x += 6) {
+          const i = idx(x, y);
+          const vx = u[i], vy = v[i];
+          const mag = Math.hypot(vx, vy);
+          if (mag < 0.015) continue;
+          const len = Math.min(18, mag * 62);
+          const cx = (x + 0.5) * sx, cy = (y + 0.5) * sy;
+          const dx = (vx / mag) * len, dy = (vy / mag) * len;
+          vCtx.beginPath();
+          vCtx.moveTo(cx, cy);
+          vCtx.lineTo(cx + dx, cy + dy);
+          vCtx.stroke();
+        }
+      }
+    }
+
+    document.getElementById('stKE').textContent = (0.5 * ke / N).toFixed(4);
+    document.getElementById('stMaxV').textContent = Math.sqrt(maxV).toFixed(3);
+    document.getElementById('stNu').textContent = (nuFlux / N).toFixed(4);
+  }
+
+  let painting = false;
+  function paintAt(ev) {
+    const rect = tankCanvas.getBoundingClientRect();
+    const gx = Math.floor(((ev.clientX - rect.left) / rect.width) * NX);
+    const gy = Math.floor(((ev.clientY - rect.top) / rect.height) * NY);
+    const val = brush === 'heat' ? 1.0 : -1.0;
+    const rad = 4;
+    for (let dy = -rad; dy <= rad; dy++) {
+      for (let dx = -rad; dx <= rad; dx++) {
+        const x = gx + dx, y = gy + dy;
+        if (x > 1 && x < NX - 2 && y > 1 && y < NY - 2 && dx * dx + dy * dy <= rad * rad) {
+          T[idx(x, y)] = val;
+        }
+      }
+    }
+  }
+  tankCanvas.addEventListener('pointerdown', (e) => { painting = true; paintAt(e); });
+  window.addEventListener('pointerup', () => { painting = false; });
+  tankCanvas.addEventListener('pointermove', (e) => { if (painting) paintAt(e); });
+
+  document.getElementById('btnRB').addEventListener('click', () => initMode('rb'));
+  document.getElementById('btnPlume').addEventListener('click', () => initMode('plume'));
+  document.getElementById('btnInversion').addEventListener('click', () => initMode('inversion'));
+
+  const bHeat = document.getElementById('brushHeat');
+  const bIce = document.getElementById('brushIce');
+  bHeat.addEventListener('click', () => { brush = 'heat'; bHeat.classList.add('active'); bIce.classList.remove('active'); });
+  bIce.addEventListener('click', () => { brush = 'ice'; bIce.classList.add('active'); bHeat.classList.remove('active'); });
+
+  const bVec = document.getElementById('btnVectors');
+  bVec.addEventListener('click', () => { showVectors = !showVectors; bVec.classList.toggle('active', showVectors); });
+
+  const bPause = document.getElementById('btnPause');
+  bPause.addEventListener('click', () => { paused = !paused; bPause.textContent = paused ? 'Resume' : 'Pause'; });
+
+  const buoySlider = document.getElementById('buoySlider');
+  buoySlider.addEventListener('input', () => {
+    buoyancy = parseFloat(buoySlider.value);
+    document.getElementById('buoyVal').textContent = buoyancy.toFixed(1);
+  });
+  const diffSlider = document.getElementById('diffSlider');
+  diffSlider.addEventListener('input', () => {
+    kappa = parseFloat(diffSlider.value);
+    document.getElementById('diffVal').textContent = kappa.toFixed(4);
+  });
+
+  function loop() {
+    if (!paused) {
+      stepSim();
+      stepSim();
+    }
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  initMode('rb');
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

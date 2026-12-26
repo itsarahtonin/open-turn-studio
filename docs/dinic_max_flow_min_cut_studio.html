@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 1,654: Dinic Max-Flow &amp; Min-Cut Duality Studio</title>
+<style>
+  :root {
+    --bg: #0b1019; --panel: #131b29; --border: #25344c;
+    --text: #e7effa; --muted: #92a6c4; --gold: #f5b942;
+    --cyan: #38d9f5; --mint: #3be8a0; --rose: #ff5c7c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at top, #162135 0%, var(--bg) 65%);
+    color: var(--text); padding: 18px;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; }
+  header {
+    display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 10px;
+    border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 16px;
+  }
+  h1 { margin: 0; font-size: 1.4rem; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 0.9rem; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 14px; box-shadow: 0 10px 26px rgba(0,0,0,0.35);
+  }
+  canvas {
+    width: 100%; height: auto; display: block; border-radius: 8px;
+    background: #080c14; border: 1px solid #1e2c42; cursor: pointer;
+  }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center; }
+  button {
+    background: #1d2b42; color: var(--text); border: 1px solid #354b6e;
+    padding: 7px 12px; border-radius: 8px; font-size: 0.85rem; cursor: pointer;
+  }
+  button:hover { background: #293c5c; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+  @media (max-width: 720px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stat { background: #0e1522; border: 1px solid #213049; border-radius: 8px; padding: 9px 11px; }
+  .stat .k { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .stat .v { font-size: 1.08rem; font-weight: 700; margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .note { margin-top: 10px; font-size: 0.84rem; color: var(--muted); line-height: 1.45; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,654: Dinic Max-Flow &amp; Min-Cut Duality Studio</h1>
+      <div class="sub">Left-click any edge label to increase capacity (+3), Right-click to decrease (-3), and watch the exact s-t Min-Cut shift live!</div>
+    </div>
+    <div class="sub">S-side nodes glow cyan; T-side nodes glow gold; saturated Min-Cut edges flash rose</div>
+  </header>
+
+  <div class="card">
+    <canvas id="netCanvas" width="980" height="440"></canvas>
+    <div class="bar">
+      <button id="btnClassic">Classic 8-Node Network</button>
+      <button id="btnBottle">Bottleneck Bridge</button>
+      <button id="btnRand">Random Capacities</button>
+      <button id="btnToggleCut">Highlight Min-Cut: ON</button>
+    </div>
+    <div class="stats">
+      <div class="stat"><div class="k">Dinic Max Flow</div><div class="v" id="sFlow" style="color:var(--mint)">-</div></div>
+      <div class="stat"><div class="k">Min-Cut Capacity</div><div class="v" id="sCut" style="color:var(--rose)">-</div></div>
+      <div class="stat"><div class="k">Duality Certificate</div><div class="v" id="sDual" style="color:var(--gold)">-</div></div>
+      <div class="stat"><div class="k">Dinic BFS Phases</div><div class="v" id="sPhases" style="color:var(--cyan)">-</div></div>
+    </div>
+    <div class="note">
+      <strong>Ford-Fulkerson / Dinitz Theorem:</strong> Once no augmenting path remains in the residual graph, the set <code>S</code> of vertices reachable from source <code>s</code> defines a minimum <code>s-t</code> cut whose capacity equals the maximum flow identically, with every forward cut edge 100% saturated.
+    </div>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById("netCanvas");
+const ctx = cv.getContext("2d");
+
+const nodes = [
+  { id: 0, label: "s", x: 95,  y: 220 },
+  { id: 1, label: "A", x: 295, y: 95  },
+  { id: 2, label: "B", x: 295, y: 220 },
+  { id: 3, label: "C", x: 295, y: 345 },
+  { id: 4, label: "D", x: 565, y: 110 },
+  { id: 5, label: "E", x: 565, y: 220 },
+  { id: 6, label: "F", x: 565, y: 335 },
+  { id: 7, label: "t", x: 865, y: 220 }
+];
+
+let edges = [];
+let showCut = true;
+let labelHits = [];
+
+function loadPreset(mode) {
+  const base = [
+    [0,1,12], [0,2,10], [0,3,11],
+    [1,4,8],  [1,5,5],  [2,1,4], [2,5,9], [2,6,4],
+    [3,5,6],  [3,6,9],
+    [4,7,11], [5,4,4],  [5,7,10], [5,6,3], [6,7,12]
+  ];
+  if (mode === "bottle") {
+    edges = base.map(([u,v,c]) => ({ u, v, cap: (u <= 3 && v >= 4) ? Math.max(2, Math.floor(c / 2)) : c + 6 }));
+  } else if (mode === "rand") {
+    edges = base.map(([u,v]) => ({ u, v, cap: 2 + Math.floor(Math.random() * 18) }));
+  } else {
+    edges = base.map(([u,v,c]) => ({ u, v, cap: c }));
+  }
+  render();
+}
+
+function solveDinic() {
+  const n = nodes.length;
+  const adj = Array.from({ length: n }, () => []);
+  const edgeRecs = [];
+  for (let idx = 0; idx < edges.length; idx++) {
+    const e = edges[idx];
+    const fwd = { to: e.v, rem: e.cap, cap: e.cap, rev: adj[e.v].length, idx };
+    const rev = { to: e.u, rem: 0, cap: 0, rev: adj[e.u].length, idx: -1 };
+    adj[e.u].push(fwd);
+    adj[e.v].push(rev);
+    edgeRecs.push(fwd);
+  }
+  const level = new Array(n).fill(-1);
+  function bfs() {
+    level.fill(-1);
+    level[0] = 0;
+    const q = [0];
+    let head = 0;
+    while (head < q.length) {
+      const u = q[head++];
+      for (const e of adj[u]) {
+        if (e.rem > 0 && level[e.to] < 0) {
+          level[e.to] = level[u] + 1;
+          q.push(e.to);
+        }
+      }
+    }
+    return level[n - 1] >= 0;
+  }
+  function dfs(u, pushed, it) {
+    if (u === n - 1 || pushed === 0) return pushed;
+    for (; it[u] < adj[u].length; it[u]++) {
+      const e = adj[u][it[u]];
+      if (e.rem > 0 && level[e.to] === level[u] + 1) {
+        const tr = dfs(e.to, Math.min(pushed, e.rem), it);
+        if (tr > 0) {
+          e.rem -= tr;
+          adj[e.to][e.rev].rem += tr;
+          return tr;
+        }
+      }
+    }
+    return 0;
+  }
+  let flow = 0, phases = 0;
+  while (bfs()) {
+    phases++;
+    const it = new Array(n).fill(0);
+    while (true) {
+      const p = dfs(0, 1e9, it);
+      if (p === 0) break;
+      flow += p;
+    }
+  }
+  // Residual reachability for exact s-t min cut
+  const inS = new Array(n).fill(false);
+  inS[0] = true;
+  const q = [0];
+  let head = 0;
+  while (head < q.length) {
+    const u = q[head++];
+    for (const e of adj[u]) {
+      if (e.rem > 0 && !inS[e.to]) {
+        inS[e.to] = true;
+        q.push(e.to);
+      }
+    }
+  }
+  const flows = edgeRecs.map(e => e.cap - e.rem);
+  let cutCap = 0;
+  for (let i = 0; i < edges.length; i++) {
+    if (inS[edges[i].u] && !inS[edges[i].v]) cutCap += edges[i].cap;
+  }
+  return { flow, phases, inS, flows, cutCap };
+}
+
+function drawArrow(x1, y1, x2, y2, color, width, dashed) {
+  const dx = x2 - x1, dy = y2 - y1;
+  const len = Math.hypot(dx, dy);
+  const ux = dx / len, uy = dy / len;
+  const sx = x1 + ux * 24, sy = y1 + uy * 24;
+  const ex = x2 - ux * 26, ey = y2 - uy * 26;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(sx, sy);
+  ctx.lineTo(ex, ey);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  if (dashed) ctx.setLineDash([7, 5]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  const hl = 10;
+  const ang = Math.atan2(ey - sy, ex - sx);
+  ctx.beginPath();
+  ctx.moveTo(ex, ey);
+  ctx.lineTo(ex - hl * Math.cos(ang - 0.38), ey - hl * Math.sin(ang - 0.38));
+  ctx.lineTo(ex - hl * Math.cos(ang + 0.38), ey - hl * Math.sin(ang + 0.38));
+  ctx.closePath();
+  ctx.fillStyle = color;
+  ctx.fill();
+  ctx.restore();
+}
+
+function render() {
+  const res = solveDinic();
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  labelHits = [];
+
+  for (let i = 0; i < edges.length; i++) {
+    const e = edges[i];
+    const a = nodes[e.u], b = nodes[e.v];
+    const fl = res.flows[i];
+    const sat = (fl === e.cap && e.cap > 0);
+    const isCutEdge = showCut && res.inS[e.u] && !res.inS[e.v];
+    let col = "#385073";
+    let w = 2.0;
+    if (isCutEdge) { col = "#ff5c7c"; w = 4.2; }
+    else if (sat) { col = "#3be8a0"; w = 3.2; }
+    else if (fl > 0) { col = "#38d9f5"; w = 2.6; }
+
+    drawArrow(a.x, a.y, b.x, b.y, col, w, isCutEdge);
+
+    // Label pill positioned slightly offset from midpoint to reduce overlaps
+    const t = (e.u === 2 && e.v === 6) || (e.u === 3 && e.v === 5) ? 0.38 : 0.50;
+    const mx = a.x + (b.x - a.x) * t;
+    const my = a.y + (b.y - a.y) * t;
+    ctx.fillStyle = isCutEdge ? "#3b1420" : "#0e1726";
+    ctx.strokeStyle = col;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(mx - 23, my - 11, 46, 22, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = isCutEdge ? "#ffd2dc" : "#e7effa";
+    ctx.font = "bold 11.5px Segoe UI, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(fl + "/" + e.cap, mx, my);
+    labelHits.push({ idx: i, x: mx, y: my });
+  }
+
+  // Draw vertices
+  for (const nd of nodes) {
+    const inS = res.inS[nd.id];
+    ctx.beginPath();
+    ctx.arc(nd.x, nd.y, 22, 0, Math.PI * 2);
+    ctx.fillStyle = inS ? "#10283d" : "#2c2210";
+    ctx.fill();
+    ctx.strokeStyle = inS ? "#38d9f5" : "#f5b942";
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "bold 15px Segoe UI, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(nd.label, nd.x, nd.y);
+  }
+
+  document.getElementById("sFlow").textContent = String(res.flow);
+  document.getElementById("sCut").textContent = String(res.cutCap);
+  document.getElementById("sDual").textContent = res.flow === res.cutCap ? "EXACT (Gap = 0)" : "Mismatch";
+  document.getElementById("sPhases").textContent = String(res.phases);
+}
+
+function handleClick(evt, delta) {
+  const r = cv.getBoundingClientRect();
+  const x = (evt.clientX - r.left) * (cv.width / r.width);
+  const y = (evt.clientY - r.top) * (cv.height / r.height);
+  for (const h of labelHits) {
+    if (Math.abs(x - h.x) <= 26 && Math.abs(y - h.y) <= 15) {
+      edges[h.idx].cap = Math.max(0, Math.min(40, edges[h.idx].cap + delta));
+      render();
+      return;
+    }
+  }
+}
+
+cv.addEventListener("click", evt => handleClick(evt, 3));
+cv.addEventListener("contextmenu", evt => { evt.preventDefault(); handleClick(evt, -3); });
+document.getElementById("btnClassic").addEventListener("click", () => loadPreset("classic"));
+document.getElementById("btnBottle").addEventListener("click", () => loadPreset("bottle"));
+document.getElementById("btnRand").addEventListener("click", () => loadPreset("rand"));
+document.getElementById("btnToggleCut").addEventListener("click", e => {
+  showCut = !showCut;
+  e.target.textContent = "Highlight Min-Cut: " + (showCut ? "ON" : "OFF");
+  render();
+});
+
+loadPreset("classic");
+</script>
+</body>
+</html>

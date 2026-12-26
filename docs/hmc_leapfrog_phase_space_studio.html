@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,127 — Hamiltonian Monte Carlo (HMC) vs Random-Walk Metropolis Studio</title>
+<style>
+  :root { --bg:#070b14; --panel:#101729; --line:#213152; --ink:#eef2ff; --muted:#93a5c9; --cyan:#38bdf8; --emerald:#34d399; --amber:#fbbf24; --rose:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); padding:18px; display:flex; justify-content:center; }
+  .wrap { width:min(1100px,100%); display:flex; flex-direction:column; gap:14px; }
+  header { background:linear-gradient(135deg,#131e38,#0b1121); border:1px solid var(--line); border-radius:14px; padding:16px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+  h1 { margin:0; font-size:1.22rem; }
+  .sub { color:var(--muted); font-size:0.86rem; margin-top:4px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:15px; display:flex; flex-direction:column; gap:12px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  button { background:#182646; color:var(--ink); border:1px solid #324a78; border-radius:8px; padding:7px 12px; font-size:0.8rem; font-weight:600; cursor:pointer; }
+  button:hover { background:#233864; }
+  button.active { background:#0284c7; border-color:#38bdf8; }
+  button.primary { background:#059669; border-color:#34d399; }
+  .dual { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  @media (max-width:820px) { .dual { grid-template-columns:1fr; } }
+  .pane { background:#080d1a; border:1px solid #1e2d4d; border-radius:12px; padding:11px; display:flex; flex-direction:column; gap:8px; }
+  .pane h3 { margin:0; font-size:0.94rem; display:flex; justify-content:space-between; }
+  canvas { width:100%; height:360px; background:#040710; border:1px solid #1d2b49; border-radius:9px; display:block; }
+  .stat { font-family:ui-monospace,Consolas,monospace; font-size:0.78rem; color:var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,127 — Hamiltonian Monte Carlo (HMC) vs Random-Walk Metropolis Studio</h1>
+      <div class="sub">Watch symplectic Leapfrog momentum surf curved posterior valleys in giant strides while Random-Walk Metropolis diffuses slowly!</div>
+    </div>
+    <div class="row">
+      <button id="tBanana" class="active">Curved Banana</button>
+      <button id="tRidge">Correlated Ridge (&rho;=0.95)</button>
+      <button id="btnPlay" class="primary">Pause</button>
+      <button id="btnReset">Reset Race</button>
+    </div>
+  </header>
+
+  <div class="card">
+    <div class="dual">
+      <div class="pane">
+        <h3><span style="color:var(--emerald)">Hamiltonian Monte Carlo (Symplectic Leapfrog)</span><span id="hmcAcc" style="color:var(--amber)">0%</span></h3>
+        <canvas id="cvHmc" width="480" height="360"></canvas>
+        <div class="stat" id="hmcSt">Samples: 0 | Mean Jump: 0.00</div>
+      </div>
+      <div class="pane">
+        <h3><span style="color:var(--rose)">Random-Walk Metropolis (Isotropic Proposal)</span><span id="rwmAcc" style="color:var(--amber)">0%</span></h3>
+        <canvas id="cvRwm" width="480" height="360"></canvas>
+        <div class="stat" id="rwmSt">Samples: 0 | Mean Jump: 0.00</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+let target = 'banana';
+let playing = true;
+let hmcQ = [-1.6, 2.2], rwmQ = [-1.6, 2.2];
+let hmcPts = [], rwmPts = [], hmcTrail = [];
+let hmcTry = 0, hmcOk = 0, rwmTry = 0, rwmOk = 0, hmcJump = 0, rwmJump = 0;
+
+function randn() {
+  let u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+function UandGrad(x, y) {
+  if (target === 'banana') {
+    // Smooth banana potential: U = x^2/4 + (y - 0.55*x^2 + 1.0)^2 / 0.22
+    const r = y - 0.55 * x * x + 1.0;
+    const U = 0.25 * x * x + (r * r) / 0.22;
+    const gx = 0.5 * x + (2 * r / 0.22) * (-1.1 * x);
+    const gy = (2 * r / 0.22);
+    return { U, gx, gy };
+  } else {
+    // Correlated Gaussian ridge (rho = 0.95)
+    const s = 1 - 0.95 * 0.95;
+    const U = 0.5 * (x * x - 1.90 * x * y + y * y) / s;
+    const gx = (x - 0.95 * y) / s;
+    const gy = (y - 0.95 * x) / s;
+    return { U, gx, gy };
+  }
+}
+
+function stepHMC() {
+  const eps = target === 'banana' ? 0.09 : 0.11;
+  const L = 16;
+  let [qx, qy] = hmcQ;
+  let px = randn(), py = randn();
+  const U0 = UandGrad(qx, qy).U, K0 = 0.5 * (px * px + py * py);
+  const trail = [[qx, qy]];
+  let g = UandGrad(qx, qy);
+  px -= 0.5 * eps * g.gx; py -= 0.5 * eps * g.gy;
+  for (let i = 0; i < L; i++) {
+    qx += eps * px; qy += eps * py;
+    trail.push([qx, qy]);
+    g = UandGrad(qx, qy);
+    if (i < L - 1) { px -= eps * g.gx; py -= eps * g.gy; }
+  }
+  px -= 0.5 * eps * g.gx; py -= 0.5 * eps * g.gy;
+  const U1 = g.U, K1 = 0.5 * (px * px + py * py);
+  hmcTry++;
+  hmcTrail = trail;
+  if (Math.log(Math.random()) < (U0 + K0) - (U1 + K1)) {
+    hmcJump += Math.hypot(qx - hmcQ[0], qy - hmcQ[1]);
+    hmcQ = [qx, qy]; hmcOk++;
+  }
+  hmcPts.push(hmcQ.slice());
+  if (hmcPts.length > 500) hmcPts.shift();
+}
+
+function stepRWM() {
+  const sig = target === 'banana' ? 0.34 : 0.30;
+  const nx = rwmQ[0] + sig * randn(), ny = rwmQ[1] + sig * randn();
+  const U0 = UandGrad(rwmQ[0], rwmQ[1]).U;
+  const U1 = UandGrad(nx, ny).U;
+  rwmTry++;
+  if (Math.log(Math.random()) < U0 - U1) {
+    rwmJump += Math.hypot(nx - rwmQ[0], ny - rwmQ[1]);
+    rwmQ = [nx, ny]; rwmOk++;
+  }
+  rwmPts.push(rwmQ.slice());
+  if (rwmPts.length > 500) rwmPts.shift();
+}
+
+function drawContours(ctx, W, H, toX, toY) {
+  ctx.fillStyle = '#040710'; ctx.fillRect(0, 0, W, H);
+  // Soft density glow grid
+  const step = 10;
+  for (let py = 0; py < H; py += step) {
+    const wy = 3.2 - (py / H) * 6.4;
+    for (let px = 0; px < W; px += step) {
+      const wx = -3.6 + (px / W) * 7.2;
+      const d = Math.exp(-UandGrad(wx, wy).U);
+      if (d > 0.03) {
+        ctx.fillStyle = `rgba(56,189,248,${(d * 0.24).toFixed(3)})`;
+        ctx.fillRect(px, py, step, step);
+      }
+    }
+  }
+}
+
+function renderPane(cvId, pts, curQ, color, trail) {
+  const cv = document.getElementById(cvId), ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+  const toX = x => ((x + 3.6) / 7.2) * W;
+  const toY = y => ((3.2 - y) / 6.4) * H;
+  drawContours(ctx, W, H, toX, toY);
+
+  // Recent path
+  if (pts.length > 1) {
+    ctx.strokeStyle = color + '44'; ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    const start = Math.max(0, pts.length - 60);
+    for (let i = start; i < pts.length; i++) {
+      const x = toX(pts[i][0]), y = toY(pts[i][1]);
+      i === start ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  // All accepted samples
+  ctx.fillStyle = color;
+  for (const [x, y] of pts) {
+    ctx.beginPath(); ctx.arc(toX(x), toY(y), 2.4, 0, Math.PI * 2); ctx.fill();
+  }
+  // Current Leapfrog orbit
+  if (trail && trail.length > 1) {
+    ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    trail.forEach(([x, y], i) => i ? ctx.lineTo(toX(x), toY(y)) : ctx.moveTo(toX(x), toY(y)));
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(toX(curQ[0]), toY(curQ[1]), 5, 0, Math.PI * 2); ctx.fill();
+}
+
+function resetRace() {
+  hmcQ = [-1.6, 1.4]; rwmQ = [-1.6, 1.4];
+  hmcPts = [hmcQ.slice()]; rwmPts = [rwmQ.slice()]; hmcTrail = [];
+  hmcTry = hmcOk = rwmTry = rwmOk = 0; hmcJump = rwmJump = 0;
+}
+
+function loop() {
+  if (playing) { stepHMC(); stepRWM(); }
+  renderPane('cvHmc', hmcPts, hmcQ, '#34d399', hmcTrail);
+  renderPane('cvRwm', rwmPts, rwmQ, '#fb7185', null);
+  document.getElementById('hmcAcc').textContent = hmcTry ? (100 * hmcOk / hmcTry).toFixed(0) + '% acc' : '0%';
+  document.getElementById('rwmAcc').textContent = rwmTry ? (100 * rwmOk / rwmTry).toFixed(0) + '% acc' : '0%';
+  document.getElementById('hmcSt').textContent = `Samples: ${hmcTry} | Avg Stride: ${(hmcJump / Math.max(1, hmcTry)).toFixed(2)}`;
+  document.getElementById('rwmSt').textContent = `Samples: ${rwmTry} | Avg Stride: ${(rwmJump / Math.max(1, rwmTry)).toFixed(2)}`;
+  setTimeout(() => requestAnimationFrame(loop), 60);
+}
+
+document.getElementById('tBanana').onclick = () => { target = 'banana'; document.getElementById('tBanana').classList.add('active'); document.getElementById('tRidge').classList.remove('active'); resetRace(); };
+document.getElementById('tRidge').onclick = () => { target = 'ridge'; document.getElementById('tRidge').classList.add('active'); document.getElementById('tBanana').classList.remove('active'); resetRace(); };
+document.getElementById('btnPlay').onclick = e => { playing = !playing; e.target.textContent = playing ? 'Pause' : 'Play'; };
+document.getElementById('btnReset').onclick = resetRace;
+resetRace();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

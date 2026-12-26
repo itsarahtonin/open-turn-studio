@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 859 — CTC Forward–Backward &amp; Prefix Beam Search Studio</title>
+<style>
+  :root { --bg:#060a14; --panel:#0f172a; --ink:#e2e8f0; --muted:#94a3b8; --cyan:#38bdf8; --gold:#fbbf24; --green:#34d399; --rose:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; padding:18px; }
+  h1 { margin:0 0 4px; font-size:1.3rem; color:var(--cyan); }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .grid { display:grid; grid-template-columns:1fr 330px; gap:14px; max-width:1120px; }
+  .card { background:var(--panel); border:1px solid #1e293b; border-radius:12px; padding:14px; }
+  canvas { display:block; width:100%; border-radius:8px; background:#04070f; border:1px solid #1e293b; cursor:pointer; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:9px 0; font-size:0.82rem; }
+  input[type=range] { width:145px; accent-color:var(--cyan); }
+  .box { background:#080e1c; border:1px solid #1e293b; border-radius:9px; padding:10px; margin-top:10px; font-family:monospace; font-size:0.84rem; line-height:1.6; }
+  button { background:#1e293b; color:var(--ink); border:1px solid #334155; border-radius:8px; padding:8px 11px; font-size:0.8rem; font-weight:700; cursor:pointer; width:100%; margin-top:6px; }
+  button.primary { background:#0284c7; border-color:#38bdf8; color:#fff; }
+</style>
+</head>
+<body>
+<h1>Act DCCCLIX (859) — Exact CTC Alignment &amp; Prefix Beam Search Studio</h1>
+<div class="sub">Adjust the blank-vs-<code>L</code> split on frames <code>t=3, 4</code> (or click cells directly in the acoustic matrix)! Watch <b>Greedy Argmax</b> fall into the repeated-character collapse trap (<code>"HELO"</code>) while <b>CTC Prefix Beam Search</b> sums all blank-split alignments to recover <b><code>"HELLO"</code></b>!</div>
+
+<div class="grid">
+  <div class="card">
+    <canvas id="cv" width="740" height="420"></canvas>
+  </div>
+  <div class="card">
+    <div class="row"><span>Frame 3 Blank Prob</span><input id="b3" type="range" min="0.05" max="0.80" step="0.01" value="0.44"><span id="b3V">0.44</span></div>
+    <div class="row"><span>Frame 4 Blank Prob</span><input id="b4" type="range" min="0.05" max="0.80" step="0.01" value="0.46"><span id="b4V">0.46</span></div>
+    <button id="btnTrap" class="primary">Load Classic "HELO" Collapse Trap</button>
+    <button id="btnCrisp">Load Crisp Single-Blank Separator</button>
+
+    <div class="box">
+      <div>Greedy Path: <b id="gRaw" style="color:var(--muted)">—</b></div>
+      <div>Greedy Decode: <b id="gOut" style="font-size:1.1rem;color:var(--rose)">—</b></div>
+      <div style="margin-top:6px">CTC Beam Decode: <b id="bOut" style="font-size:1.1rem;color:var(--green)">—</b></div>
+    </div>
+
+    <div class="box" id="topBeams"></div>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const VOCAB = ['ε (blank)', 'H', 'E', 'L', 'O'];
+const SHORT = ['_', 'H', 'E', 'L', 'O'];
+
+function buildMatrix() {
+  const b3 = +document.getElementById('b3').value, b4 = +document.getElementById('b4').value;
+  document.getElementById('b3V').textContent = b3.toFixed(2);
+  document.getElementById('b4V').textContent = b4.toFixed(2);
+  return [
+    [0.05, 0.90, 0.02, 0.02, 0.01],
+    [0.05, 0.02, 0.89, 0.02, 0.02],
+    [0.06, 0.01, 0.02, 0.89, 0.02],
+    [b3,   0.01, 0.01, Math.max(0.02, 0.97 - b3), 0.01],
+    [b4,   0.01, 0.01, Math.max(0.02, 0.97 - b4), 0.01],
+    [0.06, 0.01, 0.01, 0.90, 0.02],
+    [0.05, 0.01, 0.01, 0.02, 0.91]
+  ];
+}
+
+function beamSearch(P) {
+  let beams = new Map([['', [1, 0]]]);
+  for (const row of P) {
+    const nxt = new Map();
+    const add = (k, db, dnb) => {
+      const cur = nxt.get(k) || [0, 0];
+      cur[0] += db; cur[1] += dnb; nxt.set(k, cur);
+    };
+    for (const [pref, [pb, pnb]] of beams.entries()) {
+      const tot = pb + pnb;
+      add(pref, tot * row[0], 0);
+      const last = pref.length ? pref[pref.length - 1] : '';
+      for (let k = 1; k < 5; k++) {
+        const ch = SHORT[k], pk = row[k];
+        if (ch === last) { add(pref, 0, pnb * pk); add(pref + ch, 0, pb * pk); }
+        else add(pref + ch, 0, tot * pk);
+      }
+    }
+    beams = new Map([...nxt.entries()].sort((a, b) => (b[1][0]+b[1][1]) - (a[1][0]+a[1][1])).slice(0, 12));
+  }
+  return [...beams.entries()].map(([s, [pb, pnb]]) => [s, pb + pnb]).sort((a, b) => b[1] - a[1]);
+}
+
+function render() {
+  const P = buildMatrix();
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  const padL = 95, padT = 40, cw = (W - padL - 25) / 7, ch = (H - padT - 30) / 5;
+
+  // Greedy argmax indices
+  const greedy = P.map(row => row.reduce((bi, v, i, a) => v > a[bi] ? i : bi, 0));
+  let gCollapsed = '', prev = -1;
+  for (const g of greedy) { if (g !== prev && g !== 0) gCollapsed += SHORT[g]; prev = g; }
+
+  for (let r = 0; r < 5; r++) {
+    ctx.fillStyle = r === 0 ? '#fbbf24' : '#cbd5e1';
+    ctx.font = 'bold 13px monospace'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    ctx.fillText(VOCAB[r], padL - 12, padT + r*ch + ch/2);
+    for (let t = 0; t < 7; t++) {
+      const v = P[t][r];
+      const x = padL + t*cw, y = padT + r*ch;
+      ctx.fillStyle = r === 0
+        ? `rgba(251,191,36,${0.08 + 0.82*v})`
+        : `rgba(56,189,248,${0.08 + 0.85*v})`;
+      ctx.fillRect(x + 3, y + 3, cw - 6, ch - 6);
+      if (greedy[t] === r) {
+        ctx.strokeStyle = '#fb7185'; ctx.lineWidth = 2.6;
+        ctx.strokeRect(x + 3, y + 3, cw - 6, ch - 6);
+      }
+      ctx.fillStyle = v > 0.45 ? '#050811' : '#e2e8f0';
+      ctx.font = 'bold 13px monospace'; ctx.textAlign = 'center';
+      ctx.fillText(v.toFixed(2), x + cw/2, y + ch/2);
+    }
+  }
+  for (let t = 0; t < 7; t++) {
+    ctx.fillStyle = '#94a3b8'; ctx.font = 'bold 12px monospace'; ctx.textAlign = 'center';
+    ctx.fillText('t=' + t, padL + t*cw + cw/2, 22);
+  }
+
+  const ranked = beamSearch(P);
+  document.getElementById('gRaw').textContent = greedy.map(i => SHORT[i]).join('');
+  document.getElementById('gOut').textContent = `"${gCollapsed}"`;
+  document.getElementById('gOut').style.color = gCollapsed === 'HELLO' ? '#34d399' : '#fb7185';
+  document.getElementById('bOut').textContent = `"${ranked[0][0]}" (${(ranked[0][1]*100).toFixed(2)}%)`;
+
+  document.getElementById('topBeams').innerHTML = '<div style="color:var(--gold);font-weight:700;margin-bottom:4px">Top-5 Exact CTC Marginalized Labels</div>'
+    + ranked.slice(0, 5).map(([s, pr], i) => `<div>#${i+1} <b>"${s}"</b> : ${(pr*100).toFixed(3)}%</div>`).join('');
+}
+
+document.getElementById('b3').oninput = render;
+document.getElementById('b4').oninput = render;
+document.getElementById('btnTrap').onclick = () => { document.getElementById('b3').value = '0.44'; document.getElementById('b4').value = '0.46'; render(); };
+document.getElementById('btnCrisp').onclick = () => { document.getElementById('b3').value = '0.72'; document.getElementById('b4').value = '0.15'; render(); };
+render();
+</script>
+</body>
+</html>

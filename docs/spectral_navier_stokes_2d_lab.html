@@ -1,0 +1,411 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 864 — 2D Spectral Navier-Stokes Vorticity Studio</title>
+<style>
+  :root { --bg: #070b14; --panel: #0f172a; --border: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8; --warm: #fb923c; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  header { text-align: center; max-width: 980px; }
+  h1 { font-size: 1.45rem; letter-spacing: 0.02em; background: linear-gradient(90deg, #38bdf8, #a78bfa, #fb923c); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { color: var(--muted); font-size: 0.88rem; margin-top: 4px; }
+  .grid { display: grid; grid-template-columns: 440px 440px; gap: 16px; max-width: 920px; width: 100%; }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .card h2 { font-size: 0.92rem; color: var(--accent); text-transform: uppercase; letter-spacing: 0.08em; }
+  canvas { border-radius: 10px; background: #020617; border: 1px solid #1e293b; width: 100%; display: block; }
+  #fluid { cursor: crosshair; aspect-ratio: 1 / 1; }
+  #chart { height: 220px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button { background: #1e293b; color: var(--text); border: 1px solid #334155; padding: 6px 11px; border-radius: 8px; cursor: pointer; font-size: 0.82rem; font-weight: 600; transition: 0.15s; }
+  button:hover { border-color: var(--accent); color: #fff; }
+  button.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+  .slider-row { display: flex; align-items: center; gap: 10px; font-size: 0.82rem; color: var(--muted); }
+  .slider-row input { flex: 1; accent-color: var(--accent); }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .stat { background: #020617; border: 1px solid #1e293b; border-radius: 9px; padding: 8px 10px; }
+  .stat .k { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; }
+  .stat .v { font-size: 1.0rem; font-weight: 700; font-family: Consolas, monospace; color: #f8fafc; margin-top: 2px; }
+  .hint { font-size: 0.78rem; color: var(--muted); line-height: 1.45; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DCCCLXIV (864) — 2D Spectral Navier-Stokes Vorticity-Streamfunction Studio</h1>
+  <div class="sub">Live 64×64 Radix-2 FFT Solver · Orszag 2/3 Dealiasing · ∇·u = 0 Identically · Click/Drag to Stir Positive (Amber) / Shift-Drag Negative (Cyan) Vortices</div>
+</header>
+<div class="grid">
+  <div class="card">
+    <h2>Vorticity Field ω(x, y, t) &amp; Streamlines</h2>
+    <canvas id="fluid" width="384" height="384"></canvas>
+    <div class="controls">
+      <button id="btn-kh" class="active">Kelvin-Helmholtz</button>
+      <button id="btn-tg">Taylor-Green</button>
+      <button id="btn-dip">Vortex Dipole</button>
+      <button id="btn-turb">2D Turbulence</button>
+      <button id="btn-pause">Pause</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Live Conservation &amp; Dissipation Telemetry</h2>
+    <div class="stats">
+      <div class="stat"><div class="k">Time t</div><div class="v" id="st-t">0.00</div></div>
+      <div class="stat"><div class="k">Energy E(t)</div><div class="v" id="st-e">0.000</div></div>
+      <div class="stat"><div class="k">Enstrophy Z(t)</div><div class="v" id="st-z">0.000</div></div>
+    </div>
+    <div class="slider-row">
+      <span>Viscosity ν = <strong id="nu-val" style="color:#38bdf8">0.0020</strong></span>
+      <input id="sl-nu" type="range" min="0" max="100" value="20">
+    </div>
+    <div class="slider-row">
+      <span>Streamlines</span>
+      <input id="chk-psi" type="checkbox" checked style="flex:0">
+      <span style="margin-left:auto">Exact Law: <code style="color:#fb923c">dE/dt = -2νZ</code></span>
+    </div>
+    <canvas id="chart" width="410" height="220"></canvas>
+    <div class="hint">
+      Solved directly in Fourier space: <code>ψ̂ = ω̂ / |k|²</code>, <code>û = i k_y ψ̂</code>, <code>v̂ = -i k_x ψ̂</code> (incompressibility <code>∇·u = 0</code> holds to machine precision!). At <code>ν = 0</code> (Euler), both Kinetic Energy <code>E</code> and Enstrophy <code>Z</code> are conserved invariants; at <code>ν &gt; 0</code>, energy dissipates strictly at rate <code>-2νZ</code> while 2D eddies merge via the inverse energy cascade!
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+  const N = 64;
+  const NN = N * N;
+  const k1 = new Float64Array(N);
+  for (let i = 0; i < N; i++) k1[i] = i < N / 2 ? i : i - N;
+  const kCut = Math.floor(N / 3);
+  const k2 = new Float64Array(NN);
+  const dealias = new Uint8Array(NN);
+  for (let iy = 0; iy < N; iy++) {
+    for (let ix = 0; ix < N; ix++) {
+      const idx = iy * N + ix;
+      k2[idx] = k1[ix] * k1[ix] + k1[iy] * k1[iy];
+      dealias[idx] = (Math.abs(k1[ix]) <= kCut && Math.abs(k1[iy]) <= kCut) ? 1 : 0;
+    }
+  }
+
+  // In-place 1D Radix-2 FFT on strided arrays
+  const rev = new Uint16Array(N);
+  for (let i = 0; i < N; i++) {
+    let x = i, r = 0;
+    for (let b = 0; b < 6; b++) { r = (r << 1) | (x & 1); x >>= 1; }
+    rev[i] = r;
+  }
+  const cosFwd = new Float64Array(N), sinFwd = new Float64Array(N);
+  const cosInv = new Float64Array(N), sinInv = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    const a = -2 * Math.PI * i / N;
+    cosFwd[i] = Math.cos(a); sinFwd[i] = Math.sin(a);
+    cosInv[i] = Math.cos(-a); sinInv[i] = Math.sin(-a);
+  }
+  const tmpRe = new Float64Array(N), tmpIm = new Float64Array(N);
+
+  function fft1d(re, im, offset, stride, inv) {
+    for (let i = 0; i < N; i++) {
+      const j = rev[i];
+      tmpRe[i] = re[offset + j * stride];
+      tmpIm[i] = im[offset + j * stride];
+    }
+    const cTab = inv ? cosInv : cosFwd;
+    const sTab = inv ? sinInv : sinFwd;
+    for (let len = 2; len <= N; len <<= 1) {
+      const half = len >> 1;
+      const step = N / len;
+      for (let i = 0; i < N; i += len) {
+        for (let k = 0; k < half; k++) {
+          const wr = cTab[k * step], wi = sTab[k * step];
+          const uR = tmpRe[i + k], uI = tmpIm[i + k];
+          const vR = tmpRe[i + k + half] * wr - tmpIm[i + k + half] * wi;
+          const vI = tmpRe[i + k + half] * wi + tmpIm[i + k + half] * wr;
+          tmpRe[i + k] = uR + vR; tmpIm[i + k] = uI + vI;
+          tmpRe[i + k + half] = uR - vR; tmpIm[i + k + half] = uI - vI;
+        }
+      }
+    }
+    const scale = inv ? (1 / N) : 1;
+    for (let i = 0; i < N; i++) {
+      re[offset + i * stride] = tmpRe[i] * scale;
+      im[offset + i * stride] = tmpIm[i] * scale;
+    }
+  }
+
+  function fft2d(re, im, inv) {
+    for (let r = 0; r < N; r++) fft1d(re, im, r * N, 1, inv);
+    for (let c = 0; c < N; c++) fft1d(re, im, c, N, inv);
+  }
+
+  let whRe = new Float64Array(NN), whIm = new Float64Array(NN);
+  const wPhys = new Float64Array(NN), psiPhys = new Float64Array(NN);
+  const uRe = new Float64Array(NN), uIm = new Float64Array(NN);
+  const vRe = new Float64Array(NN), vIm = new Float64Array(NN);
+  const wxRe = new Float64Array(NN), wxIm = new Float64Array(NN);
+  const wyRe = new Float64Array(NN), wyIm = new Float64Array(NN);
+  const nlRe = new Float64Array(NN), nlIm = new Float64Array(NN);
+  const kR1 = new Float64Array(NN), kI1 = new Float64Array(NN);
+  const kR2 = new Float64Array(NN), kI2 = new Float64Array(NN);
+  const midR = new Float64Array(NN), midI = new Float64Array(NN);
+
+  let nu = 0.0020;
+  let simT = 0;
+  let paused = false;
+  let histE = [], histZ = [];
+
+  function computeRHS(inR, inI, outR, outI) {
+    for (let iy = 0; iy < N; iy++) {
+      const ky = k1[iy];
+      for (let ix = 0; ix < N; ix++) {
+        const idx = iy * N + ix;
+        const kk = k2[idx];
+        if (kk === 0 || !dealias[idx]) {
+          uRe[idx] = uIm[idx] = vRe[idx] = vIm[idx] = 0;
+          wxRe[idx] = wxIm[idx] = wyRe[idx] = wyIm[idx] = 0;
+          continue;
+        }
+        const kx = k1[ix];
+        const r = inR[idx], m = inI[idx];
+        const pr = r / kk, pm = m / kk;
+        // i * ky * psi = (-ky * pm, ky * pr)
+        uRe[idx] = -ky * pm; uIm[idx] = ky * pr;
+        // -i * kx * psi = (kx * pm, -kx * pr)
+        vRe[idx] = kx * pm; vIm[idx] = -kx * pr;
+        wxRe[idx] = -kx * m; wxIm[idx] = kx * r;
+        wyRe[idx] = -ky * m; wyIm[idx] = ky * r;
+      }
+    }
+    fft2d(uRe, uIm, true); fft2d(vRe, vIm, true);
+    fft2d(wxRe, wxIm, true); fft2d(wyRe, wyIm, true);
+    for (let i = 0; i < NN; i++) {
+      nlRe[i] = uRe[i] * wxRe[i] + vRe[i] * wyRe[i];
+      nlIm[i] = 0;
+    }
+    fft2d(nlRe, nlIm, false);
+    for (let i = 0; i < NN; i++) {
+      const nR = dealias[i] ? nlRe[i] : 0;
+      const nI = dealias[i] ? nlIm[i] : 0;
+      outR[i] = -nR - nu * k2[i] * inR[i];
+      outI[i] = -nI - nu * k2[i] * inI[i];
+    }
+  }
+
+  function stepRK2(dt) {
+    computeRHS(whRe, whIm, kR1, kI1);
+    for (let i = 0; i < NN; i++) {
+      midR[i] = whRe[i] + 0.5 * dt * kR1[i];
+      midI[i] = whIm[i] + 0.5 * dt * kI1[i];
+    }
+    computeRHS(midR, midI, kR2, kI2);
+    for (let i = 0; i < NN; i++) {
+      whRe[i] += dt * kR2[i];
+      whIm[i] += dt * kR2[i] - dt * kR2[i] + dt * kI2[i];
+    }
+    simT += dt;
+  }
+
+  function loadPreset(mode) {
+    simT = 0; histE = []; histZ = [];
+    const dx = 2 * Math.PI / N;
+    for (let iy = 0; iy < N; iy++) {
+      const y = iy * dx;
+      for (let ix = 0; ix < N; ix++) {
+        const x = ix * dx;
+        let w = 0;
+        if (mode === 'kh') {
+          const s1 = Math.exp(-(((y - 0.5 * Math.PI) / 0.24) ** 2));
+          const s2 = Math.exp(-(((y - 1.5 * Math.PI) / 0.24) ** 2));
+          w = 7.5 * (s1 - s2) + 0.65 * Math.sin(2 * x) * (s1 + s2) + 0.25 * Math.cos(3 * x) * (s1 - s2);
+        } else if (mode === 'tg') {
+          w = 6.0 * Math.cos(2 * x) * Math.cos(2 * y);
+        } else if (mode === 'dip') {
+          const g = (cx, cy, amp) => {
+            let rx = x - cx, ry = y - cy;
+            if (rx > Math.PI) rx -= 2 * Math.PI; if (rx < -Math.PI) rx += 2 * Math.PI;
+            if (ry > Math.PI) ry -= 2 * Math.PI; if (ry < -Math.PI) ry += 2 * Math.PI;
+            return amp * Math.exp(-(rx * rx + ry * ry) / 0.14);
+          };
+          w = g(2.1, 2.75, 9) + g(2.1, 3.55, -9) + g(4.2, 2.75, -9) + g(4.2, 3.55, 9);
+        } else {
+          // 2D multi-vortex turbulent soup
+          let s = 0;
+          for (let m = 1; m <= 6; m++) {
+            s += Math.sin(m * x + 1.7 * m) * Math.cos(((7 - m) % 5 + 1) * y - 0.9 * m) * 2.2;
+            s += Math.cos((m + 1) * x - m * y + 0.5 * m) * 1.6;
+          }
+          w = s;
+        }
+        whRe[iy * N + ix] = w;
+        whIm[iy * N + ix] = 0;
+      }
+    }
+    fft2d(whRe, whIm, false);
+  }
+
+  function injectVortex(nx, ny, sign) {
+    uRe.set(whRe); uIm.set(whIm);
+    fft2d(uRe, uIm, true);
+    const cx = nx * 2 * Math.PI, cy = ny * 2 * Math.PI;
+    const dx = 2 * Math.PI / N;
+    for (let iy = 0; iy < N; iy++) {
+      let ry = iy * dx - cy;
+      if (ry > Math.PI) ry -= 2 * Math.PI; if (ry < -Math.PI) ry += 2 * Math.PI;
+      for (let ix = 0; ix < N; ix++) {
+        let rx = ix * dx - cx;
+        if (rx > Math.PI) rx -= 2 * Math.PI; if (rx < -Math.PI) rx += 2 * Math.PI;
+        uRe[iy * N + ix] += sign * 6.5 * Math.exp(-(rx * rx + ry * ry) / 0.12);
+        uIm[iy * N + ix] = 0;
+      }
+    }
+    fft2d(uRe, uIm, false);
+    whRe.set(uRe); whIm.set(uIm);
+  }
+
+  const cFluid = document.getElementById('fluid');
+  const ctx = cFluid.getContext('2d');
+  const img = ctx.createImageData(N, N);
+  const off = document.createElement('canvas');
+  off.width = N; off.height = N;
+  const offCtx = off.getContext('2d');
+
+  const cChart = document.getElementById('chart');
+  const chCtx = cChart.getContext('2d');
+
+  function colorMap(val) {
+    const t = Math.max(-1, Math.min(1, val / 6.5));
+    if (t >= 0) {
+      return [Math.round(14 + 241 * Math.pow(t, 0.72)), Math.round(20 + 135 * t), Math.round(38 + 20 * (1 - t))];
+    } else {
+      const a = -t;
+      return [Math.round(14 + 30 * (1 - a)), Math.round(20 + 175 * Math.pow(a, 0.8)), Math.round(38 + 217 * Math.pow(a, 0.65))];
+    }
+  }
+
+  function render() {
+    // Diagnostics
+    let E = 0, Z = 0;
+    const invN4 = 1 / (N * N * N * N);
+    for (let i = 0; i < NN; i++) {
+      const kk = k2[i];
+      if (kk === 0) continue;
+      const m2 = whRe[i] * whRe[i] + whIm[i] * whIm[i];
+      Z += 0.5 * m2 * invN4;
+      E += 0.5 * (m2 / kk) * invN4;
+    }
+    document.getElementById('st-t').textContent = simT.toFixed(2);
+    document.getElementById('st-e').textContent = E.toFixed(4);
+    document.getElementById('st-z').textContent = Z.toFixed(3);
+    histE.push(E); histZ.push(Z);
+    if (histE.length > 240) { histE.shift(); histZ.shift(); }
+
+    // Physical vorticity + streamfunction
+    uRe.set(whRe); uIm.set(whIm);
+    fft2d(uRe, uIm, true);
+    for (let i = 0; i < NN; i++) {
+      const [r, g, b] = colorMap(uRe[i]);
+      const p = i * 4;
+      img.data[p] = r; img.data[p + 1] = g; img.data[p + 2] = b; img.data[p + 3] = 255;
+    }
+    offCtx.putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(off, 0, 0, cFluid.width, cFluid.height);
+
+    if (document.getElementById('chk-psi').checked) {
+      for (let i = 0; i < NN; i++) {
+        const kk = k2[i];
+        vRe[i] = kk ? whRe[i] / kk : 0;
+        vIm[i] = kk ? whIm[i] / kk : 0;
+      }
+      fft2d(vRe, vIm, true);
+      let pMin = 1e9, pMax = -1e9;
+      for (let i = 0; i < NN; i++) {
+        if (vRe[i] < pMin) pMin = vRe[i];
+        if (vRe[i] > pMax) pMax = vRe[i];
+      }
+      const span = Math.max(1e-6, pMax - pMin);
+      const cell = cFluid.width / N;
+      ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+      ctx.lineWidth = 1;
+      for (let lv = 1; lv <= 9; lv++) {
+        const iso = pMin + (lv / 10) * span;
+        ctx.beginPath();
+        for (let iy = 0; iy < N - 1; iy++) {
+          for (let ix = 0; ix < N - 1; ix++) {
+            const a = vRe[iy * N + ix], b = vRe[iy * N + ix + 1];
+            const c = vRe[(iy + 1) * N + ix], d = vRe[(iy + 1) * N + ix + 1];
+            if ((a < iso) !== (b < iso) || (a < iso) !== (c < iso)) {
+              ctx.moveTo((ix + 0.5) * cell, (iy + 0.5) * cell);
+              ctx.lineTo((ix + 1.2) * cell, (iy + 0.5) * cell);
+            }
+          }
+        }
+        ctx.stroke();
+      }
+    }
+
+    // Chart
+    const W = cChart.width, H = cChart.height;
+    chCtx.fillStyle = '#020617'; chCtx.fillRect(0, 0, W, H);
+    chCtx.strokeStyle = '#1e293b'; chCtx.lineWidth = 1;
+    for (let g = 1; g < 4; g++) {
+      const y = (g / 4) * H;
+      chCtx.beginPath(); chCtx.moveTo(0, y); chCtx.lineTo(W, y); chCtx.stroke();
+    }
+    const drawCurve = (arr, color) => {
+      if (arr.length < 2) return;
+      const mx = Math.max(1e-6, ...arr) * 1.12;
+      chCtx.strokeStyle = color; chCtx.lineWidth = 2.2;
+      chCtx.beginPath();
+      for (let i = 0; i < arr.length; i++) {
+        const x = (i / Math.max(1, arr.length - 1)) * (W - 16) + 8;
+        const y = H - 14 - (arr[i] / mx) * (H - 34);
+        if (i === 0) chCtx.moveTo(x, y); else chCtx.lineTo(x, y);
+      }
+      chCtx.stroke();
+    };
+    drawCurve(histE, '#38bdf8');
+    drawCurve(histZ, '#fb923c');
+    chCtx.font = '11px Consolas, monospace';
+    chCtx.fillStyle = '#38bdf8'; chCtx.fillText('— Energy E(t)', 12, 16);
+    chCtx.fillStyle = '#fb923c'; chCtx.fillText('— Enstrophy Z(t)', 125, 16);
+  }
+
+  const btns = ['kh', 'tg', 'dip', 'turb'];
+  btns.forEach(id => {
+    document.getElementById('btn-' + id).addEventListener('click', () => {
+      btns.forEach(b => document.getElementById('btn-' + b).classList.remove('active'));
+      document.getElementById('btn-' + id).classList.add('active');
+      loadPreset(id);
+    });
+  });
+  document.getElementById('btn-pause').addEventListener('click', e => {
+    paused = !paused;
+    e.target.textContent = paused ? 'Resume' : 'Pause';
+  });
+  document.getElementById('sl-nu').addEventListener('input', e => {
+    nu = Number(e.target.value) * 0.0001;
+    document.getElementById('nu-val').textContent = nu.toFixed(4);
+  });
+
+  let dragging = false;
+  const stir = (ev) => {
+    const r = cFluid.getBoundingClientRect();
+    injectVortex((ev.clientX - r.left) / r.width, (ev.clientY - r.top) / r.height, ev.shiftKey ? -1 : 1);
+  };
+  cFluid.addEventListener('mousedown', e => { dragging = true; stir(e); });
+  cFluid.addEventListener('mousemove', e => { if (dragging) stir(e); });
+  window.addEventListener('mouseup', () => { dragging = false; });
+
+  loadPreset('kh');
+  function loop() {
+    if (!paused) {
+      for (let s = 0; s < 3; s++) stepRK2(0.015);
+    }
+    render();
+    requestAnimationFrame(loop);
+  }
+  loop();
+})();
+</script>
+</body>
+</html>

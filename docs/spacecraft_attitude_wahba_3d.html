@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DCIV (604) — 3D Spacecraft Star-Tracker &amp; Kabsch-Wahba SO(3) Attitude Lab</title>
+<style>
+  :root {
+    --bg: #070a11;
+    --panel: #121724;
+    --border: #253047;
+    --gold: #f5bf5b;
+    --cyan: #5cc8ff;
+    --ok: #52d1a0;
+    --rose: #ff6b7a;
+    --text: #e6edf7;
+    --muted: #8a95aa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at 25% 15%, #141d31 0%, var(--bg) 72%);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px 14px 28px;
+  }
+  header {
+    width: 100%;
+    max-width: 1160px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  h1 { margin: 0; font-size: 1.22rem; color: var(--cyan); }
+  .sub { color: var(--muted); font-size: 0.85rem; }
+  .layout {
+    width: 100%;
+    max-width: 1160px;
+    display: grid;
+    grid-template-columns: minmax(320px, 680px) 1fr;
+    gap: 15px;
+    align-items: start;
+  }
+  @media (max-width: 940px) { .layout { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 14px;
+    box-shadow: 0 18px 40px rgba(0,0,0,0.45);
+  }
+  canvas#space {
+    width: 100%;
+    aspect-ratio: 680 / 540;
+    border-radius: 10px;
+    background: #060910;
+    cursor: grab;
+    display: block;
+  }
+  .sec { margin-bottom: 13px; }
+  .sec-title {
+    font-size: 0.76rem;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--gold);
+    margin-bottom: 6px;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 7px; }
+  button {
+    background: #1c2437;
+    color: var(--text);
+    border: 1px solid #303d59;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 0.8rem;
+    cursor: pointer;
+  }
+  button:hover { background: #26324d; border-color: var(--cyan); }
+  button.active {
+    background: rgba(92,200,255,0.18);
+    border-color: var(--cyan);
+    color: var(--cyan);
+    font-weight: 600;
+  }
+  .ctrl { margin-bottom: 8px; }
+  .ctrl label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.81rem;
+    color: var(--muted);
+    margin-bottom: 2px;
+  }
+  .ctrl label span { color: var(--text); font-family: ui-monospace, monospace; }
+  input[type="range"] { width: 100%; accent-color: var(--cyan); }
+  .tele {
+    background: #090e18;
+    border: 1px solid #202a40;
+    border-radius: 9px;
+    padding: 10px 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.8rem;
+    line-height: 1.55;
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: 0.78rem;
+    color: var(--muted);
+    margin-top: 8px;
+  }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
+  .note { font-size: 0.8rem; color: var(--muted); line-height: 1.45; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DCIV (604) · 3D Spacecraft Star-Tracker &amp; Kabsch-Wahba SO(3) Attitude Lab</h1>
+  <div class="sub">Drag to orbit celestial sphere · Live 3×3 SVD Wahba Optimal Rotation vs. 2-Star TRIAD under noisy star-tracker sightings</div>
+</header>
+
+<div class="layout">
+  <div class="card">
+    <canvas id="space" width="680" height="540"></canvas>
+    <div class="legend">
+      <span><span class="sw" style="background:#ffffff"></span>True Spacecraft Frame</span>
+      <span><span class="sw" style="background:var(--ok)"></span>Kabsch-Wahba SVD (All Stars)</span>
+      <span><span class="sw" style="background:var(--rose)"></span>2-Star TRIAD (Noisy)</span>
+      <span><span class="sw" style="background:var(--gold)"></span>Noisy Star Sightings</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="sec">
+      <div class="sec-title">Star-Tracker Telemetry</div>
+      <div class="tele" id="teleBox">Initializing...</div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">Sensor &amp; Starfield Controls</div>
+      <div class="ctrl">
+        <label>Tracked Guide Stars N <span id="valN">16</span></label>
+        <input id="slN" type="range" min="3" max="32" step="1" value="16">
+      </div>
+      <div class="ctrl">
+        <label>Star-Tracker Noise σ (deg) <span id="valSig">4.0°</span></label>
+        <input id="slSig" type="range" min="0.0" max="14.0" step="0.5" value="4.0">
+      </div>
+      <div class="row">
+        <button id="btnSlew">Random Slew Target</button>
+        <button id="btnResample">New Noise Frame</button>
+        <button id="btnLive" class="active">Live Noise Jitter: ON</button>
+      </div>
+    </div>
+
+    <div class="note">
+      <b>Wahba's 1965 Problem:</b> A spacecraft identifies N known stars in its camera frame (subject to sensor noise σ)
+      and seeks the exact proper rotation R* ∈ SO(3) minimizing Σ ||bᵢ − R rᵢ||². Using 3×3 SVD on B = Σ bᵢ rᵢᵀ with
+      reflection guard det(U Vᵀ) = +1 averages out noise across all N stars simultaneously — crushing 2-star TRIAD
+      by √(N/2)× in pointing accuracy!
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('space');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+const CX = W / 2, CY = H / 2;
+
+let nStars = 16;
+let sigmaDeg = 4.0;
+let liveJitter = true;
+let camYaw = 0.55, camPitch = 0.35;
+let trueAng = [0.4, 0.7, -0.3];
+let targetAng = [0.4, 0.7, -0.3];
+let stars = [];
+
+function dot(a, b) { return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]; }
+function cross(a, b) { return [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]; }
+function norm(a) { return Math.hypot(a[0], a[1], a[2]) || 1; }
+function unit(a) { const n = norm(a); return [a[0]/n, a[1]/n, a[2]/n]; }
+function matMul(A, B) {
+  return [0,1,2].map(i => [0,1,2].map(j => A[i][0]*B[0][j] + A[i][1]*B[1][j] + A[i][2]*B[2][j]));
+}
+function matT(A) { return [0,1,2].map(i => [0,1,2].map(j => A[j][i])); }
+function matVec(A, v) {
+  return [A[0][0]*v[0]+A[0][1]*v[1]+A[0][2]*v[2], A[1][0]*v[0]+A[1][1]*v[1]+A[1][2]*v[2], A[2][0]*v[0]+A[2][1]*v[1]+A[2][2]*v[2]];
+}
+function det3(A) {
+  return A[0][0]*(A[1][1]*A[2][2]-A[1][2]*A[2][1]) - A[0][1]*(A[1][0]*A[2][2]-A[1][2]*A[2][0]) + A[0][2]*(A[1][0]*A[2][1]-A[1][1]*A[2][0]);
+}
+
+function rodrigues(w) {
+  const th = Math.hypot(w[0], w[1], w[2]);
+  if (th < 1e-8) return [[1,0,0],[0,1,0],[0,0,1]];
+  const [kx, ky, kz] = [w[0]/th, w[1]/th, w[2]/th];
+  const c = Math.cos(th), s = Math.sin(th), v = 1 - c;
+  return [
+    [c + kx*kx*v, kx*ky*v - kz*s, kx*kz*v + ky*s],
+    [ky*kx*v + kz*s, c + ky*ky*v, ky*kz*v - kx*s],
+    [kz*kx*v - ky*s, kz*ky*v + kx*s, c + kz*kz*v]
+  ];
+}
+
+function jacobiEig3(Min) {
+  const A = Min.map(r => [...r]);
+  const V = [[1,0,0],[0,1,0],[0,0,1]];
+  for (let sw = 0; sw < 40; sw++) {
+    for (const [p, q] of [[0,1],[0,2],[1,2]]) {
+      const apq = A[p][q];
+      if (Math.abs(apq) < 1e-14) continue;
+      const tau = (A[q][q] - A[p][p]) / (2 * apq);
+      const t = tau >= 0 ? 1 / (tau + Math.sqrt(1 + tau*tau)) : -1 / (-tau + Math.sqrt(1 + tau*tau));
+      const c = 1 / Math.sqrt(1 + t*t), s = t * c;
+      A[p][p] -= t * apq; A[q][q] += t * apq; A[p][q] = A[q][p] = 0;
+      const r = 3 - p - q;
+      const arp = A[r][p], arq = A[r][q];
+      A[r][p] = A[p][r] = c * arp - s * arq;
+      A[r][q] = A[q][r] = s * arp + c * arq;
+      for (let k = 0; k < 3; k++) {
+        const vkp = V[k][p], vkq = V[k][q];
+        V[k][p] = c * vkp - s * vkq;
+        V[k][q] = s * vkp + c * vkq;
+      }
+    }
+  }
+  const ord = [0,1,2].sort((a, b) => A[b][b] - A[a][a]);
+  const vals = ord.map(i => A[i][i]);
+  const Vs = [0,1,2].map(r => ord.map(c => V[r][c]));
+  if (det3(Vs) < 0) for (let r = 0; r < 3; r++) Vs[r][2] *= -1;
+  return { vals, V: Vs };
+}
+
+function kabschWahba(refs, obs) {
+  const B = [[0,0,0],[0,0,0],[0,0,0]];
+  for (let k = 0; k < refs.length; k++) {
+    const r = refs[k], b = obs[k];
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) B[i][j] += b[i] * r[j];
+  }
+  const { vals, V } = jacobiEig3(matMul(matT(B), B));
+  const sig = vals.map(v => Math.sqrt(Math.max(0, v)));
+  const uCols = [0,1,2].map(c => {
+    const vc = [V[0][c], V[1][c], V[2][c]];
+    const hv = matVec(B, vc);
+    return sig[c] > 1e-10 ? hv.map(x => x / sig[c]) : [0,0,0];
+  });
+  if (sig[2] <= 1e-10) uCols[2] = unit(cross(uCols[0], uCols[1]));
+  const U = [0,1,2].map(r => [uCols[0][r], uCols[1][r], uCols[2][r]]);
+  const d = det3(matMul(U, matT(V))) >= 0 ? 1 : -1;
+  const D = [[1,0,0],[0,1,0],[0,0,d]];
+  return matMul(matMul(U, D), matT(V));
+}
+
+function triadEst(r1, r2, b1, b2) {
+  const t1r = unit(r1), t2r = unit(cross(r1, r2)), t3r = cross(t1r, t2r);
+  const t1b = unit(b1), t2b = unit(cross(b1, b2)), t3b = cross(t1b, t2b);
+  const Mr = [0,1,2].map(i => [t1r[i], t2r[i], t3r[i]]);
+  const Mb = [0,1,2].map(i => [t1b[i], t2b[i], t3b[i]]);
+  return matMul(Mb, matT(Mr));
+}
+
+function angleErrDeg(R1, R2) {
+  const M = matMul(matT(R1), R2);
+  const tr = M[0][0] + M[1][1] + M[2][2];
+  return Math.acos(Math.max(-1, Math.min(1, 0.5 * (tr - 1)))) * 180 / Math.PI;
+}
+
+function gauss() {
+  let u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+function rebuildStars() {
+  stars = [[1, 0, 0], [0, 1, 0]]; // orthogonal anchor pair for TRIAD
+  for (let i = 2; i < nStars; i++) {
+    stars.push(unit([gauss(), gauss(), gauss()]));
+  }
+}
+
+let curNoiseVecs = [];
+function resampleNoise() {
+  curNoiseVecs = stars.map(() => [gauss(), gauss(), gauss()]);
+}
+
+function project3D(p) {
+  // Camera yaw & pitch
+  const cy = Math.cos(camYaw), sy = Math.sin(camYaw);
+  const cp = Math.cos(camPitch), sp = Math.sin(camPitch);
+  const x1 = cy * p[0] + sy * p[2];
+  const z1 = -sy * p[0] + cy * p[2];
+  const y2 = cp * p[1] - sp * z1;
+  const z2 = sp * p[1] + cp * z1;
+  const sc = 640 / (3.8 - z2);
+  return [CX + x1 * sc, CY - y2 * sc, z2];
+}
+
+function drawFrameAxes(R, color, len, width, dashed) {
+  const o = project3D([0, 0, 0]);
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  if (dashed) ctx.setLineDash([5, 4]);
+  const axes = [[len,0,0],[0,len,0],[0,0,len]];
+  const labels = ['X','Y','Z'];
+  axes.forEach((ax, i) => {
+    const tip = project3D(matVec(R, ax));
+    ctx.beginPath(); ctx.moveTo(o[0], o[1]); ctx.lineTo(tip[0], tip[1]); ctx.stroke();
+    if (!dashed && color === '#ffffff') {
+      ctx.fillStyle = color; ctx.font = 'bold 11px ui-monospace, monospace';
+      ctx.fillText(labels[i], tip[0] + 5, tip[1] - 3);
+    }
+  });
+  ctx.restore();
+}
+
+function drawSpacecraft(R) {
+  // Stylized spacecraft octagon bus + two solar wings in frame R
+  const wingL = [[-0.25,0.06,-1.15],[0.25,0.06,-1.15],[0.25,0.06,-0.32],[-0.25,0.06,-0.32]];
+  const wingR = [[-0.25,0.06, 0.32],[0.25,0.06, 0.32],[0.25,0.06, 1.15],[-0.25,0.06, 1.15]];
+  const drawPoly = (pts, fill, stroke) => {
+    ctx.fillStyle = fill; ctx.strokeStyle = stroke; ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    pts.forEach((p, i) => {
+      const [px, py] = project3D(matVec(R, p));
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  };
+  drawPoly(wingL, 'rgba(56, 148, 225, 0.32)', '#5cc8ff');
+  drawPoly(wingR, 'rgba(56, 148, 225, 0.32)', '#5cc8ff');
+  const bus = [[-0.26,-0.22,-0.26],[0.26,-0.22,-0.26],[0.26,0.22,-0.26],[-0.26,0.22,-0.26]];
+  const bus2 = [[-0.26,-0.22,0.26],[0.26,-0.22,0.26],[0.26,0.22,0.26],[-0.26,0.22,0.26]];
+  drawPoly(bus, 'rgba(245, 191, 91, 0.25)', '#f5bf5b');
+  drawPoly(bus2, 'rgba(245, 191, 91, 0.25)', '#f5bf5b');
+}
+
+let frame = 0;
+function loop() {
+  frame++;
+  for (let i = 0; i < 3; i++) trueAng[i] += (targetAng[i] - trueAng[i]) * 0.05;
+  if (liveJitter && frame % 12 === 0) resampleNoise();
+
+  const Rtrue = rodrigues(trueAng);
+  const sigRad = sigmaDeg * Math.PI / 180;
+  const noisyBody = stars.map((s, i) => {
+    const b = matVec(Rtrue, s);
+    const nv = curNoiseVecs[i] || [0,0,0];
+    return unit([b[0] + sigRad * nv[0], b[1] + sigRad * nv[1], b[2] + sigRad * nv[2]]);
+  });
+
+  const Rwahba = kabschWahba(stars, noisyBody);
+  const Rtriad = triadEst(stars[0], stars[1], noisyBody[0], noisyBody[1]);
+  const errW = angleErrDeg(Rtrue, Rwahba);
+  const errT = angleErrDeg(Rtrue, Rtriad);
+
+  ctx.fillStyle = '#060910'; ctx.fillRect(0, 0, W, H);
+
+  // Celestial sphere equator ring
+  ctx.strokeStyle = 'rgba(130, 165, 220, 0.14)'; ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let i = 0; i <= 72; i++) {
+    const a = (2 * Math.PI * i) / 72;
+    const [px, py] = project3D([1.55 * Math.cos(a), 0, 1.55 * Math.sin(a)]);
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+
+  // Sightlines to tracked stars
+  const o = project3D([0, 0, 0]);
+  for (let i = 0; i < stars.length; i++) {
+    const trueS = matVec(Rtrue, stars[i]);
+    const obsS = noisyBody[i];
+    const pT = project3D(trueS.map(v => v * 1.48));
+    const pO = project3D(obsS.map(v => v * 1.48));
+    ctx.strokeStyle = i < 2 ? 'rgba(255, 107, 122, 0.25)' : 'rgba(92, 200, 255, 0.16)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(o[0], o[1]); ctx.lineTo(pO[0], pO[1]); ctx.stroke();
+    // Residual segment
+    ctx.strokeStyle = 'rgba(245, 191, 91, 0.7)';
+    ctx.beginPath(); ctx.moveTo(pT[0], pT[1]); ctx.lineTo(pO[0], pO[1]); ctx.stroke();
+    ctx.fillStyle = '#f5bf5b';
+    ctx.beginPath(); ctx.arc(pO[0], pO[1], i < 2 ? 4.2 : 3.0, 0, Math.PI * 2); ctx.fill();
+  }
+
+  drawSpacecraft(Rtrue);
+  drawFrameAxes(Rtriad, '#ff6b7a', 0.95, 2.2, true);
+  drawFrameAxes(Rwahba, '#52d1a0', 1.05, 2.8, false);
+  drawFrameAxes(Rtrue, '#ffffff', 0.85, 1.6, false);
+
+  const ratio = errW > 1e-4 ? (errT / errW).toFixed(2) + '×' : '∞';
+  document.getElementById('teleBox').innerHTML =
+    `Guide Stars N = <b>${nStars}</b> &nbsp;|&nbsp; Noise σ = <b>${sigmaDeg.toFixed(1)}°</b><br>` +
+    `Kabsch-Wahba SVD Error : <b style="color:#52d1a0">${errW.toFixed(3)}°</b> &nbsp;(det = ${det3(Rwahba).toFixed(6)})<br>` +
+    `2-Star TRIAD Error     : <b style="color:#ff6b7a">${errT.toFixed(3)}°</b><br>` +
+    `Wahba Accuracy Gain    : <b style="color:#f5bf5b">${ratio}</b>`;
+
+  requestAnimationFrame(loop);
+}
+
+let dragging = false, lx = 0, ly = 0;
+canvas.addEventListener('pointerdown', (e) => { dragging = true; lx = e.clientX; ly = e.clientY; });
+window.addEventListener('pointerup', () => { dragging = false; });
+window.addEventListener('pointermove', (e) => {
+  if (!dragging) return;
+  camYaw += (e.clientX - lx) * 0.008;
+  camPitch = Math.max(-1.4, Math.min(1.4, camPitch + (e.clientY - ly) * 0.008));
+  lx = e.clientX; ly = e.clientY;
+});
+
+document.getElementById('slN').oninput = (e) => {
+  nStars = +e.target.value;
+  document.getElementById('valN').textContent = nStars;
+  rebuildStars(); resampleNoise();
+};
+document.getElementById('slSig').oninput = (e) => {
+  sigmaDeg = +e.target.value;
+  document.getElementById('valSig').textContent = sigmaDeg.toFixed(1) + '°';
+};
+document.getElementById('btnSlew').onclick = () => {
+  targetAng = [(Math.random() - 0.5) * 3.0, (Math.random() - 0.5) * 3.0, (Math.random() - 0.5) * 3.0];
+};
+document.getElementById('btnResample').onclick = resampleNoise;
+document.getElementById('btnLive').onclick = (e) => {
+  liveJitter = !liveJitter;
+  e.target.textContent = 'Live Noise Jitter: ' + (liveJitter ? 'ON' : 'OFF');
+  e.target.classList.toggle('active', liveJitter);
+};
+
+rebuildStars();
+resampleNoise();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

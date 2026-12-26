@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Go (Weiqi) Goban vs. UCT MCTS AI — Act CCCLXII</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #0c1018; color: #e6edf3;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 12px;
+  }
+  header { text-align: center; max-width: 720px; }
+  h1 { font-size: 1.45rem; color: #fde68a; }
+  .sub { font-size: 0.84rem; color: #94a3b8; margin-top: 3px; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center;
+    background: #141b2a; border: 1px solid #24324a; border-radius: 10px; padding: 10px 14px;
+    max-width: 720px; width: 100%;
+  }
+  button, select {
+    background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
+    border-radius: 6px; padding: 6px 12px; font-size: 0.82rem; cursor: pointer;
+  }
+  button:hover, select:hover { background: #293852; border-color: #fbbf24; }
+  button.primary { background: #b45309; border-color: #fbbf24; color: #fff; font-weight: 600; }
+  .stats {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+    max-width: 720px; width: 100%;
+  }
+  .card {
+    background: #141b2a; border: 1px solid #1f2937; border-radius: 8px;
+    padding: 8px 10px; text-align: center;
+  }
+  .card .k { font-size: 0.7rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.04em; }
+  .card .v { font-size: 0.98rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  canvas {
+    border-radius: 10px; box-shadow: 0 14px 40px rgba(0, 0, 0, 0.65);
+    max-width: 540px; width: 100%; display: block; cursor: pointer;
+  }
+  .note { font-size: 0.8rem; color: #94a3b8; text-align: center; max-width: 680px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Go (Weiqi / Baduk) Goban vs. Live UCT MCTS AI</h1>
+  <div class="sub">Act CCCLXII &middot; You play Black &middot; Full captures, Simple-Ko rule, Atari liberty warnings &amp; Tromp&ndash;Taylor area scoring!</div>
+</header>
+
+<div class="controls">
+  <select id="selSize">
+    <option value="5">5×5 Fast Duel (Komi 2.5)</option>
+    <option value="7" selected>7×7 Tactical Goban (Komi 4.5)</option>
+  </select>
+  <select id="selStrength">
+    <option value="220">MCTS: 220 Playouts (Fast)</option>
+    <option value="500" selected>MCTS: 500 Playouts (Sharp)</option>
+    <option value="950">MCTS: 950 Playouts (Strong)</option>
+  </select>
+  <button id="btnPass">Pass Turn</button>
+  <button id="btnTerritory">Territory X-Ray: ON</button>
+  <button id="btnNew" class="primary">New Game</button>
+</div>
+
+<div class="stats">
+  <div class="card"><div class="k">Turn / Status</div><div class="v" id="stTurn" style="color:#fbbf24">Your Move (●)</div></div>
+  <div class="card"><div class="k">Captures (B / W)</div><div class="v" id="stCaps">0 / 0</div></div>
+  <div class="card"><div class="k">Tromp&ndash;Taylor Area</div><div class="v" id="stScore" style="color:#38bdf8">B -4.5</div></div>
+  <div class="card"><div class="k">MCTS White Win%</div><div class="v" id="stWin" style="color:#34d399">--</div></div>
+</div>
+
+<canvas id="cv" width="540" height="540"></canvas>
+<div class="note" id="msgBar">Click any intersection to place a Black stone &middot; Red ring = Ko ban; pulsing amber = Atari (1 liberty)!</div>
+
+<script>
+const EMPTY = 0, BLACK = 1, WHITE = 2;
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+
+let SIZE = 7, KOMI = 4.5, SIMS = 500;
+let showTerr = true;
+let game = null;
+let hoverPos = -1;
+let aiThinking = false;
+let lastMove = -1;
+let lastWinRate = null;
+
+function makeNeighbors(sz) {
+  const n = sz * sz, nb = [];
+  for (let i = 0; i < n; i++) {
+    const r = Math.floor(i / sz), c = i % sz, adj = [];
+    if (r > 0) adj.push(i - sz);
+    if (r + 1 < sz) adj.push(i + sz);
+    if (c > 0) adj.push(i - 1);
+    if (c + 1 < sz) adj.push(i + 1);
+    nb.push(adj);
+  }
+  return nb;
+}
+
+class GoGame {
+  constructor(sz, nbrs) {
+    this.sz = sz;
+    this.n = sz * sz;
+    this.nbrs = nbrs || makeNeighbors(sz);
+    this.board = new Uint8Array(this.n);
+    this.turn = BLACK;
+    this.ko = -1;
+    this.passes = 0;
+    this.capsB = 0;
+    this.capsW = 0;
+  }
+  clone() {
+    const g = new GoGame(this.sz, this.nbrs);
+    g.board.set(this.board);
+    g.turn = this.turn; g.ko = this.ko; g.passes = this.passes;
+    g.capsB = this.capsB; g.capsW = this.capsW;
+    return g;
+  }
+  groupAndLibs(start) {
+    const col = this.board[start], b = this.board, nbrs = this.nbrs;
+    const stack = [start], vis = new Set([start]), libs = new Set();
+    while (stack.length) {
+      const u = stack.pop();
+      for (const v of nbrs[u]) {
+        if (b[v] === EMPTY) libs.add(v);
+        else if (b[v] === col && !vis.has(v)) { vis.add(v); stack.push(v); }
+      }
+    }
+    return { grp: Array.from(vis), libs: libs.size };
+  }
+  isEye(pos, col) {
+    if (this.board[pos] !== EMPTY) return false;
+    for (const v of this.nbrs[pos]) if (this.board[v] !== col) return false;
+    return true;
+  }
+  play(move) {
+    if (move === -1) {
+      this.passes++; this.ko = -1;
+      this.turn = this.turn === BLACK ? WHITE : BLACK;
+      return true;
+    }
+    if (this.board[move] !== EMPTY || move === this.ko) return false;
+    const me = this.turn, opp = me === BLACK ? WHITE : BLACK;
+    this.board[move] = me;
+    const captured = [];
+    for (const v of this.nbrs[move]) {
+      if (this.board[v] === opp) {
+        const res = this.groupAndLibs(v);
+        if (res.libs === 0) {
+          for (const s of res.grp) { this.board[s] = EMPTY; captured.push(s); }
+        }
+      }
+    }
+    const own = this.groupAndLibs(move);
+    if (own.libs === 0) {
+      this.board[move] = EMPTY;
+      for (const s of captured) this.board[s] = opp;
+      return false;
+    }
+    if (me === BLACK) this.capsB += captured.length; else this.capsW += captured.length;
+    this.ko = (captured.length === 1 && own.grp.length === 1 && own.libs === 1) ? captured[0] : -1;
+    this.passes = 0;
+    this.turn = opp;
+    return true;
+  }
+  legalMoves(avoidEyes = false) {
+    const out = [], me = this.turn;
+    for (let p = 0; p < this.n; p++) {
+      if (this.board[p] !== EMPTY || p === this.ko) continue;
+      if (avoidEyes && this.isEye(p, me)) continue;
+      let hasEmpty = false;
+      for (const v of this.nbrs[p]) if (this.board[v] === EMPTY) { hasEmpty = true; break; }
+      if (hasEmpty) { out.push(p); continue; }
+      const g = this.clone();
+      if (g.play(p)) out.push(p);
+    }
+    out.push(-1);
+    return out;
+  }
+  territoryAndScore(komi) {
+    const b = this.board, seen = new Uint8Array(this.n), terr = new Uint8Array(this.n);
+    let scoreB = 0, scoreW = 0;
+    for (let i = 0; i < this.n; i++) {
+      if (b[i] === BLACK) scoreB++; else if (b[i] === WHITE) scoreW++;
+    }
+    for (let i = 0; i < this.n; i++) {
+      if (b[i] === EMPTY && !seen[i]) {
+        const st = [i], reg = [];
+        seen[i] = 1;
+        let tb = false, tw = false;
+        while (st.length) {
+          const u = st.pop(); reg.push(u);
+          for (const v of this.nbrs[u]) {
+            if (b[v] === EMPTY) { if (!seen[v]) { seen[v] = 1; st.push(v); } }
+            else if (b[v] === BLACK) tb = true; else tw = true;
+          }
+        }
+        if (tb && !tw) { scoreB += reg.length; for (const u of reg) terr[u] = BLACK; }
+        else if (tw && !tb) { scoreW += reg.length; for (const u of reg) terr[u] = WHITE; }
+      }
+    }
+    return { score: scoreB - scoreW - komi, scoreB, scoreW, terr };
+  }
+}
+
+function mctsChoose(rootState, sims, komi) {
+  function makeNode(move, parent, state) {
+    return {
+      move, parent,
+      pMoved: state.turn === BLACK ? WHITE : BLACK,
+      children: [],
+      untried: state.legalMoves(true),
+      wins: 0, visits: 0
+    };
+  }
+  const root = makeNode(-2, null, rootState);
+  if (root.untried.length === 1) return { move: root.untried[0], winRate: 0.5 };
+
+  const maxPlies = rootState.sz === 5 ? 40 : 62;
+  for (let s = 0; s < sims; s++) {
+    let node = root;
+    const st = rootState.clone();
+    while (node.untried.length === 0 && node.children.length > 0) {
+      const logN = Math.log(node.visits);
+      let best = node.children[0], bestU = -1;
+      for (const ch of node.children) {
+        const u = (ch.wins / ch.visits) + 1.25 * Math.sqrt(logN / ch.visits);
+        if (u > bestU) { bestU = u; best = ch; }
+      }
+      node = best;
+      st.play(node.move);
+    }
+    if (node.untried.length > 0 && st.passes < 2) {
+      const idx = Math.floor(Math.random() * node.untried.length);
+      const mv = node.untried.splice(idx, 1)[0];
+      st.play(mv);
+      const ch = makeNode(mv, node, st);
+      node.children.push(ch);
+      node = ch;
+    }
+    for (let ply = 0; ply < maxPlies && st.passes < 2; ply++) {
+      let played = false;
+      const start = Math.floor(Math.random() * st.n);
+      for (let off = 0; off < Math.min(14, st.n); off++) {
+        const cand = (start + off * 7) % st.n;
+        if (st.board[cand] === EMPTY && cand !== st.ko && !st.isEye(cand, st.turn)) {
+          if (st.play(cand)) { played = true; break; }
+        }
+      }
+      if (!played) st.play(-1);
+    }
+    const winner = st.territoryAndScore(komi).score > 0 ? BLACK : WHITE;
+    while (node !== null) {
+      node.visits++;
+      if (node.pMoved === winner) node.wins++;
+      node = node.parent;
+    }
+  }
+  let best = root.children[0];
+  for (const ch of root.children) if (ch.visits > best.visits) best = ch;
+  return { move: best.move, winRate: best.wins / Math.max(1, best.visits) };
+}
+
+function newGame() {
+  SIZE = parseInt(document.getElementById('selSize').value, 10);
+  KOMI = SIZE === 5 ? 2.5 : 4.5;
+  SIMS = parseInt(document.getElementById('selStrength').value, 10);
+  game = new GoGame(SIZE);
+  lastMove = -1; lastWinRate = null; aiThinking = false;
+  document.getElementById('msgBar').textContent = `Fresh ${SIZE}×${SIZE} Goban (Komi ${KOMI}) — Your move as Black!`;
+  updateUI(); draw();
+}
+
+function updateUI() {
+  const res = game.territoryAndScore(KOMI);
+  document.getElementById('stCaps').textContent = `${game.capsB} / ${game.capsW}`;
+  const leader = res.score > 0 ? `B +${res.score.toFixed(1)}` : `W +${(-res.score).toFixed(1)}`;
+  document.getElementById('stScore').textContent = leader;
+  document.getElementById('stWin').textContent = lastWinRate === null ? '--' : (lastWinRate * 100).toFixed(1) + '%';
+
+  const st = document.getElementById('stTurn');
+  if (game.passes >= 2) {
+    st.textContent = res.score > 0 ? 'BLACK WINS!' : 'WHITE WINS!';
+    st.style.color = res.score > 0 ? '#34d399' : '#f87171';
+  } else if (aiThinking) {
+    st.textContent = 'MCTS Thinking...';
+    st.style.color = '#38bdf8';
+  } else {
+    st.textContent = 'Your Move (●)';
+    st.style.color = '#fbbf24';
+  }
+}
+
+function triggerAI() {
+  if (game.passes >= 2) return;
+  aiThinking = true;
+  updateUI(); draw();
+  setTimeout(() => {
+    const res = mctsChoose(game, SIMS, KOMI);
+    lastWinRate = res.winRate;
+    game.play(res.move);
+    lastMove = res.move;
+    aiThinking = false;
+    if (res.move === -1) {
+      document.getElementById('msgBar').textContent =
+        game.passes >= 2 ? 'Both players passed — Game Over! Final Tromp-Taylor score shown above.' : 'MCTS White passed — your turn!';
+    } else {
+      const r = Math.floor(res.move / SIZE), c = res.move % SIZE;
+      document.getElementById('msgBar').textContent = `MCTS White played (${r + 1}, ${c + 1}) after ${SIMS} UCT playouts!`;
+    }
+    updateUI(); draw();
+  }, 35);
+}
+
+function draw() {
+  const W = cv.width, pad = 54;
+  const step = (W - 2 * pad) / (SIZE - 1);
+
+  // Kaya wood board gradient
+  const grad = ctx.createLinearGradient(0, 0, W, W);
+  grad.addColorStop(0, '#dcb26b');
+  grad.addColorStop(1, '#c49348');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, W);
+
+  // Subtle wood grain lines
+  ctx.strokeStyle = 'rgba(110, 68, 22, 0.09)';
+  ctx.lineWidth = 1.5;
+  for (let y = 8; y < W; y += 14) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y + Math.sin(y * 0.05) * 4); ctx.stroke();
+  }
+
+  // Grid lines
+  ctx.strokeStyle = '#3b240c';
+  ctx.lineWidth = 1.6;
+  for (let i = 0; i < SIZE; i++) {
+    const p = pad + i * step;
+    ctx.beginPath(); ctx.moveTo(pad, p); ctx.lineTo(W - pad, p); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(p, pad); ctx.lineTo(p, W - pad); ctx.stroke();
+  }
+
+  // Star points (hoshi)
+  const stars = SIZE === 5 ? [[2, 2]] : [[2, 2], [2, 4], [4, 2], [4, 4], [3, 3]];
+  ctx.fillStyle = '#3b240c';
+  for (const [r, c] of stars) {
+    ctx.beginPath(); ctx.arc(pad + c * step, pad + r * step, 4, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Optional Territory X-Ray squares
+  if (showTerr) {
+    const { terr } = game.territoryAndScore(KOMI);
+    for (let i = 0; i < game.n; i++) {
+      if (terr[i] === EMPTY) continue;
+      const r = Math.floor(i / SIZE), c = i % SIZE;
+      const x = pad + c * step, y = pad + r * step;
+      ctx.fillStyle = terr[i] === BLACK ? 'rgba(15, 23, 42, 0.55)' : 'rgba(248, 250, 252, 0.72)';
+      ctx.fillRect(x - 7, y - 7, 14, 14);
+    }
+  }
+
+  // Ko marker
+  if (game.ko >= 0) {
+    const r = Math.floor(game.ko / SIZE), c = game.ko % SIZE;
+    ctx.strokeStyle = '#dc2626';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(pad + c * step - 9, pad + r * step - 9, 18, 18);
+  }
+
+  // Stones + Atari highlight + Last-move dot
+  const stoneR = step * 0.43;
+  for (let i = 0; i < game.n; i++) {
+    const v = game.board[i];
+    if (v === EMPTY) continue;
+    const r = Math.floor(i / SIZE), c = i % SIZE;
+    const x = pad + c * step, y = pad + r * step;
+
+    ctx.beginPath();
+    ctx.arc(x + 2, y + 3, stoneR, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.fill();
+
+    const sg = ctx.createRadialGradient(x - stoneR * 0.3, y - stoneR * 0.3, stoneR * 0.1, x, y, stoneR);
+    if (v === BLACK) { sg.addColorStop(0, '#475569'); sg.addColorStop(1, '#090d14'); }
+    else { sg.addColorStop(0, '#ffffff'); sg.addColorStop(1, '#cbd5e1'); }
+    ctx.beginPath(); ctx.arc(x, y, stoneR, 0, Math.PI * 2); ctx.fillStyle = sg; ctx.fill();
+
+    if (game.groupAndLibs(i).libs === 1) {
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+    }
+    if (i === lastMove) {
+      ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = v === BLACK ? '#38bdf8' : '#ef4444';
+      ctx.fill();
+    }
+  }
+
+  // Hover ghost stone
+  if (!aiThinking && game.passes < 2 && hoverPos >= 0 && game.board[hoverPos] === EMPTY && hoverPos !== game.ko) {
+    const r = Math.floor(hoverPos / SIZE), c = hoverPos % SIZE;
+    ctx.beginPath();
+    ctx.arc(pad + c * step, pad + r * step, stoneR * 0.9, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+    ctx.fill();
+  }
+}
+
+function getPos(e) {
+  const rect = cv.getBoundingClientRect();
+  const mx = (e.clientX - rect.left) * (cv.width / rect.width);
+  const my = (e.clientY - rect.top) * (cv.height / rect.height);
+  const pad = 54, step = (cv.width - 2 * pad) / (SIZE - 1);
+  const c = Math.round((mx - pad) / step);
+  const r = Math.round((my - pad) / step);
+  if (r < 0 || r >= SIZE || c < 0 || c >= SIZE) return -1;
+  if (Math.hypot(mx - (pad + c * step), my - (pad + r * step)) > step * 0.45) return -1;
+  return r * SIZE + c;
+}
+
+cv.addEventListener('pointermove', (e) => {
+  const p = getPos(e);
+  if (p !== hoverPos) { hoverPos = p; draw(); }
+});
+cv.addEventListener('click', (e) => {
+  if (aiThinking || game.passes >= 2 || game.turn !== BLACK) return;
+  const p = getPos(e);
+  if (p < 0) return;
+  if (!game.play(p)) {
+    document.getElementById('msgBar').textContent = 'Illegal move (occupied, Ko ban, or suicide)!';
+    return;
+  }
+  lastMove = p;
+  updateUI(); draw();
+  triggerAI();
+});
+
+document.getElementById('btnPass').onclick = () => {
+  if (aiThinking || game.passes >= 2 || game.turn !== BLACK) return;
+  game.play(-1); lastMove = -1;
+  updateUI(); draw();
+  if (game.passes < 2) triggerAI();
+  else document.getElementById('msgBar').textContent = 'Both players passed — Game Over!';
+};
+document.getElementById('btnTerritory').onclick = (e) => {
+  showTerr = !showTerr;
+  e.target.textContent = 'Territory X-Ray: ' + (showTerr ? 'ON' : 'OFF');
+  draw();
+};
+document.getElementById('btnNew').onclick = newGame;
+document.getElementById('selSize').onchange = newGame;
+document.getElementById('selStrength').onchange = () => { SIMS = parseInt(document.getElementById('selStrength').value, 10); };
+
+newGame();
+</script>
+</body>
+</html>

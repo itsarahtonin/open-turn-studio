@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act CDXLIV — 2D Maxwell–Boltzmann Thermalization &amp; Boyle's Law Piston</title>
+<style>
+  :root {
+    --bg: #070a11;
+    --panel: #0f1422;
+    --border: #24304d;
+    --text: #ebf2ff;
+    --muted: #8a9dc2;
+    --cyan: #38e8ff;
+    --gold: #f5c542;
+    --rose: #ff4d8d;
+    --emerald: #34d399;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 25% 0%, #141f3a 0%, var(--bg) 65%);
+    color: var(--text);
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    min-height: 100vh;
+    padding: 16px;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+    gap: 8px; margin-bottom: 12px;
+  }
+  h1 { font-size: 1.3rem; font-weight: 700; }
+  h1 span { color: var(--cyan); }
+  .subtitle { color: var(--muted); font-size: 0.85rem; }
+  .grid { display: grid; grid-template-columns: 1.12fr 0.88fr; gap: 14px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px;
+    box-shadow: 0 14px 34px rgba(0,0,0,0.48);
+  }
+  .card-head {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 8px; font-size: 0.82rem; color: var(--muted);
+  }
+  .card-head strong { color: var(--text); font-size: 0.92rem; }
+  canvas {
+    display: block; width: 100%; background: #060912;
+    border: 1px solid #1e2b47; border-radius: 9px;
+  }
+  #gasCanvas { aspect-ratio: 1.15 / 1; }
+  #histCanvas { aspect-ratio: 1.38 / 1; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    margin-top: 12px; padding: 10px 12px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  }
+  button {
+    background: #17233f; color: var(--text); border: 1px solid #2e426e;
+    border-radius: 7px; padding: 7px 11px; font-size: 0.81rem; font-weight: 600;
+    cursor: pointer; transition: all 0.14s ease;
+  }
+  button:hover { background: #23355e; border-color: var(--cyan); }
+  button.active { background: #1c3a54; border-color: var(--cyan); color: var(--cyan); }
+  .sep { width: 1px; height: 22px; background: var(--border); }
+  .slider-grp {
+    display: flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--muted);
+  }
+  input[type=range] { accent-color: var(--gold); width: 96px; }
+  .stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 8px; margin-top: 10px;
+  }
+  .stat {
+    background: #090e1a; border: 1px solid #1e2a45; border-radius: 8px; padding: 8px 10px;
+  }
+  .stat .k { font-size: 0.71rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .stat .v { font-size: 0.94rem; font-weight: 700; font-family: Consolas, monospace; margin-top: 2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Act CDXLIV — <span>2D Maxwell–Boltzmann</span> Thermalization &amp; Boyle's Law Piston</h1>
+    <div class="subtitle">Start 220 gas spheres at ONE identical speed (Dirac spike) and watch elastic collisions spontaneously relax into the exact 2D Rayleigh curve</div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <div class="card-head">
+        <strong>Elastic Hard-Sphere Chamber</strong>
+        <span id="modeBadge" style="color:var(--gold);">Monochromatic Spike Relaxation</span>
+      </div>
+      <canvas id="gasCanvas" width="560" height="486"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <strong>Speed Distribution vs. Exact 2D Maxwell–Boltzmann</strong>
+        <span style="color:var(--gold);">&mdash; Exact Theory</span>
+      </div>
+      <canvas id="histCanvas" width="460" height="333"></canvas>
+      <div style="margin-top:8px;font-size:0.78rem;color:var(--muted);line-height:1.5;">
+        2D Rayleigh PDF: <code style="color:var(--gold);">f(v) = (m·v / kT) · exp(-m·v² / 2kT)</code><br>
+        In Equipartition Mode, Heavy spheres (<span style="color:#ff4d8d;">4m</span>) share identical average kinetic energy with Light spheres (<span style="color:#38e8ff;">1m</span>), so light atoms settle at <strong>2×</strong> higher RMS speed!
+      </div>
+    </div>
+  </div>
+
+  <div class="controls">
+    <button id="btnSpike" class="active">Dirac Spike Reset</button>
+    <button id="btnEquip">Heavy (4m) + Light (1m) Equipartition</button>
+    <button id="btnHeat">Heat +25%</button>
+    <button id="btnCool">Cool &minus;25%</button>
+    <div class="sep"></div>
+    <div class="slider-grp">
+      <span>Piston Volume V:</span>
+      <input id="slVol" type="range" min="0.45" max="1.0" step="0.01" value="1.0">
+      <span id="valVol">100%</span>
+    </div>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><div class="k">Temperature &langle;KE&rangle;</div><div class="v" id="stTemp" style="color:var(--gold);">0.00</div></div>
+    <div class="stat"><div class="k">Wall Pressure P</div><div class="v" id="stPress" style="color:var(--rose);">0.00</div></div>
+    <div class="stat"><div class="k">Boyle Product P&middot;V</div><div class="v" id="stPV" style="color:var(--cyan);">0.00</div></div>
+    <div class="stat"><div class="k">Speed Entropy H</div><div class="v" id="stEnt" style="color:var(--emerald);">0.00 bits</div></div>
+    <div class="stat"><div class="k">Collisions</div><div class="v" id="stColl">0</div></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const gCanvas = document.getElementById('gasCanvas');
+  const gCtx = gCanvas.getContext('2d');
+  const hCanvas = document.getElementById('histCanvas');
+  const hCtx = hCanvas.getContext('2d');
+  const GW = gCanvas.width, GH = gCanvas.height;
+
+  const N = 220;
+  let volFrac = 1.0;
+  let equipMode = false;
+  let particles = [];
+  let totalCollisions = 0;
+  let pressureEMA = 0;
+
+  function initGas(isEquip) {
+    equipMode = isEquip;
+    particles = [];
+    totalCollisions = 0;
+    pressureEMA = 0;
+    const rightWall = GW * volFrac - 10;
+    const v0 = 3.2;
+
+    for (let i = 0; i < N; i++) {
+      const heavy = isEquip && i < N / 2;
+      const m = heavy ? 4.0 : 1.0;
+      const r = heavy ? 6.8 : 4.6;
+      let x = 0, y = 0;
+      for (let tries = 0; tries < 40; tries++) {
+        x = 14 + r + Math.random() * Math.max(40, rightWall - 28 - 2 * r);
+        y = 14 + r + Math.random() * (GH - 28 - 2 * r);
+        let ok = true;
+        for (let j = 0; j < particles.length; j++) {
+          const p = particles[j];
+          if (Math.hypot(x - p.x, y - p.y) < r + p.r + 1.5) { ok = false; break; }
+        }
+        if (ok) break;
+      }
+      const ang = Math.random() * Math.PI * 2;
+      // In Equipartition start, give Heavy ALL the energy initially (v=2.2) and Light nearly stationary (v=0.4)
+      // so users watch thermal energy flow from Heavy -> Light until <KE_heavy> == <KE_light>!
+      const sp = isEquip ? (heavy ? 2.4 : 0.45) : v0;
+      particles.push({ x, y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, m, r, heavy });
+    }
+    document.getElementById('modeBadge').textContent = isEquip
+      ? 'Heavy (4m) → Light (1m) Equipartition'
+      : 'Monochromatic Spike → Maxwell–Boltzmann';
+    document.getElementById('btnSpike').classList.toggle('active', !isEquip);
+    document.getElementById('btnEquip').classList.toggle('active', isEquip);
+  }
+
+  function stepGas() {
+    const rightX = 12 + (GW - 24) * volFrac;
+    let impulse = 0;
+
+    // Move & wall reflections
+    for (let i = 0; i < N; i++) {
+      const p = particles[i];
+      p.x += p.vx;
+      p.y += p.vy;
+      if (p.x - p.r < 12) { p.x = 12 + p.r; p.vx = Math.abs(p.vx); impulse += 2 * p.m * Math.abs(p.vx); }
+      if (p.x + p.r > rightX) { p.x = rightX - p.r; p.vx = -Math.abs(p.vx); impulse += 2 * p.m * Math.abs(p.vx); }
+      if (p.y - p.r < 12) { p.y = 12 + p.r; p.vy = Math.abs(p.vy); impulse += 2 * p.m * Math.abs(p.vy); }
+      if (p.y + p.r > GH - 12) { p.y = GH - 12 - p.r; p.vy = -Math.abs(p.vy); impulse += 2 * p.m * Math.abs(p.vy); }
+    }
+
+    // Exact 2D elastic hard-sphere pair collisions (momentum & kinetic energy strictly conserved!)
+    for (let i = 0; i < N; i++) {
+      const a = particles[i];
+      for (let j = i + 1; j < N; j++) {
+        const b = particles[j];
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const minD = a.r + b.r;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= minD * minD || d2 < 1e-8) continue;
+        const d = Math.sqrt(d2);
+        const nx = dx / d, ny = dy / d;
+        const rvx = b.vx - a.vx, rvy = b.vy - a.vy;
+        const vn = rvx * nx + rvy * ny;
+        // Separate overlap proportionally to inverse mass
+        const invSum = 1 / (a.m + b.m);
+        const pen = minD - d;
+        a.x -= nx * pen * (b.m * invSum);
+        a.y -= ny * pen * (b.m * invSum);
+        b.x += nx * pen * (a.m * invSum);
+        b.y += ny * pen * (a.m * invSum);
+        if (vn < 0) {
+          const jImp = -(2 * vn) / (1 / a.m + 1 / b.m);
+          a.vx -= (jImp / a.m) * nx;
+          a.vy -= (jImp / a.m) * ny;
+          b.vx += (jImp / b.m) * nx;
+          b.vy += (jImp / b.m) * ny;
+          totalCollisions++;
+        }
+      }
+    }
+
+    const perim = 2 * ((rightX - 12) + (GH - 24));
+    const instP = (impulse / perim) * 100;
+    pressureEMA = pressureEMA === 0 ? instP : (pressureEMA * 0.96 + instP * 0.04);
+  }
+
+  function speedColor(sp) {
+    const u = Math.min(1, sp / 6.8);
+    const r = Math.round(45 + u * 210);
+    const g = Math.round(160 + (u < 0.5 ? u * 160 : (1 - u) * 180));
+    const b = Math.round(255 - u * 195);
+    return `rgb(${r},${Math.min(255, g)},${Math.max(40, b)})`;
+  }
+
+  function drawChamber() {
+    gCtx.clearRect(0, 0, GW, GH);
+    const rightX = 12 + (GW - 24) * volFrac;
+
+    // Chamber box & movable golden piston wall
+    gCtx.strokeStyle = '#30446e';
+    gCtx.lineWidth = 2;
+    gCtx.strokeRect(12, 12, GW - 24, GH - 24);
+
+    if (volFrac < 0.999) {
+      gCtx.fillStyle = 'rgba(245, 197, 66, 0.07)';
+      gCtx.fillRect(rightX, 12, GW - 12 - rightX, GH - 24);
+    }
+    gCtx.strokeStyle = '#f5c542';
+    gCtx.lineWidth = 4;
+    gCtx.beginPath();
+    gCtx.moveTo(rightX, 12);
+    gCtx.lineTo(rightX, GH - 12);
+    gCtx.stroke();
+
+    for (let i = 0; i < N; i++) {
+      const p = particles[i];
+      const sp = Math.hypot(p.vx, p.vy);
+      gCtx.fillStyle = equipMode ? (p.heavy ? '#ff4d8d' : '#38e8ff') : speedColor(sp);
+      gCtx.beginPath();
+      gCtx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      gCtx.fill();
+    }
+  }
+
+  function drawHistogram() {
+    const HW = hCanvas.width, HH = hCanvas.height;
+    hCtx.clearRect(0, 0, HW, HH);
+    const padL = 34, padR = 14, padT = 18, padB = 28;
+    const pw = HW - padL - padR, ph = HH - padT - padB;
+
+    const BINS = 26;
+    const VMAX = 8.5;
+    const dv = VMAX / BINS;
+    const counts = new Float32Array(BINS);
+    const countsH = new Float32Array(BINS);
+
+    let sumKE = 0, keHeavy = 0, keLight = 0, nHeavy = 0, nLight = 0;
+    for (let i = 0; i < N; i++) {
+      const p = particles[i];
+      const v2 = p.vx * p.vx + p.vy * p.vy;
+      const v = Math.sqrt(v2);
+      const ke = 0.5 * p.m * v2;
+      sumKE += ke;
+      if (p.heavy) { keHeavy += ke; nHeavy++; } else { keLight += ke; nLight++; }
+      const b = Math.min(BINS - 1, Math.floor(v / dv));
+      if (p.heavy) countsH[b]++;
+      else counts[b]++;
+    }
+    const kT = sumKE / N; // Exact 2D equipartition: <KE> = (2/2) k_B T = k_B T!
+
+    // Shannon entropy of speed histogram
+    let Hbits = 0;
+    for (let b = 0; b < BINS; b++) {
+      const pr = (counts[b] + countsH[b]) / N;
+      if (pr > 0) Hbits -= pr * Math.log2(pr);
+    }
+
+    // Scale Y axis nicely
+    const maxPdf = 0.55;
+
+    // Axes
+    hCtx.strokeStyle = '#2d3d61';
+    hCtx.lineWidth = 1.2;
+    hCtx.beginPath();
+    hCtx.moveTo(padL, padT);
+    hCtx.lineTo(padL, padT + ph);
+    hCtx.lineTo(padL + pw, padT + ph);
+    hCtx.stroke();
+
+    // Draw empirical bars
+    const bw = pw / BINS;
+    for (let b = 0; b < BINS; b++) {
+      const pdfL = (counts[b] / (equipMode ? Math.max(1, nLight) : N)) / dv;
+      const bhL = Math.min(ph, (pdfL / maxPdf) * ph);
+      hCtx.fillStyle = 'rgba(56, 232, 255, 0.55)';
+      hCtx.fillRect(padL + b * bw + 1, padT + ph - bhL, bw - 2, bhL);
+
+      if (equipMode) {
+        const pdfH = (countsH[b] / Math.max(1, nHeavy)) / dv;
+        const bhH = Math.min(ph, (pdfH / maxPdf) * ph);
+        hCtx.fillStyle = 'rgba(255, 77, 141, 0.50)';
+        hCtx.fillRect(padL + b * bw + 1, padT + ph - bhH, bw - 2, bhH);
+      }
+    }
+
+    // Overlay exact 2D Maxwell-Boltzmann Rayleigh PDF(s): f(v) = (m*v / kT) * exp(-m*v^2 / (2*kT))
+    function drawTheoryCurve(mass, col) {
+      if (kT < 0.05) return;
+      hCtx.strokeStyle = col;
+      hCtx.lineWidth = 2.6;
+      hCtx.beginPath();
+      for (let i = 0; i <= 140; i++) {
+        const v = (i / 140) * VMAX;
+        const pdf = (mass * v / kT) * Math.exp(-(mass * v * v) / (2 * kT));
+        const x = padL + (v / VMAX) * pw;
+        const y = padT + ph - Math.min(ph, (pdf / maxPdf) * ph);
+        if (i === 0) hCtx.moveTo(x, y);
+        else hCtx.lineTo(x, y);
+      }
+      hCtx.stroke();
+    }
+    drawTheoryCurve(1.0, '#f5c542');
+    if (equipMode) drawTheoryCurve(4.0, '#ff85b2');
+
+    // Captions
+    hCtx.fillStyle = '#8a9dc2';
+    hCtx.font = '11px Consolas, monospace';
+    hCtx.fillText('0', padL - 3, HH - 8);
+    hCtx.fillText('Speed v →', padL + pw * 0.42, HH - 8);
+    hCtx.fillText(VMAX.toFixed(1), padL + pw - 22, HH - 8);
+    if (equipMode) {
+      hCtx.fillStyle = '#ff85b2';
+      hCtx.fillText(`<KE_heavy>=${(keHeavy / nHeavy).toFixed(2)}`, padL + 10, padT + 14);
+      hCtx.fillStyle = '#38e8ff';
+      hCtx.fillText(`<KE_light>=${(keLight / nLight).toFixed(2)}`, padL + 150, padT + 14);
+    }
+
+    document.getElementById('stTemp').textContent = kT.toFixed(2);
+    document.getElementById('stPress').textContent = pressureEMA.toFixed(2);
+    document.getElementById('stPV').textContent = (pressureEMA * volFrac).toFixed(2);
+    document.getElementById('stEnt').textContent = `${Hbits.toFixed(2)} bits`;
+    document.getElementById('stColl').textContent = totalCollisions.toLocaleString();
+  }
+
+  function scaleSpeeds(fac) {
+    for (const p of particles) { p.vx *= fac; p.vy *= fac; }
+  }
+
+  document.getElementById('btnSpike').addEventListener('click', () => initGas(false));
+  document.getElementById('btnEquip').addEventListener('click', () => initGas(true));
+  document.getElementById('btnHeat').addEventListener('click', () => scaleSpeeds(Math.sqrt(1.25)));
+  document.getElementById('btnCool').addEventListener('click', () => scaleSpeeds(Math.sqrt(0.75)));
+  document.getElementById('slVol').addEventListener('input', (e) => {
+    volFrac = parseFloat(e.target.value);
+    document.getElementById('valVol').textContent = `${Math.round(volFrac * 100)}%`;
+  });
+
+  function loop() {
+    stepGas();
+    drawChamber();
+    drawHistogram();
+    requestAnimationFrame(loop);
+  }
+
+  initGas(false);
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

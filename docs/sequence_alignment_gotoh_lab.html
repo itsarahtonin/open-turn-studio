@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 890 — Sequence Alignment DP Studio (NW / SW / Gotoh)</title>
+<style>
+  :root { --bg: #070b14; --panel: #0f172a; --border: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --cyan: #38bdf8; --emerald: #34d399; --gold: #fbbf24; --rose: #fb7185; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  header { text-align: center; max-width: 960px; }
+  h1 { font-size: 1.42rem; background: linear-gradient(90deg, #34d399, #38bdf8, #fbbf24); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin-top: 4px; }
+  .grid { display: grid; grid-template-columns: 500px 400px; gap: 16px; max-width: 920px; width: 100%; }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .card h2 { font-size: 0.9rem; color: var(--emerald); text-transform: uppercase; letter-spacing: 0.08em; }
+  canvas { width: 100%; background: #020617; border: 1px solid #1e293b; border-radius: 10px; display: block; }
+  .inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  input[type=text] { background: #020617; color: #f8fafc; border: 1px solid #334155; border-radius: 8px; padding: 7px 9px; font-family: Consolas, monospace; font-size: 0.85rem; text-transform: uppercase; width: 100%; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { background: #1e293b; color: var(--text); border: 1px solid #334155; padding: 6px 11px; border-radius: 8px; cursor: pointer; font-size: 0.8rem; font-weight: 600; }
+  button:hover { border-color: var(--emerald); }
+  button.active { background: #059669; border-color: #34d399; color: #fff; }
+  .align-box { background: #020617; border: 1px solid #1e293b; border-radius: 10px; padding: 12px; font-family: Consolas, monospace; font-size: 0.95rem; line-height: 1.45; overflow-x: auto; white-space: pre; }
+  .row { display: flex; align-items: center; gap: 10px; font-size: 0.8rem; color: var(--muted); }
+  .row input[type=range] { flex: 1; accent-color: var(--gold); }
+  .hint { font-size: 0.78rem; color: var(--muted); line-height: 1.48; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DCCCXC (890) — Bioinformatics DP Studio (Needleman-Wunsch · Smith-Waterman · Gotoh Affine)</h1>
+  <div class="sub">Edit Sequences Live · Watch Optimal Traceback Heatmaps Coalesce Biological Introns Under Affine-Gap Penalties</div>
+</header>
+<div class="grid">
+  <div class="card">
+    <h2>DP Scoring Matrix &amp; Optimal Traceback Path</h2>
+    <canvas id="dpCanvas" width="470" height="390"></canvas>
+  </div>
+  <div class="card">
+    <h2>Sequences &amp; Alignment Algorithm</h2>
+    <div class="inputs">
+      <div><div style="font-size:0.72rem;color:#94a3b8;margin-bottom:3px">Sequence A (Rows)</div><input id="seq-a" type="text" value="ACGTACGTTTACGGCAGGCTTAAG" maxlength="28"></div>
+      <div><div style="font-size:0.72rem;color:#94a3b8;margin-bottom:3px">Sequence B (Cols)</div><input id="seq-b" type="text" value="ACGTACGTGGCTTAAG" maxlength="28"></div>
+    </div>
+    <div class="controls">
+      <button id="alg-gotoh" class="active">Gotoh Affine-Gap</button>
+      <button id="alg-nw">Needleman-Wunsch</button>
+      <button id="alg-sw">Smith-Waterman (Local)</button>
+    </div>
+    <div class="controls">
+      <button id="pr-intron">Exon-Intron Splice</button>
+      <button id="pr-motif">Buried Local Motif</button>
+      <button id="pr-prot">Mutation &amp; Indel</button>
+    </div>
+    <div class="row"><span>Gap Open = <strong id="go-v" style="color:#fbbf24">-5</strong></span><input id="sl-go" type="range" min="-10" max="0" value="-5"></div>
+    <div class="row"><span>Gap Ext = <strong id="ge-v" style="color:#38bdf8">-1</strong></span><input id="sl-ge" type="range" min="-4" max="-1" value="-1"></div>
+    <div class="align-box" id="al-out"></div>
+    <div class="hint" id="al-meta"></div>
+  </div>
+</div>
+<script>
+(() => {
+  let algo = 'gotoh', gOpen = -5, gExt = -1;
+  const match = 2, mismatch = -2;
+
+  function solveNW(a, b) {
+    const m = a.length, n = b.length, gap = gExt * 2;
+    const dp = Array.from({ length: m + 1 }, () => new Int32Array(n + 1));
+    for (let i = 1; i <= m; i++) dp[i][0] = i * gap;
+    for (let j = 1; j <= n; j++) dp[0][j] = j * gap;
+    for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) {
+      const s = a[i - 1] === b[j - 1] ? match : mismatch;
+      dp[i][j] = Math.max(dp[i - 1][j - 1] + s, dp[i - 1][j] + gap, dp[i][j - 1] + gap);
+    }
+    let i = m, j = n, alA = '', alB = '', path = [[i, j]];
+    while (i > 0 || j > 0) {
+      if (i > 0 && j > 0 && dp[i][j] === dp[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? match : mismatch)) {
+        alA = a[--i] + alA; alB = b[--j] + alB;
+      } else if (i > 0 && dp[i][j] === dp[i - 1][j] + gap) {
+        alA = a[--i] + alA; alB = '-' + alB;
+      } else {
+        alA = '-' + alA; alB = b[--j] + alB;
+      }
+      path.push([i, j]);
+    }
+    return { dp, score: dp[m][n], alA, alB, path };
+  }
+
+  function solveSW(a, b) {
+    const m = a.length, n = b.length, gap = -3;
+    const dp = Array.from({ length: m + 1 }, () => new Int32Array(n + 1));
+    let best = 0, bi = 0, bj = 0;
+    for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) {
+      const s = a[i - 1] === b[j - 1] ? 2 : -3;
+      const v = Math.max(0, dp[i - 1][j - 1] + s, dp[i - 1][j] + gap, dp[i][j - 1] + gap);
+      dp[i][j] = v;
+      if (v > best) { best = v; bi = i; bj = j; }
+    }
+    let i = bi, j = bj, alA = '', alB = '', path = [[i, j]];
+    while (i > 0 && j > 0 && dp[i][j] > 0) {
+      const s = a[i - 1] === b[j - 1] ? 2 : -3;
+      if (dp[i][j] === dp[i - 1][j - 1] + s) { alA = a[--i] + alA; alB = b[--j] + alB; }
+      else if (dp[i][j] === dp[i - 1][j] + gap) { alA = a[--i] + alA; alB = '-' + alB; }
+      else { alA = '-' + alA; alB = b[--j] + alB; }
+      path.push([i, j]);
+    }
+    return { dp, score: best, alA, alB, path };
+  }
+
+  function solveGotoh(a, b) {
+    const m = a.length, n = b.length, NEG = -1e7;
+    const M = Array.from({ length: m + 1 }, () => new Int32Array(n + 1).fill(NEG));
+    const Ix = Array.from({ length: m + 1 }, () => new Int32Array(n + 1).fill(NEG));
+    const Iy = Array.from({ length: m + 1 }, () => new Int32Array(n + 1).fill(NEG));
+    M[0][0] = 0;
+    for (let i = 1; i <= m; i++) Ix[i][0] = gOpen + i * gExt;
+    for (let j = 1; j <= n; j++) Iy[0][j] = gOpen + j * gExt;
+    for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) {
+      const s = a[i - 1] === b[j - 1] ? match : mismatch;
+      M[i][j] = Math.max(M[i - 1][j - 1], Ix[i - 1][j - 1], Iy[i - 1][j - 1]) + s;
+      Ix[i][j] = Math.max(M[i - 1][j] + gOpen + gExt, Ix[i - 1][j] + gExt, Iy[i - 1][j] + gOpen + gExt);
+      Iy[i][j] = Math.max(M[i][j - 1] + gOpen + gExt, Iy[i][j - 1] + gExt, Ix[i][j - 1] + gOpen + gExt);
+    }
+    const dp = Array.from({ length: m + 1 }, (_, i) => Array.from({ length: n + 1 }, (_, j) => Math.max(M[i][j], Ix[i][j], Iy[i][j])));
+    const best = dp[m][n];
+    let st = M[m][n] === best ? 0 : (Ix[m][n] === best ? 1 : 2);
+    let i = m, j = n, alA = '', alB = '', path = [[i, j]];
+    while (i > 0 || j > 0) {
+      if (st === 0) {
+        const prev = M[i][j] - (a[i - 1] === b[j - 1] ? match : mismatch);
+        alA = a[--i] + alA; alB = b[--j] + alB;
+        st = M[i][j] === prev ? 0 : (Ix[i][j] === prev ? 1 : 2);
+      } else if (st === 1) {
+        alA = a[i - 1] + alA; alB = '-' + alB;
+        st = (i === 1 && j === 0) ? 0 : (Ix[i][j] === Ix[i - 1][j] + gExt ? 1 : (Ix[i][j] === M[i - 1][j] + gOpen + gExt ? 0 : 2));
+        i--;
+      } else {
+        alA = '-' + alA; alB = b[j - 1] + alB;
+        st = (j === 1 && i === 0) ? 0 : (Iy[i][j] === Iy[i][j - 1] + gExt ? 2 : (Iy[i][j] === M[i][j - 1] + gOpen + gExt ? 0 : 1));
+        j--;
+      }
+      path.push([i, j]);
+    }
+    return { dp, score: best, alA, alB, path };
+  }
+
+  const canvas = document.getElementById('dpCanvas');
+  const ctx = canvas.getContext('2d');
+
+  function render() {
+    const a = document.getElementById('seq-a').value.toUpperCase().replace(/[^A-Z]/g, '') || 'ACGT';
+    const b = document.getElementById('seq-b').value.toUpperCase().replace(/[^A-Z]/g, '') || 'ACGT';
+    const res = algo === 'gotoh' ? solveGotoh(a, b) : (algo === 'nw' ? solveNW(a, b) : solveSW(a, b));
+    const m = a.length, n = b.length;
+    const W = canvas.width, H = canvas.height, pad = 26;
+    ctx.fillStyle = '#020617'; ctx.fillRect(0, 0, W, H);
+    const cw = (W - pad - 8) / (n + 1), ch = (H - pad - 8) / (m + 1);
+
+    let mn = 1e9, mx = -1e9;
+    for (let i = 0; i <= m; i++) for (let j = 0; j <= n; j++) {
+      if (res.dp[i][j] < mn) mn = res.dp[i][j];
+      if (res.dp[i][j] > mx) mx = res.dp[i][j];
+    }
+    const span = Math.max(1, mx - mn);
+    for (let i = 0; i <= m; i++) for (let j = 0; j <= n; j++) {
+      const u = (res.dp[i][j] - mn) / span;
+      ctx.fillStyle = `rgb(${Math.round(12 + 45 * u)},${Math.round(24 + 135 * u)},${Math.round(52 + 150 * u)})`;
+      ctx.fillRect(pad + j * cw, pad + i * ch, cw - 0.8, ch - 0.8);
+    }
+
+    // Labels
+    ctx.fillStyle = '#94a3b8'; ctx.font = 'bold 10px Consolas';
+    for (let j = 0; j < n; j++) ctx.fillText(b[j], pad + (j + 1.35) * cw, 17);
+    for (let i = 0; i < m; i++) ctx.fillText(a[i], 9, pad + (i + 1.65) * ch);
+
+    // Traceback polyline
+    ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    res.path.forEach(([pi, pj], k) => {
+      const x = pad + (pj + 0.5) * cw, y = pad + (pi + 0.5) * ch;
+      if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    // Text alignment
+    let mid = '';
+    for (let k = 0; k < res.alA.length; k++) {
+      mid += (res.alA[k] === res.alB[k] && res.alA[k] !== '-') ? '|' : (res.alA[k] === '-' || res.alB[k] === '-' ? ' ' : '·');
+    }
+    const gaps = ((res.alA.match(/-+/g) || []).length + (res.alB.match(/-+/g) || []).length);
+    document.getElementById('al-out').textContent = `A: ${res.alA}\n   ${mid}\nB: ${res.alB}`;
+    document.getElementById('al-meta').textContent = `Score = ${res.score} | Aligned Length = ${res.alA.length} | Contiguous Gap Events = ${gaps}`;
+  }
+
+  ['gotoh', 'nw', 'sw'].forEach(k => {
+    document.getElementById('alg-' + k).addEventListener('click', () => {
+      ['gotoh', 'nw', 'sw'].forEach(o => document.getElementById('alg-' + o).classList.remove('active'));
+      document.getElementById('alg-' + k).classList.add('active');
+      algo = k; render();
+    });
+  });
+  document.getElementById('pr-intron').addEventListener('click', () => {
+    document.getElementById('seq-a').value = 'ACGTACGTTTACGGCAGGCTTAAG';
+    document.getElementById('seq-b').value = 'ACGTACGTGGCTTAAG'; render();
+  });
+  document.getElementById('pr-motif').addEventListener('click', () => {
+    document.getElementById('seq-a').value = 'TTAGCCGCTAGCTTACGAGGCATA';
+    document.getElementById('seq-b').value = 'CCATGCTAGCATACGATTCCGA';
+    algo = 'sw'; ['gotoh', 'nw', 'sw'].forEach(o => document.getElementById('alg-' + o).classList.toggle('active', o === 'sw')); render();
+  });
+  document.getElementById('pr-prot').addEventListener('click', () => {
+    document.getElementById('seq-a').value = 'HEAGAWGHEE';
+    document.getElementById('seq-b').value = 'PAWHEAE'; render();
+  });
+  document.getElementById('seq-a').addEventListener('input', render);
+  document.getElementById('seq-b').addEventListener('input', render);
+  document.getElementById('sl-go').addEventListener('input', e => { gOpen = Number(e.target.value); document.getElementById('go-v').textContent = gOpen; render(); });
+  document.getElementById('sl-ge').addEventListener('input', e => { gExt = Number(e.target.value); document.getElementById('ge-v').textContent = gExt; render(); });
+  render();
+})();
+</script>
+</body>
+</html>

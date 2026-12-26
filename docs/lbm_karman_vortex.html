@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>D2Q9 Lattice Boltzmann — von K&aacute;rm&aacute;n Vortex Street — Act CCCLIV</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #070b14; color: #e6edf3;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 12px;
+  }
+  header { text-align: center; max-width: 980px; }
+  h1 { font-size: 1.42rem; color: #f8fafc; }
+  .sub { font-size: 0.84rem; color: #94a3b8; margin-top: 3px; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center;
+    background: #111827; border: 1px solid #24324a; border-radius: 10px; padding: 10px 14px;
+    max-width: 980px; width: 100%;
+  }
+  button, select {
+    background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
+    border-radius: 6px; padding: 6px 12px; font-size: 0.82rem; cursor: pointer;
+  }
+  button:hover, select:hover { background: #293852; border-color: #38bdf8; }
+  button.primary { background: #0284c7; border-color: #38bdf8; color: #fff; font-weight: 600; }
+  label { font-size: 0.8rem; color: #cbd5e1; display: flex; align-items: center; gap: 6px; }
+  input[type=range] { accent-color: #38bdf8; width: 95px; }
+  canvas {
+    background: #0c1220; border: 1px solid #23314d; border-radius: 10px;
+    max-width: 980px; width: 100%; display: block; cursor: crosshair; touch-action: none;
+  }
+  .note { font-size: 0.78rem; color: #94a3b8; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>D2Q9 Lattice Boltzmann Method (LBM) &mdash; von K&aacute;rm&aacute;n Vortex Street</h1>
+  <div class="sub">Act CCCLIV &middot; 9-velocity BGK kinetic collision + streaming + bounce-back boundaries &mdash; drag the cylinder (or paint walls) to watch vortex streets shed in real time!</div>
+</header>
+
+<div class="controls">
+  <select id="selObs">
+    <option value="cyl">Cylinder (Classic Kármán Street)</option>
+    <option value="plate">Vertical Flat Plate (Wide Wake)</option>
+    <option value="twin">Twin Cylinders (Coupled Wakes)</option>
+    <option value="wedge">Airfoil Wedge</option>
+  </select>
+  <select id="selView">
+    <option value="curl">View: Vorticity (Curl ω = ∂v/∂x − ∂u/∂y)</option>
+    <option value="speed">View: Flow Speed |u|</option>
+    <option value="rho">View: Pressure / Density ρ</option>
+  </select>
+  <label>Inflow u₀ <strong id="lblU" style="color:#38bdf8">0.105</strong>
+    <input type="range" id="rngU" min="0.06" max="0.14" step="0.005" value="0.105">
+  </label>
+  <label>Viscosity &nu; <strong id="lblNu" style="color:#fbbf24">0.018</strong>
+    <input type="range" id="rngNu" min="0.008" max="0.050" step="0.002" value="0.018">
+  </label>
+  <button id="btnPause" class="primary">Pause</button>
+  <button id="btnReset">Reset Tunnel</button>
+</div>
+
+<canvas id="cv" width="960" height="384"></canvas>
+<div class="note" id="reInfo">Drag anywhere inside the wind tunnel to reposition the obstacle &middot; Cyan = counterclockwise eddy (+&omega;), Coral = clockwise eddy (&minus;&omega;).</div>
+
+<script>
+const NX = 180, NY = 72;
+const N = NX * NY;
+// D2Q9 lattice directions: 0:rest, 1:E, 2:N, 3:W, 4:S, 5:NE, 6:NW, 7:SW, 8:SE
+const CX = [0, 1, 0, -1, 0, 1, -1, -1, 1];
+const CY = [0, 0, -1, 0, 1, -1, -1, 1, 1];
+const W9 = [4/9, 1/9, 1/9, 1/9, 1/9, 1/36, 1/36, 1/36, 1/36];
+const OPP = [0, 3, 4, 1, 2, 7, 8, 5, 6];
+
+let f = new Float32Array(N * 9);
+let fNext = new Float32Array(N * 9);
+let barrier = new Uint8Array(N);
+let uxArr = new Float32Array(N);
+let uyArr = new Float32Array(N);
+let rhoArr = new Float32Array(N);
+
+let u0 = 0.105;
+let nu = 0.018;
+let obsKind = 'cyl';
+let viewMode = 'curl';
+let obsX = 42, obsY = 36;
+let paused = false;
+
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const offCv = document.createElement('canvas');
+offCv.width = NX; offCv.height = NY;
+const offCtx = offCv.getContext('2d');
+const img = offCtx.createImageData(NX, NY);
+
+function buildBarrier() {
+  barrier.fill(0);
+  const R = 7.5;
+  for (let y = 0; y < NY; y++) {
+    for (let x = 0; x < NX; x++) {
+      const idx = y * NX + x;
+      if (y === 0 || y === NY - 1) { barrier[idx] = 1; continue; }
+      const dx = x - obsX, dy = y - obsY;
+      if (obsKind === 'cyl') {
+        if (dx * dx + dy * dy <= R * R) barrier[idx] = 1;
+      } else if (obsKind === 'plate') {
+        if (Math.abs(dx) <= 2 && Math.abs(dy) <= 10) barrier[idx] = 1;
+      } else if (obsKind === 'twin') {
+        const d1 = dx * dx + (dy - 11) * (dy - 11);
+        const d2 = dx * dx + (dy + 11) * (dy + 11);
+        if (d1 <= 30 || d2 <= 30) barrier[idx] = 1;
+      } else if (obsKind === 'wedge') {
+        if (dx >= -8 && dx <= 10 && Math.abs(dy) <= (dx + 8) * 0.45 && dx <= 7) barrier[idx] = 1;
+      }
+    }
+  }
+  updateReInfo();
+}
+
+function setEquil(idx, rho, ux, uy) {
+  const u2 = ux * ux + uy * uy;
+  const base = idx * 9;
+  for (let q = 0; q < 9; q++) {
+    const cu = CX[q] * ux + CY[q] * uy;
+    f[base + q] = W9[q] * rho * (1 + 3 * cu + 4.5 * cu * cu - 1.5 * u2);
+  }
+}
+
+function resetFluid() {
+  buildBarrier();
+  for (let y = 0; y < NY; y++) {
+    for (let x = 0; x < NX; x++) {
+      const idx = y * NX + x;
+      // Tiny vertical perturbation breaks symmetry immediately to seed vortex shedding!
+      const vy = 0.002 * Math.sin((y / NY) * Math.PI * 4);
+      setEquil(idx, 1.0, u0, vy);
+    }
+  }
+}
+
+function stepLBM() {
+  const omega = 1.0 / (3.0 * nu + 0.5);
+  const oneMinusOmega = 1.0 - omega;
+
+  // 1. Collision + macroscopic moments
+  for (let i = 0; i < N; i++) {
+    if (barrier[i]) continue;
+    const base = i * 9;
+    let r = 0, ux = 0, uy = 0;
+    for (let q = 0; q < 9; q++) {
+      const fq = f[base + q];
+      r += fq;
+      ux += fq * CX[q];
+      uy += fq * CY[q];
+    }
+    const invR = 1.0 / (r || 1);
+    ux *= invR; uy *= invR;
+    rhoArr[i] = r; uxArr[i] = ux; uyArr[i] = uy;
+    const u2 = ux * ux + uy * uy;
+    for (let q = 0; q < 9; q++) {
+      const cu = CX[q] * ux + CY[q] * uy;
+      const feq = W9[q] * r * (1 + 3 * cu + 4.5 * cu * cu - 1.5 * u2);
+      f[base + q] = oneMinusOmega * f[base + q] + omega * feq;
+    }
+  }
+
+  // 2. Streaming + Bounce-Back on barriers
+  for (let y = 0; y < NY; y++) {
+    for (let x = 0; x < NX; x++) {
+      const i = y * NX + x;
+      if (barrier[i]) continue;
+      const base = i * 9;
+      for (let q = 0; q < 9; q++) {
+        const nx = x + CX[q], ny = y + CY[q];
+        if (nx < 0 || nx >= NX || ny < 0 || ny >= NY) continue;
+        const ni = ny * NX + nx;
+        if (barrier[ni]) {
+          fNext[base + OPP[q]] = f[base + q]; // exact half-way bounce-back!
+        } else {
+          fNext[ni * 9 + q] = f[base + q];
+        }
+      }
+    }
+  }
+
+  // Swap buffers
+  const tmp = f; f = fNext; fNext = tmp;
+
+  // 3. Left inflow Dirichlet (equilibrium at u0) & Right outflow zero-gradient
+  for (let y = 1; y < NY - 1; y++) {
+    setEquil(y * NX, 1.0, u0, 0.0);
+    const outIdx = (y * NX + NX - 1) * 9;
+    const prevIdx = (y * NX + NX - 2) * 9;
+    for (let q = 0; q < 9; q++) f[outIdx + q] = f[prevIdx + q];
+  }
+}
+
+function updateReInfo() {
+  const D = obsKind === 'plate' ? 20 : 15;
+  const Re = (u0 * D) / nu;
+  document.getElementById('reInfo').textContent =
+    `Reynolds Number Re ≈ ${Re.toFixed(1)} (vortex shedding kicks in for Re > 47!) · Drag inside tunnel to move obstacle · Cyan = +ω, Coral = −ω`;
+}
+
+function render() {
+  const d = img.data;
+  let ptr = 0;
+  for (let y = 0; y < NY; y++) {
+    for (let x = 0; x < NX; x++) {
+      const i = y * NX + x;
+      if (barrier[i]) {
+        d[ptr++] = 226; d[ptr++] = 232; d[ptr++] = 240; d[ptr++] = 255;
+        continue;
+      }
+      let R = 10, G = 16, B = 28;
+      if (viewMode === 'curl') {
+        const xm = Math.max(0, x - 1), xp = Math.min(NX - 1, x + 1);
+        const ym = Math.max(0, y - 1), yp = Math.min(NY - 1, y + 1);
+        const curl = (uyArr[y * NX + xp] - uyArr[y * NX + xm]) - (uxArr[yp * NX + x] - uxArr[ym * NX + x]);
+        const v = Math.max(-1, Math.min(1, curl * 11.5));
+        if (v >= 0) {
+          R = 12 + 28 * v; G = 20 + 195 * v; B = 36 + 215 * v;
+        } else {
+          const a = -v;
+          R = 12 + 235 * a; G = 20 + 68 * a; B = 36 + 98 * a;
+        }
+      } else if (viewMode === 'speed') {
+        const spd = Math.hypot(uxArr[i], uyArr[i]);
+        const v = Math.min(1, spd / (u0 * 1.65));
+        R = 12 + 238 * Math.pow(v, 1.8);
+        G = 18 + 195 * Math.sin(v * Math.PI * 0.85);
+        B = 42 + 185 * (1 - Math.abs(v - 0.35));
+      } else {
+        const v = Math.max(-1, Math.min(1, (rhoArr[i] - 1.0) * 32));
+        R = 120 + 125 * v; G = 115 - 35 * Math.abs(v); B = 135 - 110 * v;
+      }
+      d[ptr++] = Math.max(0, Math.min(255, R));
+      d[ptr++] = Math.max(0, Math.min(255, G));
+      d[ptr++] = Math.max(0, Math.min(255, B));
+      d[ptr++] = 255;
+    }
+  }
+  offCtx.putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(offCv, 0, 0, cv.width, cv.height);
+}
+
+let dragging = false;
+function moveObs(e) {
+  const rect = cv.getBoundingClientRect();
+  obsX = Math.max(18, Math.min(NX - 30, Math.round(((e.clientX - rect.left) / rect.width) * NX)));
+  obsY = Math.max(12, Math.min(NY - 12, Math.round(((e.clientY - rect.top) / rect.height) * NY)));
+  buildBarrier();
+}
+cv.addEventListener('pointerdown', (e) => { dragging = true; moveObs(e); });
+cv.addEventListener('pointermove', (e) => { if (dragging) moveObs(e); });
+window.addEventListener('pointerup', () => { dragging = false; });
+
+document.getElementById('selObs').onchange = (e) => { obsKind = e.target.value; buildBarrier(); };
+document.getElementById('selView').onchange = (e) => { viewMode = e.target.value; };
+document.getElementById('rngU').oninput = (e) => {
+  u0 = parseFloat(e.target.value);
+  document.getElementById('lblU').textContent = u0.toFixed(3);
+  updateReInfo();
+};
+document.getElementById('rngNu').oninput = (e) => {
+  nu = parseFloat(e.target.value);
+  document.getElementById('lblNu').textContent = nu.toFixed(3);
+  updateReInfo();
+};
+document.getElementById('btnPause').onclick = (e) => {
+  paused = !paused;
+  e.target.textContent = paused ? 'Resume' : 'Pause';
+};
+document.getElementById('btnReset').onclick = resetFluid;
+
+function loop() {
+  if (!paused) {
+    for (let s = 0; s < 5; s++) stepLBM();
+  }
+  render();
+  requestAnimationFrame(loop);
+}
+
+resetFluid();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

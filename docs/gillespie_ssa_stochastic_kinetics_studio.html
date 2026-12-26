@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,416 - Gillespie Stochastic Chemical Kinetics (SSA) vs. Deterministic ODE Studio</title>
+<style>
+  :root { --bg:#080c17; --panel:#10192c; --ink:#ecf3ff; --muted:#91a7cc; --sky:#38bdf8; --gold:#f59e0b; --mint:#34d399; --rose:#fb7185; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:radial-gradient(circle at top,#14233f,#060a13 74%); color:var(--ink); min-height:100vh; padding:18px; }
+  .wrap { max-width:1140px; margin:0 auto; }
+  header { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:1px solid #223456; padding-bottom:12px; margin-bottom:14px; flex-wrap:wrap; gap:10px; }
+  h1 { font-size:1.32rem; color:var(--mint); }
+  .sub { font-size:.85rem; color:var(--muted); margin-top:4px; }
+  .grid { display:grid; grid-template-columns:1fr 320px; gap:14px; }
+  @media (max-width:880px){ .grid{ grid-template-columns:1fr; } }
+  .card { background:rgba(16,25,44,.93); border:1px solid #233659; border-radius:12px; padding:14px; box-shadow:0 12px 30px rgba(0,0,0,.45); }
+  canvas { width:100%; height:auto; display:block; border-radius:8px; background:#050914; border:1px solid #1d2f52; }
+  .ctrl { display:flex; flex-direction:column; gap:11px; }
+  label { display:flex; justify-content:space-between; font-size:.82rem; color:var(--muted); margin-bottom:4px; }
+  label strong { color:var(--ink); }
+  input[type=range] { width:100%; accent-color:var(--mint); }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  button { background:#182642; color:var(--ink); border:1px solid #2c446e; border-radius:8px; padding:8px 10px; font-size:.8rem; font-weight:600; cursor:pointer; }
+  button:hover { border-color:var(--mint); }
+  button.active { background:linear-gradient(135deg,#059669,#0284c7); border-color:#34d399; }
+  .metrics { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .m { background:#0b1324; border:1px solid #1d2f52; border-radius:8px; padding:8px 10px; }
+  .m .k { font-size:.69rem; color:var(--muted); text-transform:uppercase; }
+  .m .v { font-size:.96rem; font-weight:700; color:var(--gold); margin-top:2px; font-variant-numeric:tabular-nums; }
+  .note { font-size:.77rem; color:var(--muted); line-height:1.46; background:#0b1324; border-left:3px solid var(--mint); padding:9px 10px; border-radius:6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,416: Gillespie SSA Exact Chemical Kinetics vs. Deterministic ODE Studio</h1>
+      <div class="sub">Exact discrete-molecule Markov jump trajectories compared directly against smooth mean-field ODEs and the analytical Poisson equilibrium distribution.</div>
+    </div>
+    <div style="font-size:.8rem;color:var(--gold);font-weight:700;">Cyan = SSA Paths | Gold = Exact ODE</div>
+  </header>
+  <div class="grid">
+    <div class="card">
+      <canvas id="cv" width="760" height="460"></canvas>
+    </div>
+    <div class="card ctrl">
+      <div class="btns">
+        <button id="mBirth" class="active">Birth-Death (Poisson)</button>
+        <button id="mDimer">2A &harr; B Dimerization</button>
+      </div>
+      <div>
+        <label><span>System Scale / Birth Rate</span><strong id="rVal">30</strong></label>
+        <input id="rSl" type="range" min="8" max="90" step="2" value="30">
+      </div>
+      <div>
+        <label><span>SSA Ensemble Paths</span><strong id="nVal">16</strong></label>
+        <input id="nSl" type="range" min="4" max="40" step="4" value="16">
+      </div>
+      <div class="btns">
+        <button id="runBtn" class="active">Resimulate SSA</button>
+        <button id="smallBtn">Low-Copy Noise (N=10)</button>
+      </div>
+      <div class="metrics">
+        <div class="m"><div class="k">SSA Mean (Final)</div><div id="mMean" class="v">0.0</div></div>
+        <div class="m"><div class="k">Exact ODE (Final)</div><div id="mOde" class="v" style="color:var(--sky)">0.0</div></div>
+        <div class="m"><div class="k">Fano (Var/Mean)</div><div id="mFano" class="v" style="color:var(--mint)">1.00</div></div>
+        <div class="m"><div class="k">Total SSA Jumps</div><div id="mJumps" class="v">0</div></div>
+      </div>
+      <div class="note">
+        <strong>Intrinsic Noise:</strong> At high molecule counts, discrete SSA trajectories hug the smooth deterministic ODE tightly. Drop the copy number to <code>10</code> to watch intrinsic Poisson fluctuations dominate!
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+const rSl = document.getElementById('rSl'), nSl = document.getElementById('nSl');
+let mode = 'birth';
+
+function simBirthDeath(lam, nPaths) {
+  const kd = 0.4, kb = lam * kd, T = 18.0;
+  const paths = [];
+  let jumps = 0;
+  for (let p = 0; p < nPaths; p++) {
+    let x = 0, t = 0;
+    const pts = [[0, 0]];
+    while (t < T) {
+      const a1 = kb, a2 = kd * x, a0 = a1 + a2;
+      const dt = -Math.log(Math.max(1e-12, Math.random())) / a0;
+      if (t + dt > T) { pts.push([T, x]); break; }
+      t += dt;
+      pts.push([t, x]);
+      if (Math.random() * a0 < a1) x++; else x--;
+      pts.push([t, x]);
+      jumps++;
+    }
+    paths.push(pts);
+  }
+  const ode = [];
+  for (let i = 0; i <= 120; i++) {
+    const t = (i / 120) * T;
+    ode.push([t, lam * (1 - Math.exp(-kd * t))]);
+  }
+  return { paths, ode, T, yMax: Math.max(20, lam * 1.65), jumps };
+}
+
+function simDimer(A0, nPaths) {
+  const k1 = 1.2 / Math.max(10, A0), k2 = 0.25, T = 6.0;
+  const paths = [];
+  let jumps = 0;
+  for (let p = 0; p < nPaths; p++) {
+    let A = A0, B = 0, t = 0;
+    const pts = [[0, A]];
+    while (t < T) {
+      const af = 0.5 * k1 * A * (A - 1), ar = k2 * B, a0 = af + ar;
+      if (a0 <= 1e-12) { pts.push([T, A]); break; }
+      const dt = -Math.log(Math.max(1e-12, Math.random())) / a0;
+      if (t + dt > T) { pts.push([T, A]); break; }
+      t += dt;
+      pts.push([t, A]);
+      if (Math.random() * a0 < af) { A -= 2; B += 1; } else { A += 2; B -= 1; }
+      pts.push([t, A]);
+      jumps++;
+    }
+    paths.push(pts);
+  }
+  const ode = [[0, A0]];
+  let a = A0, b = 0;
+  const steps = 120, dt = T / steps;
+  for (let i = 1; i <= steps; i++) {
+    const rf = 0.5 * k1 * a * a, rr = k2 * b;
+    a += dt * (-2 * rf + 2 * rr);
+    b += dt * (rf - rr);
+    ode.push([i * dt, a]);
+  }
+  return { paths, ode, T, yMax: A0 * 1.15, jumps };
+}
+
+function runAndDraw() {
+  const param = parseInt(rSl.value, 10), nPaths = parseInt(nSl.value, 10);
+  document.getElementById('rVal').textContent = String(param);
+  document.getElementById('nVal').textContent = String(nPaths);
+
+  const res = mode === 'birth' ? simBirthDeath(param, nPaths) : simDimer(param, nPaths);
+  ctx.fillStyle = '#050914';
+  ctx.fillRect(0, 0, W, H);
+
+  const padL = 52, padR = 24, padT = 24, padB = 38;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const tx = (t) => padL + (t / res.T) * plotW;
+  const ty = (y) => H - padB - (y / res.yMax) * plotH;
+
+  // Grid lines
+  ctx.strokeStyle = 'rgba(148,184,230,0.12)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 5; i++) {
+    const yv = (i / 5) * res.yMax;
+    const py = ty(yv);
+    ctx.beginPath(); ctx.moveTo(padL, py); ctx.lineTo(W - padR, py); ctx.stroke();
+    ctx.fillStyle = '#8fa5c8'; ctx.font = '11px Segoe UI, sans-serif'; ctx.textAlign = 'right';
+    ctx.fillText(yv.toFixed(0), padL - 8, py + 4);
+  }
+
+  // SSA trajectories
+  const finals = [];
+  for (const pts of res.paths) {
+    finals.push(pts[pts.length - 1][1]);
+    ctx.strokeStyle = 'rgba(56,189,248,0.28)';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const px = tx(pts[i][0]), py = ty(pts[i][1]);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+
+  // Exact ODE curve
+  ctx.strokeStyle = '#fbbf24';
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  for (let i = 0; i < res.ode.length; i++) {
+    const px = tx(res.ode[i][0]), py = ty(res.ode[i][1]);
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+
+  const mean = finals.reduce((a, b) => a + b, 0) / finals.length;
+  const v = finals.reduce((a, b) => a + (b - mean) * (b - mean), 0) / Math.max(1, finals.length - 1);
+  document.getElementById('mMean').textContent = mean.toFixed(2);
+  document.getElementById('mOde').textContent = res.ode[res.ode.length - 1][1].toFixed(2);
+  document.getElementById('mFano').textContent = (v / Math.max(0.1, mean)).toFixed(2);
+  document.getElementById('mJumps').textContent = res.jumps.toLocaleString();
+}
+
+document.getElementById('mBirth').addEventListener('click', (e) => {
+  mode = 'birth'; e.target.classList.add('active'); document.getElementById('mDimer').classList.remove('active'); runAndDraw();
+});
+document.getElementById('mDimer').addEventListener('click', (e) => {
+  mode = 'dimer'; e.target.classList.add('active'); document.getElementById('mBirth').classList.remove('active'); runAndDraw();
+});
+rSl.addEventListener('input', runAndDraw);
+nSl.addEventListener('input', runAndDraw);
+document.getElementById('runBtn').addEventListener('click', runAndDraw);
+document.getElementById('smallBtn').addEventListener('click', () => { rSl.value = '10'; runAndDraw(); });
+
+runAndDraw();
+</script>
+</body>
+</html>

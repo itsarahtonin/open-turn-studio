@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act CDLXIV — 2D Signed Distance Field (SDF) Sphere-Tracing Raymarcher</title>
+<style>
+  :root {
+    --bg: #060911;
+    --panel: #0e1422;
+    --border: #233050;
+    --text: #eef3ff;
+    --muted: #8a9dc4;
+    --cyan: #38e8ff;
+    --gold: #f5c85b;
+    --rose: #ff4d8d;
+    --emerald: #34d399;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 25% 0%, #15203d 0%, var(--bg) 65%);
+    color: var(--text);
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    min-height: 100vh;
+    padding: 16px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+    gap: 8px; margin-bottom: 12px;
+  }
+  h1 { font-size: 1.3rem; font-weight: 700; }
+  h1 span { color: var(--cyan); }
+  .subtitle { color: var(--muted); font-size: 0.85rem; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.52);
+  }
+  canvas {
+    display: block; width: 100%; aspect-ratio: 16 / 9.4;
+    background: #050811; border: 1px solid #1e2c49; border-radius: 10px;
+    cursor: crosshair;
+  }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    margin-top: 12px;
+  }
+  button {
+    background: #17233f; color: var(--text); border: 1px solid #2e426e;
+    border-radius: 7px; padding: 7px 11px; font-size: 0.81rem; font-weight: 600;
+    cursor: pointer; transition: all 0.14s ease;
+  }
+  button:hover { background: #23355e; border-color: var(--cyan); }
+  button.active { background: #1c3a54; border-color: var(--cyan); color: var(--cyan); }
+  .sep { width: 1px; height: 22px; background: var(--border); }
+  .slider-grp {
+    display: flex; align-items: center; gap: 6px; font-size: 0.8rem; color: var(--muted);
+  }
+  input[type=range] { accent-color: var(--gold); width: 92px; }
+  .stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 8px; margin-top: 10px;
+  }
+  .stat {
+    background: #080d19; border: 1px solid #1d2a45; border-radius: 8px; padding: 8px 10px;
+  }
+  .stat .k { font-size: 0.71rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .stat .v { font-size: 0.94rem; font-weight: 700; font-family: Consolas, monospace; margin-top: 2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Act CDLXIV — <span>2D Signed Distance Field (SDF)</span> Sphere-Tracing Raymarcher</h1>
+    <div class="subtitle">Move mouse to aim laser &middot; Click to move emitter &middot; Watch guaranteed-empty sphere-tracing circles step straight to the hit!</div>
+  </header>
+
+  <div class="card">
+    <canvas id="sdfCanvas" width="1020" height="600"></canvas>
+
+    <div class="controls">
+      <button id="btnContours" class="active">SDF Iso-Contours</button>
+      <button id="btnCircles" class="active">Marching Disks</button>
+      <button id="btnFan">360&deg; Soft-Shadow Light</button>
+      <button id="btnAnim" class="active">Animate Shapes</button>
+      <div class="sep"></div>
+      <div class="slider-grp">
+        <span>Smooth Blend k:</span>
+        <input id="slBlend" type="range" min="1" max="90" step="1" value="38">
+        <span id="valBlend">38 px</span>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="k">SDF at Emitter d(p<sub>0</sub>)</div><div class="v" id="stD0" style="color:var(--cyan);">0.0 px</div></div>
+      <div class="stat"><div class="k">Sphere-Trace Steps</div><div class="v" id="stSteps" style="color:var(--gold);">0</div></div>
+      <div class="stat"><div class="k">Ray Distance Traveled</div><div class="v" id="stDist" style="color:var(--emerald);">0.0 px</div></div>
+      <div class="stat"><div class="k">Hit Surface Normal</div><div class="v" id="stNorm" style="color:var(--rose);">—</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const canvas = document.getElementById('sdfCanvas');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+
+  // Low-res offscreen SDF contour field (255x150 -> silky 60 fps!)
+  const FW = 255, FH = 150;
+  const fCanvas = document.createElement('canvas');
+  fCanvas.width = FW; fCanvas.height = FH;
+  const fCtx = fCanvas.getContext('2d');
+  const fImg = fCtx.createImageData(FW, FH);
+
+  let emitter = [165, 310];
+  let aim = [640, 260];
+  let blendK = 38;
+  let showContours = true;
+  let showCircles = true;
+  let showFan = false;
+  let animateShapes = true;
+  let simT = 0;
+
+  // Exact Inigo Quilez polynomial smooth-min smin(a, b, k)
+  function smin(a, b, k) {
+    if (k <= 1) return Math.min(a, b);
+    const h = Math.max(k - Math.abs(a - b), 0.0) / k;
+    return Math.min(a, b) - h * h * k * 0.25;
+  }
+
+  function sdCircle(px, py, cx, cy, r) {
+    return Math.hypot(px - cx, py - cy) - r;
+  }
+
+  function sdRotBox(px, py, cx, cy, bx, by, ang, rad) {
+    const dx = px - cx, dy = py - cy;
+    const ca = Math.cos(ang), sa = Math.sin(ang);
+    const rx = Math.abs(ca * dx + sa * dy) - bx;
+    const ry = Math.abs(-sa * dx + ca * dy) - by;
+    return Math.hypot(Math.max(rx, 0), Math.max(ry, 0)) + Math.min(Math.max(rx, ry), 0) - rad;
+  }
+
+  function sdSegment(px, py, ax, ay, bx, by, r) {
+    const pax = px - ax, pay = py - ay, bax = bx - ax, bay = by - ay;
+    const h = Math.max(0, Math.min(1, (pax * bax + pay * bay) / (bax * bax + bay * bay)));
+    return Math.hypot(pax - bax * h, pay - bay * h) - r;
+  }
+
+  // Exact Scene Signed Distance Function (negative inside solids, positive outside!)
+  function sceneSDF(x, y) {
+    // Orbiting metaball merging smoothly with central rounded monolith!
+    const ox = 540 + 135 * Math.cos(simT * 0.85);
+    const oy = 300 + 115 * Math.sin(simT * 1.15);
+    const dBox = sdRotBox(x, y, 540, 300, 62, 42, simT * 0.35, 14);
+    const dOrb = sdCircle(x, y, ox, oy, 48);
+    let d = smin(dBox, dOrb, blendK);
+
+    // Sculpted Moon Ring on right (boolean subtraction: max(outer, -inner)!)
+    const dOuter = sdCircle(x, y, 815, 290, 88);
+    const dCut = sdCircle(x, y, 785, 265, 56);
+    const dCrescent = Math.max(dOuter, -dCut);
+    d = smin(d, dCrescent, blendK * 0.5);
+
+    // Floating Capsule Pillar bottom-left
+    const dCap = sdSegment(x, y, 310, 465, 420, 495, 24);
+    d = Math.min(d, dCap);
+
+    // Top-left Diamond Stone
+    const dDia = sdRotBox(x, y, 350, 140, 36, 36, Math.PI * 0.25 - simT * 0.25, 6);
+    d = Math.min(d, dDia);
+    return d;
+  }
+
+  function sdfNormal(x, y) {
+    const e = 0.75;
+    const gx = sceneSDF(x + e, y) - sceneSDF(x - e, y);
+    const gy = sceneSDF(x, y + e) - sceneSDF(x, y - e);
+    const len = Math.hypot(gx, gy) || 1;
+    return [gx / len, gy / len];
+  }
+
+  function marchRay(ox, oy, dx, dy) {
+    let t = 0;
+    const steps = [];
+    let hit = false;
+    for (let i = 0; i < 42; i++) {
+      const px = ox + dx * t, py = oy + dy * t;
+      const d = sceneSDF(px, py);
+      steps.push([px, py, d]);
+      if (d < 0.65) { hit = true; break; }
+      t += d;
+      if (t > 1250 || px < -40 || px > W + 40 || py < -40 || py > H + 40) break;
+    }
+    return { t, steps, hit };
+  }
+
+  // Exact IQ Soft Shadow Visibility from emitter to (x, y)
+  function softShadow(px, py, lx, ly) {
+    const dx = lx - px, dy = ly - py;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 2) return 1.0;
+    const ux = dx / dist, uy = dy / dist;
+    let res = 1.0, t = 4.0;
+    for (let i = 0; i < 22 && t < dist - 2; i++) {
+      const h = sceneSDF(px + ux * t, py + uy * t);
+      if (h < 0.2) return 0.0;
+      res = Math.min(res, 10.0 * h / t);
+      t += Math.max(h, 2.0);
+    }
+    return Math.max(0.0, Math.min(1.0, res));
+  }
+
+  function renderField() {
+    const sx = W / FW, sy = H / FH;
+    for (let j = 0; j < FH; j++) {
+      const y = (j + 0.5) * sy;
+      for (let i = 0; i < FW; i++) {
+        const x = (i + 0.5) * sx;
+        const d = sceneSDF(x, y);
+        const idx = (j * FW + i) * 4;
+        if (d <= 0) {
+          // Inside solid SDF body
+          const edge = Math.exp(d * 0.14);
+          fImg.data[idx] = Math.round(28 + edge * 140);
+          fImg.data[idx + 1] = Math.round(48 + edge * 185);
+          fImg.data[idx + 2] = Math.round(88 + edge * 165);
+        } else {
+          let r = 7, g = 11, b = 22;
+          if (showContours) {
+            const band = 0.5 + 0.5 * Math.cos(d * 0.24);
+            const fade = Math.exp(-d * 0.0055);
+            const line = band > 0.94 ? 1.0 : 0.0;
+            r += Math.round(fade * 18 + line * 22);
+            g += Math.round(fade * 42 + line * 48);
+            b += Math.round(fade * 78 + line * 68);
+          }
+          if (showFan) {
+            const sh = softShadow(x, y, emitter[0], emitter[1]);
+            const fall = 1.0 / (1.0 + Math.hypot(x - emitter[0], y - emitter[1]) * 0.0042);
+            const lit = sh * fall;
+            r = Math.min(255, r + Math.round(lit * 150));
+            g = Math.min(255, g + Math.round(lit * 115));
+            b = Math.min(255, b + Math.round(lit * 42));
+          }
+          fImg.data[idx] = r; fImg.data[idx + 1] = g; fImg.data[idx + 2] = b;
+        }
+        fImg.data[idx + 3] = 255;
+      }
+    }
+    fCtx.putImageData(fImg, 0, 0);
+  }
+
+  function draw() {
+    renderField();
+    ctx.drawImage(fCanvas, 0, 0, W, H);
+
+    // Sphere-trace primary laser from emitter toward aim
+    const dx = aim[0] - emitter[0], dy = aim[1] - emitter[1];
+    const len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len, uy = dy / len;
+    const res = marchRay(emitter[0], emitter[1], ux, uy);
+
+    // Marching safe-empty disks!
+    if (showCircles) {
+      for (let i = 0; i < res.steps.length; i++) {
+        const [px, py, rad] = res.steps[i];
+        if (rad > 1.0) {
+          ctx.strokeStyle = i === 0 ? 'rgba(56, 232, 255, 0.72)' : 'rgba(245, 200, 91, 0.42)';
+          ctx.fillStyle = 'rgba(245, 200, 91, 0.04)';
+          ctx.lineWidth = i === 0 ? 1.8 : 1.1;
+          ctx.beginPath();
+          ctx.arc(px, py, rad, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#f5c85b';
+        ctx.beginPath();
+        ctx.arc(px, py, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Laser beam
+    const endX = emitter[0] + ux * res.t;
+    const endY = emitter[1] + uy * res.t;
+    ctx.save();
+    ctx.strokeStyle = '#38e8ff';
+    ctx.lineWidth = 2.4;
+    ctx.shadowColor = '#38e8ff';
+    ctx.shadowBlur = 10;
+    ctx.beginPath();
+    ctx.moveTo(emitter[0], emitter[1]);
+    ctx.lineTo(endX, endY);
+    ctx.stroke();
+    ctx.restore();
+
+    // Hit point + Surface Normal + Reflected Bounce Ray!
+    if (res.hit) {
+      const [nx, ny] = sdfNormal(endX, endY);
+      ctx.fillStyle = '#ff4d8d';
+      ctx.beginPath();
+      ctx.arc(endX, endY, 6, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Surface normal arrow
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(endX, endY);
+      ctx.lineTo(endX + nx * 38, endY + ny * 38);
+      ctx.stroke();
+
+      // Reflected ray preview (dashed rose)
+      const dn = ux * nx + uy * ny;
+      const rx = ux - 2 * dn * nx, ry = uy - 2 * dn * ny;
+      const bounce = marchRay(endX + nx * 2, endY + ny * 2, rx, ry);
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 77, 141, 0.72)';
+      ctx.lineWidth = 1.7;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(endX, endY);
+      ctx.lineTo(endX + nx * 2 + rx * bounce.t, endY + ny * 2 + ry * bounce.t);
+      ctx.stroke();
+      ctx.restore();
+
+      document.getElementById('stNorm').textContent = `(${nx.toFixed(2)}, ${ny.toFixed(2)})`;
+    } else {
+      document.getElementById('stNorm').textContent = 'Sky (miss)';
+    }
+
+    // Emitter beacon
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(emitter[0], emitter[1], 6.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#38e8ff';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    document.getElementById('stD0').textContent = `${res.steps[0][2].toFixed(1)} px`;
+    document.getElementById('stSteps').textContent = `${res.steps.length} steps`;
+    document.getElementById('stDist').textContent = `${res.t.toFixed(1)} px`;
+  }
+
+  function tick() {
+    if (animateShapes) simT += 0.018;
+    draw();
+    requestAnimationFrame(tick);
+  }
+
+  function toCanvas(e) {
+    const r = canvas.getBoundingClientRect();
+    return [((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H];
+  }
+  canvas.addEventListener('pointermove', (e) => { aim = toCanvas(e); });
+  canvas.addEventListener('pointerdown', (e) => { emitter = toCanvas(e); });
+
+  const bC = document.getElementById('btnContours');
+  bC.addEventListener('click', () => { showContours = !showContours; bC.classList.toggle('active', showContours); });
+  const bD = document.getElementById('btnCircles');
+  bD.addEventListener('click', () => { showCircles = !showCircles; bD.classList.toggle('active', showCircles); });
+  const bF = document.getElementById('btnFan');
+  bF.addEventListener('click', () => { showFan = !showFan; bF.classList.toggle('active', showFan); });
+  const bA = document.getElementById('btnAnim');
+  bA.addEventListener('click', () => { animateShapes = !animateShapes; bA.classList.toggle('active', animateShapes); });
+  document.getElementById('slBlend').addEventListener('input', (e) => {
+    blendK = +e.target.value;
+    document.getElementById('valBlend').textContent = `${blendK} px`;
+  });
+
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

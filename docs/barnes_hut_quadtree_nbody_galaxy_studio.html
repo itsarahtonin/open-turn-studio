@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 1,674: 2D Barnes-Hut Quadtree &amp; N-Body Galaxy Studio</title>
+<style>
+  :root {
+    --bg: #070a10; --panel: #111723; --border: #223047;
+    --text: #e7eef9; --muted: #8fa3c0; --gold: #f5b942;
+    --cyan: #38d9f5; --mint: #3be8a0; --rose: #ff5c7c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at top, #131d30 0%, var(--bg) 68%);
+    color: var(--text); padding: 18px;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  header {
+    display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 10px;
+    border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 16px;
+  }
+  h1 { margin: 0; font-size: 1.4rem; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 0.9rem; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+    padding: 14px; box-shadow: 0 12px 30px rgba(0,0,0,0.42);
+  }
+  canvas {
+    width: 100%; height: auto; display: block; border-radius: 9px;
+    background: #04060b; border: 1px solid #1d2a40; cursor: crosshair;
+  }
+  .bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 12px; }
+  button {
+    background: #1b283f; color: var(--text); border: 1px solid #32496d;
+    padding: 7px 12px; border-radius: 8px; font-size: 0.84rem; cursor: pointer;
+  }
+  button:hover { background: #26395a; }
+  button.active { background: #16372c; border-color: var(--mint); color: #d5fff0; }
+  .slider-wrap { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: var(--muted); }
+  .slider-wrap input { accent-color: var(--cyan); }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+  @media (max-width: 720px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stat { background: #0c121d; border: 1px solid #1f2e46; border-radius: 8px; padding: 9px 11px; }
+  .stat .k { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .stat .v { font-size: 1.08rem; font-weight: 700; margin-top: 3px; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,674: 2D Barnes-Hut Quadtree &amp; N-Body Galaxy Studio</h1>
+      <div class="sub">Real-time Leapfrog Symplectic N-Body Gravity with Live Quadtree Spatial Decomposition (click canvas to spawn a mini star cluster!)</div>
+    </div>
+    <div class="sub">O(N log N) Multipole Opening Angle: s / d &lt; theta</div>
+  </header>
+
+  <div class="card">
+    <canvas id="galCanvas" width="980" height="500"></canvas>
+    <div class="bar">
+      <button id="btnSpiral">Twin Merging Galaxies</button>
+      <button id="btnDisk">Single Rotating Disk</button>
+      <button id="btnTree" class="active">Show Quadtree: ON</button>
+      <button id="btnPause">Pause</button>
+      <div class="slider-wrap">
+        <span>Opening Angle theta:</span>
+        <input id="slTheta" type="range" min="0" max="120" value="65">
+        <strong id="lblTheta" style="color:var(--cyan);width:36px;">0.65</strong>
+      </div>
+    </div>
+    <div class="stats">
+      <div class="stat"><div class="k">Active Stars (N)</div><div class="v" id="sN" style="color:var(--gold)">-</div></div>
+      <div class="stat"><div class="k">Quadtree Nodes</div><div class="v" id="sNodes" style="color:var(--cyan)">-</div></div>
+      <div class="stat"><div class="k">BH Force Evals / Step</div><div class="v" id="sOps" style="color:var(--mint)">-</div></div>
+      <div class="stat"><div class="k">Speedup vs O(N^2)</div><div class="v" id="sSpeed" style="color:var(--rose)">-</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById("galCanvas");
+const ctx = cv.getContext("2d");
+
+let bodies = [];
+let showTree = true;
+let paused = false;
+let theta = 0.65;
+const G_CONST = 18.0;
+const SOFT2 = 64.0;
+const DT = 0.16;
+
+function spawnCluster(cx, cy, vx0, vy0, count, rad, coreMass, hue) {
+  bodies.push({ x: cx, y: cy, vx: vx0, vy: vy0, m: coreMass, col: "#f5b942", core: true });
+  for (let i = 0; i < count; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = 18 + Math.pow(Math.random(), 0.7) * rad;
+    const v = Math.sqrt((G_CONST * coreMass) / Math.sqrt(r * r + SOFT2));
+    bodies.push({
+      x: cx + Math.cos(a) * r,
+      y: cy + Math.sin(a) * r,
+      vx: vx0 - Math.sin(a) * v,
+      vy: vy0 + Math.cos(a) * v,
+      m: 0.6 + Math.random() * 0.9,
+      col: hue,
+      core: false
+    });
+  }
+}
+
+function initTwin() {
+  bodies = [];
+  spawnCluster(330, 230, 0.55, 0.25, 130, 120, 42, "#38d9f5");
+  spawnCluster(650, 270, -0.55, -0.25, 130, 120, 42, "#ff7eb3");
+}
+
+function initDisk() {
+  bodies = [];
+  spawnCluster(490, 250, 0, 0, 240, 195, 65, "#3be8a0");
+}
+
+function makeNode(cx, cy, half) {
+  return { cx, cy, half, m: 0, mx: 0, my: 0, idx: -1, ch: null };
+}
+
+function insertBody(nd, idx) {
+  const b = bodies[idx];
+  if (nd.m === 0) {
+    nd.m = b.m; nd.mx = b.x * b.m; nd.my = b.y * b.m; nd.idx = idx;
+    return;
+  }
+  if (nd.ch === null) {
+    if (nd.half < 1.5) {
+      nd.m += b.m; nd.mx += b.x * b.m; nd.my += b.y * b.m;
+      return;
+    }
+    nd.ch = [null, null, null, null];
+    const old = nd.idx; nd.idx = -1;
+    if (old >= 0) insertChild(nd, old);
+  }
+  nd.m += b.m; nd.mx += b.x * b.m; nd.my += b.y * b.m;
+  insertChild(nd, idx);
+}
+
+function insertChild(nd, idx) {
+  const b = bodies[idx];
+  const q = (b.x >= nd.cx ? 1 : 0) + (b.y >= nd.cy ? 2 : 0);
+  if (!nd.ch[q]) {
+    const hh = nd.half * 0.5;
+    nd.ch[q] = makeNode(nd.cx + (q & 1 ? hh : -hh), nd.cy + (q & 2 ? hh : -hh), hh);
+  }
+  insertBody(nd.ch[q], idx);
+}
+
+function buildTree() {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const b of bodies) {
+    if (b.x < minX) minX = b.x; if (b.x > maxX) maxX = b.x;
+    if (b.y < minY) minY = b.y; if (b.y > maxY) maxY = b.y;
+  }
+  const half = Math.max(260, Math.max(maxX - minX, maxY - minY) * 0.52);
+  const root = makeNode(0.5 * (minX + maxX), 0.5 * (minY + maxY), half);
+  for (let i = 0; i < bodies.length; i++) insertBody(root, i);
+  return root;
+}
+
+function countNodes(nd) {
+  if (!nd) return 0;
+  let c = 1;
+  if (nd.ch) for (const k of nd.ch) if (k) c += countNodes(k);
+  return c;
+}
+
+function drawTree(nd) {
+  if (!nd) return;
+  ctx.strokeRect(nd.cx - nd.half, nd.cy - nd.half, nd.half * 2, nd.half * 2);
+  if (nd.ch) for (const k of nd.ch) if (k) drawTree(k);
+}
+
+function stepPhysics() {
+  const root = buildTree();
+  const th2 = theta * theta;
+  let ops = 0;
+  const n = bodies.length;
+  for (let i = 0; i < n; i++) {
+    const b = bodies[i];
+    let ax = 0, ay = 0;
+    const stack = [root];
+    while (stack.length > 0) {
+      const nd = stack.pop();
+      if (nd.m === 0) continue;
+      if (nd.ch === null) {
+        if (nd.idx === i) continue;
+        const dx = nd.mx / nd.m - b.x;
+        const dy = nd.my / nd.m - b.y;
+        const d2 = dx * dx + dy * dy + SOFT2;
+        const inv = (G_CONST * nd.m) / (d2 * Math.sqrt(d2));
+        ax += dx * inv; ay += dy * inv; ops++;
+      } else {
+        const dx = nd.mx / nd.m - b.x;
+        const dy = nd.my / nd.m - b.y;
+        const d2 = dx * dx + dy * dy;
+        const s = 2 * nd.half;
+        if (th2 > 0 && s * s < th2 * d2) {
+          const d2s = d2 + SOFT2;
+          const inv = (G_CONST * nd.m) / (d2s * Math.sqrt(d2s));
+          ax += dx * inv; ay += dy * inv; ops++;
+        } else {
+          for (const k of nd.ch) if (k) stack.push(k);
+        }
+      }
+    }
+    b.vx += ax * DT;
+    b.vy += ay * DT;
+  }
+  for (const b of bodies) {
+    b.x += b.vx * DT;
+    b.y += b.vy * DT;
+  }
+  return { root, ops };
+}
+
+let lastRoot = null;
+function frame() {
+  let ops = 0;
+  if (!paused) {
+    const res = stepPhysics();
+    lastRoot = res.root;
+    ops = res.ops;
+  } else if (!lastRoot) {
+    lastRoot = buildTree();
+  }
+
+  ctx.fillStyle = "rgba(4, 6, 11, 0.34)";
+  ctx.fillRect(0, 0, cv.width, cv.height);
+
+  if (showTree && lastRoot) {
+    ctx.strokeStyle = "rgba(56, 217, 245, 0.16)";
+    ctx.lineWidth = 1;
+    drawTree(lastRoot);
+  }
+
+  for (const b of bodies) {
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.core ? 4.8 : 2.1, 0, Math.PI * 2);
+    ctx.fillStyle = b.col;
+    ctx.fill();
+  }
+
+  const n = bodies.length;
+  document.getElementById("sN").textContent = String(n);
+  document.getElementById("sNodes").textContent = String(countNodes(lastRoot));
+  if (ops > 0) {
+    document.getElementById("sOps").textContent = ops.toLocaleString();
+    document.getElementById("sSpeed").textContent = ((n * (n - 1)) / ops).toFixed(2) + "x";
+  }
+  requestAnimationFrame(frame);
+}
+
+cv.addEventListener("click", evt => {
+  const r = cv.getBoundingClientRect();
+  const x = (evt.clientX - r.left) * (cv.width / r.width);
+  const y = (evt.clientY - r.top) * (cv.height / r.height);
+  if (bodies.length < 480) {
+    spawnCluster(x, y, 0, 0, 28, 45, 16, "#f5b942");
+  }
+});
+
+document.getElementById("btnSpiral").addEventListener("click", () => { ctx.clearRect(0,0,cv.width,cv.height); initTwin(); });
+document.getElementById("btnDisk").addEventListener("click", () => { ctx.clearRect(0,0,cv.width,cv.height); initDisk(); });
+document.getElementById("btnTree").addEventListener("click", e => {
+  showTree = !showTree;
+  e.target.textContent = "Show Quadtree: " + (showTree ? "ON" : "OFF");
+  e.target.classList.toggle("active", showTree);
+});
+document.getElementById("btnPause").addEventListener("click", e => {
+  paused = !paused;
+  e.target.textContent = paused ? "Resume" : "Pause";
+});
+document.getElementById("slTheta").addEventListener("input", e => {
+  theta = parseInt(e.target.value, 10) / 100.0;
+  document.getElementById("lblTheta").textContent = theta.toFixed(2);
+});
+
+initTwin();
+frame();
+</script>
+</body>
+</html>

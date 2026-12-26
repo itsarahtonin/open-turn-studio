@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,734 - Sleator-Tarjan Splay Tree & Working-Set Studio</title>
+<style>
+  :root { --bg:#0d1018; --card:#151a26; --b:#273049; --ink:#edf2ff; --mut:#9aa8c7; --gold:#f6c453; --cyan:#4fd1ff; --eme:#4ee09c; --rose:#ff729f; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:'Segoe UI',system-ui,sans-serif; background:var(--bg); color:var(--ink); padding:20px; }
+  .wrap { max-width:1080px; margin:0 auto; }
+  h1 { margin:0 0 4px; color:var(--cyan); font-size:25px; }
+  .sub { color:var(--mut); font-size:14px; margin:0 0 14px; }
+  .bar { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:12px; }
+  button { background:#1d2436; color:var(--ink); border:1px solid var(--b); border-radius:8px; padding:7px 12px; font-weight:600; cursor:pointer; font-size:13px; }
+  button:hover, button.hi { background:var(--cyan); color:#0d1018; border-color:var(--cyan); }
+  canvas { width:100%; height:440px; background:#090c12; border:1px solid var(--b); border-radius:12px; display:block; cursor:pointer; }
+  .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin-top:12px; }
+  .stat { background:var(--card); border:1px solid var(--b); border-radius:10px; padding:10px; text-align:center; }
+  .stat b { display:block; font-size:19px; color:var(--gold); }
+  .stat span { font-size:12px; color:var(--mut); }
+  .log { margin-top:10px; background:var(--card); border:1px solid var(--b); border-radius:10px; padding:10px 14px; font-family:Consolas,monospace; font-size:13px; color:#d8e3ff; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Sleator-Tarjan Splay Tree &amp; Working-Set Locality Studio</h1>
+  <p class="sub">Act 1,734: Click ANY node to splay it to the root via Zig / Zig-Zig / Zig-Zag rotations, or run a 4-Key Hot Working-Set Burst to watch hot nodes cluster near depth 1-3!</p>
+
+  <div class="bar">
+    <button id="btnBalanced">Reset Balanced (25 Keys)</button>
+    <button id="btnChain">Build Worst-Case Chain</button>
+    <button class="hi" id="btnHotBurst">Run 40 Hot-Set Queries ({4, 11, 18, 23})</button>
+    <button id="btnSeqScan">Sequential Scan (1 -> 25)</button>
+  </div>
+
+  <canvas id="cv" width="1040" height="440"></canvas>
+
+  <div class="stats">
+    <div class="stat"><b id="stLast">-</b><span>Last Splayed Key</span></div>
+    <div class="stat"><b id="stRots">0</b><span>Last Splay Rotations</span></div>
+    <div class="stat"><b id="stAvgDepth">-</b><span>Avg Depth (All 25)</span></div>
+    <div class="stat"><b id="stHotDepth">-</b><span>Avg Hot-Set Depth</span></div>
+  </div>
+  <div class="log" id="log">Click any node in the tree to splay it to the root! Hot Working Set keys {4, 11, 18, 23} glow gold.</div>
+</div>
+
+<script>
+const HOT = new Set([4, 11, 18, 23]);
+let root = null;
+let nodesPos = [];
+let lastMoves = [];
+let lastKey = null;
+
+function mk(key) { return { key, l: null, r: null, p: null }; }
+
+function rotLeft(x) {
+  const y = x.r;
+  x.r = y.l; if (y.l) y.l.p = x;
+  y.p = x.p;
+  if (!x.p) root = y;
+  else if (x === x.p.l) x.p.l = y;
+  else x.p.r = y;
+  y.l = x; x.p = y;
+}
+function rotRight(x) {
+  const y = x.l;
+  x.l = y.r; if (y.r) y.r.p = x;
+  y.p = x.p;
+  if (!x.p) root = y;
+  else if (x === x.p.l) x.p.l = y;
+  else x.p.r = y;
+  y.r = x; x.p = y;
+}
+
+function splayNode(x) {
+  const moves = [];
+  while (x.p) {
+    const p = x.p, g = p.p;
+    if (!g) {
+      if (x === p.l) { rotRight(p); moves.push('Zig-R'); }
+      else { rotLeft(p); moves.push('Zig-L'); }
+    } else if (x === p.l && p === g.l) {
+      rotRight(g); rotRight(p); moves.push('Zig-Zig-RR');
+    } else if (x === p.r && p === g.r) {
+      rotLeft(g); rotLeft(p); moves.push('Zig-Zig-LL');
+    } else if (x === p.r && p === g.l) {
+      rotLeft(p); rotRight(g); moves.push('Zig-Zag-LR');
+    } else {
+      rotRight(p); rotLeft(g); moves.push('Zig-Zag-RL');
+    }
+  }
+  return moves;
+}
+
+function findNode(k) {
+  let c = root;
+  while (c) {
+    if (k === c.key) return c;
+    c = k < c.key ? c.l : c.r;
+  }
+  return null;
+}
+
+function buildBalanced(lo, hi, parent) {
+  if (lo > hi) return null;
+  const mid = (lo + hi) >> 1;
+  const n = mk(mid);
+  n.p = parent;
+  n.l = buildBalanced(lo, mid - 1, n);
+  n.r = buildBalanced(mid + 1, hi, n);
+  return n;
+}
+
+function buildChain() {
+  root = mk(1);
+  let c = root;
+  for (let k = 2; k <= 25; k++) {
+    const nxt = mk(k);
+    c.r = nxt; nxt.p = c; c = nxt;
+  }
+  lastKey = null; lastMoves = [];
+  render('Built degenerate 25-node right chain (depth 25!). Click 25 to see Zig-Zig halve its depth in one splay!');
+}
+
+function layout() {
+  nodesPos = [];
+  let idx = 0;
+  const maxD = { v: 1 };
+  function dfs(n, d) {
+    if (!n) return;
+    dfs(n.l, d + 1);
+    if (d > maxD.v) maxD.v = d;
+    nodesPos.push({ node: n, order: idx++, depth: d });
+    dfs(n.r, d + 1);
+  }
+  dfs(root, 0);
+  const w = 1040, h = 440;
+  const dy = Math.min(46, (h - 70) / Math.max(1, maxD.v));
+  const map = new Map();
+  nodesPos.forEach(item => {
+    item.x = 40 + (item.order / Math.max(1, nodesPos.length - 1)) * (w - 80);
+    item.y = 36 + item.depth * dy;
+    map.set(item.node, item);
+  });
+  return map;
+}
+
+function render(msg) {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const map = layout();
+
+  // Edges
+  ctx.strokeStyle = '#334162'; ctx.lineWidth = 2;
+  nodesPos.forEach(it => {
+    if (it.node.l) {
+      const ch = map.get(it.node.l);
+      ctx.beginPath(); ctx.moveTo(it.x, it.y); ctx.lineTo(ch.x, ch.y); ctx.stroke();
+    }
+    if (it.node.r) {
+      const ch = map.get(it.node.r);
+      ctx.beginPath(); ctx.moveTo(it.x, it.y); ctx.lineTo(ch.x, ch.y); ctx.stroke();
+    }
+  });
+
+  // Nodes
+  let sumAll = 0, sumHot = 0, hotCnt = 0;
+  nodesPos.forEach(it => {
+    sumAll += it.depth + 1;
+    if (HOT.has(it.node.key)) { sumHot += it.depth + 1; hotCnt++; }
+    const isHot = HOT.has(it.node.key);
+    const isRoot = it.node === root;
+    ctx.beginPath();
+    ctx.arc(it.x, it.y, isRoot ? 17 : 14, 0, Math.PI * 2);
+    ctx.fillStyle = isRoot ? '#4ee09c' : (isHot ? '#f6c453' : '#1f2940');
+    ctx.fill();
+    ctx.lineWidth = isHot || isRoot ? 2.5 : 1.5;
+    ctx.strokeStyle = isRoot ? '#ffffff' : (isHot ? '#ffe89e' : '#4fd1ff');
+    ctx.stroke();
+
+    ctx.fillStyle = (isRoot || isHot) ? '#0d1018' : '#edf2ff';
+    ctx.font = 'bold 12px Segoe UI';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(String(it.node.key), it.x, it.y);
+  });
+
+  document.getElementById('stLast').textContent = lastKey === null ? '-' : String(lastKey);
+  document.getElementById('stRots').textContent = String(lastMoves.reduce((a, m) => a + (m.startsWith('Zig-') && m.length > 5 ? 2 : 1), 0));
+  document.getElementById('stAvgDepth').textContent = (sumAll / nodesPos.length).toFixed(2);
+  document.getElementById('stHotDepth').textContent = (sumHot / Math.max(1, hotCnt)).toFixed(2);
+  if (msg) document.getElementById('log').textContent = msg;
+}
+
+document.getElementById('cv').addEventListener('click', e => {
+  const rect = e.target.getBoundingClientRect();
+  const mx = (e.clientX - rect.left) * (1040 / rect.width);
+  const my = (e.clientY - rect.top) * (440 / rect.height);
+  for (const it of nodesPos) {
+    if (Math.hypot(mx - it.x, my - it.y) <= 18) {
+      lastKey = it.node.key;
+      lastMoves = splayNode(it.node);
+      render(`Splayed key ${lastKey} to root! Steps: [${lastMoves.join(' -> ') || 'Already root'}]`);
+      return;
+    }
+  }
+});
+
+document.getElementById('btnBalanced').onclick = () => {
+  root = buildBalanced(1, 25, null);
+  lastKey = null; lastMoves = [];
+  render('Reset to balanced 25-node BST (height 5). Click any node to watch Splay rotations!');
+};
+document.getElementById('btnChain').onclick = buildChain;
+document.getElementById('btnHotBurst').onclick = () => {
+  const hotArr = [4, 11, 18, 23];
+  let totalSteps = 0;
+  for (let i = 0; i < 40; i++) {
+    const k = hotArr[i % 4];
+    const nd = findNode(k);
+    lastKey = k;
+    lastMoves = splayNode(nd);
+    totalSteps += lastMoves.length + 1;
+  }
+  render(`Ran 40 Hot-Set queries on {4, 11, 18, 23}: avg ${(totalSteps / 40).toFixed(2)} rotation steps! Notice all 4 gold keys now hover right at the root!`);
+};
+document.getElementById('btnSeqScan').onclick = () => {
+  let rots = 0;
+  for (let k = 1; k <= 25; k++) {
+    const nd = findNode(k);
+    lastKey = k;
+    lastMoves = splayNode(nd);
+    rots += lastMoves.reduce((a, m) => a + (m.length > 5 ? 2 : 1), 0);
+  }
+  render(`Sequential scan 1..25 complete in ${rots} total rotations (${(rots / 25).toFixed(2)} rots/access -> O(1) amortized Tarjan Sequential Theorem!)`);
+};
+
+root = buildBalanced(1, 25, null);
+render();
+</script>
+</body>
+</html>

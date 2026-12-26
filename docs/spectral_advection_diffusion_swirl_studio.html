@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,427 - 2D Semi-Lagrangian Advection-Diffusion Vortex Dye &amp; Entropy Studio</title>
+<style>
+  :root { --bg:#070c17; --panel:#10192c; --ink:#ecf3ff; --muted:#91a7cc; --accent:#38bdf8; --gold:#f59e0b; --mint:#34d399; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:radial-gradient(circle at top,#14233f,#060a13 74%); color:var(--ink); min-height:100vh; padding:18px; }
+  .wrap { max-width:1120px; margin:0 auto; }
+  header { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:1px solid #223456; padding-bottom:12px; margin-bottom:14px; flex-wrap:wrap; gap:10px; }
+  h1 { font-size:1.32rem; color:var(--accent); }
+  .sub { font-size:.85rem; color:var(--muted); margin-top:4px; }
+  .grid { display:grid; grid-template-columns:1fr 315px; gap:14px; }
+  @media (max-width:880px){ .grid{ grid-template-columns:1fr; } }
+  .card { background:rgba(16,25,44,.93); border:1px solid #233659; border-radius:12px; padding:14px; box-shadow:0 12px 30px rgba(0,0,0,.45); }
+  canvas { width:100%; height:auto; display:block; border-radius:8px; background:#040812; border:1px solid #1d2f52; cursor:crosshair; }
+  .ctrl { display:flex; flex-direction:column; gap:11px; }
+  label { display:flex; justify-content:space-between; font-size:.82rem; color:var(--muted); margin-bottom:4px; }
+  label strong { color:var(--ink); }
+  input[type=range] { width:100%; accent-color:var(--accent); }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:7px; }
+  button { background:#182642; color:var(--ink); border:1px solid #2c446e; border-radius:8px; padding:8px 9px; font-size:.78rem; font-weight:600; cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  button.active { background:linear-gradient(135deg,#0284c7,#2563eb); border-color:#7dd3fc; }
+  .metrics { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .m { background:#0b1324; border:1px solid #1d2f52; border-radius:8px; padding:8px 10px; }
+  .m .k { font-size:.69rem; color:var(--muted); text-transform:uppercase; }
+  .m .v { font-size:.96rem; font-weight:700; color:var(--mint); margin-top:2px; font-variant-numeric:tabular-nums; }
+  .note { font-size:.77rem; color:var(--muted); line-height:1.46; background:#0b1324; border-left:3px solid var(--gold); padding:9px 10px; border-radius:6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,427: 2D Incompressible Vortex Advection-Diffusion &amp; Mixing Studio</h1>
+      <div class="sub">Divergence-free Taylor-Green vortex flow stirring paintable dye plumes: drag to inject dye and watch scalar variance decay under advection + diffusion.</div>
+    </div>
+    <div style="font-size:.8rem;color:var(--gold);font-weight:700;">Drag canvas to inject luminous dye</div>
+  </header>
+  <div class="grid">
+    <div class="card">
+      <canvas id="cv" width="560" height="560"></canvas>
+    </div>
+    <div class="card ctrl">
+      <div>
+        <label><span>Vortex Swirl Speed</span><strong id="vVal">1.40</strong></label>
+        <input id="vSl" type="range" min="0.0" max="3.0" step="0.1" value="1.4">
+      </div>
+      <div>
+        <label><span>Diffusivity (nu)</span><strong id="dVal">0.08</strong></label>
+        <input id="dSl" type="range" min="0.00" max="0.45" step="0.01" value="0.08">
+      </div>
+      <div class="btns">
+        <button id="fTaylor" class="active">Taylor-Green Cells</button>
+        <button id="fSwirl">Single Swirl Vortex</button>
+        <button id="pauseBtn">Pause</button>
+        <button id="resetBtn">Reset Plumes</button>
+      </div>
+      <div class="metrics">
+        <div class="m"><div class="k">Total Dye Mass</div><div id="mMass" class="v">0.00</div></div>
+        <div class="m"><div class="k">Scalar Variance</div><div id="mVar" class="v" style="color:var(--gold)">0.000</div></div>
+        <div class="m"><div class="k">Peak Conc.</div><div id="mMax" class="v" style="color:var(--accent)">0.00</div></div>
+        <div class="m"><div class="k">Flow Regime</div><div id="mFlow" class="v">CELLS</div></div>
+      </div>
+      <div class="note">
+        <strong>Shear-Enhanced Mixing:</strong> Stretching dye filaments in an incompressible vortex (<code>div v = 0</code>) steepens concentration gradients <code>|grad u|</code>, accelerating diffusive variance dissipation <code>d/dt ||u||^2 = -2*nu*||grad u||^2</code>!
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const N = 128;
+const off = document.createElement('canvas'); off.width = N; off.height = N;
+const octx = off.getContext('2d');
+const img = octx.createImageData(N, N);
+let u = new Float32Array(N * N), u2 = new Float32Array(N * N);
+let flowMode = 'taylor', paused = false, painting = false;
+const vSl = document.getElementById('vSl'), dSl = document.getElementById('dSl');
+
+function velocity(gx, gy) {
+  const x = (gx / N) * Math.PI * 2, y = (gy / N) * Math.PI * 2;
+  const spd = parseFloat(vSl.value);
+  if (flowMode === 'taylor') {
+    return [spd * Math.sin(x) * Math.cos(y), -spd * Math.cos(x) * Math.sin(y)];
+  }
+  const rx = gx - N * 0.5, ry = gy - N * 0.5;
+  const r = Math.hypot(rx, ry) + 1e-6;
+  const w = spd * 1.4 * Math.exp(-r * r / (N * N * 0.14));
+  return [-ry * w * 0.045, rx * w * 0.045];
+}
+
+function addBlob(cx, cy, rad, amp) {
+  for (let dy = -rad; dy <= rad; dy++) {
+    for (let dx = -rad; dx <= rad; dx++) {
+      const r2 = dx * dx + dy * dy;
+      if (r2 <= rad * rad) {
+        const x = (cx + dx + N) % N, y = (cy + dy + N) % N;
+        u[y * N + x] = Math.min(1.5, u[y * N + x] + amp * Math.exp(-r2 / (rad * rad * 0.45)));
+      }
+    }
+  }
+}
+
+function resetPlumes() {
+  u.fill(0);
+  addBlob(Math.round(N * 0.30), Math.round(N * 0.35), 14, 1.0);
+  addBlob(Math.round(N * 0.70), Math.round(N * 0.65), 14, 1.0);
+  addBlob(Math.round(N * 0.50), Math.round(N * 0.25), 10, 0.9);
+}
+
+function bilerp(arr, x, y) {
+  const xm = ((x % N) + N) % N, ym = ((y % N) + N) % N;
+  const x0 = Math.floor(xm), y0 = Math.floor(ym);
+  const x1 = (x0 + 1) % N, y1 = (y0 + 1) % N;
+  const fx = xm - x0, fy = ym - y0;
+  const v00 = arr[y0 * N + x0], v10 = arr[y0 * N + x1];
+  const v01 = arr[y1 * N + x0], v11 = arr[y1 * N + x1];
+  return (1 - fy) * ((1 - fx) * v00 + fx * v10) + fy * ((1 - fx) * v01 + fx * v11);
+}
+
+function stepPDE() {
+  const dt = 0.65;
+  const nu = parseFloat(dSl.value);
+  // 1. Unconditionally stable Semi-Lagrangian advection
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const [vx, vy] = velocity(x, y);
+      const px = x - vx * dt, py = y - vy * dt;
+      u2[y * N + x] = bilerp(u, px, py);
+    }
+  }
+  // 2. Explicit conservative periodic diffusion
+  const alpha = nu * 0.45;
+  for (let y = 0; y < N; y++) {
+    const ym = ((y - 1 + N) % N) * N, y0 = y * N, yp = ((y + 1) % N) * N;
+    for (let x = 0; x < N; x++) {
+      const xm = (x - 1 + N) % N, xp = (x + 1) % N;
+      const c = u2[y0 + x];
+      const lap = u2[y0 + xm] + u2[y0 + xp] + u2[ym + x] + u2[yp + x] - 4 * c;
+      u[y0 + x] = Math.max(0, c + alpha * lap);
+    }
+  }
+}
+
+function render() {
+  const data = img.data;
+  let sum = 0, sum2 = 0, mx = 0;
+  for (let i = 0; i < N * N; i++) {
+    const val = u[i];
+    sum += val; sum2 += val * val;
+    if (val > mx) mx = val;
+    const t = Math.min(1, val * 1.15);
+    const p = i * 4;
+    data[p] = Math.round(8 + 247 * Math.pow(t, 1.5));
+    data[p + 1] = Math.round(14 + 215 * Math.pow(t, 0.72));
+    data[p + 2] = Math.round(32 + 210 * Math.sin(t * Math.PI * 0.75 + 0.15));
+    data[p + 3] = 255;
+  }
+  octx.putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(off, 0, 0, cv.width, cv.height);
+  const mean = sum / (N * N);
+  const vari = Math.max(0, sum2 / (N * N) - mean * mean);
+  document.getElementById('mMass').textContent = (sum / 100).toFixed(2);
+  document.getElementById('mVar').textContent = vari.toFixed(4);
+  document.getElementById('mMax').textContent = mx.toFixed(2);
+}
+
+function paint(ev) {
+  const rect = cv.getBoundingClientRect();
+  const gx = Math.floor(((ev.clientX - rect.left) / rect.width) * N);
+  const gy = Math.floor(((ev.clientY - rect.top) / rect.height) * N);
+  addBlob(gx, gy, 7, 0.85);
+}
+
+cv.addEventListener('pointerdown', (e) => { painting = true; paint(e); });
+cv.addEventListener('pointermove', (e) => { if (painting) paint(e); });
+window.addEventListener('pointerup', () => { painting = false; });
+vSl.addEventListener('input', () => { document.getElementById('vVal').textContent = parseFloat(vSl.value).toFixed(2); });
+dSl.addEventListener('input', () => { document.getElementById('dVal').textContent = parseFloat(dSl.value).toFixed(2); });
+document.getElementById('fTaylor').addEventListener('click', (e) => {
+  flowMode = 'taylor'; e.target.classList.add('active'); document.getElementById('fSwirl').classList.remove('active');
+  document.getElementById('mFlow').textContent = 'CELLS';
+});
+document.getElementById('fSwirl').addEventListener('click', (e) => {
+  flowMode = 'swirl'; e.target.classList.add('active'); document.getElementById('fTaylor').classList.remove('active');
+  document.getElementById('mFlow').textContent = 'VORTEX';
+});
+document.getElementById('pauseBtn').addEventListener('click', (e) => {
+  paused = !paused; e.target.textContent = paused ? 'Resume' : 'Pause';
+});
+document.getElementById('resetBtn').addEventListener('click', resetPlumes);
+
+resetPlumes();
+function loop() {
+  if (!paused) { stepPDE(); stepPDE(); }
+  render();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

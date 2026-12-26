@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CCCXCI — Wavelet Multiresolution, Scalogram &amp; FFT Compression Lab</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --panel: #0e1628;
+    --border: #1e2e4c;
+    --text: #e6eefc;
+    --muted: #8ea5ce;
+    --cyan: #38bdf8;
+    --gold: #f59e0b;
+    --coral: #fb7185;
+    --emerald: #34d399;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 18px;
+    background: radial-gradient(circle at 20% 0%, #122142 0%, var(--bg) 68%);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  .wrap { max-width: 1140px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+    gap: 10px; margin-bottom: 14px;
+  }
+  h1 { margin: 0; font-size: 1.32rem; }
+  .badge {
+    font-size: 0.78rem; color: var(--cyan); background: rgba(56,189,248,0.13);
+    border: 1px solid rgba(56,189,248,0.38); padding: 3px 9px; border-radius: 999px;
+  }
+  .sub { color: var(--muted); font-size: 0.87rem; margin-top: 3px; }
+  .grid { display: grid; grid-template-columns: 1fr 300px; gap: 14px; align-items: start; }
+  @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px; box-shadow: 0 10px 28px rgba(0,0,0,0.35);
+  }
+  canvas {
+    width: 100%; height: auto; display: block;
+    border-radius: 8px; border: 1px solid #223557; background: #050912;
+  }
+  canvas#sig { aspect-ratio: 16 / 7; }
+  canvas#scalo { aspect-ratio: 16 / 5.2; margin-top: 10px; }
+  .controls { display: flex; flex-direction: column; gap: 10px; }
+  .sec-title { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 4px; }
+  .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button {
+    background: #162441; color: var(--text); border: 1px solid #293e66;
+    border-radius: 7px; padding: 7px 8px; font-size: 0.8rem; cursor: pointer;
+  }
+  button:hover { border-color: var(--cyan); background: #1e3157; }
+  button.active { background: rgba(56,189,248,0.22); border-color: var(--cyan); font-weight: 600; }
+  .slider-row { font-size: 0.8rem; }
+  .slider-head { display: flex; justify-content: space-between; color: var(--muted); }
+  .slider-head span:last-child { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: var(--cyan); margin-top: 3px; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .st { background: #0a1020; border: 1px solid #1b2a47; border-radius: 7px; padding: 6px 8px; }
+  .st .k { font-size: 0.69rem; color: var(--muted); }
+  .st .v { font-size: 0.9rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .hint { font-size: 0.77rem; color: var(--muted); line-height: 1.45; border-top: 1px solid var(--border); padding-top: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Wavelet Multiresolution, Time&ndash;Scale Scalogram &amp; FFT Race</h1>
+      <div class="sub">Real-time Mallat Pyramid DWT (Haar &amp; Daubechies D4) vs. Global FFT &mdash; watch wavelets nail sharp localized transients without Gibbs ringing!</div>
+    </div>
+    <span class="badge">Act CCCXCI (391)</span>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; font-size:0.8rem; margin-bottom:6px; color:var(--muted);">
+        <span><strong style="color:var(--text)">Signal Reconstruction</strong> (N = 256)</span>
+        <span><span style="color:#94a3b8">&#9644; True</span> &bull; <span style="color:var(--emerald)">&#9644; Wavelet</span> &bull; <span style="color:var(--coral)">&#9644; FFT</span></span>
+      </div>
+      <canvas id="sig" width="760" height="332"></canvas>
+      <div style="display:flex; justify-content:space-between; font-size:0.78rem; margin-top:9px; margin-bottom:5px; color:var(--muted);">
+        <span><strong style="color:var(--text)">Dyadic Time&ndash;Scale Scalogram</strong> (Coarse Approx top &rarr; Fine Detail bottom)</span>
+        <span>Bright Gold = Surviving Coefficients &bull; Dark = Zeroed</span>
+      </div>
+      <canvas id="scalo" width="760" height="245"></canvas>
+    </div>
+
+    <div class="card controls">
+      <div>
+        <div class="sec-title">Test Signal</div>
+        <div class="btn-grid">
+          <button id="s-glitch" class="active">Ramp + Glitch</button>
+          <button id="s-heavy">HeavySine</button>
+          <button id="s-chirp">LIGO Chirp</button>
+          <button id="s-blocks">Step Blocks</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="sec-title">Wavelet Basis &amp; Mode</div>
+        <div class="btn-grid">
+          <button id="b-db4" class="active">Daubechies D4</button>
+          <button id="b-haar">Haar (db1)</button>
+          <button id="m-comp" class="active">Top-K% Compress</button>
+          <button id="m-den">VisuShrink Denoise</button>
+        </div>
+      </div>
+
+      <div class="slider-row" id="row-keep">
+        <div class="slider-head"><span>Keep Top Coefficients K</span><span id="lbl-k">24 / 256 (9.4%)</span></div>
+        <input id="sl-k" type="range" min="6" max="128" step="2" value="24" />
+      </div>
+
+      <div class="slider-row" id="row-noise">
+        <div class="slider-head"><span>AWGN Noise &sigma;</span><span id="lbl-sig">0.55</span></div>
+        <input id="sl-sig" type="range" min="0.00" max="1.20" step="0.05" value="0.55" />
+      </div>
+
+      <div class="stats">
+        <div class="st"><div class="k">Wavelet MSE</div><div class="v" id="st-wmse" style="color:var(--emerald)">--</div></div>
+        <div class="st"><div class="k">Global FFT MSE</div><div class="v" id="st-fmse" style="color:var(--coral)">--</div></div>
+        <div class="st"><div class="k">Wavelet Advantage</div><div class="v" id="st-gain" style="color:var(--gold)">--</div></div>
+        <div class="st"><div class="k">Kept Coeffs</div><div class="v" id="st-kept">--</div></div>
+      </div>
+
+      <div class="hint" id="desc">
+        <strong>Why Wavelets beat FFT on transients:</strong> Each FFT sine wave spans the entire signal, so truncating high frequencies smears Gibbs ringing everywhere. Daubechies D4 wavelets are localized in both time <em>and</em> scale — spending coefficients ONLY where jumps occur!
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const N = 256, LEVELS = 6;
+  const SQ2 = Math.SQRT2, SQ3 = Math.sqrt(3);
+  const HAAR_H = [1 / SQ2, 1 / SQ2];
+  const HAAR_G = [1 / SQ2, -1 / SQ2];
+  const DB4_H = [
+    (1 + SQ3) / (4 * SQ2),
+    (3 + SQ3) / (4 * SQ2),
+    (3 - SQ3) / (4 * SQ2),
+    (1 - SQ3) / (4 * SQ2)
+  ];
+  const DB4_G = [DB4_H[3], -DB4_H[2], DB4_H[1], -DB4_H[0]];
+
+  const sigC = document.getElementById('sig');
+  const sctx = sigC.getContext('2d');
+  const scC = document.getElementById('scalo');
+  const cctx = scC.getContext('2d');
+
+  let sigKind = 'glitch';
+  let basis = 'db4';
+  let mode = 'comp'; // 'comp' | 'den'
+  let keepK = 24;
+  let noiseSigma = 0.55;
+
+  // Fixed Gaussian noise template so sliders update smoothly without jitter
+  let seed = 391;
+  function rand() { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
+  const unitNoise = new Float64Array(N);
+  for (let i = 0; i < N; i += 2) {
+    const u1 = Math.max(1e-9, rand()), u2 = rand();
+    const r = Math.sqrt(-2 * Math.log(u1));
+    unitNoise[i] = r * Math.cos(2 * Math.PI * u2);
+    unitNoise[i + 1] = r * Math.sin(2 * Math.PI * u2);
+  }
+
+  function makeSignal(kind) {
+    const x = new Float64Array(N);
+    for (let i = 0; i < N; i++) {
+      const t = i / N;
+      if (kind === 'glitch') {
+        let v = 1.4 * Math.sin(2 * Math.PI * t);
+        if (t >= 0.25 && t < 0.62) v += 2.2 * (t - 0.25) / 0.37;
+        if (t >= 0.62) v -= 1.3;
+        v += 2.5 * Math.exp(-(((t - 0.80) / 0.013) ** 2));
+        x[i] = v;
+      } else if (kind === 'heavy') {
+        x[i] = 2.4 * Math.sin(4 * Math.PI * t) - (t > 0.30 ? 0.7 : -0.7) - (t < 0.72 ? 0.7 : -0.7);
+      } else if (kind === 'chirp') {
+        const env = Math.exp(-(((t - 0.68) / 0.22) ** 2));
+        x[i] = 2.8 * env * Math.sin(2 * Math.PI * (3 * t + 26 * t * t * t));
+      } else {
+        x[i] = (t > 0.14 ? 2.1 : 0) - (t > 0.32 ? 3.2 : 0) + (t > 0.55 ? 2.6 : 0) - (t > 0.78 ? 1.5 : 0);
+      }
+    }
+    return x;
+  }
+
+  function dwtStep(x, h, g) {
+    const n = x.length, half = n >> 1, L = h.length;
+    const a = new Float64Array(half), d = new Float64Array(half);
+    for (let i = 0; i < half; i++) {
+      let sa = 0, sd = 0;
+      const base = 2 * i;
+      for (let k = 0; k < L; k++) {
+        const v = x[(base + k) % n];
+        sa += h[k] * v;
+        sd += g[k] * v;
+      }
+      a[i] = sa; d[i] = sd;
+    }
+    return [a, d];
+  }
+
+  function idwtStep(a, d, h, g) {
+    const half = a.length, n = half << 1, L = h.length;
+    const out = new Float64Array(n);
+    for (let i = 0; i < half; i++) {
+      const base = 2 * i, ai = a[i], di = d[i];
+      for (let k = 0; k < L; k++) {
+        out[(base + k) % n] += h[k] * ai + g[k] * di;
+      }
+    }
+    return out;
+  }
+
+  function dwtFull(x, h, g) {
+    let cur = x;
+    const dets = [];
+    for (let lv = 0; lv < LEVELS; lv++) {
+      const [a, d] = dwtStep(cur, h, g);
+      dets.push(d);
+      cur = a;
+    }
+    return { approx: cur, details: dets };
+  }
+
+  function idwtFull(approx, details, h, g) {
+    let cur = approx;
+    for (let lv = details.length - 1; lv >= 0; lv--) {
+      cur = idwtStep(cur, details[lv], h, g);
+    }
+    return cur;
+  }
+
+  // Radix-2 FFT (real & imag arrays)
+  function fft(reIn, imIn, inv) {
+    const n = reIn.length;
+    const re = Float64Array.from(reIn);
+    const im = Float64Array.from(imIn);
+    for (let i = 1, j = 0; i < n; i++) {
+      let bit = n >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) {
+        [re[i], re[j]] = [re[j], re[i]];
+        [im[i], im[j]] = [im[j], im[i]];
+      }
+    }
+    for (let len = 2; len <= n; len <<= 1) {
+      const ang = (2 * Math.PI / len) * (inv ? 1 : -1);
+      const wRe = Math.cos(ang), wIm = Math.sin(ang);
+      for (let i = 0; i < n; i += len) {
+        let cRe = 1, cIm = 0;
+        for (let k = 0; k < len >> 1; k++) {
+          const uRe = re[i + k], uIm = im[i + k];
+          const vRe = re[i + k + (len >> 1)] * cRe - im[i + k + (len >> 1)] * cIm;
+          const vIm = re[i + k + (len >> 1)] * cIm + im[i + k + (len >> 1)] * cRe;
+          re[i + k] = uRe + vRe; im[i + k] = uIm + vIm;
+          re[i + k + (len >> 1)] = uRe - vRe; im[i + k + (len >> 1)] = uIm - vIm;
+          const nRe = cRe * wRe - cIm * wIm;
+          cIm = cRe * wIm + cIm * wRe; cRe = nRe;
+        }
+      }
+    }
+    if (inv) { for (let i = 0; i < n; i++) { re[i] /= n; im[i] /= n; } }
+    return [re, im];
+  }
+
+  function mse(a, b) {
+    let s = 0;
+    for (let i = 0; i < a.length; i++) { const d = a[i] - b[i]; s += d * d; }
+    return s / a.length;
+  }
+
+  function update() {
+    const clean = makeSignal(sigKind);
+    const input = new Float64Array(N);
+    for (let i = 0; i < N; i++) {
+      input[i] = mode === 'den' ? clean[i] + noiseSigma * unitNoise[i] : clean[i];
+    }
+
+    const h = basis === 'db4' ? DB4_H : HAAR_H;
+    const g = basis === 'db4' ? DB4_G : HAAR_G;
+    const { approx, details } = dwtFull(input, h, g);
+
+    let keptApprox = Float64Array.from(approx);
+    let keptDetails = details.map(d => Float64Array.from(d));
+    let keptCount = 0;
+    let recFft = null;
+
+    if (mode === 'comp') {
+      // Flatten wavelet coeffs and keep top keepK by magnitude
+      const flat = [];
+      for (let i = 0; i < approx.length; i++) flat.push({ mag: Math.abs(approx[i]), lv: -1, idx: i });
+      for (let lv = 0; lv < LEVELS; lv++) {
+        for (let i = 0; i < details[lv].length; i++) {
+          flat.push({ mag: Math.abs(details[lv][i]), lv, idx: i });
+        }
+      }
+      flat.sort((a, b) => b.mag - a.mag);
+      keptApprox.fill(0);
+      keptDetails.forEach(d => d.fill(0));
+      for (let k = 0; k < keepK; k++) {
+        const it = flat[k];
+        if (it.lv === -1) keptApprox[it.idx] = approx[it.idx];
+        else keptDetails[it.lv][it.idx] = details[it.lv][it.idx];
+      }
+      keptCount = keepK;
+
+      // Global FFT top-K
+      const [fRe, fIm] = fft(input, new Float64Array(N), false);
+      const fIdx = Array.from({ length: N }, (_, i) => i)
+        .sort((a, b) => (fRe[b] ** 2 + fIm[b] ** 2) - (fRe[a] ** 2 + fIm[a] ** 2));
+      const tRe = new Float64Array(N), tIm = new Float64Array(N);
+      for (let k = 0; k < keepK; k++) { tRe[fIdx[k]] = fRe[fIdx[k]]; tIm[fIdx[k]] = fIm[fIdx[k]]; }
+      recFft = fft(tRe, tIm, true)[0];
+    } else {
+      // Donoho-Johnstone VisuShrink soft-thresholding using MAD on finest detail level
+      const fineAbs = Array.from(details[0], v => Math.abs(v)).sort((a, b) => a - b);
+      const sigHat = fineAbs[fineAbs.length >> 1] / 0.67449;
+      const lam = sigHat * Math.sqrt(2 * Math.log(N));
+      keptCount = approx.length;
+      for (let lv = 0; lv < LEVELS; lv++) {
+        for (let i = 0; i < details[lv].length; i++) {
+          const v = details[lv][i];
+          if (Math.abs(v) <= lam) keptDetails[lv][i] = 0;
+          else { keptDetails[lv][i] = Math.sign(v) * (Math.abs(v) - lam); keptCount++; }
+        }
+      }
+      // Compare against ideal low-pass FFT keeping the same number of bins
+      const [fRe, fIm] = fft(input, new Float64Array(N), false);
+      const tRe = new Float64Array(N), tIm = new Float64Array(N);
+      const halfCut = Math.max(2, Math.floor(keptCount / 2));
+      tRe[0] = fRe[0];
+      for (let k = 1; k <= halfCut && k < N / 2; k++) {
+        tRe[k] = fRe[k]; tIm[k] = fIm[k];
+        tRe[N - k] = fRe[N - k]; tIm[N - k] = fIm[N - k];
+      }
+      recFft = fft(tRe, tIm, true)[0];
+    }
+
+    const recWav = idwtFull(keptApprox, keptDetails, h, g);
+    const wMse = mse(clean, recWav);
+    const fMse = mse(clean, recFft);
+    const rawMse = mse(clean, input);
+
+    document.getElementById('st-wmse').textContent = wMse.toFixed(5);
+    document.getElementById('st-fmse').textContent = fMse.toFixed(5);
+    if (mode === 'comp') {
+      document.getElementById('st-gain').textContent = (fMse / Math.max(wMse, 1e-8)).toFixed(2) + 'x vs FFT';
+    } else {
+      const db = 10 * Math.log10(Math.max(rawMse, 1e-8) / Math.max(wMse, 1e-8));
+      document.getElementById('st-gain').textContent = `+${db.toFixed(1)} dB`;
+    }
+    document.getElementById('st-kept').textContent = `${keptCount} / ${N}`;
+
+    drawSignals(clean, input, recWav, recFft);
+    drawScalogram(keptApprox, keptDetails);
+  }
+
+  function drawSignals(clean, input, recWav, recFft) {
+    const W = sigC.width, H = sigC.height;
+    sctx.fillStyle = '#050912';
+    sctx.fillRect(0, 0, W, H);
+    const padL = 34, padR = 14, padT = 16, padB = 18;
+
+    let lo = Infinity, hi = -Infinity;
+    for (const arr of [clean, recWav, recFft]) {
+      for (let i = 0; i < N; i++) { if (arr[i] < lo) lo = arr[i]; if (arr[i] > hi) hi = arr[i]; }
+    }
+    const margin = Math.max(0.4, (hi - lo) * 0.14);
+    lo -= margin; hi += margin;
+
+    const xOf = i => padL + (i / (N - 1)) * (W - padL - padR);
+    const yOf = v => padT + (1 - (v - lo) / (hi - lo)) * (H - padT - padB);
+
+    // Zero baseline
+    sctx.strokeStyle = 'rgba(148,163,184,0.16)';
+    sctx.beginPath(); sctx.moveTo(padL, yOf(0)); sctx.lineTo(W - padR, yOf(0)); sctx.stroke();
+
+    // Noisy samples as faint dots in denoise mode
+    if (mode === 'den' && noiseSigma > 0) {
+      sctx.fillStyle = 'rgba(148,163,184,0.32)';
+      for (let i = 0; i < N; i++) {
+        sctx.fillRect(xOf(i) - 1, yOf(input[i]) - 1, 2.2, 2.2);
+      }
+    }
+
+    function trace(arr, color, width, dash = []) {
+      sctx.save();
+      sctx.setLineDash(dash);
+      sctx.beginPath();
+      for (let i = 0; i < N; i++) {
+        const x = xOf(i), y = yOf(arr[i]);
+        if (i === 0) sctx.moveTo(x, y); else sctx.lineTo(x, y);
+      }
+      sctx.strokeStyle = color;
+      sctx.lineWidth = width;
+      sctx.stroke();
+      sctx.restore();
+    }
+
+    trace(clean, 'rgba(203, 213, 225, 0.55)', 2.0, [4, 3]);
+    trace(recFft, 'rgba(251, 113, 133, 0.78)', 1.9);
+    trace(recWav, '#34d399', 2.5);
+  }
+
+  function drawScalogram(approx, details) {
+    const W = scC.width, H = scC.height;
+    cctx.fillStyle = '#050912';
+    cctx.fillRect(0, 0, W, H);
+    const padL = 56, padR = 12, padT = 8, padB = 8;
+    const bands = [{ label: 'Approx', arr: approx }];
+    for (let lv = LEVELS - 1; lv >= 0; lv--) {
+      bands.push({ label: `D${lv + 1} (${details[lv].length})`, arr: details[lv] });
+    }
+    const rowH = (H - padT - padB) / bands.length;
+    const plotW = W - padL - padR;
+
+    for (let b = 0; b < bands.length; b++) {
+      const { label, arr } = bands[b];
+      const y = padT + b * rowH;
+      let maxA = 1e-6;
+      for (let i = 0; i < arr.length; i++) if (Math.abs(arr[i]) > maxA) maxA = Math.abs(arr[i]);
+      const cellW = plotW / arr.length;
+
+      for (let i = 0; i < arr.length; i++) {
+        const mag = Math.abs(arr[i]);
+        if (mag === 0) {
+          cctx.fillStyle = '#091020';
+        } else {
+          const t = Math.pow(Math.min(1, mag / maxA), 0.55);
+          const r = Math.round(28 + t * 225);
+          const g = Math.round(62 + t * 145);
+          const bl = Math.round(115 - t * 65);
+          cctx.fillStyle = `rgb(${r},${g},${bl})`;
+        }
+        cctx.fillRect(padL + i * cellW, y + 1, Math.max(1, cellW - 0.6), rowH - 2.5);
+      }
+
+      cctx.fillStyle = '#8ea5ce';
+      cctx.font = '10px system-ui';
+      cctx.fillText(label, 6, y + rowH * 0.65);
+    }
+  }
+
+  ['glitch','heavy','chirp','blocks'].forEach(k => {
+    document.getElementById('s-' + k).addEventListener('click', () => {
+      sigKind = k;
+      ['glitch','heavy','chirp','blocks'].forEach(id => {
+        document.getElementById('s-' + id).classList.toggle('active', id === k);
+      });
+      update();
+    });
+  });
+  ['db4','haar'].forEach(k => {
+    document.getElementById('b-' + k).addEventListener('click', () => {
+      basis = k;
+      document.getElementById('b-db4').classList.toggle('active', k === 'db4');
+      document.getElementById('b-haar').classList.toggle('active', k === 'haar');
+      update();
+    });
+  });
+  function setMode(m) {
+    mode = m;
+    document.getElementById('m-comp').classList.toggle('active', m === 'comp');
+    document.getElementById('m-den').classList.toggle('active', m === 'den');
+    document.getElementById('row-keep').style.display = m === 'comp' ? 'block' : 'none';
+    document.getElementById('row-noise').style.display = m === 'den' ? 'block' : 'none';
+    update();
+  }
+  document.getElementById('m-comp').addEventListener('click', () => setMode('comp'));
+  document.getElementById('m-den').addEventListener('click', () => setMode('den'));
+
+  document.getElementById('sl-k').addEventListener('input', (e) => {
+    keepK = parseInt(e.target.value, 10);
+    document.getElementById('lbl-k').textContent = `${keepK} / ${N} (${(100 * keepK / N).toFixed(1)}%)`;
+    update();
+  });
+  document.getElementById('sl-sig').addEventListener('input', (e) => {
+    noiseSigma = parseFloat(e.target.value);
+    document.getElementById('lbl-sig').textContent = noiseSigma.toFixed(2);
+    update();
+  });
+
+  setMode('comp');
+})();
+</script>
+</body>
+</html>

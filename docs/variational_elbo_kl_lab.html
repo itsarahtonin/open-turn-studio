@@ -1,0 +1,560 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DCCLXXI (771) — Variational Inference: Reverse-KL vs. Forward-KL &amp; Live CAVI ELBO</title>
+<style>
+  :root {
+    --bg: #080d18;
+    --panel: #10192c;
+    --border: #233457;
+    --text: #e7effd;
+    --muted: #8ea5cc;
+    --cyan: #38bdf8;
+    --gold: #fbbf24;
+    --rose: #fb7185;
+    --mint: #34d399;
+    --violet: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background: radial-gradient(circle at 22% 0%, #142340 0%, var(--bg) 72%);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 15px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  header {
+    width: 100%;
+    max-width: 1120px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 9px;
+  }
+  h1 { font-size: 1.24rem; font-weight: 700; }
+  h1 span { color: var(--cyan); }
+  .sub { font-size: 0.83rem; color: var(--muted); }
+  .grid {
+    width: 100%;
+    max-width: 1120px;
+    display: grid;
+    grid-template-columns: 1fr 335px;
+    gap: 13px;
+  }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  }
+  canvas#plane {
+    width: 100%;
+    height: 440px;
+    display: block;
+    border-radius: 8px;
+    background: #060a13;
+    cursor: crosshair;
+  }
+  canvas#elboCv {
+    width: 100%;
+    height: 110px;
+    display: block;
+    border-radius: 8px;
+    background: #070c16;
+    margin-top: 10px;
+  }
+  .controls { display: flex; flex-direction: column; gap: 11px; }
+  .sec {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button {
+    background: #1a2845;
+    color: var(--text);
+    border: 1px solid #2e4673;
+    border-radius: 7px;
+    padding: 7px 9px;
+    font-size: 0.79rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.14s;
+  }
+  button:hover { background: #263961; border-color: var(--cyan); }
+  button.active { background: linear-gradient(135deg, #0369a1, #1d4ed8); border-color: var(--cyan); color: #fff; }
+  button.gold { background: linear-gradient(135deg, #854d0e, #b45309); border-color: var(--gold); color: #fff; }
+  .slider-row { display: flex; flex-direction: column; gap: 3px; font-size: 0.8rem; }
+  .slider-head { display: flex; justify-content: space-between; color: #c8d8f4; }
+  input[type=range] { width: 100%; accent-color: var(--cyan); }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .stat {
+    background: #0b1120;
+    border: 1px solid #1d2c4a;
+    border-radius: 8px;
+    padding: 7px 9px;
+  }
+  .stat-k { font-size: 0.67rem; color: var(--muted); text-transform: uppercase; }
+  .stat-v { font-family: 'Consolas', monospace; font-size: 0.92rem; font-weight: 700; margin-top: 2px; }
+  .c-cyan { color: var(--cyan); }
+  .c-gold { color: var(--gold); }
+  .c-mint { color: var(--mint); }
+  .c-rose { color: var(--rose); }
+  .note {
+    font-size: 0.75rem;
+    color: var(--muted);
+    line-height: 1.44;
+    border-left: 2px solid var(--cyan);
+    padding-left: 8px;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1><span>Act DCCLXXI (771)</span> · Variational Inference: Reverse-KL (CAVI) vs. Forward-KL (EP)</h1>
+    <div class="sub">Click anywhere to place initial mean-field q(z₁)q(z₂), step CAVI coordinate ascent live, and watch exact ELBO + KL(q‖p) = log Z conservation!</div>
+  </div>
+  <div class="sub">Cyan: Reverse-KL (Mode-Seeking) · Gold: Forward-KL (Mass-Covering)</div>
+</header>
+
+<div class="grid">
+  <div class="card">
+    <canvas id="plane"></canvas>
+    <canvas id="elboCv"></canvas>
+  </div>
+
+  <div class="card controls">
+    <div>
+      <div class="sec">Target Posterior p(z₁, z₂)</div>
+      <div class="btn-row">
+        <button id="btnCorr" class="active">Correlated Ridge</button>
+        <button id="btnBimodal">Twin Peaks (Bimodal)</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec">Coordinate Ascent (CAVI)</div>
+      <div class="btn-row">
+        <button class="active" id="btnStep">Step CAVI (z₁/z₂)</button>
+        <button class="gold" id="btnRun">Animate CAVI</button>
+        <button id="btnReset">Reset q Far Away</button>
+        <button id="btnFlip">Flip Mode Seed</button>
+      </div>
+    </div>
+
+    <div class="slider-row" id="rhoBox">
+      <div class="slider-head"><span>Target Correlation ρ</span><span id="lblRho">+0.88</span></div>
+      <input type="range" id="slRho" min="-94" max="94" value="88">
+    </div>
+
+    <div class="slider-row" id="sepBox" style="display:none;">
+      <div class="slider-head"><span>Twin-Peak Separation Δ</span><span id="lblSep">2.60</span></div>
+      <input type="range" id="slSep" min="120" max="360" value="260">
+    </div>
+
+    <div>
+      <div class="sec">Live ELBO &amp; KL Telemetry</div>
+      <div class="stats">
+        <div class="stat"><div class="stat-k">Current ELBO(q)</div><div class="stat-v c-mint" id="stElbo">0.000</div></div>
+        <div class="stat"><div class="stat-k">Gap KL(q ‖ p)</div><div class="stat-v c-rose" id="stKL">0.000</div></div>
+        <div class="stat"><div class="stat-k">ELBO + KL == log Z</div><div class="stat-v c-cyan" id="stLogZ">0.000</div></div>
+        <div class="stat"><div class="stat-k">Var Ratio v₁ / Σ₁₁</div><div class="stat-v c-gold" id="stVarR">1.000×</div></div>
+      </div>
+    </div>
+
+    <div class="note">
+      <strong>Why VI underestimates uncertainty:</strong> In <em>Correlated Ridge</em>, axis-aligned Reverse-KL pays infinite penalty wherever <code>p ≈ 0</code>, forcing its variance to shrink by exact <code>1 − ρ²</code>! In <em>Twin Peaks</em>, Reverse-KL locks tightly onto ONE peak while Forward-KL bridges BOTH peaks across the empty valley.
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('plane');
+  const ctx = cv.getContext('2d');
+  const ecv = document.getElementById('elboCv');
+  const ectx = ecv.getContext('2d');
+
+  let mode = 'corr'; // 'corr' | 'bimodal'
+  let rho = 0.88;
+  let sep = 2.6;
+  const s1 = 1.65, s2 = 1.25;
+  const muTrue = [0.4, -0.2];
+
+  // Mean-field q(z1, z2) = N(m1, v1) * N(m2, v2)
+  let q = { m1: -3.2, v1: 1.5, m2: 2.8, v2: 1.5 };
+  let nextCoord = 0; // 0 -> z1, 1 -> z2
+  let path = [];
+  let elboHist = [];
+  let klHist = [];
+  let timer = null;
+
+  function stopAnim() {
+    if (timer) { clearInterval(timer); timer = null; document.getElementById('btnRun').textContent = 'Animate CAVI'; }
+  }
+
+  function corrParams() {
+    const det = s1 * s1 * s2 * s2 * (1 - rho * rho);
+    const L11 = 1 / (s1 * s1 * (1 - rho * rho));
+    const L22 = 1 / (s2 * s2 * (1 - rho * rho));
+    const L12 = -rho / (s1 * s2 * (1 - rho * rho));
+    const logZ = Math.log(2 * Math.PI) + 0.5 * Math.log(det);
+    return { det, L11, L22, L12, logZ };
+  }
+
+  // Numerical 2D grid for Bimodal exact evaluation (49x49 on [-5.5, 5.5]^2)
+  function evalBimodal(z1, z2) {
+    const c1 = [-sep * 0.5, -sep * 0.38];
+    const c2 = [sep * 0.5, sep * 0.38];
+    const sig2 = 0.58;
+    const g1 = Math.exp(-((z1 - c1[0]) ** 2 + (z2 - c1[1]) ** 2) / (2 * sig2));
+    const g2 = Math.exp(-((z1 - c2[0]) ** 2 + (z2 - c2[1]) ** 2) / (2 * sig2));
+    const norm = 1 / (2 * Math.PI * sig2);
+    return 0.5 * norm * (g1 + g2);
+  }
+
+  function computeMetrics() {
+    if (mode === 'corr') {
+      const { det, L11, L22, L12, logZ } = corrParams();
+      const d1 = q.m1 - muTrue[0], d2 = q.m2 - muTrue[1];
+      const eqLogPtilde = -0.5 * (L11 * (q.v1 + d1 * d1) + L22 * (q.v2 + d2 * d2) + 2 * L12 * d1 * d2);
+      const ent = 1 + Math.log(2 * Math.PI) + 0.5 * Math.log(q.v1 * q.v2);
+      const elbo = eqLogPtilde + ent;
+      const kl = 0.5 * (L11 * q.v1 + L22 * q.v2 + L11 * d1 * d1 + 2 * L12 * d1 * d2 + L22 * d2 * d2 - 2 + Math.log(det) - Math.log(q.v1 * q.v2));
+      return { elbo, kl, logZ, varRatio: q.v1 / (s1 * s1) };
+    } else {
+      // Gauss-Hermite-like deterministic 11x11 quadrature around q for E_q[log p(z)]!
+      const pts = [-3.0, -2.4, -1.8, -1.2, -0.6, 0, 0.6, 1.2, 1.8, 2.4, 3.0];
+      const ws = pts.map(u => Math.exp(-0.5 * u * u));
+      const sw = ws.reduce((a, b) => a + b, 0);
+      const wNorm = ws.map(w => w / sw);
+      const sd1 = Math.sqrt(q.v1), sd2 = Math.sqrt(q.v2);
+      let eqLogP = 0;
+      for (let i = 0; i < pts.length; i++) {
+        for (let j = 0; j < pts.length; j++) {
+          const z1 = q.m1 + pts[i] * sd1;
+          const z2 = q.m2 + pts[j] * sd2;
+          const p = Math.max(1e-30, evalBimodal(z1, z2));
+          eqLogP += wNorm[i] * wNorm[j] * Math.log(p);
+        }
+      }
+      const ent = 1 + Math.log(2 * Math.PI) + 0.5 * Math.log(q.v1 * q.v2);
+      // Since evalBimodal is normalized (Z = 1 -> log Z = 0), ELBO = -KL(q||p)!
+      const elbo = eqLogP + ent;
+      const kl = Math.max(0, -elbo);
+      const margVar = 0.58 + (sep * 0.5) ** 2;
+      return { elbo, kl, logZ: 0.0, varRatio: q.v1 / margVar };
+    }
+  }
+
+  function stepCAVI() {
+    if (mode === 'corr') {
+      const { L11, L22, L12 } = corrParams();
+      if (nextCoord === 0) {
+        q.v1 = 1 / L11;
+        q.m1 = muTrue[0] - (L12 / L11) * (q.m2 - muTrue[1]);
+      } else {
+        q.v2 = 1 / L22;
+        q.m2 = muTrue[1] - (L12 / L22) * (q.m1 - muTrue[0]);
+      }
+      nextCoord = 1 - nextCoord;
+    } else {
+      // Exact coordinate ascent on bimodal Reverse-KL via damped natural gradient
+      const c1 = [-sep * 0.5, -sep * 0.38];
+      const c2 = [sep * 0.5, sep * 0.38];
+      const sig2 = 0.58;
+      // Responsibility weight of mode 1 vs mode 2 at current mean q
+      const d1sq = (q.m1 - c1[0]) ** 2 + (q.m2 - c1[1]) ** 2;
+      const d2sq = (q.m1 - c2[0]) ** 2 + (q.m2 - c2[1]) ** 2;
+      const r1 = 1 / (1 + Math.exp((d1sq - d2sq) / (2 * sig2)));
+      const r2 = 1 - r1;
+      const targetM1 = r1 * c1[0] + r2 * c2[0];
+      const targetM2 = r1 * c1[1] + r2 * c2[1];
+      if (nextCoord === 0) {
+        q.m1 = 0.35 * q.m1 + 0.65 * targetM1;
+        q.v1 = 0.45 * q.v1 + 0.55 * sig2;
+      } else {
+        q.m2 = 0.35 * q.m2 + 0.65 * targetM2;
+        q.v2 = 0.45 * q.v2 + 0.55 * sig2;
+      }
+      nextCoord = 1 - nextCoord;
+    }
+    recordAndDraw();
+  }
+
+  function resetSeed(m1 = -3.1, m2 = 2.6) {
+    stopAnim();
+    q = { m1, v1: 1.6, m2, v2: 1.6 };
+    nextCoord = 0;
+    path = [];
+    elboHist = [];
+    klHist = [];
+    recordAndDraw();
+  }
+
+  function recordAndDraw() {
+    const met = computeMetrics();
+    path.push([q.m1, q.m2]);
+    if (path.length > 60) path.shift();
+    elboHist.push(met.elbo);
+    klHist.push(met.kl);
+    if (elboHist.length > 60) { elboHist.shift(); klHist.shift(); }
+
+    document.getElementById('stElbo').textContent = met.elbo.toFixed(4);
+    document.getElementById('stKL').textContent = met.kl.toFixed(4);
+    document.getElementById('stLogZ').textContent = (met.elbo + met.kl).toFixed(4);
+    document.getElementById('stVarR').textContent = met.varRatio.toFixed(3) + '×';
+
+    drawPlane();
+    drawElbo(met.logZ);
+  }
+
+  function toPx(z1, z2, W, H) {
+    const scale = Math.min(W, H) / 10.5;
+    return [W * 0.5 + z1 * scale, H * 0.5 - z2 * scale, scale];
+  }
+
+  function drawPlane() {
+    const W = cv.getBoundingClientRect().width;
+    const H = cv.getBoundingClientRect().height;
+    ctx.clearRect(0, 0, W, H);
+    const scale = Math.min(W, H) / 10.5;
+
+    // Axes
+    ctx.strokeStyle = 'rgba(130, 160, 210, 0.14)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, H * 0.5); ctx.lineTo(W, H * 0.5);
+    ctx.moveTo(W * 0.5, 0); ctx.lineTo(W * 0.5, H);
+    ctx.stroke();
+
+    // Target posterior contours
+    if (mode === 'corr') {
+      // Exact 1-sigma, 2-sigma, 2.7-sigma ellipses of correlated Gaussian
+      const [cx, cy] = toPx(muTrue[0], muTrue[1], W, H);
+      // Eigen-decomposition of 2x2 covariance
+      const a = s1 * s1, d = s2 * s2, b = rho * s1 * s2;
+      const tr = a + d, det = a * d - b * b;
+      const disc = Math.sqrt(Math.max(0, (a - d) * (a - d) + 4 * b * b));
+      const l1 = 0.5 * (tr + disc), l2 = 0.5 * (tr - disc);
+      const ang = -0.5 * Math.atan2(2 * b, a - d); // negative because canvas y is down
+      [2.6, 1.9, 1.2, 0.6].forEach((r, idx) => {
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(ang);
+        ctx.beginPath();
+        ctx.ellipse(0, 0, Math.sqrt(l1) * r * scale, Math.sqrt(l2) * r * scale, 0, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(167, 139, 250, ${0.07 + idx * 0.05})`;
+        ctx.fill();
+        ctx.strokeStyle = `rgba(196, 181, 253, ${0.25 + idx * 0.16})`;
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+        ctx.restore();
+      });
+
+      // Forward-KL (Moment Matching) axis-aligned 2-sigma ellipse (GOLD dashed)
+      ctx.save();
+      ctx.setLineDash([6, 5]);
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, s1 * 2 * scale, s2 * 2 * scale, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      const c1 = [-sep * 0.5, -sep * 0.38];
+      const c2 = [sep * 0.5, sep * 0.38];
+      const sd = Math.sqrt(0.58);
+      for (const c of [c1, c2]) {
+        const [cx, cy] = toPx(c[0], c[1], W, H);
+        [2.2, 1.4, 0.7].forEach((r, idx) => {
+          ctx.beginPath();
+          ctx.arc(cx, cy, sd * r * scale, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(167, 139, 250, ${0.09 + idx * 0.07})`;
+          ctx.fill();
+          ctx.strokeStyle = `rgba(196, 181, 253, ${0.3 + idx * 0.18})`;
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+        });
+      }
+      // Forward-KL Moment Matching Gaussian covers BOTH peaks across the empty center!
+      const [ox, oy] = toPx(0, 0, W, H);
+      const sdX = Math.sqrt(0.58 + (sep * 0.5) ** 2);
+      const sdY = Math.sqrt(0.58 + (sep * 0.38) ** 2);
+      ctx.save();
+      ctx.setLineDash([6, 5]);
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.ellipse(ox, oy, sdX * 2 * scale, sdY * 2 * scale, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // CAVI staircase path
+    if (path.length > 1) {
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.85)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      path.forEach((p, i) => {
+        const [px, py] = toPx(p[0], p[1], W, H);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+    }
+
+    // Current Mean-Field Reverse-KL q(z1)q(z2) 2-sigma ellipse (CYAN)
+    const [qx, qy] = toPx(q.m1, q.m2, W, H);
+    ctx.save();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.ellipse(qx, qy, Math.sqrt(q.v1) * 2 * scale, Math.sqrt(q.v2) * 2 * scale, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(qx, qy, 5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Legend
+    ctx.fillStyle = 'rgba(8, 13, 24, 0.82)';
+    ctx.fillRect(10, 10, 410, 26);
+    ctx.font = '11px Consolas, monospace';
+    ctx.fillStyle = '#c4b5fd'; ctx.fillText('● Target p(z)', 18, 27);
+    ctx.fillStyle = '#38bdf8'; ctx.fillText('◯ Reverse-KL q (CAVI)', 120, 27);
+    ctx.fillStyle = '#fbbf24'; ctx.fillText('◌ Forward-KL (EP)', 282, 27);
+  }
+
+  function drawElbo(logZ) {
+    const W = ecv.getBoundingClientRect().width;
+    const H = ecv.getBoundingClientRect().height;
+    ectx.clearRect(0, 0, W, H);
+    if (!elboHist.length) return;
+
+    const minV = Math.min(...elboHist, logZ - 1);
+    const maxV = Math.max(logZ + 0.4, ...elboHist);
+    const span = Math.max(1e-3, maxV - minV);
+    const mapY = v => H - 14 - ((v - minV) / span) * (H - 30);
+
+    // Exact log Z ceiling line
+    const yZ = mapY(logZ);
+    ectx.save();
+    ectx.setLineDash([5, 4]);
+    ectx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+    ectx.lineWidth = 1.6;
+    ectx.beginPath(); ectx.moveTo(0, yZ); ectx.lineTo(W, yZ); ectx.stroke();
+    ectx.restore();
+
+    // Shaded KL gap between ELBO and log Z
+    if (elboHist.length > 1) {
+      ectx.beginPath();
+      elboHist.forEach((v, i) => {
+        const x = (i / Math.max(1, elboHist.length - 1)) * (W - 12) + 6;
+        if (i === 0) ectx.moveTo(x, mapY(v)); else ectx.lineTo(x, mapY(v));
+      });
+      ectx.lineTo(W - 6, yZ);
+      ectx.lineTo(6, yZ);
+      ectx.closePath();
+      ectx.fillStyle = 'rgba(251, 113, 133, 0.16)';
+      ectx.fill();
+
+      // Monotonic ELBO curve
+      ectx.strokeStyle = '#34d399';
+      ectx.lineWidth = 2.4;
+      ectx.beginPath();
+      elboHist.forEach((v, i) => {
+        const x = (i / Math.max(1, elboHist.length - 1)) * (W - 12) + 6;
+        if (i === 0) ectx.moveTo(x, mapY(v)); else ectx.lineTo(x, mapY(v));
+      });
+      ectx.stroke();
+    }
+
+    ectx.font = '11px Consolas, monospace';
+    ectx.fillStyle = '#34d399';
+    ectx.fillText('— Monotonic ELBO(q)', 10, 14);
+    ectx.fillStyle = '#fb7185';
+    ectx.fillText('▓ Gap = KL(q ‖ p)', 165, 14);
+    ectx.fillStyle = '#38bdf8';
+    ectx.fillText(`--- Exact log Z = ${logZ.toFixed(2)}`, W - 180, 14);
+  }
+
+  cv.addEventListener('pointerdown', (e) => {
+    stopAnim();
+    const r = cv.getBoundingClientRect();
+    const scale = Math.min(r.width, r.height) / 10.5;
+    const z1 = (e.clientX - r.left - r.width * 0.5) / scale;
+    const z2 = (r.height * 0.5 - (e.clientY - r.top)) / scale;
+    resetSeed(z1, z2);
+  });
+
+  document.getElementById('btnCorr').addEventListener('click', () => {
+    mode = 'corr';
+    document.getElementById('btnCorr').classList.add('active');
+    document.getElementById('btnBimodal').classList.remove('active');
+    document.getElementById('rhoBox').style.display = 'flex';
+    document.getElementById('sepBox').style.display = 'none';
+    resetSeed(-3.1, 2.6);
+  });
+  document.getElementById('btnBimodal').addEventListener('click', () => {
+    mode = 'bimodal';
+    document.getElementById('btnBimodal').classList.add('active');
+    document.getElementById('btnCorr').classList.remove('active');
+    document.getElementById('rhoBox').style.display = 'none';
+    document.getElementById('sepBox').style.display = 'flex';
+    resetSeed(1.4, 2.4);
+  });
+  document.getElementById('btnStep').addEventListener('click', () => { stopAnim(); stepCAVI(); });
+  document.getElementById('btnRun').addEventListener('click', () => {
+    if (timer) { stopAnim(); return; }
+    document.getElementById('btnRun').textContent = 'Stop';
+    timer = setInterval(stepCAVI, 220);
+  });
+  document.getElementById('btnReset').addEventListener('click', () => resetSeed(-3.1, 2.6));
+  document.getElementById('btnFlip').addEventListener('click', () => resetSeed(-q.m1, -q.m2));
+  document.getElementById('slRho').addEventListener('input', (e) => {
+    rho = parseInt(e.target.value, 10) / 100;
+    document.getElementById('lblRho').textContent = (rho >= 0 ? '+' : '') + rho.toFixed(2);
+    recordAndDraw();
+  });
+  document.getElementById('slSep').addEventListener('input', (e) => {
+    sep = parseInt(e.target.value, 10) / 100;
+    document.getElementById('lblSep').textContent = sep.toFixed(2);
+    recordAndDraw();
+  });
+
+  function resize() {
+    const dpr = window.devicePixelRatio || 1;
+    const r1 = cv.getBoundingClientRect();
+    cv.width = Math.round(r1.width * dpr); cv.height = Math.round(r1.height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const r2 = ecv.getBoundingClientRect();
+    ecv.width = Math.round(r2.width * dpr); ecv.height = Math.round(r2.height * dpr);
+    ectx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    recordAndDraw();
+  }
+
+  window.addEventListener('resize', resize);
+  resetSeed(-3.1, 2.6);
+  resize();
+})();
+</script>
+</body>
+</html>

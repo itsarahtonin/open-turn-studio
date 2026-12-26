@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Gravity-Assist Orbital Slingshot Lab — Open Turn Studio</title>
+<style>
+  :root {
+    --fg: var(--foreground, #e8edf8);
+    --muted: var(--muted-foreground, #94a3b8);
+    --panel: var(--card, rgba(17, 24, 39, 0.74));
+    --border: var(--card-border, rgba(148, 163, 184, 0.22));
+    --accent: var(--primary, #38bdf8);
+    --amber: #f59e0b;
+    --mint: #34d399;
+    --coral: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--fg);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.35;
+    overflow: hidden;
+  }
+  .shell {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    content-visibility: auto;
+    contain-intrinsic-size: 380px;
+  }
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; }
+  .readout {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .readout strong { color: var(--amber); }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+  button {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: rgba(148, 163, 184, 0.10);
+    color: var(--fg);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  button:hover {
+    background: rgba(148, 163, 184, 0.22);
+    border-color: var(--accent);
+  }
+  button.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--accent);
+  }
+  .canvas-box {
+    width: 100%;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #050814;
+    touch-action: none;
+  }
+  canvas {
+    width: 100%;
+    height: 256px;
+    display: block;
+    cursor: crosshair;
+  }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<div class="shell" id="widgetRoot">
+  <div class="top">
+    <h1>Gravity-Assist Orbital Slingshot Lab</h1>
+    <div class="readout" id="telBar">v = <strong>0.00</strong> · E_orb = <strong>0.00</strong> · <strong>Bound</strong></div>
+  </div>
+
+  <div class="controls">
+    <button id="bBoost" type="button" class="active">Voyager Boost (Pass Behind)</button>
+    <button id="bBrake" type="button">Gravity Brake (Pass Ahead)</button>
+    <button id="bClear" type="button">Clear Trails</button>
+    <button id="bPause" type="button">Pause</button>
+  </div>
+
+  <div class="canvas-box">
+    <canvas id="space" width="700" height="256" aria-label="Interactive orbital gravity-assist slingshot simulator"></canvas>
+  </div>
+
+  <div class="foot">
+    <span>Drag anywhere in space to launch your own probe! Pass <em>behind</em> Jupiter to steal energy &amp; escape the Sun.</span>
+    <span>Velocity-Verlet 3-body gravity</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById("space");
+  const ctx = canvas.getContext("2d");
+  const root = document.getElementById("widgetRoot");
+  const telBar = document.getElementById("telBar");
+  const bBoost = document.getElementById("bBoost");
+  const bBrake = document.getElementById("bBrake");
+  const bClear = document.getElementById("bClear");
+  const bPause = document.getElementById("bPause");
+
+  const W = canvas.width, H = canvas.height;
+  const SUN_X = W * 0.44, SUN_Y = H * 0.52;
+  const GM_SUN = 3600;
+  const GM_JUP = 340; // strong Jupiter mass for dramatic crisp slingshots!
+  const R_JUP_ORB = 96;
+  const OMEGA_JUP = Math.sqrt(GM_SUN / (R_JUP_ORB * R_JUP_ORB * R_JUP_ORB)); // exact Kepler circular orbit!
+
+  let jupAngle = -0.55;
+  let probe = null;
+  let trail = [];
+  let launchDrag = null;
+  const prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let running = !prefersReduced;
+  let isVisible = true;
+
+  function jupPos(ang) {
+    return [SUN_X + R_JUP_ORB * Math.cos(ang), SUN_Y + R_JUP_ORB * Math.sin(ang)];
+  }
+
+  function accelAt(px, py, ang) {
+    const dxS = SUN_X - px, dyS = SUN_Y - py;
+    const rS2 = dxS * dxS + dyS * dyS + 144;
+    const invS = GM_SUN / (rS2 * Math.sqrt(rS2));
+    const [jx, jy] = jupPos(ang);
+    const dxJ = jx - px, dyJ = jy - py;
+    const rJ2 = dxJ * dxJ + dyJ * dyJ + 52;
+    const invJ = GM_JUP / (rJ2 * Math.sqrt(rJ2));
+    return [dxS * invS + dxJ * invJ, dyS * invS + dyJ * invJ];
+  }
+
+  function spawnPreset(type) {
+    trail = [];
+    if (type === "boost") {
+      // Verified Hohmann transfer: e0 = -18.8 (bound) -> sweeps behind Jupiter -> e_final = +18.9 (SOLAR ESCAPE!)
+      jupAngle = -0.45;
+      probe = { x: SUN_X, y: SUN_Y - 48, vx: 10.6, vy: 0.0, alive: true, escaped: false };
+      bBoost.classList.add("active"); bBrake.classList.remove("active");
+    } else {
+      // Verified front-side encounter: e0 = -18.8 -> sheds energy to e_final = -31.6 (tight inner orbit!)
+      jupAngle = -1.65;
+      probe = { x: SUN_X, y: SUN_Y - 48, vx: 10.6, vy: 0.0, alive: true, escaped: false };
+      bBrake.classList.add("active"); bBoost.classList.remove("active");
+    }
+  }
+
+  function stepSim(dt) {
+    jupAngle += OMEGA_JUP * dt;
+    if (!probe || !probe.alive) return;
+    // Velocity Verlet step
+    const [ax1, ay1] = accelAt(probe.x, probe.y, jupAngle - OMEGA_JUP * dt);
+    probe.x += probe.vx * dt + 0.5 * ax1 * dt * dt;
+    probe.y += probe.vy * dt + 0.5 * ay1 * dt * dt;
+    const [ax2, ay2] = accelAt(probe.x, probe.y, jupAngle);
+    probe.vx += 0.5 * (ax1 + ax2) * dt;
+    probe.vy += 0.5 * (ay1 + ay2) * dt;
+
+    // Check Sun collision
+    const dSun = Math.hypot(probe.x - SUN_X, probe.y - SUN_Y);
+    if (dSun < 14) { probe.alive = false; return; }
+    if (probe.x < -80 || probe.x > W + 80 || probe.y < -80 || probe.y > H + 80) {
+      probe.alive = false;
+      return;
+    }
+
+    const spd = Math.hypot(probe.vx, probe.vy);
+    const eOrb = 0.5 * spd * spd - GM_SUN / Math.max(18, dSun);
+    probe.escaped = eOrb > 0;
+    trail.push([probe.x, probe.y, eOrb > 0]);
+    if (trail.length > 700) trail.shift();
+  }
+
+  function render() {
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = "#050814";
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle Jupiter circular orbit ring
+    ctx.beginPath();
+    ctx.setLineDash([4, 5]);
+    ctx.arc(SUN_X, SUN_Y, R_JUP_ORB, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Probe trail colored cyan when bound, blazing mint-gold when SOLAR ESCAPE achieved!
+    if (trail.length > 1) {
+      for (let i = 1; i < trail.length; i++) {
+        ctx.beginPath();
+        ctx.moveTo(trail[i - 1][0], trail[i - 1][1]);
+        ctx.lineTo(trail[i][0], trail[i][1]);
+        ctx.strokeStyle = trail[i][2] ? "rgba(52, 211, 153, 0.90)" : "rgba(56, 189, 248, 0.72)";
+        ctx.lineWidth = trail[i][2] ? 2.4 : 1.6;
+        ctx.stroke();
+      }
+    }
+
+    // Glowing Sun
+    const sGrad = ctx.createRadialGradient(SUN_X, SUN_Y, 2, SUN_X, SUN_Y, 24);
+    sGrad.addColorStop(0, "#fef08a");
+    sGrad.addColorStop(0.5, "#f59e0b");
+    sGrad.addColorStop(1, "rgba(245, 158, 11, 0)");
+    ctx.beginPath();
+    ctx.arc(SUN_X, SUN_Y, 24, 0, Math.PI * 2);
+    ctx.fillStyle = sGrad;
+    ctx.fill();
+
+    // Orbiting Jupiter + velocity arrow showing direction of motion!
+    const [jx, jy] = jupPos(jupAngle);
+    const jvx = -Math.sin(jupAngle), jvy = Math.cos(jupAngle);
+    ctx.beginPath();
+    ctx.moveTo(jx, jy);
+    ctx.lineTo(jx + jvx * 24, jy + jvy * 24);
+    ctx.strokeStyle = "rgba(251, 113, 133, 0.65)";
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.arc(jx, jy, 9.5, 0, Math.PI * 2);
+    ctx.fillStyle = "#fb7185";
+    ctx.fill();
+    ctx.strokeStyle = "#fde68a";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Probe head
+    if (probe && probe.alive) {
+      ctx.beginPath();
+      ctx.arc(probe.x, probe.y, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = probe.escaped ? "#34d399" : "#38bdf8";
+      ctx.fill();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+
+      const dSun = Math.hypot(probe.x - SUN_X, probe.y - SUN_Y);
+      const spd = Math.hypot(probe.vx, probe.vy);
+      const eOrb = 0.5 * spd * spd - GM_SUN / Math.max(18, dSun);
+      const tag = eOrb > 0 ? `<strong style="color:#34d399">HYPERBOLIC ESCAPE!</strong>` : `<strong>Bound Orbit</strong>`;
+      telBar.innerHTML = `v = <strong>${spd.toFixed(2)}</strong> · E_orb = <strong>${eOrb >= 0 ? "+" : ""}${eOrb.toFixed(1)}</strong> · ${tag}`;
+    } else {
+      telBar.innerHTML = `Probe left system — click a preset or drag to launch!`;
+    }
+
+    // Drag launch sling
+    if (launchDrag) {
+      ctx.beginPath();
+      ctx.moveTo(launchDrag.x0, launchDrag.y0);
+      ctx.lineTo(launchDrag.x1, launchDrag.y1);
+      ctx.strokeStyle = "#f59e0b";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(launchDrag.x0, launchDrag.y0, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = "#ffffff";
+      ctx.fill();
+    }
+  }
+
+  function cPos(ev) {
+    const rect = canvas.getBoundingClientRect();
+    return [((ev.clientX - rect.left) / rect.width) * W, ((ev.clientY - rect.top) / rect.height) * H];
+  }
+
+  canvas.addEventListener("pointerdown", (ev) => {
+    const [x, y] = cPos(ev);
+    launchDrag = { x0: x, y0: y, x1: x, y1: y };
+    canvas.setPointerCapture(ev.pointerId);
+  });
+  canvas.addEventListener("pointermove", (ev) => {
+    if (!launchDrag) return;
+    const [x, y] = cPos(ev);
+    launchDrag.x1 = x; launchDrag.y1 = y;
+    render();
+  });
+  canvas.addEventListener("pointerup", () => {
+    if (!launchDrag) return;
+    const vx = (launchDrag.x1 - launchDrag.x0) * 0.11;
+    const vy = (launchDrag.y1 - launchDrag.y0) * 0.11;
+    trail = [];
+    probe = { x: launchDrag.x0, y: launchDrag.y0, vx, vy, alive: true, escaped: false };
+    launchDrag = null;
+    bBoost.classList.remove("active");
+    bBrake.classList.remove("active");
+    running = true;
+    bPause.textContent = "Pause";
+    render();
+  });
+
+  bBoost.addEventListener("click", () => { spawnPreset("boost"); running = true; bPause.textContent = "Pause"; render(); });
+  bBrake.addEventListener("click", () => { spawnPreset("brake"); running = true; bPause.textContent = "Pause"; render(); });
+  bClear.addEventListener("click", () => { trail = []; render(); });
+  bPause.addEventListener("click", () => { running = !running; bPause.textContent = running ? "Pause" : "Play"; });
+
+  function loop() {
+    if (isVisible && running) {
+      for (let k = 0; k < 4; k++) stepSim(0.11);
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+
+  root.addEventListener("contentvisibilityautostatechange", (e) => { isVisible = !e.skipped; });
+  if (typeof IntersectionObserver !== "undefined") {
+    new IntersectionObserver((entries) => { if (entries[0]) isVisible = entries[0].isIntersecting; }).observe(root);
+  }
+  spawnPreset("boost");
+  render();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

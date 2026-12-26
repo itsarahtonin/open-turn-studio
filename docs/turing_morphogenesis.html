@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Turing Morphogenesis — Gray–Scott Reaction–Diffusion</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .stage-wrap {
+      content-visibility: auto;
+      contain-intrinsic-size: auto none auto 272px;
+    }
+    .rd-canvas {
+      display: block;
+      width: 100%;
+      height: 272px;
+      cursor: crosshair;
+      touch-action: none;
+    }
+    .r-btn {
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0 select-none">
+  <div class="py-1.5 space-y-2">
+    <!-- Top bar -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
+      <div class="flex flex-wrap items-center gap-1" role="tablist" aria-label="Gray-Scott Turing presets">
+        <button data-p="0" role="tab" aria-selected="true" class="r-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Coral</button>
+        <button data-p="1" role="tab" aria-selected="false" class="r-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Mitosis</button>
+        <button data-p="2" role="tab" aria-selected="false" class="r-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Stripes</button>
+        <button data-p="3" role="tab" aria-selected="false" class="r-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Waves</button>
+      </div>
+
+      <div class="flex items-center gap-1.5 text-xs">
+        <button id="btn-toggle" type="button" class="r-btn px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)]">Pause</button>
+        <button id="btn-seed" type="button" class="r-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Reseed</button>
+        <button id="btn-clear" type="button" class="r-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--muted-foreground)] hover:text-[var(--foreground)] hover:bg-[var(--card)]">Clear</button>
+      </div>
+    </div>
+
+    <!-- Canvas -->
+    <div id="stage-wrap" class="stage-wrap relative rounded-md overflow-hidden border border-[var(--card-border)]">
+      <canvas id="rd" class="rd-canvas" aria-label="Live Gray-Scott reaction-diffusion chemical dish. Drag across the canvas to paint catalyst V."></canvas>
+      <div id="hud-pill" class="pointer-events-none absolute top-2 left-2 px-2 py-0.5 rounded text-xs font-mono tabular-nums border border-[var(--card-border)] bg-[var(--card)]/85 text-[var(--foreground)] backdrop-blur-sm">
+        F = 0.0545 · k = 0.0620
+      </div>
+      <div class="pointer-events-none absolute top-2 right-2 px-2 py-0.5 rounded text-xs font-mono border border-[var(--card-border)] bg-[var(--card)]/85 text-[var(--muted-foreground)] backdrop-blur-sm">
+        Drag to paint catalyst V
+      </div>
+    </div>
+
+    <!-- Caption -->
+    <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--muted-foreground)]">
+      <span id="preset-desc" class="min-w-0 flex-1 truncate">Branching coral tendrils sprout from any brushstroke and weave a self-avoiding maze.</span>
+      <span class="font-mono tabular-nums shrink-0">D_u = 1.0 · D_v = 0.5</span>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const W = 120;
+      const H = 64;
+      const SIZE = W * H;
+      const Du = 1.0;
+      const Dv = 0.5;
+
+      const PRESETS = [
+        { name: 'Coral Labyrinth', F: 0.0545, k: 0.0620, desc: 'Branching coral tendrils sprout from any brushstroke and weave a self-avoiding maze.' },
+        { name: 'Cell Mitosis',    F: 0.0367, k: 0.0649, desc: 'Isolated chemical spots swell, pinch at the waist, and divide like living cells.' },
+        { name: 'Zebra Stripes',   F: 0.0350, k: 0.0600, desc: 'Parallel Turing fingerprint stripes wrapping smoothly around curvature defects.' },
+        { name: 'Pulsing Waves',   F: 0.0220, k: 0.0510, desc: 'Restless chemical wavefronts and oscillating rings rippling continuously across the dish.' }
+      ];
+
+      const canvas = document.getElementById('rd');
+      const stage = document.getElementById('stage-wrap');
+      const ctx = canvas.getContext('2d');
+      const hud = document.getElementById('hud-pill');
+      const presetDesc = document.getElementById('preset-desc');
+      const tabBtns = Array.from(document.querySelectorAll('.r-btn[data-p]'));
+      const btnToggle = document.getElementById('btn-toggle');
+      const btnSeed = document.getElementById('btn-seed');
+      const btnClear = document.getElementById('btn-clear');
+
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+      let U = new Float32Array(SIZE);
+      let V = new Float32Array(SIZE);
+      let U2 = new Float32Array(SIZE);
+      let V2 = new Float32Array(SIZE);
+
+      const off = document.createElement('canvas');
+      off.width = W;
+      off.height = H;
+      const offCtx = off.getContext('2d');
+      const imgData = offCtx.createImageData(W, H);
+
+      let width = 620;
+      const height = 272;
+      let isLight = false;
+      let curIdx = 0;
+      let userPaused = reducedMotion.matches;
+      let offscreenPaused = false;
+      let rafId = null;
+      let painting = false;
+
+      function detectLight() {
+        if (document.documentElement.classList.contains('light')) return true;
+        if (document.documentElement.classList.contains('dark')) return false;
+        const bg = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+        const m = bg.match(/\d+/g);
+        if (m && m.length >= 3) return (0.2126 * +m[0] + 0.7152 * +m[1] + 0.0722 * +m[2]) > 140;
+        return window.matchMedia('(prefers-color-scheme: light)').matches;
+      }
+
+      function stepPDE() {
+        const F = PRESETS[curIdx].F;
+        const Fk = F + PRESETS[curIdx].k;
+
+        for (let y = 0; y < H; y++) {
+          const ym = ((y - 1 + H) % H) * W;
+          const y0 = y * W;
+          const yp = ((y + 1) % H) * W;
+          for (let x = 0; x < W; x++) {
+            const xm = (x - 1 + W) % W;
+            const xp = (x + 1) % W;
+            const i = y0 + x;
+
+            const u = U[i];
+            const v = V[i];
+
+            const lapU =
+              0.2 * (U[y0 + xm] + U[y0 + xp] + U[ym + x] + U[yp + x]) +
+              0.05 * (U[ym + xm] + U[ym + xp] + U[yp + xm] + U[yp + xp]) - u;
+            const lapV =
+              0.2 * (V[y0 + xm] + V[y0 + xp] + V[ym + x] + V[yp + x]) +
+              0.05 * (V[ym + xm] + V[ym + xp] + V[yp + xm] + V[yp + xp]) - v;
+
+            const uvv = u * v * v;
+            let nu = u + Du * lapU - uvv + F * (1.0 - u);
+            let nv = v + Dv * lapV + uvv - Fk * v;
+            U2[i] = nu < 0 ? 0 : (nu > 1 ? 1 : nu);
+            V2[i] = nv < 0 ? 0 : (nv > 1 ? 1 : nv);
+          }
+        }
+        let t = U; U = U2; U2 = t;
+        t = V; V = V2; V2 = t;
+      }
+
+      function dropSpot(cx, cy, rad = 3) {
+        for (let dy = -rad; dy <= rad; dy++) {
+          for (let dx = -rad; dx <= rad; dx++) {
+            if (dx * dx + dy * dy <= rad * rad) {
+              const x = (cx + dx + W) % W;
+              const y = (cy + dy + H) % H;
+              const i = y * W + x;
+              U[i] = 0.50;
+              V[i] = 0.26 + Math.random() * 0.04;
+            }
+          }
+        }
+      }
+
+      function reseed(prewarm = true) {
+        U.fill(1.0);
+        V.fill(0.0);
+        // Scatter 9 organic starter colonies across the widescreen dish
+        const spots = [
+          [W * 0.5, H * 0.5], [W * 0.25, H * 0.35], [W * 0.75, H * 0.65],
+          [W * 0.32, H * 0.72], [W * 0.68, H * 0.28], [W * 0.16, H * 0.62],
+          [W * 0.84, H * 0.38], [W * 0.48, H * 0.24], [W * 0.52, H * 0.76]
+        ];
+        spots.forEach(([sx, sy]) => dropSpot(Math.round(sx), Math.round(sy), 3));
+        if (prewarm) {
+          const steps = reducedMotion.matches ? 900 : 420;
+          for (let s = 0; s < steps; s++) stepPDE();
+        }
+        draw();
+      }
+
+      // Smooth mineral pigment ramp for catalyst V in [0, 0.45]
+      function draw() {
+        isLight = detectLight();
+        const data = imgData.data;
+
+        for (let i = 0; i < SIZE; i++) {
+          const t = Math.min(1.0, V[i] * 2.55);
+          let r, g, b;
+          if (!isLight) {
+            // Midnight indigo -> soft lavender -> sea-glass cyan -> warm amber gold
+            if (t < 0.33) {
+              const u = t / 0.33;
+              r = 11 + u * (54 - 11);
+              g = 16 + u * (48 - 16);
+              b = 28 + u * (96 - 28);
+            } else if (t < 0.70) {
+              const u = (t - 0.33) / 0.37;
+              r = 54 + u * (82 - 54);
+              g = 48 + u * (209 - 48);
+              b = 96 + u * (220 - 96);
+            } else {
+              const u = (t - 0.70) / 0.30;
+              r = 82 + u * (245 - 82);
+              g = 209 + u * (192 - 209);
+              b = 220 + u * (94 - 220);
+            }
+          } else {
+            // Archival cream -> dusty teal -> deep ocean teal -> warm ochre
+            if (t < 0.40) {
+              const u = t / 0.40;
+              r = 246 - u * (246 - 150);
+              g = 244 - u * (244 - 206);
+              b = 238 - u * (238 - 208);
+            } else if (t < 0.78) {
+              const u = (t - 0.40) / 0.38;
+              r = 150 - u * (150 - 15);
+              g = 206 - u * (206 - 134);
+              b = 208 - u * (208 - 148);
+            } else {
+              const u = (t - 0.78) / 0.22;
+              r = 15 + u * (198 - 15);
+              g = 134 - u * (134 - 116);
+              b = 148 - u * (148 - 22);
+            }
+          }
+          const p = i << 2;
+          data[p] = r;
+          data[p + 1] = g;
+          data[p + 2] = b;
+          data[p + 3] = 255;
+        }
+
+        offCtx.putImageData(imgData, 0, 0);
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(off, 0, 0, width, height);
+      }
+
+      function tick() {
+        if (userPaused || offscreenPaused) { rafId = null; return; }
+        for (let s = 0; s < 10; s++) stepPDE();
+        draw();
+        rafId = requestAnimationFrame(tick);
+      }
+
+      function ensureLoop() {
+        if (!userPaused && !offscreenPaused && rafId === null) rafId = requestAnimationFrame(tick);
+      }
+
+      function stopLoop() {
+        if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+      }
+
+      function selectPreset(idx) {
+        curIdx = idx;
+        const p = PRESETS[idx];
+        tabBtns.forEach((btn, i) => {
+          const active = i === idx;
+          btn.setAttribute('aria-selected', String(active));
+          btn.className = active
+            ? 'r-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium'
+            : 'r-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]';
+        });
+        hud.textContent = `${p.name} · F = ${p.F.toFixed(4)} · k = ${p.k.toFixed(4)}`;
+        presetDesc.textContent = p.desc;
+        reseed(true);
+        ensureLoop();
+      }
+
+      function paintAt(e) {
+        const rect = canvas.getBoundingClientRect();
+        const gx = Math.floor(((e.clientX - rect.left) / rect.width) * W);
+        const gy = Math.floor(((e.clientY - rect.top) / rect.height) * H);
+        dropSpot(gx, gy, 3);
+        if (userPaused) draw();
+      }
+
+      canvas.addEventListener('pointerdown', (e) => { painting = true; paintAt(e); });
+      canvas.addEventListener('pointermove', (e) => { if (painting) paintAt(e); });
+      window.addEventListener('pointerup', () => { painting = false; });
+
+      tabBtns.forEach((btn, idx) => btn.addEventListener('click', () => selectPreset(idx)));
+      btnSeed.addEventListener('click', () => { reseed(true); ensureLoop(); });
+      btnClear.addEventListener('click', () => { U.fill(1.0); V.fill(0.0); draw(); });
+      btnToggle.addEventListener('click', () => {
+        userPaused = !userPaused;
+        btnToggle.textContent = userPaused ? 'Play' : 'Pause';
+        if (userPaused) stopLoop();
+        else ensureLoop();
+      });
+
+      function resize() {
+        const rect = stage.getBoundingClientRect();
+        width = Math.max(280, Math.floor(rect.width || 620));
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        draw();
+      }
+
+      if ('contentVisibility' in document.documentElement.style) {
+        stage.addEventListener('contentvisibilityautostatechange', (e) => {
+          offscreenPaused = Boolean(e.skipped);
+          if (offscreenPaused) stopLoop();
+          else ensureLoop();
+        });
+      } else if ('IntersectionObserver' in window) {
+        const io = new IntersectionObserver((entries) => {
+          entries.forEach(entry => {
+            offscreenPaused = !entry.isIntersecting;
+            if (offscreenPaused) stopLoop();
+            else ensureLoop();
+          });
+        }, { rootMargin: '160px' });
+        io.observe(stage);
+      }
+
+      window.addEventListener('themechange', draw);
+      window.addEventListener('resize', resize);
+
+      btnToggle.textContent = userPaused ? 'Play' : 'Pause';
+      resize();
+      selectPreset(0);
+    })();
+  </script>
+</body>
+</html>

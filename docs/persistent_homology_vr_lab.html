@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DXC (590) — Interactive Vietoris-Rips Persistent Homology &amp; Betti Barcode Lab</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --panel: #131823;
+    --border: #252f42;
+    --h0: #5cc8ff;
+    --h1: #f5bf5b;
+    --tri: rgba(92, 200, 255, 0.14);
+    --text: #e6edf7;
+    --muted: #8a95aa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at 25% 12%, #172030 0%, var(--bg) 72%);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px 14px 28px;
+  }
+  header {
+    width: 100%;
+    max-width: 1180px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  h1 { margin: 0; font-size: 1.22rem; color: var(--h1); }
+  .sub { color: var(--muted); font-size: 0.85rem; }
+  .top {
+    width: 100%;
+    max-width: 1180px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 11px 14px;
+    margin-bottom: 14px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+  button {
+    background: #1d2536;
+    color: var(--text);
+    border: 1px solid #313d56;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 0.81rem;
+    cursor: pointer;
+  }
+  button:hover { background: #273248; border-color: var(--h1); }
+  button.active {
+    background: rgba(245,191,91,0.18);
+    border-color: var(--h1);
+    color: var(--h1);
+    font-weight: 600;
+  }
+  .layout {
+    width: 100%;
+    max-width: 1180px;
+    display: grid;
+    grid-template-columns: minmax(320px, 560px) 1fr;
+    gap: 14px;
+    align-items: start;
+  }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 13px;
+    box-shadow: 0 16px 36px rgba(0,0,0,0.42);
+  }
+  .card h2 {
+    margin: 0 0 8px;
+    font-size: 0.8rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: #9bb4d6;
+    display: flex;
+    justify-content: space-between;
+  }
+  canvas#cloud {
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    border-radius: 10px;
+    background: #090d14;
+    border: 1px solid #1e2636;
+    cursor: crosshair;
+    display: block;
+  }
+  canvas#barcode {
+    width: 100%;
+    height: 225px;
+    border-radius: 9px;
+    background: #090d14;
+    border: 1px solid #1e2636;
+    display: block;
+    margin-bottom: 12px;
+  }
+  canvas#dgm {
+    width: 100%;
+    height: 225px;
+    border-radius: 9px;
+    background: #090d14;
+    border: 1px solid #1e2636;
+    display: block;
+  }
+  .eps-bar {
+    margin-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .eps-bar label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.84rem;
+    color: var(--muted);
+  }
+  .eps-bar label span { color: var(--h1); font-family: ui-monospace, monospace; font-weight: 600; }
+  input[type="range"] { width: 100%; accent-color: var(--h1); }
+  .hud {
+    margin-top: 8px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  .hud b { color: var(--text); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DXC (590) · Exact Vietoris-Rips Persistent Homology &amp; Betti Barcode Lab</h1>
+  <div class="sub">Live exact F₂ boundary-matrix reduction · Click point cloud to add points · Scrub filtration diameter ε</div>
+</header>
+
+<div class="top">
+  <div class="row" id="presetBtns">
+    <button data-p="circle" class="active">Noisy Circle S¹ (β₁=1)</button>
+    <button data-p="fig8">Figure-Eight S¹∨S¹ (β₁=2)</button>
+    <button data-p="twin">Twin Rings S¹⊔S¹ (β₀=2, β₁=2)</button>
+    <button data-p="clusters">3 Clusters (β₀=3, β₁=0)</button>
+    <button data-p="clear">Empty Canvas</button>
+  </div>
+  <div class="row">
+    <button id="btnPlay">▶ Sweep ε</button>
+    <button id="btnBalls" class="active">Show ε/2 Balls</button>
+    <button id="btnTris" class="active">Fill 2-Simplices</button>
+  </div>
+</div>
+
+<div class="layout">
+  <div class="card">
+    <h2><span>Vietoris-Rips Simplicial Complex K(ε)</span><span style="color:var(--muted)">Click to add point (max 34)</span></h2>
+    <canvas id="cloud" width="540" height="540"></canvas>
+    <div class="eps-bar">
+      <label>Filtration Diameter ε <span id="valEps">0.95</span></label>
+      <input id="slEps" type="range" min="0.00" max="2.40" step="0.01" value="0.95">
+    </div>
+    <div class="hud">
+      <div>β₀ (Comp): <b id="hudB0" style="color:var(--h0)">1</b></div>
+      <div>β₁ (Loops): <b id="hudB1" style="color:var(--h1)">1</b></div>
+      <div>Simplices: <b id="hudSimp">0V · 0E · 0T</b></div>
+      <div>χ = V−E+T: <b id="hudChi">0</b></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><span>Exact F₂ Persistence Barcode (H₀ cyan · H₁ amber)</span><span id="hudBars">0 bars</span></h2>
+    <canvas id="barcode" width="520" height="225"></canvas>
+    <h2><span>Persistence Diagram (Birth vs. Death)</span><span style="color:var(--muted)">Far from diagonal = Real Topology</span></h2>
+    <canvas id="dgm" width="520" height="225"></canvas>
+  </div>
+</div>
+
+<script>
+const cloudC = document.getElementById('cloud');
+const cctx = cloudC.getContext('2d');
+const barC = document.getElementById('barcode');
+const bctx = barC.getContext('2d');
+const dgmC = document.getElementById('dgm');
+const dctx = dgmC.getContext('2d');
+
+const MAX_EPS = 2.40;
+let eps = 0.95;
+let showBalls = true;
+let showTris = true;
+let playing = false;
+let points = []; // array of [x, y] in [-2.2, 2.2]
+let simplices = []; // { val, dim, verts }
+let diagrams = { 0: [], 1: [] };
+
+function randNoise(amp) { return (Math.random() * 2 - 1) * amp; }
+
+function loadPreset(name) {
+  points = [];
+  if (name === 'circle') {
+    const n = 22;
+    for (let i = 0; i < n; i++) {
+      const a = (2 * Math.PI * i) / n + randNoise(0.06);
+      const r = 1.18 + randNoise(0.08);
+      points.push([r * Math.cos(a), r * Math.sin(a)]);
+    }
+    eps = 0.95;
+  } else if (name === 'fig8') {
+    const n = 13;
+    for (let i = 0; i < n; i++) {
+      const a = (2 * Math.PI * i) / n + randNoise(0.04);
+      points.push([-0.82 + 0.80 * Math.cos(a) + randNoise(0.04), 0.80 * Math.sin(a) + randNoise(0.04)]);
+      points.push([ 0.82 + 0.80 * Math.cos(a) + randNoise(0.04), 0.80 * Math.sin(a) + randNoise(0.04)]);
+    }
+    eps = 0.85;
+  } else if (name === 'twin') {
+    const n = 12;
+    for (let i = 0; i < n; i++) {
+      const a = (2 * Math.PI * i) / n + randNoise(0.04);
+      points.push([-1.18 + 0.68 * Math.cos(a), 0.68 * Math.sin(a)]);
+      points.push([ 1.18 + 0.68 * Math.cos(a), 0.68 * Math.sin(a)]);
+    }
+    eps = 0.72;
+  } else if (name === 'clusters') {
+    const centers = [[-1.15, -0.75], [1.15, -0.65], [0.0, 1.05]];
+    for (const [cx, cy] of centers) {
+      for (let i = 0; i < 7; i++) {
+        points.push([cx + randNoise(0.32), cy + randNoise(0.32)]);
+      }
+    }
+    eps = 0.78;
+  } else {
+    eps = 0.80;
+  }
+  document.getElementById('slEps').value = eps.toFixed(2);
+  document.getElementById('valEps').textContent = eps.toFixed(2);
+  recomputePH();
+  render();
+}
+
+// Exact F_2 Persistent Homology over Vietoris-Rips 2-skeleton using BigInt XOR bitsets!
+function recomputePH() {
+  const n = points.length;
+  const D = Array.from({length: n}, () => new Float64Array(n));
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const d = Math.hypot(points[i][0] - points[j][0], points[i][1] - points[j][1]);
+      D[i][j] = D[j][i] = d;
+    }
+  }
+
+  simplices = [];
+  for (let i = 0; i < n; i++) simplices.push({ val: 0.0, dim: 0, verts: [i] });
+  const adj = Array.from({length: n}, () => []);
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      if (D[i][j] <= MAX_EPS) {
+        simplices.push({ val: D[i][j], dim: 1, verts: [i, j] });
+        adj[i].push(j);
+      }
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    const nb = adj[i];
+    for (let a = 0; a < nb.length; a++) {
+      const j = nb[a];
+      for (let b = a + 1; b < nb.length; b++) {
+        const k = nb[b];
+        if (D[j][k] <= MAX_EPS) {
+          const val = Math.max(D[i][j], D[i][k], D[j][k]);
+          simplices.push({ val, dim: 2, verts: [i, j, k] });
+        }
+      }
+    }
+  }
+
+  simplices.sort((a, b) => (a.val - b.val) || (a.dim - b.dim));
+  const idxMap = new Map();
+  for (let i = 0; i < simplices.length; i++) {
+    idxMap.set(simplices[i].verts.join(','), i);
+  }
+
+  // Boundary columns as sorted descending arrays of row indices (faster than huge BigInt shifts!)
+  const m = simplices.length;
+  const cols = new Array(m);
+  for (let i = 0; i < m; i++) {
+    const s = simplices[i];
+    if (s.dim === 0) cols[i] = [];
+    else if (s.dim === 1) {
+      const r0 = idxMap.get('' + s.verts[0]);
+      const r1 = idxMap.get('' + s.verts[1]);
+      cols[i] = r0 > r1 ? [r0, r1] : [r1, r0];
+    } else {
+      const [u, v, w] = s.verts;
+      const arr = [
+        idxMap.get(u + ',' + v),
+        idxMap.get(u + ',' + w),
+        idxMap.get(v + ',' + w)
+      ];
+      arr.sort((a, b) => b - a);
+      cols[i] = arr;
+    }
+  }
+
+  function xorCols(a, b) {
+    const out = [];
+    let i = 0, j = 0;
+    while (i < a.length && j < b.length) {
+      if (a[i] > b[j]) out.push(a[i++]);
+      else if (b[j] > a[i]) out.push(b[j++]);
+      else { i++; j++; } // mod 2 cancellation!
+    }
+    while (i < a.length) out.push(a[i++]);
+    while (j < b.length) out.push(b[j++]);
+    return out;
+  }
+
+  const lowToCol = new Map();
+  const paired = new Int32Array(m).fill(-1);
+
+  for (let j = 0; j < m; j++) {
+    let col = cols[j];
+    while (col.length > 0) {
+      const low = col[0];
+      const prev = lowToCol.get(low);
+      if (prev === undefined) {
+        lowToCol.set(low, j);
+        paired[low] = j;
+        paired[j] = low;
+        break;
+      }
+      col = xorCols(col, cols[prev]);
+    }
+    cols[j] = col;
+  }
+
+  diagrams = { 0: [], 1: [] };
+  for (let i = 0; i < m; i++) {
+    const d = simplices[i].dim;
+    if (d > 1) continue;
+    const p = paired[i];
+    if (p === -1) {
+      if (cols[i].length === 0) diagrams[d].push([simplices[i].val, Infinity]);
+    } else if (p > i) {
+      const birth = simplices[i].val;
+      const death = simplices[p].val;
+      if (death > birth + 1e-6) diagrams[d].push([birth, death]);
+    }
+  }
+  for (const d of [0, 1]) {
+    diagrams[d].sort((a, b) => ((b[1] - b[0]) - (a[1] - a[0])) || (a[0] - b[0]));
+  }
+}
+
+function w2p(pt) {
+  const S = cloudC.width / 4.4;
+  return [cloudC.width / 2 + pt[0] * S, cloudC.height / 2 - pt[1] * S];
+}
+
+function render() {
+  const W = cloudC.width, H = cloudC.height;
+  const S = W / 4.4;
+  cctx.fillStyle = '#090d14';
+  cctx.fillRect(0, 0, W, H);
+
+  // Subtle grid
+  cctx.strokeStyle = '#141c2a'; cctx.lineWidth = 1;
+  for (let g = -2; g <= 2; g++) {
+    const [gx] = w2p([g, 0]);
+    const [, gy] = w2p([0, g]);
+    cctx.beginPath(); cctx.moveTo(gx, 0); cctx.lineTo(gx, H); cctx.stroke();
+    cctx.beginPath(); cctx.moveTo(0, gy); cctx.lineTo(W, gy); cctx.stroke();
+  }
+
+  // Translucent eps/2 balls around each point
+  if (showBalls && eps > 0) {
+    cctx.fillStyle = 'rgba(92, 200, 255, 0.08)';
+    cctx.strokeStyle = 'rgba(92, 200, 255, 0.22)';
+    cctx.lineWidth = 1;
+    const rPx = (eps * 0.5) * S;
+    for (const pt of points) {
+      const [px, py] = w2p(pt);
+      cctx.beginPath(); cctx.arc(px, py, rPx, 0, Math.PI * 2); cctx.fill(); cctx.stroke();
+    }
+  }
+
+  let nV = 0, nE = 0, nT = 0;
+  // Draw filled 2-simplices
+  if (showTris) {
+    cctx.fillStyle = 'rgba(245, 191, 91, 0.14)';
+    for (const s of simplices) {
+      if (s.val > eps) break;
+      if (s.dim === 2) {
+        nT++;
+        const [a, b, c] = s.verts;
+        const p0 = w2p(points[a]), p1 = w2p(points[b]), p2 = w2p(points[c]);
+        cctx.beginPath(); cctx.moveTo(p0[0], p0[1]); cctx.lineTo(p1[0], p1[1]); cctx.lineTo(p2[0], p2[1]);
+        cctx.closePath(); cctx.fill();
+      }
+    }
+  } else {
+    for (const s of simplices) { if (s.val > eps) break; if (s.dim === 2) nT++; }
+  }
+
+  // Draw 1-simplices (edges)
+  cctx.strokeStyle = 'rgba(130, 210, 255, 0.72)';
+  cctx.lineWidth = 1.6;
+  cctx.beginPath();
+  for (const s of simplices) {
+    if (s.val > eps) break;
+    if (s.dim === 0) nV++;
+    else if (s.dim === 1) {
+      nE++;
+      const p0 = w2p(points[s.verts[0]]), p1 = w2p(points[s.verts[1]]);
+      cctx.moveTo(p0[0], p0[1]); cctx.lineTo(p1[0], p1[1]);
+    }
+  }
+  cctx.stroke();
+
+  // Draw 0-simplices (vertices)
+  cctx.fillStyle = '#ffffff';
+  cctx.strokeStyle = '#090d14';
+  cctx.lineWidth = 1.8;
+  for (const pt of points) {
+    const [px, py] = w2p(pt);
+    cctx.beginPath(); cctx.arc(px, py, 4.4, 0, Math.PI * 2); cctx.fill(); cctx.stroke();
+  }
+
+  // Live Betti counts at current eps
+  const b0 = diagrams[0].filter(([b, d]) => b <= eps + 1e-6 && d > eps + 1e-6).length;
+  const b1 = diagrams[1].filter(([b, d]) => b <= eps + 1e-6 && d > eps + 1e-6).length;
+  document.getElementById('hudB0').textContent = b0;
+  document.getElementById('hudB1').textContent = b1;
+  document.getElementById('hudSimp').textContent = `${nV}V · ${nE}E · ${nT}T`;
+  document.getElementById('hudChi').textContent = nV - nE + nT;
+
+  renderBarcode();
+  renderDiagram();
+}
+
+function renderBarcode() {
+  const w = barC.width, h = barC.height;
+  bctx.fillStyle = '#090d14'; bctx.fillRect(0, 0, w, h);
+  const padL = 34, padR = 14, padT = 16, padB = 20;
+  const plotW = w - padL - padR;
+
+  const h0Show = diagrams[0].slice(0, 12);
+  const h1Show = diagrams[1].slice(0, 10);
+  const totalRows = Math.max(1, h0Show.length + h1Show.length + 1);
+  const rowH = Math.min(13, (h - padT - padB) / totalRows);
+  document.getElementById('hudBars').textContent = `H₀: ${diagrams[0].length} · H₁: ${diagrams[1].length}`;
+
+  const xOf = (v) => padL + (Math.min(v, MAX_EPS) / MAX_EPS) * plotW;
+
+  // Axis ticks
+  bctx.font = '10px ui-monospace, monospace';
+  bctx.fillStyle = '#6f7c94';
+  bctx.strokeStyle = '#1b2333';
+  for (let tick = 0; tick <= 2.41; tick += 0.6) {
+    const tx = xOf(tick);
+    bctx.beginPath(); bctx.moveTo(tx, padT); bctx.lineTo(tx, h - padB); bctx.stroke();
+    bctx.fillText(tick.toFixed(1), tx - 8, h - 5);
+  }
+
+  let y = padT + 4;
+  bctx.fillStyle = '#5cc8ff'; bctx.fillText('H₀', 8, y + 7);
+  for (const [b, d] of h0Show) {
+    const alive = b <= eps + 1e-6 && d > eps + 1e-6;
+    bctx.strokeStyle = alive ? '#5cc8ff' : 'rgba(92,200,255,0.34)';
+    bctx.lineWidth = alive ? 3.2 : 2.0;
+    bctx.beginPath(); bctx.moveTo(xOf(b), y); bctx.lineTo(xOf(d), y); bctx.stroke();
+    y += rowH;
+  }
+
+  y += 6;
+  bctx.fillStyle = '#f5bf5b'; bctx.fillText('H₁', 8, y + 7);
+  for (const [b, d] of h1Show) {
+    const alive = b <= eps + 1e-6 && d > eps + 1e-6;
+    bctx.strokeStyle = alive ? '#f5bf5b' : 'rgba(245,191,91,0.34)';
+    bctx.lineWidth = alive ? 3.6 : 2.2;
+    bctx.beginPath(); bctx.moveTo(xOf(b), y); bctx.lineTo(xOf(d), y); bctx.stroke();
+    y += rowH;
+  }
+
+  // Live eps cursor line
+  const cx = xOf(eps);
+  bctx.strokeStyle = '#ff6b7a';
+  bctx.lineWidth = 1.6;
+  bctx.setLineDash([4, 3]);
+  bctx.beginPath(); bctx.moveTo(cx, padT - 4); bctx.lineTo(cx, h - padB); bctx.stroke();
+  bctx.setLineDash([]);
+}
+
+function renderDiagram() {
+  const w = dgmC.width, h = dgmC.height;
+  dctx.fillStyle = '#090d14'; dctx.fillRect(0, 0, w, h);
+  const padL = 36, padR = 20, padT = 16, padB = 24;
+  const size = Math.min(w - padL - padR, h - padT - padB);
+  const ox = padL + (w - padL - padR - size) / 2;
+  const oy = padT + size;
+
+  const mapX = (v) => ox + (Math.min(v, MAX_EPS) / MAX_EPS) * size;
+  const mapY = (v) => oy - (Math.min(v, MAX_EPS) / MAX_EPS) * size;
+
+  // Box + diagonal y = x
+  dctx.strokeStyle = '#253147'; dctx.lineWidth = 1;
+  dctx.strokeRect(ox, oy - size, size, size);
+  dctx.setLineDash([4, 4]);
+  dctx.beginPath(); dctx.moveTo(ox, oy); dctx.lineTo(ox + size, oy - size); dctx.stroke();
+  dctx.setLineDash([]);
+
+  // Shaded active quadrant: birth <= eps AND death > eps!
+  const ex = mapX(eps), ey = mapY(eps);
+  dctx.fillStyle = 'rgba(255, 107, 122, 0.08)';
+  dctx.fillRect(ox, oy - size, ex - ox, ey - (oy - size));
+
+  // Plot H0 and H1 points
+  for (const [b, d] of diagrams[0]) {
+    dctx.fillStyle = '#5cc8ff';
+    dctx.beginPath(); dctx.arc(mapX(b), mapY(d), 3.4, 0, Math.PI * 2); dctx.fill();
+  }
+  for (const [b, d] of diagrams[1]) {
+    const pers = (isFinite(d) ? d : MAX_EPS) - b;
+    dctx.fillStyle = '#f5bf5b';
+    dctx.strokeStyle = '#090d14';
+    dctx.lineWidth = 1.2;
+    dctx.beginPath(); dctx.arc(mapX(b), mapY(d), pers > 0.4 ? 5.6 : 3.5, 0, Math.PI * 2);
+    dctx.fill(); dctx.stroke();
+  }
+
+  dctx.font = '10px ui-monospace, monospace';
+  dctx.fillStyle = '#7b879e';
+  dctx.fillText('Birth →', ox + size - 44, oy + 16);
+  dctx.fillText('Death ↑', ox - 32, oy - size + 10);
+}
+
+cloudC.addEventListener('pointerdown', (e) => {
+  if (points.length >= 34) return;
+  const r = cloudC.getBoundingClientRect();
+  const px = ((e.clientX - r.left) / r.width) * cloudC.width;
+  const py = ((e.clientY - r.top) / r.height) * cloudC.height;
+  const S = cloudC.width / 4.4;
+  points.push([(px - cloudC.width / 2) / S, (cloudC.height / 2 - py) / S]);
+  recomputePH();
+  render();
+});
+
+document.querySelectorAll('#presetBtns button').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('#presetBtns button').forEach(b => b.classList.toggle('active', b === btn));
+    loadPreset(btn.dataset.p);
+  };
+});
+document.getElementById('slEps').oninput = (e) => {
+  eps = +e.target.value;
+  document.getElementById('valEps').textContent = eps.toFixed(2);
+  render();
+};
+document.getElementById('btnBalls').onclick = (e) => {
+  showBalls = !showBalls; e.target.classList.toggle('active', showBalls); render();
+};
+document.getElementById('btnTris').onclick = (e) => {
+  showTris = !showTris; e.target.classList.toggle('active', showTris); render();
+};
+document.getElementById('btnPlay').onclick = (e) => {
+  playing = !playing;
+  e.target.textContent = playing ? '⏸ Stop Sweep' : '▶ Sweep ε';
+  e.target.classList.toggle('active', playing);
+};
+
+function animLoop() {
+  if (playing) {
+    eps += 0.008;
+    if (eps > MAX_EPS) eps = 0.0;
+    document.getElementById('slEps').value = eps.toFixed(2);
+    document.getElementById('valEps').textContent = eps.toFixed(2);
+    render();
+  }
+  requestAnimationFrame(animLoop);
+}
+
+loadPreset('circle');
+requestAnimationFrame(animLoop);
+</script>
+</body>
+</html>

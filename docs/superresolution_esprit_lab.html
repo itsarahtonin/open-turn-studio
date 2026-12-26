@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CDXV (415) — Breaking the Rayleigh Limit: ESPRIT vs. FFT</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --panel: #0e1628;
+    --border: #1e2e4c;
+    --text: #e6eefc;
+    --muted: #8ea5ce;
+    --cyan: #38bdf8;
+    --gold: #f59e0b;
+    --coral: #fb7185;
+    --emerald: #34d399;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 18px;
+    background: radial-gradient(circle at 20% 0%, #122142 0%, var(--bg) 68%);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+    gap: 10px; margin-bottom: 14px;
+  }
+  h1 { margin: 0; font-size: 1.32rem; }
+  .badge {
+    font-size: 0.78rem; color: var(--emerald); background: rgba(52,211,153,0.13);
+    border: 1px solid rgba(52,211,153,0.38); padding: 3px 9px; border-radius: 999px;
+  }
+  .sub { color: var(--muted); font-size: 0.87rem; margin-top: 3px; }
+  .grid { display: grid; grid-template-columns: 1fr 300px; gap: 14px; align-items: start; }
+  @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px; box-shadow: 0 10px 28px rgba(0,0,0,0.38);
+  }
+  canvas {
+    width: 100%; height: auto; display: block;
+    border-radius: 8px; border: 1px solid #223557; background: #050912;
+  }
+  canvas#time { aspect-ratio: 16 / 4.2; }
+  canvas#spec { aspect-ratio: 16 / 7.2; margin-top: 10px; }
+  .controls { display: flex; flex-direction: column; gap: 10px; }
+  .sec-title { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 4px; }
+  .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button {
+    background: #162441; color: var(--text); border: 1px solid #293e66;
+    border-radius: 7px; padding: 7px 8px; font-size: 0.8rem; cursor: pointer;
+  }
+  button:hover { border-color: var(--cyan); background: #1e3157; }
+  button.active { background: rgba(52,211,153,0.22); border-color: var(--emerald); font-weight: 600; }
+  .slider-row { font-size: 0.8rem; }
+  .slider-head { display: flex; justify-content: space-between; color: var(--muted); }
+  .slider-head span:last-child { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: var(--emerald); margin-top: 3px; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .st { background: #0a1020; border: 1px solid #1b2a47; border-radius: 7px; padding: 6px 8px; }
+  .st .k { font-size: 0.69rem; color: var(--muted); }
+  .st .v { font-size: 0.9rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .hint { font-size: 0.77rem; color: var(--muted); line-height: 1.45; border-top: 1px solid var(--border); padding-top: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Breaking the Rayleigh Limit: SVD ESPRIT vs. Global FFT</h1>
+      <div class="sub">Slide tone separation <em>&Delta;f</em> below <strong>1.00&times; Rayleigh (1/N)</strong> &mdash; watch 16&times; zero-padded FFT fuse into one lump while Hankel SVD ESPRIT resolves both frequencies!</div>
+    </div>
+    <span class="badge">Act CDXV (415)</span>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; font-size:0.8rem; margin-bottom:6px; color:var(--muted);">
+        <span><strong style="color:var(--text)">Short Observed Signal</strong> (N = 32 complex samples, Re(x[n]))</span>
+        <span>Rayleigh Limit = 1/32 = 0.03125 cyc/samp</span>
+      </div>
+      <canvas id="time" width="760" height="200"></canvas>
+      <div style="display:flex; justify-content:space-between; font-size:0.8rem; margin-top:10px; margin-bottom:6px; color:var(--muted);">
+        <span><strong style="color:var(--text)">Zoomed Frequency Spectrum</strong> (f &isin; [0.12, 0.34])</span>
+        <span><span style="color:#fff">--- True</span> &bull; <span style="color:var(--coral)">&#9644; 512-pt FFT</span> &bull; <span style="color:var(--emerald)">&#9644; SVD ESPRIT</span> &bull; <span style="color:var(--gold)">&#9679; Raw Prony</span></span>
+      </div>
+      <canvas id="spec" width="760" height="340"></canvas>
+    </div>
+
+    <div class="card controls">
+      <div>
+        <div class="sec-title">Quick Regimes</div>
+        <div class="btn-grid">
+          <button id="r-above">Above Limit (1.7R)</button>
+          <button id="r-sub" class="active">Sub-Rayleigh (0.45R)</button>
+          <button id="r-ultra">Ultra-Close (0.25R)</button>
+          <button id="r-noisy">Noisy 0.55R (30 dB)</button>
+        </div>
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>Separation &Delta;f / Rayleigh</span><span id="lbl-df">0.45 R</span></div>
+        <input id="sl-df" type="range" min="0.18" max="2.20" step="0.02" value="0.45" />
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>Noise &sigma; (AWGN)</span><span id="lbl-sig">0.015</span></div>
+        <input id="sl-sig" type="range" min="0.000" max="0.080" step="0.005" value="0.015" />
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>Relative Phase &Delta;&phi;</span><span id="lbl-ph">60&deg;</span></div>
+        <input id="sl-ph" type="range" min="0" max="355" step="5" value="60" />
+      </div>
+
+      <div class="btn-grid">
+        <button id="b-reseed">New Noise Draw</button>
+        <button id="b-prony" class="active">Show Raw Prony</button>
+      </div>
+
+      <div class="stats">
+        <div class="st"><div class="k">512-FFT Peaks</div><div class="v" id="st-fft" style="color:var(--coral)">--</div></div>
+        <div class="st"><div class="k">ESPRIT Max Err</div><div class="v" id="st-esp" style="color:var(--emerald)">--</div></div>
+        <div class="st"><div class="k">Raw Prony Err</div><div class="v" id="st-prn" style="color:var(--gold)">--</div></div>
+        <div class="st"><div class="k">Sub-Rayleigh?</div><div class="v" id="st-reg">--</div></div>
+      </div>
+
+      <div class="hint">
+        <strong>How ESPRIT breaks the Rayleigh limit:</strong> Fourier transforms correlate against fixed orthogonal sinusoids whose mainlobe width is <em>1/N</em>. Instead, ESPRIT builds a 16&times;17 Hankel matrix, extracts its rank-2 signal subspace via SVD, and solves the shift-invariance eigenvalues &Psi; directly!
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const N = 32;
+  const RAY = 1.0 / N;
+  const F_CENTER = 0.23;
+
+  const tC = document.getElementById('time'), tctx = tC.getContext('2d');
+  const sC = document.getElementById('spec'), sctx = sC.getContext('2d');
+
+  let dfRay = 0.45;
+  let sigma = 0.015;
+  let phaseDeg = 60;
+  let showProny = true;
+  let noiseRe = new Float64Array(N);
+  let noiseIm = new Float64Array(N);
+
+  function reseedNoise() {
+    for (let i = 0; i < N; i++) {
+      const u1 = Math.max(1e-9, Math.random()), u2 = Math.random();
+      const r = Math.sqrt(-2 * Math.log(u1));
+      noiseRe[i] = r * Math.cos(2 * Math.PI * u2);
+      noiseIm[i] = r * Math.sin(2 * Math.PI * u2);
+    }
+  }
+
+  // Complex helpers [re, im]
+  const cAdd = (a, b) => [a[0] + b[0], a[1] + b[1]];
+  const cSub = (a, b) => [a[0] - b[0], a[1] - b[1]];
+  const cMul = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
+  const cConj = (a) => [a[0], -a[1]];
+  const cAbs2 = (a) => a[0] * a[0] + a[1] * a[1];
+  const cDiv = (a, b) => {
+    const d = cAbs2(b) || 1e-18;
+    return [(a[0] * b[0] + a[1] * b[1]) / d, (a[1] * b[0] - a[0] * b[1]) / d];
+  };
+  const cSqrt = (a) => {
+    const r = Math.hypot(a[0], a[1]);
+    const th = Math.atan2(a[1], a[0]) * 0.5;
+    return [Math.sqrt(r) * Math.cos(th), Math.sqrt(r) * Math.sin(th)];
+  };
+
+  function solve2x2(A, b) {
+    const det = cSub(cMul(A[0][0], A[1][1]), cMul(A[0][1], A[1][0]));
+    const x0 = cDiv(cSub(cMul(b[0], A[1][1]), cMul(A[0][1], b[1])), det);
+    const x1 = cDiv(cSub(cMul(A[0][0], b[1]), cMul(b[0], A[1][0])), det);
+    return [x0, x1];
+  }
+
+  function solveLS2(A, b) {
+    // 2x2 normal equations A^H A x = A^H b
+    const AHA = [[[0,0],[0,0]], [[0,0],[0,0]]];
+    const AHb = [[0,0], [0,0]];
+    for (let r = 0; r < A.length; r++) {
+      for (let i = 0; i < 2; i++) {
+        const ci = cConj(A[r][i]);
+        AHb[i] = cAdd(AHb[i], cMul(ci, b[r]));
+        for (let j = 0; j < 2; j++) {
+          AHA[i][j] = cAdd(AHA[i][j], cMul(ci, A[r][j]));
+        }
+      }
+    }
+    return solve2x2(AHA, AHb);
+  }
+
+  function poleFreq(z) {
+    let f = Math.atan2(z[1], z[0]) / (2 * Math.PI);
+    return f < 0 ? f + 1 : f;
+  }
+
+  function rawProny2(x) {
+    const A = [], b = [];
+    for (let r = 0; r < N - 2; r++) {
+      A.push([x[r + 1], x[r]]);
+      b.push([-x[r + 2][0], -x[r + 2][1]]);
+    }
+    const [a1, a2] = solveLS2(A, b);
+    // Roots of z^2 + a1 z + a2 = 0
+    const disc = cSqrt(cSub(cMul(a1, a1), [4 * a2[0], 4 * a2[1]]));
+    const z1 = [(-a1[0] + disc[0]) * 0.5, (-a1[1] + disc[1]) * 0.5];
+    const z2 = [(-a1[0] - disc[0]) * 0.5, (-a1[1] - disc[1]) * 0.5];
+    return [poleFreq(z1), poleFreq(z2)].sort((u, v) => u - v);
+  }
+
+  function esprit2(x) {
+    const L = N >> 1; // 16
+    const cols = N - L + 1; // 17
+    const G = Array.from({ length: L }, () => Array.from({ length: L }, () => [0, 0]));
+    for (let i = 0; i < L; i++) {
+      for (let j = 0; j < L; j++) {
+        let s = [0, 0];
+        for (let c = 0; c < cols; c++) s = cAdd(s, cMul(x[i + c], cConj(x[j + c])));
+        G[i][j] = s;
+      }
+    }
+    // Top-2 eigenvectors of Hermitian G via deflated power iteration
+    const M = G.map(r => r.map(z => z.slice()));
+    const evecs = [];
+    for (let k = 0; k < 2; k++) {
+      let v = Array.from({ length: L }, (_, i) => [Math.cos((i + 1) * (k + 1.3)), Math.sin((i + 1) * (k + 2.1))]);
+      let nrm = Math.sqrt(v.reduce((a, z) => a + cAbs2(z), 0));
+      v = v.map(z => [z[0] / nrm, z[1] / nrm]);
+      for (let it = 0; it < 120; it++) {
+        const w = Array.from({ length: L }, (_, i) => {
+          let s = [0, 0];
+          for (let j = 0; j < L; j++) s = cAdd(s, cMul(M[i][j], v[j]));
+          return s;
+        });
+        for (const prev of evecs) {
+          let dot = [0, 0];
+          for (let i = 0; i < L; i++) dot = cAdd(dot, cMul(cConj(prev[i]), w[i]));
+          for (let i = 0; i < L; i++) w[i] = cSub(w[i], cMul(dot, prev[i]));
+        }
+        const wn = Math.sqrt(w.reduce((a, z) => a + cAbs2(z), 0)) || 1e-12;
+        v = w.map(z => [z[0] / wn, z[1] / wn]);
+      }
+      let rq = 0;
+      for (let i = 0; i < L; i++) {
+        let s = [0, 0];
+        for (let j = 0; j < L; j++) s = cAdd(s, cMul(M[i][j], v[j]));
+        rq += cMul(cConj(v[i]), s)[0];
+      }
+      evecs.push(v);
+      for (let i = 0; i < L; i++) {
+        for (let j = 0; j < L; j++) {
+          const outer = cMul([rq * v[i][0], rq * v[i][1]], cConj(v[j]));
+          M[i][j] = cSub(M[i][j], outer);
+        }
+      }
+    }
+
+    const U1 = Array.from({ length: L - 1 }, (_, r) => [evecs[0][r], evecs[1][r]]);
+    const col0 = solveLS2(U1, Array.from({ length: L - 1 }, (_, r) => evecs[0][r + 1]));
+    const col1 = solveLS2(U1, Array.from({ length: L - 1 }, (_, r) => evecs[1][r + 1]));
+    const Psi = [[col0[0], col1[0]], [col0[1], col1[1]]];
+    const tr = cAdd(Psi[0][0], Psi[1][1]);
+    const det = cSub(cMul(Psi[0][0], Psi[1][1]), cMul(Psi[0][1], Psi[1][0]));
+    const disc = cSqrt(cSub(cMul(tr, tr), [4 * det[0], 4 * det[1]]));
+    const z1 = [(tr[0] + disc[0]) * 0.5, (tr[1] + disc[1]) * 0.5];
+    const z2 = [(tr[0] - disc[0]) * 0.5, (tr[1] - disc[1]) * 0.5];
+    return [poleFreq(z1), poleFreq(z2)].sort((u, v) => u - v);
+  }
+
+  function update() {
+    const df = dfRay * RAY;
+    const f1 = F_CENTER - df * 0.5;
+    const f2 = F_CENTER + df * 0.5;
+    const ph = (phaseDeg * Math.PI) / 180;
+
+    const x = [];
+    for (let n = 0; n < N; n++) {
+      const a1 = 2 * Math.PI * f1 * n;
+      const a2 = 2 * Math.PI * f2 * n + ph;
+      const re = Math.cos(a1) + 0.94 * Math.cos(a2) + sigma * noiseRe[n];
+      const im = Math.sin(a1) + 0.94 * Math.sin(a2) + sigma * noiseIm[n];
+      x.push([re, im]);
+    }
+
+    // 512-point zero-padded DFT on zoomed window [0.12, 0.34]
+    const nGrid = 360, fLo = 0.12, fHi = 0.34;
+    const mags = new Float64Array(nGrid);
+    let maxM = 1e-9;
+    for (let k = 0; k < nGrid; k++) {
+      const fk = fLo + (k / (nGrid - 1)) * (fHi - fLo);
+      let sr = 0, si = 0;
+      for (let n = 0; n < N; n++) {
+        const ang = -2 * Math.PI * fk * n;
+        const c = Math.cos(ang), s = Math.sin(ang);
+        sr += x[n][0] * c - x[n][1] * s;
+        si += x[n][0] * s + x[n][1] * c;
+      }
+      const m = Math.hypot(sr, si);
+      mags[k] = m;
+      if (m > maxM) maxM = m;
+    }
+
+    let fftPeaks = 0;
+    for (let k = 1; k < nGrid - 1; k++) {
+      if (mags[k] > mags[k - 1] && mags[k] >= mags[k + 1] && mags[k] > 0.35 * maxM) fftPeaks++;
+    }
+
+    const fEsp = esprit2(x);
+    const fPrn = rawProny2(x);
+    const errEsp = Math.max(Math.abs(fEsp[0] - f1), Math.abs(fEsp[1] - f2));
+    const errPrn = Math.max(Math.abs(fPrn[0] - f1), Math.abs(fPrn[1] - f2));
+
+    document.getElementById('st-fft').textContent = fftPeaks === 1 ? '1 (MERGED!)' : `${fftPeaks} Peaks`;
+    document.getElementById('st-fft').style.color = fftPeaks === 1 ? '#fb7185' : '#34d399';
+    document.getElementById('st-esp').textContent = errEsp < 1e-4 ? errEsp.toExponential(1) : errEsp.toFixed(5);
+    document.getElementById('st-prn').textContent = errPrn < 1e-4 ? errPrn.toExponential(1) : errPrn.toFixed(5);
+    const reg = document.getElementById('st-reg');
+    reg.textContent = dfRay < 1.0 ? 'YES (< 1/N)' : 'Above Limit';
+    reg.style.color = dfRay < 1.0 ? '#f59e0b' : '#38bdf8';
+
+    drawTime(x);
+    drawSpec(mags, maxM, fLo, fHi, f1, f2, fEsp, fPrn);
+  }
+
+  function drawTime(x) {
+    const W = tC.width, H = tC.height;
+    tctx.fillStyle = '#050912';
+    tctx.fillRect(0, 0, W, H);
+    const padL = 28, padR = 16, mid = H * 0.5;
+    tctx.strokeStyle = 'rgba(148,163,184,0.16)';
+    tctx.beginPath(); tctx.moveTo(padL, mid); tctx.lineTo(W - padR, mid); tctx.stroke();
+
+    tctx.beginPath();
+    for (let n = 0; n < N; n++) {
+      const px = padL + (n / (N - 1)) * (W - padL - padR);
+      const py = mid - (x[n][0] / 2.4) * (H * 0.40);
+      if (n === 0) tctx.moveTo(px, py); else tctx.lineTo(px, py);
+    }
+    tctx.strokeStyle = '#38bdf8';
+    tctx.lineWidth = 2.0;
+    tctx.stroke();
+
+    tctx.fillStyle = '#38bdf8';
+    for (let n = 0; n < N; n++) {
+      const px = padL + (n / (N - 1)) * (W - padL - padR);
+      const py = mid - (x[n][0] / 2.4) * (H * 0.40);
+      tctx.beginPath(); tctx.arc(px, py, 3.2, 0, Math.PI * 2); tctx.fill();
+    }
+  }
+
+  function drawSpec(mags, maxM, fLo, fHi, f1, f2, fEsp, fPrn) {
+    const W = sC.width, H = sC.height;
+    sctx.fillStyle = '#050912';
+    sctx.fillRect(0, 0, W, H);
+    const padL = 36, padR = 18, padT = 22, padB = 28;
+    const pw = W - padL - padR, ph = H - padT - padB;
+    const xOf = (f) => padL + ((f - fLo) / (fHi - fLo)) * pw;
+    const yOf = (v) => padT + (1 - v) * ph;
+
+    // Subtle Rayleigh width bar in top-right
+    const rayPx = (RAY / (fHi - fLo)) * pw;
+    sctx.strokeStyle = '#94a3b8';
+    sctx.lineWidth = 1.5;
+    sctx.beginPath();
+    sctx.moveTo(W - padR - rayPx, 28); sctx.lineTo(W - padR, 28);
+    sctx.moveTo(W - padR - rayPx, 23); sctx.lineTo(W - padR - rayPx, 33);
+    sctx.moveTo(W - padR, 23); sctx.lineTo(W - padR, 33);
+    sctx.stroke();
+    sctx.fillStyle = '#94a3b8'; sctx.font = '11px system-ui';
+    sctx.fillText('1 Rayleigh (1/N)', W - padR - rayPx, 19);
+
+    // 512-pt FFT filled curve
+    sctx.beginPath();
+    sctx.moveTo(xOf(fLo), yOf(0));
+    for (let k = 0; k < mags.length; k++) {
+      const fk = fLo + (k / (mags.length - 1)) * (fHi - fLo);
+      sctx.lineTo(xOf(fk), yOf(mags[k] / maxM));
+    }
+    sctx.lineTo(xOf(fHi), yOf(0));
+    sctx.closePath();
+    sctx.fillStyle = 'rgba(251, 113, 133, 0.16)';
+    sctx.fill();
+    sctx.strokeStyle = '#fb7185';
+    sctx.lineWidth = 2.4;
+    sctx.stroke();
+
+    // True frequencies (white dashed vertical lines)
+    sctx.save();
+    sctx.setLineDash([5, 4]);
+    sctx.strokeStyle = 'rgba(255,255,255,0.75)';
+    sctx.lineWidth = 1.6;
+    for (const ft of [f1, f2]) {
+      const x = xOf(ft);
+      sctx.beginPath(); sctx.moveTo(x, padT); sctx.lineTo(x, padT + ph); sctx.stroke();
+    }
+    sctx.restore();
+
+    // SVD ESPRIT super-resolution stems (bright emerald)
+    for (const fe of fEsp) {
+      if (fe < fLo || fe > fHi) continue;
+      const x = xOf(fe);
+      sctx.strokeStyle = '#34d399';
+      sctx.lineWidth = 3.2;
+      sctx.beginPath(); sctx.moveTo(x, padT + ph); sctx.lineTo(x, padT + 14); sctx.stroke();
+      sctx.beginPath(); sctx.arc(x, padT + 14, 5.5, 0, Math.PI * 2);
+      sctx.fillStyle = '#34d399'; sctx.fill();
+    }
+
+    // Raw Prony stems (gold markers)
+    if (showProny) {
+      for (const fp of fPrn) {
+        if (fp < fLo || fp > fHi) continue;
+        const x = xOf(fp);
+        sctx.beginPath(); sctx.arc(x, padT + ph * 0.25, 5.2, 0, Math.PI * 2);
+        sctx.fillStyle = '#f59e0b'; sctx.fill();
+        sctx.strokeStyle = '#050912'; sctx.lineWidth = 1.5; sctx.stroke();
+      }
+    }
+
+    // Axis ticks
+    sctx.fillStyle = '#8ea5ce'; sctx.font = '11px system-ui';
+    for (let f = 0.14; f <= 0.33; f += 0.04) {
+      sctx.fillText(f.toFixed(2), xOf(f) - 12, H - 8);
+    }
+  }
+
+  function applyRegime(key, df, sig) {
+    dfRay = df; sigma = sig;
+    document.getElementById('sl-df').value = String(df);
+    document.getElementById('lbl-df').textContent = df.toFixed(2) + ' R';
+    document.getElementById('sl-sig').value = String(sig);
+    document.getElementById('lbl-sig').textContent = sig.toFixed(3);
+    ['above','sub','ultra','noisy'].forEach(k => {
+      document.getElementById('r-' + k).classList.toggle('active', k === key);
+    });
+    update();
+  }
+
+  document.getElementById('r-above').addEventListener('click', () => applyRegime('above', 1.70, 0.010));
+  document.getElementById('r-sub').addEventListener('click', () => applyRegime('sub', 0.45, 0.015));
+  document.getElementById('r-ultra').addEventListener('click', () => applyRegime('ultra', 0.25, 0.000));
+  document.getElementById('r-noisy').addEventListener('click', () => applyRegime('noisy', 0.55, 0.035));
+  document.getElementById('sl-df').addEventListener('input', (e) => {
+    dfRay = parseFloat(e.target.value);
+    document.getElementById('lbl-df').textContent = dfRay.toFixed(2) + ' R';
+    update();
+  });
+  document.getElementById('sl-sig').addEventListener('input', (e) => {
+    sigma = parseFloat(e.target.value);
+    document.getElementById('lbl-sig').textContent = sigma.toFixed(3);
+    update();
+  });
+  document.getElementById('sl-ph').addEventListener('input', (e) => {
+    phaseDeg = parseInt(e.target.value, 10);
+    document.getElementById('lbl-ph').textContent = phaseDeg + '\u00b0';
+    update();
+  });
+  document.getElementById('b-reseed').addEventListener('click', () => { reseedNoise(); update(); });
+  document.getElementById('b-prony').addEventListener('click', (e) => {
+    showProny = !showProny; e.target.classList.toggle('active', showProny); update();
+  });
+
+  reseedNoise();
+  update();
+})();
+</script>
+</body>
+</html>

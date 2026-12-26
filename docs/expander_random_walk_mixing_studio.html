@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act CMLXXIV (974) — Ramanujan Expander vs. Ring Random-Walk Mixing Studio</title>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --gold:#f0b94a; --cyan:#58a6ff; --green:#3fb950; --pink:#f778ba; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; }
+  body { background:var(--bg); color:var(--text); padding:18px; }
+  h1 { font-size:1.22rem; color:var(--gold); margin-bottom:4px; }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .bar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; background:var(--card); border:1px solid var(--border); padding:12px; border-radius:10px; margin-bottom:14px; }
+  button { background:#21262d; color:var(--text); border:1px solid var(--border); padding:7px 12px; border-radius:6px; font-size:0.82rem; cursor:pointer; }
+  button:hover { border-color:var(--gold); }
+  button.primary { background:#238636; border-color:#2ea043; font-weight:600; }
+  .grid { display:grid; grid-template-columns: 1fr 1fr; gap:14px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; }
+  .card h2 { font-size:0.82rem; text-transform:uppercase; letter-spacing:0.07em; color:var(--muted); margin-bottom:10px; }
+  canvas { width:100%; display:block; background:#090d12; border-radius:8px; border:1px solid #21262d; }
+  .tvRow { display:flex; justify-content:space-between; margin-top:8px; font-family:monospace; font-size:0.85rem; }
+</style>
+</head>
+<body>
+<h1>Act CMLXXIV (974) — Ramanujan Expander vs. Ring Random-Walk Mixing Studio</h1>
+<div class="sub">Both graphs have the EXACT same 36 vertices and degree d = 4 — step the lazy random walk forward and watch the Expander hit uniform distribution exponentially faster than the Circulant Ring!</div>
+<div class="bar">
+  <button id="btnStep" class="primary">Step +1 Walk</button>
+  <button id="btnStep5">Step +5</button>
+  <button id="btnPlay">Play / Pause</button>
+  <button id="btnReset">Reset to Vertex 0</button>
+  <button id="btnRewire">Sample Fresh Random 4-Regular Expander</button>
+  <span style="margin-left:auto;font-family:monospace;color:var(--gold)" id="stepLbl">Step t = 0</span>
+</div>
+<div class="grid">
+  <div class="card">
+    <h2>4-Regular Random Expander (n = 36, d = 4)</h2>
+    <canvas id="expCanvas" width="440" height="320" style="height:320px"></canvas>
+    <div class="tvRow"><span>Total Variation Distance to Uniform:</span><strong id="tvExp" style="color:var(--green)">0.9722</strong></div>
+  </div>
+  <div class="card">
+    <h2>4-Regular Circulant Ring (n = 36, d = 4)</h2>
+    <canvas id="ringCanvas" width="440" height="320" style="height:320px"></canvas>
+    <div class="tvRow"><span>Total Variation Distance to Uniform:</span><strong id="tvRing" style="color:var(--pink)">0.9722</strong></div>
+  </div>
+</div>
+<div class="card" style="margin-top:14px;">
+  <h2>Log10 Total Variation Decay Curve: Expander (Green) vs. Circulant Ring (Pink)</h2>
+  <canvas id="tvPlot" width="920" height="170" style="height:170px"></canvas>
+</div>
+<script>
+const N = 36, D = 4;
+let adjExp = [], adjRing = [], pExp = [], pRing = [], histExp = [], histRing = [], step = 0, timer = null;
+
+function buildRing() {
+  const a = Array.from({length: N}, () => []);
+  for (let i = 0; i < N; i++) {
+    a[i].push((i + 1) % N, (i + N - 1) % N, (i + 2) % N, (i + N - 2) % N);
+  }
+  return a;
+}
+
+function buildExpander() {
+  // Union of two random Hamiltonian cycles (clean simple 4-regular expander with huge spectral gap!)
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const sets = Array.from({length: N}, () => new Set());
+    let ok = true;
+    for (let cyc = 0; cyc < 2; cyc++) {
+      const perm = Array.from({length: N}, (_, i) => i);
+      for (let i = N - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [perm[i], perm[j]] = [perm[j], perm[i]];
+      }
+      for (let i = 0; i < N; i++) {
+        const u = perm[i], v = perm[(i + 1) % N];
+        if (sets[u].has(v)) { ok = false; break; }
+        sets[u].add(v); sets[v].add(u);
+      }
+      if (!ok) break;
+    }
+    if (ok) return sets.map(s => [...s]);
+  }
+  return buildRing();
+}
+
+function tvDist(p) {
+  let s = 0;
+  for (let i = 0; i < N; i++) s += Math.abs(p[i] - 1 / N);
+  return 0.5 * s;
+}
+
+function resetWalk() {
+  stopPlay();
+  pExp = new Array(N).fill(0); pExp[0] = 1;
+  pRing = new Array(N).fill(0); pRing[0] = 1;
+  step = 0;
+  histExp = [tvDist(pExp)];
+  histRing = [tvDist(pRing)];
+  render();
+}
+
+function stepWalk(times = 1) {
+  for (let k = 0; k < times; k++) {
+    const nE = new Array(N).fill(0), nR = new Array(N).fill(0);
+    for (let i = 0; i < N; i++) {
+      nE[i] += 0.5 * pExp[i];
+      for (const nb of adjExp[i]) nE[nb] += (0.5 / D) * pExp[i];
+      nR[i] += 0.5 * pRing[i];
+      for (const nb of adjRing[i]) nR[nb] += (0.5 / D) * pRing[i];
+    }
+    pExp = nE; pRing = nR; step++;
+    histExp.push(tvDist(pExp));
+    histRing.push(tvDist(pRing));
+  }
+  render();
+}
+
+function drawGraph(canvasId, adj, probs, accent) {
+  const cv = document.getElementById(canvasId), ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const cx = cv.width / 2, cy = cv.height / 2, R = 128;
+  const pos = Array.from({length: N}, (_, i) => {
+    const a = -Math.PI / 2 + (2 * Math.PI * i) / N;
+    return [cx + R * Math.cos(a), cy + R * Math.sin(a)];
+  });
+  ctx.strokeStyle = "rgba(88, 166, 255, 0.16)"; ctx.lineWidth = 1;
+  for (let u = 0; u < N; u++) {
+    for (const v of adj[u]) {
+      if (v > u) {
+        ctx.beginPath(); ctx.moveTo(pos[u][0], pos[u][1]); ctx.lineTo(pos[v][0], pos[v][1]); ctx.stroke();
+      }
+    }
+  }
+  const maxP = Math.max(...probs, 1 / N);
+  for (let i = 0; i < N; i++) {
+    const t = Math.min(1, probs[i] / (2.5 / N));
+    const rad = 4.5 + 9.5 * Math.sqrt(probs[i] / maxP);
+    ctx.fillStyle = accent === "green"
+      ? `rgba(63, 185, 80, ${0.22 + 0.78 * t})`
+      : `rgba(247, 120, 186, ${0.22 + 0.78 * t})`;
+    ctx.beginPath(); ctx.arc(pos[i][0], pos[i][1], rad, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = "#e6edf3"; ctx.lineWidth = i === 0 ? 2 : 0.7; ctx.stroke();
+  }
+}
+
+function render() {
+  document.getElementById("stepLbl").textContent = "Step t = " + step;
+  const te = histExp[histExp.length - 1], tr = histRing[histRing.length - 1];
+  document.getElementById("tvExp").textContent = te.toExponential(3);
+  document.getElementById("tvRing").textContent = tr.toExponential(3);
+  drawGraph("expCanvas", adjExp, pExp, "green");
+  drawGraph("ringCanvas", adjRing, pRing, "pink");
+
+  const pc = document.getElementById("tvPlot"), ctx = pc.getContext("2d");
+  ctx.clearRect(0, 0, pc.width, pc.height);
+  const pl = 48, pr = 20, pt = 14, pb = 24, W = pc.width - pl - pr, H = pc.height - pt - pb;
+  ctx.strokeStyle = "#21262d";
+  for (let lg = 0; lg >= -6; lg -= 2) {
+    const y = pt + ((-lg) / 6) * H;
+    ctx.beginPath(); ctx.moveTo(pl, y); ctx.lineTo(pl + W, y); ctx.stroke();
+    ctx.fillStyle = "#8b949e"; ctx.font = "11px monospace"; ctx.textAlign = "right";
+    ctx.fillText("1e" + lg, pl - 6, y + 4);
+  }
+  const maxX = Math.max(20, histExp.length - 1);
+  const drawC = (arr, col) => {
+    ctx.strokeStyle = col; ctx.lineWidth = 2.4; ctx.beginPath();
+    arr.forEach((v, i) => {
+      const x = pl + (i / maxX) * W;
+      const lg = Math.max(-6, Math.min(0, Math.log10(v + 1e-12)));
+      const y = pt + ((-lg) / 6) * H;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  };
+  drawC(histExp, "#3fb950");
+  drawC(histRing, "#f778ba");
+}
+
+function stopPlay() { if (timer) clearInterval(timer); timer = null; }
+document.getElementById("btnStep").onclick = () => stepWalk(1);
+document.getElementById("btnStep5").onclick = () => stepWalk(5);
+document.getElementById("btnReset").onclick = resetWalk;
+document.getElementById("btnRewire").onclick = () => { adjExp = buildExpander(); resetWalk(); };
+document.getElementById("btnPlay").onclick = () => {
+  if (timer) { stopPlay(); return; }
+  timer = setInterval(() => { if (step >= 60) stopPlay(); else stepWalk(1); }, 140);
+};
+adjRing = buildRing();
+adjExp = buildExpander();
+resetWalk();
+</script>
+</body>
+</html>

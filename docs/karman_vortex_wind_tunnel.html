@@ -1,0 +1,716 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DXXIV · Kármán Vortex Street Wind Tunnel (D2Q9 LBM)</title>
+<style>
+  :root {
+    --bg: #080b12;
+    --panel: #101624;
+    --border: #1e2a42;
+    --text: #e2e8f0;
+    --muted: #8b9bb8;
+    --accent: #38bdf8;
+    --warm: #fb7185;
+    --gold: #fbbf24;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 20% 0%, #10192e, var(--bg) 60%);
+    color: var(--text);
+    font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px;
+    gap: 12px;
+  }
+  header {
+    width: 100%;
+    max-width: 1120px;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  h1 {
+    font-size: 1.25rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    background: linear-gradient(90deg, #38bdf8, #a78bfa, #fb7185);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .subtitle { color: var(--muted); font-size: 0.85rem; }
+  .shell {
+    width: 100%;
+    max-width: 1120px;
+    display: grid;
+    grid-template-columns: 1fr 270px;
+    gap: 14px;
+  }
+  @media (max-width: 900px) { .shell { grid-template-columns: 1fr; } }
+  .stage-col { display: flex; flex-direction: column; gap: 10px; }
+  .canvas-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+  }
+  canvas#tunnel {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 220 / 88;
+    display: block;
+    border-radius: 8px;
+    cursor: crosshair;
+    background: #05080f;
+  }
+  .scope-row {
+    display: grid;
+    grid-template-columns: 1fr 220px;
+    gap: 10px;
+    align-items: stretch;
+  }
+  @media (max-width: 680px) { .scope-row { grid-template-columns: 1fr; } }
+  canvas#scope {
+    width: 100%;
+    height: 92px;
+    display: block;
+    border-radius: 8px;
+    background: #060a12;
+    border: 1px solid var(--border);
+  }
+  .metrics {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 10px;
+    font-size: 0.78rem;
+  }
+  .metric-label { color: var(--muted); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; }
+  .metric-val { font-family: 'JetBrains Mono', 'Consolas', monospace; font-size: 0.92rem; color: var(--accent); font-weight: 600; }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .section-title {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button {
+    background: #172136;
+    color: var(--text);
+    border: 1px solid #263656;
+    border-radius: 7px;
+    padding: 7px 9px;
+    font-size: 0.78rem;
+    cursor: pointer;
+    transition: all 0.14s ease;
+  }
+  button:hover { border-color: var(--accent); background: #1c2a44; }
+  button.active { background: #1e3a5f; border-color: var(--accent); color: #fff; font-weight: 600; }
+  button.primary { background: linear-gradient(135deg, #0284c7, #6366f1); border: none; font-weight: 600; }
+  .ctrl { display: flex; flex-direction: column; gap: 4px; }
+  .ctrl-head { display: flex; justify-content: space-between; font-size: 0.78rem; }
+  .ctrl-head span:last-child { font-family: 'JetBrains Mono', monospace; color: var(--gold); }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .hint {
+    font-size: 0.75rem;
+    line-height: 1.45;
+    color: var(--muted);
+    background: rgba(56,189,248,0.06);
+    border: 1px solid rgba(56,189,248,0.18);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act DXXIV · Kármán Vortex Street Wind Tunnel</h1>
+    <div class="subtitle">Live D2Q9 Lattice Boltzmann Navier–Stokes Solver · Curl, Smoke Ribbons & Strouhal Shedding Probe</div>
+  </div>
+  <div class="subtitle" id="statusBadge">Running · 220×88 D2Q9</div>
+</header>
+
+<div class="shell">
+  <div class="stage-col">
+    <div class="canvas-card">
+      <canvas id="tunnel" width="880" height="352"></canvas>
+    </div>
+    <div class="scope-row">
+      <div class="canvas-card" style="padding:8px;">
+        <div class="section-title" style="display:flex;justify-content:space-between;">
+          <span>Downstream Probe · Transverse Velocity u_y(t)</span>
+          <span id="probePos" style="color:#fbbf24;">x=95, y=44</span>
+        </div>
+        <canvas id="scope" width="540" height="92"></canvas>
+      </div>
+      <div class="metrics">
+        <div><div class="metric-label">Reynolds Re</div><div class="metric-val" id="mRe">155</div></div>
+        <div><div class="metric-label">Strouhal St</div><div class="metric-val" id="mSt">—</div></div>
+        <div><div class="metric-label">Peak |ω|</div><div class="metric-val" id="mCurl">0.000</div></div>
+        <div><div class="metric-label">Steps</div><div class="metric-val" id="mStep">0</div></div>
+      </div>
+    </div>
+  </div>
+
+  <aside class="panel">
+    <div>
+      <div class="section-title">Obstacle Preset</div>
+      <div class="btn-grid" id="presetBtns">
+        <button data-preset="cylinder" class="active">Cylinder</button>
+        <button data-preset="airfoil">NACA Airfoil</button>
+        <button data-preset="twin">Twin Cylinders</button>
+        <button data-preset="plate">Flat Plate</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="section-title">Visualization</div>
+      <div class="btn-grid" id="vizBtns">
+        <button data-viz="curl" class="active">Vorticity ω</button>
+        <button data-viz="speed">Speed |u|</button>
+        <button data-viz="dye">Smoke Dye</button>
+        <button data-viz="hybrid">Curl + Tracers</button>
+      </div>
+    </div>
+
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Inflow Speed u₀</span><span id="lblU0">0.115</span></div>
+      <input id="slU0" type="range" min="0.055" max="0.145" step="0.005" value="0.115">
+    </div>
+
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Viscosity ν</span><span id="lblNu">0.0110</span></div>
+      <input id="slNu" type="range" min="0.0055" max="0.0450" step="0.0005" value="0.0110">
+    </div>
+
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Airfoil Angle / Size</span><span id="lblParam">14°</span></div>
+      <input id="slParam" type="range" min="-28" max="28" step="1" value="14">
+    </div>
+
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Sim Substeps / Frame</span><span id="lblSub">8</span></div>
+      <input id="slSub" type="range" min="2" max="16" step="1" value="8">
+    </div>
+
+    <div>
+      <div class="section-title">Brush Mode (Drag on Tunnel)</div>
+      <div class="btn-grid" id="toolBtns">
+        <button data-tool="draw" class="active">Paint Wall</button>
+        <button data-tool="erase">Erase Wall</button>
+        <button data-tool="probe">Move Probe</button>
+        <button data-tool="clearWalls">Clear Walls</button>
+      </div>
+    </div>
+
+    <div class="btn-grid">
+      <button id="btnPause" class="primary">Pause</button>
+      <button id="btnReset">Reset Flow</button>
+    </div>
+
+    <div class="hint">
+      <b>Physics:</b> Above critical <b>Re ≈ 47</b>, laminar wake symmetry breaks via a Hopf bifurcation into an alternating <b>von Kármán vortex street</b> with universal dimensionless frequency <b>St = f·D / u₀ ≈ 0.19–0.21</b>. Drag on the tunnel to sculpt walls or relocate the yellow sensor probe!
+    </div>
+  </aside>
+</div>
+
+<script>
+(() => {
+  const NX = 220, NY = 88, N = NX * NY;
+  const cx = [0, 1, 0, -1, 0, 1, -1, -1, 1];
+  const cy = [0, 0, 1, 0, -1, 1, 1, -1, -1];
+  const opp = [0, 3, 4, 1, 2, 7, 8, 5, 6];
+  const wt = [4/9, 1/9, 1/9, 1/9, 1/9, 1/36, 1/36, 1/36, 1/36];
+
+  let f = new Float32Array(9 * N);
+  let fNext = new Float32Array(9 * N);
+  let solid = new Uint8Array(N);
+  let ux = new Float32Array(N);
+  let uy = new Float32Array(N);
+  let rhoArr = new Float32Array(N);
+  let curl = new Float32Array(N);
+  let dye = new Float32Array(N);
+  let dyeNext = new Float32Array(N);
+
+  const NUM_TRACERS = 420;
+  let tx = new Float32Array(NUM_TRACERS);
+  let ty = new Float32Array(NUM_TRACERS);
+
+  let u0 = 0.115;
+  let nu = 0.011;
+  let paramDeg = 14;
+  let substeps = 8;
+  let preset = 'cylinder';
+  let vizMode = 'curl';
+  let toolMode = 'draw';
+  let paused = false;
+  let stepCount = 0;
+  let charD = 16;
+
+  let probeX = 96, probeY = 44;
+  const SCOPE_LEN = 260;
+  const scopeBuf = new Float32Array(SCOPE_LEN);
+  let scopeHead = 0;
+  let crossSteps = [];
+  let prevUyProbe = 0;
+  let estSt = null;
+
+  const tunnelCanvas = document.getElementById('tunnel');
+  const tCtx = tunnelCanvas.getContext('2d');
+  const offCanvas = document.createElement('canvas');
+  offCanvas.width = NX; offCanvas.height = NY;
+  const offCtx = offCanvas.getContext('2d');
+  const imgData = offCtx.createImageData(NX, NY);
+  const pxBuf = imgData.data;
+
+  const scopeCanvas = document.getElementById('scope');
+  const sCtx = scopeCanvas.getContext('2d');
+
+  function idx(x, y) { return y * NX + x; }
+
+  function initTracers() {
+    for (let i = 0; i < NUM_TRACERS; i++) {
+      tx[i] = Math.random() * NX;
+      ty[i] = 4 + Math.random() * (NY - 8);
+    }
+  }
+
+  function buildObstacle(name) {
+    solid.fill(0);
+    const ox = 50, oy = Math.floor(NY / 2);
+    if (name === 'cylinder') {
+      const r = 8;
+      charD = 2 * r;
+      for (let y = 1; y < NY - 1; y++) {
+        for (let x = 1; x < NX - 1; x++) {
+          const dx = x - ox, dy = y - oy;
+          if (dx * dx + dy * dy <= r * r) solid[idx(x, y)] = 1;
+        }
+      }
+    } else if (name === 'twin') {
+      const r = 6, sep = 12;
+      charD = 2 * r + sep;
+      for (let y = 1; y < NY - 1; y++) {
+        for (let x = 1; x < NX - 1; x++) {
+          const dx = x - ox;
+          const dy1 = y - (oy - sep / 2), dy2 = y - (oy + sep / 2);
+          if (dx * dx + dy1 * dy1 <= r * r || dx * dx + dy2 * dy2 <= r * r) solid[idx(x, y)] = 1;
+        }
+      }
+    } else if (name === 'plate') {
+      const halfH = 9;
+      charD = 2 * halfH;
+      for (let y = oy - halfH; y <= oy + halfH; y++) {
+        for (let x = ox - 1; x <= ox + 1; x++) {
+          solid[idx(x, y)] = 1;
+        }
+      }
+    } else if (name === 'airfoil') {
+      const chord = 34;
+      const rad = -paramDeg * Math.PI / 180;
+      const ca = Math.cos(rad), sa = Math.sin(rad);
+      const t = 0.16;
+      let minY = NY, maxY = 0;
+      for (let y = 1; y < NY - 1; y++) {
+        for (let x = 1; x < NX - 1; x++) {
+          const rx = (x - ox) * ca - (y - oy) * sa + chord * 0.35;
+          const ry = (x - ox) * sa + (y - oy) * ca;
+          const xc = rx / chord;
+          if (xc >= 0 && xc <= 1) {
+            const yt = 5 * t * chord * (
+              0.2969 * Math.sqrt(xc) - 0.1260 * xc - 0.3516 * xc * xc
+              + 0.2843 * xc * xc * xc - 0.1015 * xc * xc * xc * xc
+            );
+            if (Math.abs(ry) <= Math.max(1.0, yt)) {
+              solid[idx(x, y)] = 1;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+      }
+      charD = Math.max(8, maxY - minY + 1);
+    }
+  }
+
+  function resetFlow() {
+    stepCount = 0;
+    scopeBuf.fill(0);
+    scopeHead = 0;
+    crossSteps = [];
+    prevUyProbe = 0;
+    estSt = null;
+    for (let y = 0; y < NY; y++) {
+      for (let x = 0; x < NX; x++) {
+        const id = idx(x, y);
+        const perturb = (y === Math.floor(NY / 2) + 1 && x === 58) ? 0.008 : 0;
+        const u = solid[id] ? 0 : u0;
+        const v = solid[id] ? 0 : perturb;
+        ux[id] = u; uy[id] = v; rhoArr[id] = 1.0;
+        const u2 = u * u + v * v;
+        for (let k = 0; k < 9; k++) {
+          const cu = cx[k] * u + cy[k] * v;
+          f[k * N + id] = wt[k] * (1 + 3 * cu + 4.5 * cu * cu - 1.5 * u2);
+        }
+        dye[id] = 0;
+      }
+    }
+    initTracers();
+  }
+
+  function stepLBM() {
+    const tau = 3 * nu + 0.5;
+    const omega = 1.0 / tau;
+    const oneMinusOmega = 1.0 - omega;
+
+    // Collision + Streaming
+    for (let y = 0; y < NY; y++) {
+      const yRow = y * NX;
+      for (let x = 0; x < NX; x++) {
+        const id = yRow + x;
+        if (solid[id]) {
+          for (let k = 0; k < 9; k++) {
+            const nx = x + cx[k], ny = y + cy[k];
+            if (nx >= 0 && nx < NX && ny >= 0 && ny < NY) {
+              fNext[k * N + ny * NX + nx] = f[opp[k] * N + id];
+            }
+          }
+          continue;
+        }
+        const f0 = f[id], f1 = f[N + id], f2 = f[2*N + id], f3 = f[3*N + id], f4 = f[4*N + id];
+        const f5 = f[5*N + id], f6 = f[6*N + id], f7 = f[7*N + id], f8 = f[8*N + id];
+        let rho = f0 + f1 + f2 + f3 + f4 + f5 + f6 + f7 + f8;
+        if (rho < 0.2) rho = 0.2;
+        const invRho = 1.0 / rho;
+        let u = ((f1 + f5 + f8) - (f3 + f6 + f7)) * invRho;
+        let v = ((f2 + f5 + f6) - (f4 + f7 + f8)) * invRho;
+        // Clamp extreme speeds for numerical stability
+        const spd2 = u * u + v * v;
+        if (spd2 > 0.09) {
+          const s = 0.3 / Math.sqrt(spd2);
+          u *= s; v *= s;
+        }
+        rhoArr[id] = rho; ux[id] = u; uy[id] = v;
+        const u2 = 1.5 * (u * u + v * v);
+        for (let k = 0; k < 9; k++) {
+          const cu = cx[k] * u + cy[k] * v;
+          const feq = wt[k] * rho * (1 + 3 * cu + 4.5 * cu * cu - u2);
+          const fOut = oneMinusOmega * f[k * N + id] + omega * feq;
+          let nx = x + cx[k];
+          let ny = y + cy[k];
+          if (ny < 0) ny = NY - 1;
+          else if (ny >= NY) ny = 0;
+          if (nx >= 0 && nx < NX) {
+            fNext[k * N + ny * NX + nx] = fOut;
+          }
+        }
+      }
+    }
+
+    // Left inflow (equilibrium + tiny initial symmetry breaker) & Right open outflow
+    const symBreak = stepCount < 220 ? 0.004 * Math.sin(stepCount * 0.08) : 0;
+    for (let y = 0; y < NY; y++) {
+      const idL = y * NX;
+      if (!solid[idL]) {
+        const u = u0, v = symBreak;
+        const u2 = 1.5 * (u * u + v * v);
+        for (let k = 0; k < 9; k++) {
+          const cu = cx[k] * u + cy[k] * v;
+          fNext[k * N + idL] = wt[k] * (1 + 3 * cu + 4.5 * cu * cu - u2);
+        }
+      }
+      const idR = y * NX + (NX - 1);
+      const idR1 = idR - 1;
+      for (let k = 0; k < 9; k++) {
+        fNext[k * N + idR] = fNext[k * N + idR1];
+      }
+    }
+
+    // Swap buffers
+    const tmp = f; f = fNext; fNext = tmp;
+
+    // Advect smoke dye (semi-Lagrangian upwind)
+    for (let y = 0; y < NY; y++) {
+      const yRow = y * NX;
+      for (let x = 1; x < NX; x++) {
+        const id = yRow + x;
+        if (solid[id]) { dyeNext[id] = 0; continue; }
+        let sx = x - ux[id] * 1.4;
+        let sy = y - uy[id] * 1.4;
+        if (sx < 0) sx = 0; else if (sx > NX - 1.001) sx = NX - 1.001;
+        if (sy < 0) sy += NY; else if (sy >= NY) sy -= NY;
+        const x0 = sx | 0, y0 = sy | 0;
+        const x1 = x0 + 1, y1 = (y0 + 1) % NY;
+        const fx = sx - x0, fy = sy - y0;
+        const v00 = dye[y0 * NX + x0], v10 = dye[y0 * NX + x1];
+        const v01 = dye[y1 * NX + x0], v11 = dye[y1 * NX + x1];
+        dyeNext[id] = 0.996 * ((1 - fy) * ((1 - fx) * v00 + fx * v10) + fy * ((1 - fx) * v01 + fx * v11));
+      }
+      // Inject crisp horizontal smoke ribbons at x=0..1
+      const ribbon = (Math.abs(y - NY * 0.5) < 22 && ((y % 6) < 2)) ? 1.0 : 0.0;
+      dyeNext[yRow] = ribbon;
+    }
+    const tmpD = dye; dye = dyeNext; dyeNext = tmpD;
+
+    // Advect tracer particles
+    for (let i = 0; i < NUM_TRACERS; i++) {
+      const ix = Math.max(0, Math.min(NX - 1, tx[i] | 0));
+      const iy = Math.max(0, Math.min(NY - 1, ty[i] | 0));
+      const id = iy * NX + ix;
+      tx[i] += ux[id] * 2.2;
+      ty[i] += uy[id] * 2.2;
+      if (tx[i] >= NX - 1 || tx[i] < 0 || ty[i] < 0 || ty[i] >= NY || solid[id]) {
+        tx[i] = 1 + Math.random() * 3;
+        ty[i] = 3 + Math.random() * (NY - 6);
+      }
+    }
+
+    stepCount++;
+    const pUy = uy[idx(probeX, probeY)];
+    if (stepCount % 2 === 0) {
+      scopeBuf[scopeHead] = pUy;
+      scopeHead = (scopeHead + 1) % SCOPE_LEN;
+    }
+    if (prevUyProbe <= 0 && pUy > 0 && Math.abs(pUy - prevUyProbe) > 1e-4) {
+      crossSteps.push(stepCount);
+      if (crossSteps.length > 7) crossSteps.shift();
+      if (crossSteps.length >= 3) {
+        const periods = [];
+        for (let i = 1; i < crossSteps.length; i++) {
+          const dt = crossSteps[i] - crossSteps[i - 1];
+          if (dt > 25 && dt < 2500) periods.push(dt);
+        }
+        if (periods.length >= 2) {
+          const avgT = periods.reduce((a, b) => a + b, 0) / periods.length;
+          estSt = (charD / (avgT * u0));
+        }
+      }
+    }
+    prevUyProbe = pUy;
+  }
+
+  function render() {
+    let maxCurl = 0;
+    for (let y = 1; y < NY - 1; y++) {
+      const yRow = y * NX;
+      for (let x = 1; x < NX - 1; x++) {
+        const id = yRow + x;
+        const c = (uy[id + 1] - uy[id - 1]) - (ux[id + NX] - ux[id - NX]);
+        curl[id] = c;
+        const ac = Math.abs(c);
+        if (ac > maxCurl && !solid[id]) maxCurl = ac;
+      }
+    }
+
+    for (let y = 0; y < NY; y++) {
+      const yRow = y * NX;
+      for (let x = 0; x < NX; x++) {
+        const id = yRow + x;
+        const p = id * 4;
+        if (solid[id]) {
+          pxBuf[p] = 215; pxBuf[p + 1] = 224; pxBuf[p + 2] = 240; pxBuf[p + 3] = 255;
+          continue;
+        }
+        let r = 8, g = 12, b = 22;
+        if (vizMode === 'curl' || vizMode === 'hybrid') {
+          const v = Math.max(-1, Math.min(1, curl[id] * 26));
+          if (v >= 0) {
+            const t = Math.pow(v, 0.72);
+            r = Math.min(255, (10 + 245 * t) | 0);
+            g = Math.min(255, (14 + 95 * t * t) | 0);
+            b = Math.min(255, (28 + 115 * t * (1 - 0.5 * t)) | 0);
+          } else {
+            const t = Math.pow(-v, 0.72);
+            r = Math.min(255, (10 + 45 * t * t) | 0);
+            g = Math.min(255, (16 + 195 * t) | 0);
+            b = Math.min(255, (30 + 225 * t) | 0);
+          }
+        } else if (vizMode === 'speed') {
+          const spd = Math.hypot(ux[id], uy[id]) / (u0 * 1.75);
+          const t = Math.max(0, Math.min(1, spd));
+          r = Math.min(255, (12 + 243 * Math.pow(t, 1.3)) | 0);
+          g = Math.min(255, (14 + 215 * Math.pow(Math.sin(t * Math.PI * 0.85), 1.1)) | 0);
+          b = Math.min(255, (32 + 185 * (1 - Math.abs(t - 0.35) * 1.6)) | 0);
+        } else if (vizMode === 'dye') {
+          const d = Math.max(0, Math.min(1, dye[id] * 1.35));
+          const cBoost = Math.min(1, Math.abs(curl[id]) * 18);
+          r = Math.min(255, (8 + 205 * d + 50 * cBoost * d) | 0);
+          g = Math.min(255, (13 + 230 * d) | 0);
+          b = Math.min(255, (24 + 235 * Math.pow(d, 0.75)) | 0);
+        }
+        pxBuf[p] = r; pxBuf[p + 1] = g; pxBuf[p + 2] = b; pxBuf[p + 3] = 255;
+      }
+    }
+
+    offCtx.putImageData(imgData, 0, 0);
+    tCtx.imageSmoothingEnabled = true;
+    tCtx.drawImage(offCanvas, 0, 0, tunnelCanvas.width, tunnelCanvas.height);
+
+    const sx = tunnelCanvas.width / NX, sy = tunnelCanvas.height / NY;
+
+    if (vizMode === 'hybrid') {
+      tCtx.fillStyle = 'rgba(255,255,255,0.85)';
+      for (let i = 0; i < NUM_TRACERS; i++) {
+        tCtx.fillRect(tx[i] * sx, ty[i] * sy, 2.2, 2.2);
+      }
+    }
+
+    // Draw probe reticle
+    const px = probeX * sx, py = probeY * sy;
+    tCtx.strokeStyle = '#fbbf24';
+    tCtx.lineWidth = 1.6;
+    tCtx.beginPath();
+    tCtx.arc(px, py, 6, 0, Math.PI * 2);
+    tCtx.moveTo(px - 10, py); tCtx.lineTo(px + 10, py);
+    tCtx.moveTo(px, py - 10); tCtx.lineTo(px, py + 10);
+    tCtx.stroke();
+
+    // Render oscilloscope
+    const sw = scopeCanvas.width, sh = scopeCanvas.height;
+    sCtx.fillStyle = '#060a12';
+    sCtx.fillRect(0, 0, sw, sh);
+    sCtx.strokeStyle = '#1e2a42';
+    sCtx.lineWidth = 1;
+    sCtx.beginPath();
+    sCtx.moveTo(0, sh / 2); sCtx.lineTo(sw, sh / 2);
+    sCtx.stroke();
+
+    sCtx.strokeStyle = '#38bdf8';
+    sCtx.lineWidth = 1.8;
+    sCtx.beginPath();
+    for (let i = 0; i < SCOPE_LEN; i++) {
+      const val = scopeBuf[(scopeHead + i) % SCOPE_LEN];
+      const gx = (i / (SCOPE_LEN - 1)) * sw;
+      const gy = sh / 2 - Math.max(-1, Math.min(1, val / (u0 * 0.75))) * (sh * 0.42);
+      if (i === 0) sCtx.moveTo(gx, gy); else sCtx.lineTo(gx, gy);
+    }
+    sCtx.stroke();
+
+    // Update metrics
+    const re = (u0 * charD) / nu;
+    document.getElementById('mRe').textContent = re.toFixed(0);
+    document.getElementById('mSt').textContent = estSt ? estSt.toFixed(3) : '…';
+    document.getElementById('mCurl').textContent = maxCurl.toFixed(3);
+    document.getElementById('mStep').textContent = stepCount.toLocaleString();
+    document.getElementById('probePos').textContent = `x=${probeX}, y=${probeY}`;
+  }
+
+  // Pointer interaction
+  let dragging = false;
+  function handlePointer(e) {
+    const rect = tunnelCanvas.getBoundingClientRect();
+    const gx = Math.floor(((e.clientX - rect.left) / rect.width) * NX);
+    const gy = Math.floor(((e.clientY - rect.top) / rect.height) * NY);
+    if (gx < 2 || gx >= NX - 2 || gy < 1 || gy >= NY - 1) return;
+    if (toolMode === 'probe') {
+      probeX = gx; probeY = gy;
+      crossSteps = []; estSt = null;
+      return;
+    }
+    const val = toolMode === 'draw' ? 1 : 0;
+    const rad = 3;
+    for (let dy = -rad; dy <= rad; dy++) {
+      for (let dx = -rad; dx <= rad; dx++) {
+        if (dx * dx + dy * dy <= rad * rad) {
+          const x = gx + dx, y = gy + dy;
+          if (x > 2 && x < NX - 2 && y > 0 && y < NY - 1) solid[idx(x, y)] = val;
+        }
+      }
+    }
+  }
+  tunnelCanvas.addEventListener('pointerdown', (e) => { dragging = true; handlePointer(e); });
+  window.addEventListener('pointerup', () => { dragging = false; });
+  tunnelCanvas.addEventListener('pointermove', (e) => { if (dragging) handlePointer(e); });
+
+  // UI wiring
+  document.querySelectorAll('#presetBtns button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#presetBtns button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      preset = btn.dataset.preset;
+      buildObstacle(preset);
+      resetFlow();
+    });
+  });
+  document.querySelectorAll('#vizBtns button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#vizBtns button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      vizMode = btn.dataset.viz;
+    });
+  });
+  document.querySelectorAll('#toolBtns button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const t = btn.dataset.tool;
+      if (t === 'clearWalls') { solid.fill(0); return; }
+      document.querySelectorAll('#toolBtns button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      toolMode = t;
+    });
+  });
+
+  document.getElementById('slU0').addEventListener('input', (e) => {
+    u0 = parseFloat(e.target.value);
+    document.getElementById('lblU0').textContent = u0.toFixed(3);
+  });
+  document.getElementById('slNu').addEventListener('input', (e) => {
+    nu = parseFloat(e.target.value);
+    document.getElementById('lblNu').textContent = nu.toFixed(4);
+  });
+  document.getElementById('slParam').addEventListener('input', (e) => {
+    paramDeg = parseInt(e.target.value, 10);
+    document.getElementById('lblParam').textContent = `${paramDeg}°`;
+    if (preset === 'airfoil') buildObstacle('airfoil');
+  });
+  document.getElementById('slSub').addEventListener('input', (e) => {
+    substeps = parseInt(e.target.value, 10);
+    document.getElementById('lblSub').textContent = String(substeps);
+  });
+  document.getElementById('btnPause').addEventListener('click', () => {
+    paused = !paused;
+    document.getElementById('btnPause').textContent = paused ? 'Resume' : 'Pause';
+    document.getElementById('statusBadge').textContent = paused ? 'Paused · 220×88 D2Q9' : 'Running · 220×88 D2Q9';
+  });
+  document.getElementById('btnReset').addEventListener('click', () => {
+    buildObstacle(preset);
+    resetFlow();
+  });
+
+  buildObstacle(preset);
+  resetFlow();
+  // Warm up 180 steps so wake is already blossoming on load
+  for (let i = 0; i < 180; i++) stepLBM();
+
+  function frame() {
+    if (!paused) {
+      for (let s = 0; s < substeps; s++) stepLBM();
+    }
+    render();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

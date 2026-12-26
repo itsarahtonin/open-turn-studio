@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CCCXIX · Interactive JPEG 8×8 DCT-II Compression Microscope</title>
+<style>
+  :root {
+    --bg: #080c16;
+    --panel: #101728;
+    --ink: #ecf0fc;
+    --muted: #93a3c0;
+    --border: #23314d;
+    --accent: #38bdf8;
+    --good: #34d399;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 16px 18px 28px; }
+  h1 { margin: 0; font-size: 1.32rem; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin: 3px 0 12px; }
+  .bar {
+    display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; font-size: 0.84rem;
+  }
+  select, button {
+    font: inherit; padding: 6px 10px; border-radius: 8px;
+    border: 1px solid var(--border); background: #18233a; color: var(--ink);
+    cursor: pointer;
+  }
+  button.active { background: var(--accent); border-color: var(--accent); color: #051320; font-weight: 700; }
+  label.sl { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); flex: 1; min-width: 210px; }
+  input[type="range"] { flex: 1; accent-color: var(--accent); }
+  .stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 10px; margin-bottom: 12px;
+  }
+  .st {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px 12px;
+  }
+  .st .k { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .st .v { font-size: 1.12rem; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px; content-visibility: auto;
+  }
+  .card h2 { margin: 0 0 6px; font-size: 0.94rem; }
+  .hint { color: var(--muted); font-size: 0.78rem; margin-bottom: 8px; }
+  canvas {
+    display: block; width: 100%; aspect-ratio: 1;
+    border-radius: 8px; border: 1px solid var(--border);
+    image-rendering: pixelated;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>JPEG 8&times;8 DCT-II Compression Microscope &amp; 64 Basis Tiles</h1>
+  <p class="sub">Act CCCXIX (319) · Real ISO/IEC 10918-1 Q50 luminance quantization running live on 64&times;64 imagery — slide Quality Q down to 3 to watch 8&times;8 DCT blocks emerge!</p>
+
+  <div class="bar">
+    <select id="sceneSel">
+      <option value="moon" selected>Moonlit Mountain Horizon</option>
+      <option value="rings">Zone-Plate Concentric Ripples</option>
+      <option value="checker">Sharp Geometric Checker &amp; Sphere</option>
+    </select>
+    <button id="btnDiff">Show 6x Error Map: OFF</button>
+    <label class="sl">JPEG Quality Q <input id="qR" type="range" min="1" max="98" step="1" value="25" /><strong id="qV">25</strong></label>
+  </div>
+
+  <div class="stats">
+    <div class="st"><div class="k">PSNR Quality</div><div class="v" id="stPsnr" style="color:var(--good)">0.00 dB</div></div>
+    <div class="st"><div class="k">Coefficients Zeroed</div><div class="v" id="stZero">0.0%</div></div>
+    <div class="st"><div class="k">Surviving Nonzeros</div><div class="v" id="stNz">0 / 4,096</div></div>
+    <div class="st"><div class="k">RMS Pixel Error</div><div class="v" id="stRms">0.00</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Original Uncompressed (64&times;64)</h2>
+      <div class="hint">Exact floating-point source luminance</div>
+      <canvas id="cOrig" width="64" height="64"></canvas>
+    </div>
+    <div class="card">
+      <h2 id="recTitle">JPEG Reconstructed (Q=25)</h2>
+      <div class="hint">8&times;8 DCT-II &rarr; Q-table rounding &rarr; IDCT-III</div>
+      <canvas id="cRec" width="64" height="64"></canvas>
+    </div>
+    <div class="card">
+      <h2>All 64 Orthonormal 8&times;8 DCT-II Basis Tiles</h2>
+      <div class="hint">Top-left = DC mean; bottom-right = high-freq checkerboard (most heavily quantized!)</div>
+      <canvas id="cBasis" width="256" height="256"></canvas>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const Q50 = [
+    [16,11,10,16,24,40,51,61],[12,12,14,19,26,58,60,55],
+    [14,13,16,24,40,57,69,56],[14,17,22,29,51,87,80,62],
+    [18,22,37,56,68,109,103,77],[24,35,55,64,81,104,113,92],
+    [49,64,78,87,103,121,120,101],[72,92,95,98,112,100,103,99]
+  ];
+
+  // Precompute 8x8 orthonormal DCT-II matrix
+  const C = Array.from({ length: 8 }, (_, k) => {
+    const a = k === 0 ? Math.sqrt(1 / 8) : Math.sqrt(2 / 8);
+    return Array.from({ length: 8 }, (_, i) => a * Math.cos(Math.PI * (2 * i + 1) * k / 16));
+  });
+
+  function dct2(b) {
+    const tmp = Array.from({ length: 8 }, () => new Float64Array(8));
+    const out = Array.from({ length: 8 }, () => new Float64Array(8));
+    for (let r = 0; r < 8; r++)
+      for (let c = 0; c < 8; c++) {
+        let s = 0; for (let k = 0; k < 8; k++) s += C[r][k] * b[k][c];
+        tmp[r][c] = s;
+      }
+    for (let r = 0; r < 8; r++)
+      for (let c = 0; c < 8; c++) {
+        let s = 0; for (let k = 0; k < 8; k++) s += tmp[r][k] * C[c][k];
+        out[r][c] = s;
+      }
+    return out;
+  }
+
+  function idct2(f) {
+    const tmp = Array.from({ length: 8 }, () => new Float64Array(8));
+    const out = Array.from({ length: 8 }, () => new Float64Array(8));
+    for (let r = 0; r < 8; r++)
+      for (let c = 0; c < 8; c++) {
+        let s = 0; for (let k = 0; k < 8; k++) s += C[k][r] * f[k][c];
+        tmp[r][c] = s;
+      }
+    for (let r = 0; r < 8; r++)
+      for (let c = 0; c < 8; c++) {
+        let s = 0; for (let k = 0; k < 8; k++) s += tmp[r][k] * C[k][c];
+        out[r][c] = s;
+      }
+    return out;
+  }
+
+  const cOrig = document.getElementById('cOrig');
+  const cRec = document.getElementById('cRec');
+  const cBasis = document.getElementById('cBasis');
+  const sceneSel = document.getElementById('sceneSel');
+  const btnDiff = document.getElementById('btnDiff');
+  const qR = document.getElementById('qR');
+  const qV = document.getElementById('qV');
+  const stPsnr = document.getElementById('stPsnr');
+  const stZero = document.getElementById('stZero');
+  const stNz = document.getElementById('stNz');
+  const stRms = document.getElementById('stRms');
+  const recTitle = document.getElementById('recTitle');
+
+  let showDiff = false;
+  let src = new Float64Array(64 * 64);
+
+  function buildScene(kind) {
+    for (let y = 0; y < 64; y++) {
+      for (let x = 0; x < 64; x++) {
+        let v = 128;
+        if (kind === 'moon') {
+          const hill = 42 + 9 * Math.sin(x * 0.14) + 4 * Math.cos(x * 0.31);
+          if (y > hill) {
+            v = 34 + (64 - y) * 1.4 + 14 * Math.sin(x * 0.25 + y * 0.12);
+          } else {
+            v = 110 + (42 - y) * 1.6 + 22 * Math.sin(x * 0.08);
+            const d = Math.hypot(x - 44, y - 16);
+            if (d < 9.5) v = 248 - d * 2.2;
+          }
+        } else if (kind === 'rings') {
+          const r2 = (x - 31.5) ** 2 + (y - 31.5) ** 2;
+          v = 128 + 115 * Math.cos(r2 * 0.022);
+        } else {
+          const chk = ((x >> 3) + (y >> 3)) & 1 ? 65 : 195;
+          const d = Math.hypot(x - 32, y - 32);
+          v = d < 18 ? (245 - d * 9.5) : chk;
+        }
+        src[y * 64 + x] = Math.max(0, Math.min(255, v));
+      }
+    }
+    paintGray(cOrig, src);
+    runJPEG();
+  }
+
+  function paintGray(canvas, arr) {
+    const ctx = canvas.getContext('2d');
+    const img = ctx.createImageData(64, 64);
+    for (let i = 0; i < 4096; i++) {
+      const g = Math.max(0, Math.min(255, Math.round(arr[i])));
+      img.data[i * 4] = g; img.data[i * 4 + 1] = g; img.data[i * 4 + 2] = g; img.data[i * 4 + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  function drawBasisMosaic(qt) {
+    const ctx = cBasis.getContext('2d');
+    ctx.fillStyle = '#060a12';
+    ctx.fillRect(0, 0, 256, 256);
+    const tile = 32;
+    for (let u = 0; u < 8; u++) {
+      for (let v = 0; v < 8; v++) {
+        // Basis image B_{u,v}[y][x] = C[u][y] * C[v][x]
+        const ox = v * tile + 2, oy = u * tile + 2;
+        const cell = (tile - 4) / 8;
+        const keepTint = Math.max(0.22, 1.0 - qt[u][v] / 190);
+        for (let y = 0; y < 8; y++) {
+          for (let x = 0; x < 8; x++) {
+            const val = C[u][y] * C[v][x]; // roughly in [-0.25, 0.25]
+            const g = Math.max(0, Math.min(255, Math.round((0.5 + val * 2.0) * 255 * keepTint)));
+            ctx.fillStyle = `rgb(${g},${Math.min(255, Math.round(g * 1.08))},${Math.min(255, Math.round(g * 1.18))})`;
+            ctx.fillRect(ox + x * cell, oy + y * cell, cell + 0.4, cell + 0.4);
+          }
+        }
+      }
+    }
+  }
+
+  function runJPEG() {
+    const Q = parseInt(qR.value, 10);
+    qV.textContent = String(Q);
+    const scale = Q < 50 ? 5000 / Q : 200 - 2 * Q;
+    const qt = Q50.map(row => row.map(v => Math.max(1, Math.min(255, Math.floor((v * scale + 50) / 100)))));
+
+    const rec = new Float64Array(4096);
+    const diffMap = new Float64Array(4096);
+    let sqErr = 0, nz = 0;
+
+    for (let by = 0; by < 64; by += 8) {
+      for (let bx = 0; bx < 64; bx += 8) {
+        const blk = Array.from({ length: 8 }, (_, r) =>
+          Array.from({ length: 8 }, (_, c) => src[(by + r) * 64 + (bx + c)] - 128)
+        );
+        const f = dct2(blk);
+        const deq = Array.from({ length: 8 }, (_, r) =>
+          Array.from({ length: 8 }, (_, c) => {
+            const q = Math.round(f[r][c] / qt[r][c]);
+            if (q !== 0) nz++;
+            return q * qt[r][c];
+          })
+        );
+        const out = idct2(deq);
+        for (let r = 0; r < 8; r++) {
+          for (let c = 0; c < 8; c++) {
+            const idx = (by + r) * 64 + (bx + c);
+            const v = Math.max(0, Math.min(255, out[r][c] + 128));
+            rec[idx] = v;
+            const d = v - src[idx];
+            sqErr += d * d;
+            diffMap[idx] = Math.min(255, Math.abs(d) * 6);
+          }
+        }
+      }
+    }
+
+    const mse = sqErr / 4096;
+    const psnr = 10 * Math.log10((255 * 255) / Math.max(mse, 1e-12));
+    stPsnr.textContent = `${psnr.toFixed(2)} dB`;
+    stZero.textContent = `${((1 - nz / 4096) * 100).toFixed(1)}%`;
+    stNz.textContent = `${nz.toLocaleString()} / 4,096`;
+    stRms.textContent = Math.sqrt(mse).toFixed(2);
+    recTitle.textContent = showDiff ? `6x Amplified Error Map (Q=${Q})` : `JPEG Reconstructed (Q=${Q})`;
+    paintGray(cRec, showDiff ? diffMap : rec);
+    drawBasisMosaic(qt);
+  }
+
+  sceneSel.addEventListener('change', () => buildScene(sceneSel.value));
+  qR.addEventListener('input', runJPEG);
+  btnDiff.addEventListener('click', () => {
+    showDiff = !showDiff;
+    btnDiff.classList.toggle('active', showDiff);
+    btnDiff.textContent = showDiff ? 'Show 6x Error Map: ON' : 'Show 6x Error Map: OFF';
+    runJPEG();
+  });
+
+  buildScene('moon');
+})();
+</script>
+</body>
+</html>

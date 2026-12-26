@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,584 | Cubic Spline &amp; Holladay Minimum-Curvature Studio</title>
+<style>
+  :root { --bg:#0a0f1a; --panel:#121b2e; --border:#243554; --ink:#e8f1ff; --muted:#8ea3c9; --accent:#38bdf8; --amber:#f59e0b; --mint:#34d399; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--ink); display:flex; flex-direction:column; min-height:100vh; }
+  header { padding:14px 22px; background:var(--panel); border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+  h1 { margin:0; font-size:18px; color:#7dd3fc; }
+  .sub { font-size:12px; color:var(--muted); }
+  main { display:grid; grid-template-columns:1fr 310px; gap:16px; padding:16px; flex:1; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px; }
+  canvas { width:100%; height:500px; display:block; border-radius:8px; background:#070b14; cursor:grab; }
+  label { display:block; font-size:12px; color:var(--muted); margin-top:10px; }
+  input[type=range] { width:100%; accent-color:var(--amber); }
+  .kpi { background:#0b1222; border:1px solid var(--border); border-radius:8px; padding:10px; margin-top:10px; }
+  .kpi .k { font-size:11px; color:var(--muted); }
+  .kpi .v { font-size:18px; font-weight:700; color:var(--mint); margin-top:2px; }
+  .btn-row { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
+  button { background:#1e2c4a; color:var(--ink); border:1px solid #355084; border-radius:8px; padding:7px 11px; font-size:12px; cursor:pointer; }
+  button:hover { background:#2a3e68; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act 1,584 | Natural Cubic Spline &amp; Holladay Minimum-Curvature Studio</h1>
+    <div class="sub">Drag any knot vertically | Perturb endpoint curvatures S''(x0), S''(xn) to witness E[g] = E[S_nat] + E[g - S_nat]</div>
+  </div>
+  <div class="sub">Century XVI Interactive Studio</div>
+</header>
+<main>
+  <div class="card">
+    <canvas id="cv" width="900" height="500"></canvas>
+  </div>
+  <div class="card">
+    <div class="kpi"><div class="k">Natural Spline Bending Energy E[S_nat]</div><div class="v" id="eNat">0.000</div></div>
+    <div class="kpi"><div class="k">Perturbed C2 Spline Energy E[g]</div><div class="v" id="ePert" style="color:#f59e0b;">0.000</div></div>
+    <div class="kpi"><div class="k">Excess Energy Delta = E[g] - E[S_nat] (&gt;= 0)</div><div class="v" id="eDiff" style="color:#38bdf8;">+0.000</div></div>
+
+    <label>Left Boundary Curvature S''(x0): <b id="m0Val">0.00</b></label>
+    <input id="m0" type="range" min="-4.0" max="4.0" step="0.1" value="1.8">
+
+    <label>Right Boundary Curvature S''(xn): <b id="mnVal">0.00</b></label>
+    <input id="mn" type="range" min="-4.0" max="4.0" step="0.1" value="-1.5">
+
+    <div class="btn-row">
+      <button id="btnNatural">Set Natural (0, 0)</button>
+      <button id="btnReset">Reset Knots</button>
+    </div>
+    <p class="sub" style="margin-top:14px;line-height:1.5;">
+      Cyan curve: exact Natural Cubic Spline (S''=0 at endpoints). Amber curve: C2 cubic spline with custom boundary moments. Bottom panel plots S''(x) curvature profiles!
+    </p>
+  </div>
+</main>
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const m0El = document.getElementById('m0');
+const mnEl = document.getElementById('mn');
+const m0Val = document.getElementById('m0Val');
+const mnVal = document.getElementById('mnVal');
+const eNatEl = document.getElementById('eNat');
+const ePertEl = document.getElementById('ePert');
+const eDiffEl = document.getElementById('eDiff');
+
+let knots = [];
+let dragIdx = -1;
+
+function resetKnots() {
+  knots = [
+    {x: 0.4, y: 0.2}, {x: 1.3, y: 1.2}, {x: 2.4, y: -0.5}, {x: 3.3, y: 0.9},
+    {x: 4.5, y: -0.8}, {x: 5.5, y: 0.7}, {x: 6.4, y: -0.1}
+  ];
+  render();
+}
+
+function thomas(a, b, c, d) {
+  const n = b.length;
+  const cp = new Float64Array(n - 1), dp = new Float64Array(n);
+  cp[0] = c[0] / b[0]; dp[0] = d[0] / b[0];
+  for (let i = 1; i < n - 1; i++) {
+    const den = b[i] - a[i - 1] * cp[i - 1];
+    cp[i] = c[i] / den;
+    dp[i] = (d[i] - a[i - 1] * dp[i - 1]) / den;
+  }
+  const den = b[n - 1] - a[n - 2] * cp[n - 2];
+  dp[n - 1] = (d[n - 1] - a[n - 2] * dp[n - 2]) / den;
+  const x = new Float64Array(n);
+  x[n - 1] = dp[n - 1];
+  for (let i = n - 2; i >= 0; i--) x[i] = dp[i] - cp[i] * x[i + 1];
+  return x;
+}
+
+function solveSpline(m0, mn) {
+  const n = knots.length - 1;
+  const h = new Float64Array(n);
+  for (let i = 0; i < n; i++) h[i] = knots[i + 1].x - knots[i].x;
+  const k = n - 1;
+  const a = new Float64Array(Math.max(1, k - 1));
+  const b = new Float64Array(k);
+  const c = new Float64Array(Math.max(1, k - 1));
+  const rhs = new Float64Array(k);
+  for (let i = 0; i < k; i++) {
+    b[i] = 2 * (h[i] + h[i + 1]);
+    if (i < k - 1) { a[i] = h[i + 1]; c[i] = h[i + 1]; }
+    rhs[i] = 6 * ((knots[i + 2].y - knots[i + 1].y) / h[i + 1] - (knots[i + 1].y - knots[i].y) / h[i]);
+  }
+  rhs[0] -= h[0] * m0;
+  rhs[k - 1] -= h[n - 1] * mn;
+  const M = new Float64Array(n + 1);
+  M[0] = m0; M[n] = mn;
+  const interior = thomas(a, b, c, rhs);
+  for (let i = 0; i < k; i++) M[i + 1] = interior[i];
+
+  let energy = 0;
+  for (let i = 0; i < n; i++) energy += (h[i] / 3) * (M[i] * M[i] + M[i] * M[i + 1] + M[i + 1] * M[i + 1]);
+  return {h, M, energy};
+}
+
+function evalSpline(sp, x) {
+  const n = knots.length - 1;
+  let i = 0;
+  while (i < n - 1 && x > knots[i + 1].x) i++;
+  const hi = sp.h[i], t = x - knots[i].x;
+  const ai = knots[i].y;
+  const bi = (knots[i + 1].y - knots[i].y) / hi - hi * (2 * sp.M[i] + sp.M[i + 1]) / 6;
+  const ci = 0.5 * sp.M[i];
+  const di = (sp.M[i + 1] - sp.M[i]) / (6 * hi);
+  const y = ai + bi * t + ci * t * t + di * t * t * t;
+  const d2 = 2 * ci + 6 * di * t;
+  return [y, d2];
+}
+
+function toPxTop(x, y) {
+  const px = 46 + ((x - 0.1) / 6.6) * (cv.width - 92);
+  const py = 185 - y * 82;
+  return [px, py];
+}
+function toPxBot(x, d2) {
+  const px = 46 + ((x - 0.1) / 6.6) * (cv.width - 92);
+  const py = 415 - d2 * 16;
+  return [px, py];
+}
+
+function render() {
+  const m0 = parseFloat(m0El.value), mn = parseFloat(mnEl.value);
+  m0Val.textContent = m0.toFixed(1);
+  mnVal.textContent = mn.toFixed(1);
+  const spNat = solveSpline(0, 0);
+  const spPert = solveSpline(m0, mn);
+  eNatEl.textContent = spNat.energy.toFixed(4);
+  ePertEl.textContent = spPert.energy.toFixed(4);
+  eDiffEl.textContent = '+' + Math.max(0, spPert.energy - spNat.energy).toFixed(4);
+
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  // Divider & labels
+  ctx.strokeStyle = '#1f2e4d'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(20, 330); ctx.lineTo(cv.width - 20, 330); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(46, 415); ctx.lineTo(cv.width - 46, 415); ctx.stroke();
+  ctx.fillStyle = '#8ea3c9'; ctx.font = '12px system-ui';
+  ctx.fillText('Spline Interpolants S(x): Cyan = Natural, Amber = Perturbed C2', 46, 24);
+  ctx.fillText('Curvature Profile S\'\'(x) (Area of square = Bending Energy E)', 46, 352);
+
+  const x0 = knots[0].x, x1 = knots[knots.length - 1].x, steps = 220;
+  function drawCurve(sp, color, width) {
+    ctx.strokeStyle = color; ctx.lineWidth = width;
+    ctx.beginPath();
+    for (let s = 0; s <= steps; s++) {
+      const x = x0 + (x1 - x0) * s / steps;
+      const [y] = evalSpline(sp, x);
+      const [px, py] = toPxTop(x, y);
+      if (s === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+    ctx.beginPath();
+    for (let s = 0; s <= steps; s++) {
+      const x = x0 + (x1 - x0) * s / steps;
+      const [, d2] = evalSpline(sp, x);
+      const [px, py] = toPxBot(x, d2);
+      if (s === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+  drawCurve(spPert, '#f59e0b', 2.2);
+  drawCurve(spNat, '#38bdf8', 2.8);
+
+  for (const k of knots) {
+    const [px, py] = toPxTop(k.x, k.y);
+    ctx.fillStyle = '#34d399'; ctx.strokeStyle = '#070b14'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(px, py, 6.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+}
+
+cv.addEventListener('pointerdown', (e) => {
+  const r = cv.getBoundingClientRect();
+  const px = (e.clientX - r.left) * (cv.width / r.width);
+  const py = (e.clientY - r.top) * (cv.height / r.height);
+  dragIdx = -1;
+  for (let i = 0; i < knots.length; i++) {
+    const [kx, ky] = toPxTop(knots[i].x, knots[i].y);
+    if (Math.hypot(px - kx, py - ky) < 16) { dragIdx = i; break; }
+  }
+});
+cv.addEventListener('pointermove', (e) => {
+  if (dragIdx < 0) return;
+  const r = cv.getBoundingClientRect();
+  const py = (e.clientY - r.top) * (cv.height / r.height);
+  knots[dragIdx].y = Math.max(-1.6, Math.min(1.6, (185 - py) / 82));
+  render();
+});
+window.addEventListener('pointerup', () => { dragIdx = -1; });
+document.getElementById('btnNatural').onclick = () => { m0El.value = 0; mnEl.value = 0; render(); };
+document.getElementById('btnReset').onclick = resetKnots;
+[m0El, mnEl].forEach(el => el.addEventListener('input', render));
+resetKnots();
+</script>
+</body>
+</html>

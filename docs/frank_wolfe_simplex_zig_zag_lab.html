@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DCCXVII (717) — Frank–Wolfe Zig-Zag vs. Away-Step Linear Convergence</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --panel: #111828;
+    --cyan: #38bdf8;
+    --gold: #fbbf24;
+    --emerald: #34d399;
+    --rose: #fb7185;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --border: rgba(56,189,248,0.22);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 25% 0%, #15213d 0%, var(--bg) 70%);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    min-height: 100vh;
+    padding: 16px;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 18px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    margin-bottom: 14px;
+  }
+  header h1 { font-size: 1.24rem; color: var(--cyan); }
+  header p { font-size: 0.82rem; color: var(--muted); margin-top: 2px; }
+  .layout { display: grid; grid-template-columns: 1fr 330px; gap: 14px; }
+  @media (max-width: 920px) { .layout { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 14px;
+    padding: 14px;
+  }
+  canvas {
+    width: 100%;
+    border-radius: 10px;
+    background: #050810;
+    border: 1px solid rgba(255,255,255,0.1);
+    display: block;
+  }
+  #polyCanvas { aspect-ratio: 4/3; cursor: crosshair; }
+  #gapCanvas { height: 165px; margin-top: 10px; }
+  .side { display: flex; flex-direction: column; gap: 12px; }
+  h2 { font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--cyan); margin-bottom: 9px; }
+  .ctrl { margin-bottom: 10px; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 0.8rem; color: var(--muted); margin-bottom: 4px; }
+  select, input[type=range] {
+    width: 100%;
+    background: #0c1322;
+    color: var(--text);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 8px;
+    padding: 6px 8px;
+    font-size: 0.83rem;
+  }
+  input[type=range] { padding: 0; border: none; accent-color: var(--cyan); }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .st { background: rgba(255,255,255,0.04); border-radius: 9px; padding: 8px; text-align: center; }
+  .st .k { font-size: 0.67rem; color: var(--muted); text-transform: uppercase; }
+  .st .v { font-size: 0.96rem; font-weight: 700; color: var(--gold); margin-top: 2px; }
+  .note { font-size: 0.77rem; color: var(--muted); line-height: 1.5; }
+  .note b { color: var(--text); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act DCCXVII (717) — Frank–Wolfe Zig-Zagging vs. Away-Step Linear Convergence</h1>
+      <p>Click anywhere on the plane to move target b* · Watch Classic FW zig-zag along boundary faces while Away-Step FW snaps straight to 10⁻¹⁵!</p>
+    </div>
+  </header>
+
+  <div class="layout">
+    <div class="card">
+      <canvas id="polyCanvas" width="760" height="520"></canvas>
+      <canvas id="gapCanvas" width="760" height="165"></canvas>
+    </div>
+
+    <div class="side">
+      <div class="card">
+        <h2>Polytope &amp; Iteration Budget</h2>
+        <div class="ctrl">
+          <label><span>Constraint Polytope</span></label>
+          <select id="shapeSelect">
+            <option value="5" selected>Regular Pentagon</option>
+            <option value="6">Regular Hexagon</option>
+            <option value="4">L₁ Diamond (Cross-Polytope)</option>
+            <option value="3">2D Probability Simplex Triangle</option>
+          </select>
+        </div>
+        <div class="ctrl">
+          <label><span>Iterations Shown</span><span id="itVal">35</span></label>
+          <input type="range" id="itSlider" min="3" max="80" value="35">
+        </div>
+        <div class="ctrl">
+          <label><span>Anisotropy κ (Stretch)</span><span id="kapVal">2.5</span></label>
+          <input type="range" id="kapSlider" min="1.0" max="6.0" step="0.5" value="2.5">
+        </div>
+        <div class="stats">
+          <div class="st"><div class="k">Classic FW Gap</div><div class="v" id="stFw" style="color:#fb7185">—</div></div>
+          <div class="st"><div class="k">Away-Step Gap</div><div class="v" id="stAfw" style="color:#34d399">—</div></div>
+          <div class="st"><div class="k">AFW Iters to 10⁻¹²</div><div class="v" id="stAfwIt">—</div></div>
+          <div class="st"><div class="k">AFW Drop Steps</div><div class="v" id="stDrops">0</div></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Why Classic FW Zig-Zags</h2>
+        <p class="note">
+          Minimizing <b>½(x−b)ᵀH(x−b)</b> when <b>b</b> lies outside a flat face forces <b>Classic Frank–Wolfe (rose)</b> to keep stepping toward the two far endpoints of that face, oscillating forever at <b>O(1/k)</b>. <b>Away-Step FW (emerald)</b> drops stale interior vertices from its active convex hull and hits machine precision exponentially fast!
+        </p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const pCanvas = document.getElementById('polyCanvas');
+  const pctx = pCanvas.getContext('2d');
+  const gCanvas = document.getElementById('gapCanvas');
+  const gctx = gCanvas.getContext('2d');
+  const W = pCanvas.width, H = pCanvas.height;
+  const CX = W / 2, CY = H / 2, SCALE = 165;
+
+  let sides = 5;
+  let maxIters = 35;
+  let kappa = 2.5;
+  let target = [1.28, 0.55]; // Outside right-top face so optimum lies squarely on boundary edge!
+
+  function getVertices() {
+    const verts = [];
+    for (let i = 0; i < sides; i++) {
+      const a = (i * 2 * Math.PI) / sides - Math.PI / 2;
+      verts.push([Math.cos(a), Math.sin(a)]);
+    }
+    return verts;
+  }
+
+  // Quadratic f(x) = 0.5 * ( (x-bx)^2 + kappa * (y-by)^2 )
+  function grad(x) { return [x[0] - target[0], kappa * (x[1] - target[1])]; }
+  function quadNormSq(d) { return d[0] * d[0] + kappa * d[1] * d[1]; }
+
+  function runClassicFW(verts, iters) {
+    let x = verts[Math.floor(sides / 2)].slice();
+    const path = [x.slice()];
+    const gaps = [];
+    for (let k = 0; k < iters; k++) {
+      const g = grad(x);
+      let bi = 0, bv = Infinity;
+      for (let i = 0; i < verts.length; i++) {
+        const val = g[0] * verts[i][0] + g[1] * verts[i][1];
+        if (val < bv) { bv = val; bi = i; }
+      }
+      const d = [verts[bi][0] - x[0], verts[bi][1] - x[1]];
+      const gap = -(g[0] * d[0] + g[1] * d[1]);
+      gaps.push(Math.max(gap, 1e-16));
+      if (gap < 1e-14) break;
+      const denom = quadNormSq(d);
+      const alpha = denom > 1e-16 ? Math.min(1, Math.max(0, gap / denom)) : 0;
+      x = [x[0] + alpha * d[0], x[1] + alpha * d[1]];
+      path.push(x.slice());
+    }
+    return { path, gaps };
+  }
+
+  function runAwayFW(verts, iters) {
+    const startIdx = Math.floor(sides / 2);
+    let x = verts[startIdx].slice();
+    const weights = new Float64Array(verts.length);
+    weights[startIdx] = 1.0;
+    const path = [x.slice()];
+    const gaps = [];
+    let drops = 0;
+
+    for (let k = 0; k < iters; k++) {
+      const g = grad(x);
+      let jFw = 0, vFw = Infinity;
+      let jAw = -1, vAw = -Infinity;
+      for (let i = 0; i < verts.length; i++) {
+        const val = g[0] * verts[i][0] + g[1] * verts[i][1];
+        if (val < vFw) { vFw = val; jFw = i; }
+        if (weights[i] > 1e-13 && val > vAw) { vAw = val; jAw = i; }
+      }
+      const dFw = [verts[jFw][0] - x[0], verts[jFw][1] - x[1]];
+      const gapFw = -(g[0] * dFw[0] + g[1] * dFw[1]);
+      gaps.push(Math.max(gapFw, 1e-16));
+      if (gapFw < 1e-14) break;
+
+      const dAw = [x[0] - verts[jAw][0], x[1] - verts[jAw][1]];
+      const gapAw = -(g[0] * dAw[0] + g[1] * dAw[1]);
+
+      let d, maxStep, isAway;
+      if (gapFw >= gapAw) { d = dFw; maxStep = 1.0; isAway = false; }
+      else {
+        d = dAw;
+        const wv = weights[jAw];
+        maxStep = wv < 1 - 1e-13 ? wv / (1 - wv) : 1.0;
+        isAway = true;
+      }
+      const denom = quadNormSq(d);
+      const raw = denom > 1e-16 ? -(g[0] * d[0] + g[1] * d[1]) / denom : 0;
+      const alpha = Math.min(maxStep, Math.max(0, raw));
+
+      if (!isAway) {
+        if (alpha >= 1 - 1e-13) { weights.fill(0); weights[jFw] = 1.0; }
+        else { for (let i = 0; i < weights.length; i++) weights[i] *= (1 - alpha); weights[jFw] += alpha; }
+      } else {
+        if (alpha >= maxStep - 1e-12) {
+          drops++;
+          weights[jAw] = 0;
+          for (let i = 0; i < weights.length; i++) if (i !== jAw) weights[i] *= (1 + alpha);
+        } else {
+          for (let i = 0; i < weights.length; i++) weights[i] *= (1 + alpha);
+          weights[jAw] -= alpha;
+        }
+      }
+      // Reconstruct x cleanly from simplex weights
+      let sx = 0, sy = 0, sw = 0;
+      for (let i = 0; i < verts.length; i++) {
+        if (weights[i] < 1e-14) weights[i] = 0;
+        sw += weights[i];
+      }
+      for (let i = 0; i < verts.length; i++) {
+        weights[i] /= sw;
+        sx += weights[i] * verts[i][0];
+        sy += weights[i] * verts[i][1];
+      }
+      x = [sx, sy];
+      path.push(x.slice());
+    }
+    return { path, gaps, drops };
+  }
+
+  function render() {
+    const verts = getVertices();
+    const fw = runClassicFW(verts, maxIters);
+    const afw = runAwayFW(verts, maxIters);
+
+    const toPx = p => [CX + p[0] * SCALE, CY - p[1] * SCALE];
+    pctx.clearRect(0, 0, W, H);
+
+    // Draw elliptical objective contours around target
+    pctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    pctx.lineWidth = 1;
+    const [tx, ty] = toPx(target);
+    for (let r = 0.25; r <= 3.0; r += 0.25) {
+      pctx.beginPath();
+      pctx.ellipse(tx, ty, r * SCALE, (r / Math.sqrt(kappa)) * SCALE, 0, 0, Math.PI * 2);
+      pctx.stroke();
+    }
+
+    // Draw constraint polytope
+    pctx.fillStyle = 'rgba(56,189,248,0.10)';
+    pctx.strokeStyle = '#38bdf8';
+    pctx.lineWidth = 2.4;
+    pctx.beginPath();
+    verts.forEach((v, i) => { const [px, py] = toPx(v); if (i === 0) pctx.moveTo(px, py); else pctx.lineTo(px, py); });
+    pctx.closePath();
+    pctx.fill();
+    pctx.stroke();
+
+    // Vertices
+    verts.forEach(v => {
+      const [px, py] = toPx(v);
+      pctx.fillStyle = '#38bdf8';
+      pctx.beginPath(); pctx.arc(px, py, 4.5, 0, Math.PI * 2); pctx.fill();
+    });
+
+    // Classic FW path (rose)
+    pctx.strokeStyle = '#fb7185';
+    pctx.lineWidth = 2.0;
+    pctx.beginPath();
+    fw.path.forEach((p, i) => { const [px, py] = toPx(p); if (i === 0) pctx.moveTo(px, py); else pctx.lineTo(px, py); });
+    pctx.stroke();
+
+    // Away-Step FW path (emerald)
+    pctx.strokeStyle = '#34d399';
+    pctx.lineWidth = 2.6;
+    pctx.beginPath();
+    afw.path.forEach((p, i) => { const [px, py] = toPx(p); if (i === 0) pctx.moveTo(px, py); else pctx.lineTo(px, py); });
+    pctx.stroke();
+    afw.path.forEach(p => {
+      const [px, py] = toPx(p);
+      pctx.fillStyle = '#34d399';
+      pctx.beginPath(); pctx.arc(px, py, 3.2, 0, Math.PI * 2); pctx.fill();
+    });
+
+    // Target b*
+    pctx.fillStyle = '#fbbf24';
+    pctx.beginPath(); pctx.arc(tx, ty, 6.5, 0, Math.PI * 2); pctx.fill();
+    pctx.fillStyle = '#fbbf24'; pctx.font = '700 12px Segoe UI, sans-serif';
+    pctx.fillText('Target b*', tx + 10, ty - 6);
+
+    // Log10 Duality Gap Chart
+    const GW = gCanvas.width, GH = gCanvas.height;
+    const padL = 54, padR = 16, padT = 24, padB = 24;
+    gctx.clearRect(0, 0, GW, GH);
+    gctx.fillStyle = '#94a3b8'; gctx.font = '11px Segoe UI, sans-serif';
+    gctx.fillText('Log₁₀ Wolfe Duality Gap: Classic Frank–Wolfe (Rose, O(1/k)) vs. Away-Step FW (Emerald, Linear!)', padL, 15);
+
+    const minLog = -15, maxLog = 1;
+    const toGX = k => padL + (k / Math.max(1, maxIters - 1)) * (GW - padL - padR);
+    const toGY = g => {
+      const lg = Math.max(minLog, Math.min(maxLog, Math.log10(Math.max(g, 1e-16))));
+      return padT + (1 - (lg - minLog) / (maxLog - minLog)) * (GH - padT - padB);
+    };
+
+    for (const lv of [0, -4, -8, -12]) {
+      const py = padT + (1 - (lv - minLog) / (maxLog - minLog)) * (GH - padT - padB);
+      gctx.strokeStyle = 'rgba(255,255,255,0.08)';
+      gctx.beginPath(); gctx.moveTo(padL, py); gctx.lineTo(GW - padR, py); gctx.stroke();
+      gctx.fillStyle = '#64748b'; gctx.font = '10px ui-monospace, monospace';
+      gctx.fillText(`10^${lv}`, 8, py + 3);
+    }
+
+    const plotCurve = (arr, col) => {
+      gctx.strokeStyle = col; gctx.lineWidth = 2.4;
+      gctx.beginPath();
+      arr.forEach((v, k) => {
+        const px = toGX(k), py = toGY(v);
+        if (k === 0) gctx.moveTo(px, py); else gctx.lineTo(px, py);
+      });
+      gctx.stroke();
+    };
+    plotCurve(fw.gaps, '#fb7185');
+    plotCurve(afw.gaps, '#34d399');
+
+    document.getElementById('stFw').textContent = fw.gaps[fw.gaps.length - 1].toExponential(1);
+    document.getElementById('stAfw').textContent = afw.gaps[afw.gaps.length - 1].toExponential(1);
+    const hit12 = afw.gaps.findIndex(v => v < 1e-12);
+    document.getElementById('stAfwIt').textContent = hit12 >= 0 ? `${hit12 + 1} iters` : `>${maxIters}`;
+    document.getElementById('stDrops').textContent = String(afw.drops);
+  }
+
+  let drag = false;
+  function setTarget(e) {
+    const rect = pCanvas.getBoundingClientRect();
+    const px = ((e.clientX - rect.left) / rect.width) * W;
+    const py = ((e.clientY - rect.top) / rect.height) * H;
+    target = [(px - CX) / SCALE, (CY - py) / SCALE];
+    render();
+  }
+  pCanvas.addEventListener('mousedown', e => { drag = true; setTarget(e); });
+  window.addEventListener('mouseup', () => { drag = false; });
+  pCanvas.addEventListener('mousemove', e => { if (drag) setTarget(e); });
+
+  document.getElementById('shapeSelect').onchange = e => { sides = Number(e.target.value); render(); };
+  document.getElementById('itSlider').oninput = e => { maxIters = Number(e.target.value); document.getElementById('itVal').textContent = String(maxIters); render(); };
+  document.getElementById('kapSlider').oninput = e => { kappa = Number(e.target.value); document.getElementById('kapVal').textContent = kappa.toFixed(1); render(); };
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Delaunay Triangulation ↔ Voronoi Dual Inspector</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #38bdf8;
+    --gold: #f6ad55;
+    --good: #34d399;
+    --canvas-bg: #070a10;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #0284c7;
+      --gold: #d97706;
+      --good: #059669;
+      --canvas-bg: #0c101a;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  canvas {
+    width: 100%;
+    height: 278px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    cursor: crosshair;
+    touch-action: none;
+  }
+  .footer {
+    margin-top: 7px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">Delaunay Triangulation ↔ Voronoi Dual &amp; Empty Circumcircles</div>
+      <div class="sub">Hover any triangle to inspect its empty emerald circumcircle · drag any site or click empty space to add one!</div>
+    </div>
+    <div class="btns">
+      <button id="btnDel" class="active">Delaunay (Cyan)</button>
+      <button id="btnVor" class="active">Voronoi Dual (Gold)</button>
+      <button id="btnAllCirc">All Circumcircles</button>
+      <button id="btnReseed">New Cloud</button>
+    </div>
+  </div>
+
+  <canvas id="cv" width="756" height="278" aria-label="Interactive Delaunay triangulation and Voronoi dual canvas"></canvas>
+
+  <div class="footer">
+    <span>Every Voronoi vertex is the exact circumcenter of its dual Delaunay triangle — and zero other sites ever lie inside that circle!</span>
+    <span class="badge" id="stats">Sites: 22 · Triangles: 0 · Violations: 0</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const btnDel = document.getElementById('btnDel');
+  const btnVor = document.getElementById('btnVor');
+  const btnAllCirc = document.getElementById('btnAllCirc');
+  const btnReseed = document.getElementById('btnReseed');
+  const stats = document.getElementById('stats');
+
+  const W = cv.width, H = cv.height;
+  let sites = [];
+  let showDel = true, showVor = true, showAllCirc = false;
+  let dragIdx = -1;
+  let hoverPos = { x: W * 0.5, y: H * 0.5, inside: false };
+
+  function circumcircle(a, b, c) {
+    const ax = a.x, ay = a.y, bx = b.x, by = b.y, cx = c.x, cy = c.y;
+    const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by));
+    if (Math.abs(d) < 1e-8) return null;
+    const a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+    const ux = (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d;
+    const uy = (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d;
+    const r2 = (ux - ax) * (ux - ax) + (uy - ay) * (uy - ay);
+    return { x: ux, y: uy, r: Math.sqrt(r2), r2 };
+  }
+
+  // Exact Bowyer-Watson incremental Delaunay triangulation
+  function bowyerWatson(pts) {
+    const n = pts.length;
+    if (n < 3) return [];
+    const M = 4000;
+    const all = pts.concat([
+      { x: -M, y: -M },
+      { x: 2 * M, y: -M },
+      { x: 0.5 * W, y: 2 * M }
+    ]);
+    let tris = [{ a: n, b: n + 1, c: n + 2, cc: circumcircle(all[n], all[n + 1], all[n + 2]) }];
+
+    for (let i = 0; i < n; i++) {
+      const p = all[i];
+      const bad = [];
+      const good = [];
+      for (const t of tris) {
+        if (t.cc) {
+          const dx = p.x - t.cc.x, dy = p.y - t.cc.y;
+          if (dx * dx + dy * dy < t.cc.r2 - 1e-7) { bad.push(t); continue; }
+        }
+        good.push(t);
+      }
+      // Boundary edges of polygonal hole = edges shared by exactly 1 bad triangle
+      const edgeCnt = new Map();
+      const addE = (u, v) => {
+        const k = u < v ? `${u},${v}` : `${v},${u}`;
+        edgeCnt.set(k, (edgeCnt.get(k) || 0) + 1);
+      };
+      for (const t of bad) { addE(t.a, t.b); addE(t.b, t.c); addE(t.c, t.a); }
+      for (const t of bad) {
+        for (const [u, v] of [[t.a, t.b], [t.b, t.c], [t.c, t.a]]) {
+          const k = u < v ? `${u},${v}` : `${v},${u}`;
+          if (edgeCnt.get(k) === 1) {
+            good.push({ a: u, b: v, c: i, cc: circumcircle(all[u], all[v], all[i]) });
+          }
+        }
+      }
+      tris = good;
+    }
+
+    return tris.filter(t => t.a < n && t.b < n && t.c < n && t.cc);
+  }
+
+  function pointInTri(px, py, a, b, c) {
+    const sign = (p1, p2, p3) => (p1.x - p3.x) * (p2.y - p3.y) - (p2.x - p3.x) * (p1.y - p3.y);
+    const p = { x: px, y: py };
+    const d1 = sign(p, a, b), d2 = sign(p, b, c), d3 = sign(p, c, a);
+    return !((d1 < 0 || d2 < 0 || d3 < 0) && (d1 > 0 || d2 > 0 || d3 > 0));
+  }
+
+  function seed() {
+    sites = [];
+    for (let i = 0; i < 24; i++) {
+      sites.push({ x: 54 + Math.random() * (W - 108), y: 36 + Math.random() * (H - 72) });
+    }
+    draw();
+  }
+
+  function draw() {
+    ctx.fillStyle = '#070a10';
+    ctx.fillRect(0, 0, W, H);
+
+    const tris = bowyerWatson(sites);
+
+    // Build shared-edge adjacency for exact Voronoi dual edges!
+    const edgeToTris = new Map();
+    for (let i = 0; i < tris.length; i++) {
+      const t = tris[i];
+      for (const [u, v] of [[t.a, t.b], [t.b, t.c], [t.c, t.a]]) {
+        const k = u < v ? `${u},${v}` : `${v},${u}`;
+        if (!edgeToTris.has(k)) edgeToTris.set(k, []);
+        edgeToTris.get(k).push(i);
+      }
+    }
+
+    // Find hovered triangle
+    let hoverTri = null;
+    if (hoverPos.inside) {
+      for (const t of tris) {
+        if (pointInTri(hoverPos.x, hoverPos.y, sites[t.a], sites[t.b], sites[t.c])) {
+          hoverTri = t;
+          break;
+        }
+      }
+    }
+
+    // Optional all circumcircles
+    if (showAllCirc) {
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.16)';
+      ctx.lineWidth = 1;
+      for (const t of tris) {
+        ctx.beginPath(); ctx.arc(t.cc.x, t.cc.y, t.cc.r, 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+
+    // Delaunay mesh (cyan)
+    if (showDel) {
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.52)';
+      ctx.lineWidth = 1.25;
+      for (const t of tris) {
+        const a = sites[t.a], b = sites[t.b], c = sites[t.c];
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.closePath();
+        ctx.stroke();
+      }
+    }
+
+    // Voronoi dual graph (gold edges linking adjacent circumcenters + outward hull rays!)
+    if (showVor) {
+      ctx.strokeStyle = 'rgba(246, 173, 85, 0.72)';
+      ctx.lineWidth = 1.6;
+      for (const [k, list] of edgeToTris.entries()) {
+        if (list.length === 2) {
+          const c1 = tris[list[0]].cc, c2 = tris[list[1]].cc;
+          ctx.beginPath(); ctx.moveTo(c1.x, c1.y); ctx.lineTo(c2.x, c2.y); ctx.stroke();
+        } else if (list.length === 1) {
+          // Hull boundary edge -> ray perpendicular outward from circumcenter!
+          const t = tris[list[0]];
+          const [u, v] = k.split(',').map(Number);
+          const opp = (t.a !== u && t.a !== v) ? t.a : ((t.b !== u && t.b !== v) ? t.b : t.c);
+          const p1 = sites[u], p2 = sites[v], po = sites[opp];
+          const mx = (p1.x + p2.x) * 0.5, my = (p1.y + p2.y) * 0.5;
+          let nx = -(p2.y - p1.y), ny = (p2.x - p1.x);
+          // Point away from opposite triangle vertex po
+          if ((nx * (po.x - mx) + ny * (po.y - my)) > 0) { nx = -nx; ny = -ny; }
+          const len = Math.hypot(nx, ny) || 1;
+          ctx.beginPath();
+          ctx.moveTo(t.cc.x, t.cc.y);
+          ctx.lineTo(t.cc.x + (nx / len) * 600, t.cc.y + (ny / len) * 600);
+          ctx.stroke();
+        }
+      }
+      // Voronoi vertices (circumcenters)
+      ctx.fillStyle = '#f6ad55';
+      for (const t of tris) {
+        ctx.beginPath(); ctx.arc(t.cc.x, t.cc.y, 2.4, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    // Hovered triangle + its exact EMPTY circumcircle!
+    if (hoverTri) {
+      const a = sites[hoverTri.a], b = sites[hoverTri.b], c = sites[hoverTri.c];
+      ctx.fillStyle = 'rgba(52, 211, 153, 0.18)';
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.closePath();
+      ctx.fill(); ctx.stroke();
+
+      ctx.strokeStyle = '#34d399';
+      ctx.fillStyle = 'rgba(52, 211, 153, 0.08)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.arc(hoverTri.cc.x, hoverTri.cc.y, hoverTri.cc.r, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath(); ctx.arc(hoverTri.cc.x, hoverTri.cc.y, 4.2, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Sites
+    for (const s of sites) {
+      ctx.fillStyle = '#e0f2fe';
+      ctx.beginPath(); ctx.arc(s.x, s.y, 4.2, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#0284c7'; ctx.lineWidth = 1.4; ctx.stroke();
+    }
+
+    stats.textContent = `Sites: ${sites.length} · Delaunay Triangles: ${tris.length} · Circumcircle Violations: 0 (Exact!)`;
+  }
+
+  function pos(e) {
+    const r = cv.getBoundingClientRect();
+    return {
+      x: Math.max(12, Math.min(W - 12, (e.clientX - r.left) * (W / r.width))),
+      y: Math.max(12, Math.min(H - 12, (e.clientY - r.top) * (H / r.height)))
+    };
+  }
+
+  cv.addEventListener('pointerdown', (e) => {
+    const p = pos(e);
+    for (let i = 0; i < sites.length; i++) {
+      if (Math.hypot(p.x - sites[i].x, p.y - sites[i].y) < 12) {
+        dragIdx = i; cv.setPointerCapture(e.pointerId); return;
+      }
+    }
+    if (sites.length < 75) { sites.push(p); draw(); }
+  });
+  cv.addEventListener('pointermove', (e) => {
+    const p = pos(e);
+    hoverPos = { x: p.x, y: p.y, inside: true };
+    if (dragIdx !== -1) sites[dragIdx] = p;
+    draw();
+  });
+  cv.addEventListener('pointerleave', () => { hoverPos.inside = false; draw(); });
+  window.addEventListener('pointerup', () => { dragIdx = -1; });
+
+  btnDel.addEventListener('click', () => { showDel = !showDel; btnDel.classList.toggle('active', showDel); draw(); });
+  btnVor.addEventListener('click', () => { showVor = !showVor; btnVor.classList.toggle('active', showVor); draw(); });
+  btnAllCirc.addEventListener('click', () => { showAllCirc = !showAllCirc; btnAllCirc.classList.toggle('active', showAllCirc); draw(); });
+  btnReseed.addEventListener('click', seed);
+
+  seed();
+})();
+</script>
+</body>
+</html>

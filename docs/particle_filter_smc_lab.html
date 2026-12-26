@@ -1,0 +1,559 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DCCLXVI (766) — 2D Nonlinear Particle Filter (SMC) &amp; SIS Degeneracy Lab</title>
+<style>
+  :root {
+    --bg: #080d16;
+    --panel: #101829;
+    --border: #223352;
+    --text: #e5eefc;
+    --muted: #8ea4c8;
+    --cyan: #38bdf8;
+    --gold: #fbbf24;
+    --rose: #fb7185;
+    --mint: #34d399;
+    --violet: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background: radial-gradient(circle at 25% 0%, #12213b 0%, var(--bg) 72%);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 15px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  header {
+    width: 100%;
+    max-width: 1120px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 9px;
+  }
+  h1 { font-size: 1.24rem; font-weight: 700; }
+  h1 span { color: var(--cyan); }
+  .sub { font-size: 0.83rem; color: var(--muted); }
+  .layout {
+    width: 100%;
+    max-width: 1120px;
+    display: grid;
+    grid-template-columns: 1fr 330px;
+    gap: 13px;
+  }
+  @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+  }
+  canvas#arena {
+    width: 100%;
+    height: 450px;
+    display: block;
+    border-radius: 8px;
+    background: #060a12;
+    cursor: crosshair;
+  }
+  canvas#chart {
+    width: 100%;
+    height: 115px;
+    display: block;
+    border-radius: 8px;
+    background: #070b14;
+    margin-top: 10px;
+  }
+  .controls { display: flex; flex-direction: column; gap: 11px; }
+  .sec {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button {
+    background: #1a2742;
+    color: var(--text);
+    border: 1px solid #2e4570;
+    border-radius: 7px;
+    padding: 7px 9px;
+    font-size: 0.79rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.14s;
+  }
+  button:hover { background: #24375c; border-color: var(--cyan); }
+  button.active {
+    background: linear-gradient(135deg, #0369a1, #1d4ed8);
+    border-color: var(--cyan);
+    color: #fff;
+  }
+  button.warn {
+    background: linear-gradient(135deg, #881337, #be123c);
+    border-color: var(--rose);
+    color: #fff;
+  }
+  .slider-row {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 0.8rem;
+  }
+  .slider-head { display: flex; justify-content: space-between; color: #c8d8f4; }
+  input[type=range] { width: 100%; accent-color: var(--cyan); }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .stat {
+    background: #0b1120;
+    border: 1px solid #1c2b47;
+    border-radius: 8px;
+    padding: 7px 9px;
+  }
+  .stat-k { font-size: 0.67rem; color: var(--muted); text-transform: uppercase; }
+  .stat-v { font-family: 'Consolas', monospace; font-size: 0.94rem; font-weight: 700; margin-top: 2px; }
+  .c-cyan { color: var(--cyan); }
+  .c-gold { color: var(--gold); }
+  .c-mint { color: var(--mint); }
+  .c-rose { color: var(--rose); }
+  .note {
+    font-size: 0.75rem;
+    color: var(--muted);
+    line-height: 1.44;
+    border-left: 2px solid var(--cyan);
+    padding-left: 8px;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1><span>Act DCCLXVI (766)</span> · 2D Nonlinear Particle Filter (SMC) &amp; SIS Degeneracy</h1>
+    <div class="sub">Range-only nonlinear beacons create curved banana &amp; bimodal clouds — compare Systematic SIR Resampling vs. Unresampled SIS ESS collapse</div>
+  </div>
+  <div class="sub">Click radar map to relocate target · Watch ESS chart below</div>
+</header>
+
+<div class="layout">
+  <div class="card">
+    <canvas id="arena"></canvas>
+    <canvas id="chart"></canvas>
+  </div>
+
+  <div class="card controls">
+    <div>
+      <div class="sec">Resampling Strategy</div>
+      <div class="btn-row">
+        <button id="btnSys" class="active">Systematic SIR</button>
+        <button id="btnSIS">SIS (No Resample)</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec">Beacon Geometry (Nonlinearity)</div>
+      <div class="btn-row">
+        <button data-b="1">1 Beacon (Ring!)</button>
+        <button data-b="2" class="active">2 Beacons (Twin)</button>
+        <button data-b="3">3 Beacons (Triang.)</button>
+        <button id="btnKidnap" class="warn">Kidnap Target!</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec">Simulation Controls</div>
+      <div class="btn-row">
+        <button id="btnPause">Pause</button>
+        <button id="btnReset">Reset Cloud</button>
+      </div>
+    </div>
+
+    <div class="slider-row">
+      <div class="slider-head"><span>Range Sensor Noise σ_r</span><span id="lblNoise">16 px</span></div>
+      <input type="range" id="slNoise" min="5" max="45" value="16">
+    </div>
+
+    <div class="slider-row">
+      <div class="slider-head"><span>Process Jitter σ_p</span><span id="lblProc">5.0 px</span></div>
+      <input type="range" id="slProc" min="15" max="120" value="50">
+    </div>
+
+    <div>
+      <div class="sec">Live SMC Telemetry</div>
+      <div class="stats">
+        <div class="stat"><div class="stat-k">Effective Sample Size</div><div class="stat-v c-mint" id="stESS">320 / 320</div></div>
+        <div class="stat"><div class="stat-k">Filter Position Err</div><div class="stat-v c-gold" id="stErr">0.0 px</div></div>
+        <div class="stat"><div class="stat-k">Max Particle Weight</div><div class="stat-v c-rose" id="stMaxW">0.3%</div></div>
+        <div class="stat"><div class="stat-k">Resample Count</div><div class="stat-v c-cyan" id="stRes">0</div></div>
+      </div>
+    </div>
+
+    <div class="note">
+      <strong>Try this:</strong> Switch to <strong>1 Beacon</strong> to see the posterior form a live glowing ring around the beacon (zero Gaussian filter can capture a ring!). Switch to <strong>2 Beacons</strong> for twin mirror-image clouds, or flip to <strong>SIS (No Resample)</strong> to watch ESS collapse to <code>1.0</code> within seconds!
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('arena');
+  const ctx = cv.getContext('2d');
+  const ch = document.getElementById('chart');
+  const cctx = ch.getContext('2d');
+
+  const N = 320;
+  let W = 720, H = 450;
+  let mode = 'systematic'; // 'systematic' | 'sis'
+  let beaconCount = 2;
+  let paused = false;
+  let tStep = 0;
+  let resampleCount = 0;
+  let sigmaR = 16;
+  let sigmaP = 5.0;
+
+  let target = { x: 360, y: 225, vx: 2.3, vy: 1.5, trail: [] };
+  let particles = [];
+  let essHist = [];
+  let errHist = [];
+
+  function randn() {
+    let u = 0, v = 0;
+    while (u === 0) u = Math.random();
+    while (v === 0) v = Math.random();
+    return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
+  }
+
+  function getBeacons() {
+    if (beaconCount === 1) return [{ x: W * 0.5, y: H * 0.5 }];
+    if (beaconCount === 2) return [{ x: W * 0.32, y: H * 0.5 }, { x: W * 0.68, y: H * 0.5 }];
+    return [
+      { x: W * 0.24, y: H * 0.72 },
+      { x: W * 0.76, y: H * 0.72 },
+      { x: W * 0.50, y: H * 0.20 },
+    ];
+  }
+
+  function resetCloud() {
+    particles = [];
+    for (let i = 0; i < N; i++) {
+      particles.push({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        vx: (Math.random() - 0.5) * 4,
+        vy: (Math.random() - 0.5) * 4,
+        logW: 0,
+        w: 1 / N,
+      });
+    }
+    resampleCount = 0;
+    essHist = [];
+    errHist = [];
+  }
+
+  function resize() {
+    const dpr = window.devicePixelRatio || 1;
+    const r1 = cv.getBoundingClientRect();
+    W = r1.width; H = r1.height;
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const r2 = ch.getBoundingClientRect();
+    ch.width = Math.round(r2.width * dpr); ch.height = Math.round(r2.height * dpr);
+    cctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function systematicResample() {
+    const u0 = Math.random() / N;
+    let cdf = 0, j = 0;
+    const next = [];
+    for (let i = 0; i < N; i++) {
+      const u = u0 + i / N;
+      while (j < N - 1 && cdf + particles[j].w < u) {
+        cdf += particles[j].w;
+        j++;
+      }
+      const p = particles[j];
+      // Slight roughening jitter prevents particle impoverishment
+      next.push({
+        x: Math.max(4, Math.min(W - 4, p.x + randn() * 1.4)),
+        y: Math.max(4, Math.min(H - 4, p.y + randn() * 1.4)),
+        vx: p.vx + randn() * 0.25,
+        vy: p.vy + randn() * 0.25,
+        logW: 0,
+        w: 1 / N,
+      });
+    }
+    particles = next;
+    resampleCount++;
+  }
+
+  function stepSim() {
+    tStep++;
+    // Smooth figure-8 / curved patrol motion for true target
+    const ang = tStep * 0.024;
+    const desiredX = W * 0.5 + Math.cos(ang) * W * 0.31;
+    const desiredY = H * 0.5 + Math.sin(ang * 1.5) * H * 0.30;
+    target.vx = 0.86 * target.vx + 0.14 * (desiredX - target.x) * 0.18;
+    target.vy = 0.86 * target.vy + 0.14 * (desiredY - target.y) * 0.18;
+    target.x = Math.max(18, Math.min(W - 18, target.x + target.vx));
+    target.y = Math.max(18, Math.min(H - 18, target.y + target.vy));
+    target.trail.push([target.x, target.y]);
+    if (target.trail.length > 75) target.trail.shift();
+
+    // Noisy range measurements from beacons
+    const beacons = getBeacons();
+    const meas = beacons.map(b => Math.max(2, Math.hypot(target.x - b.x, target.y - b.y) + randn() * sigmaR));
+
+    // Propagate particles & update log-weights
+    const inv2s2 = 1 / (2 * sigmaR * sigmaR);
+    let maxLog = -1e18;
+    for (let i = 0; i < N; i++) {
+      const p = particles[i];
+      p.vx = 0.94 * p.vx + randn() * (sigmaP * 0.16);
+      p.vy = 0.94 * p.vy + randn() * (sigmaP * 0.16);
+      p.x += p.vx + randn() * (sigmaP * 0.35);
+      p.y += p.vy + randn() * (sigmaP * 0.35);
+      if (p.x < 6 || p.x > W - 6) { p.vx *= -0.7; p.x = Math.max(6, Math.min(W - 6, p.x)); }
+      if (p.y < 6 || p.y > H - 6) { p.vy *= -0.7; p.y = Math.max(6, Math.min(H - 6, p.y)); }
+
+      let ll = 0;
+      for (let k = 0; k < beacons.length; k++) {
+        const d = Math.hypot(p.x - beacons[k].x, p.y - beacons[k].y);
+        const err = meas[k] - d;
+        ll -= err * err * inv2s2;
+      }
+      p.logW += ll;
+      if (p.logW > maxLog) maxLog = p.logW;
+    }
+
+    let sumW = 0;
+    for (let i = 0; i < N; i++) {
+      particles[i].w = Math.exp(particles[i].logW - maxLog);
+      sumW += particles[i].w;
+    }
+    let sumW2 = 0, maxW = 0, ex = 0, ey = 0;
+    for (let i = 0; i < N; i++) {
+      const w = particles[i].w / sumW;
+      particles[i].w = w;
+      sumW2 += w * w;
+      if (w > maxW) maxW = w;
+      ex += w * particles[i].x;
+      ey += w * particles[i].y;
+    }
+    const ess = 1 / Math.max(1e-12, sumW2);
+    const posErr = Math.hypot(ex - target.x, ey - target.y);
+
+    essHist.push(ess);
+    errHist.push(posErr);
+    if (essHist.length > 160) { essHist.shift(); errHist.shift(); }
+
+    document.getElementById('stESS').textContent = `${ess.toFixed(1)} / ${N}`;
+    document.getElementById('stErr').textContent = `${posErr.toFixed(1)} px`;
+    document.getElementById('stMaxW').textContent = `${(maxW * 100).toFixed(1)}%`;
+    document.getElementById('stRes').textContent = `${resampleCount}`;
+
+    if (mode === 'systematic' && ess < 0.55 * N) {
+      systematicResample();
+    }
+
+    drawArena(beacons, meas, ex, ey, maxW);
+    drawChart();
+  }
+
+  function drawArena(beacons, meas, ex, ey, maxW) {
+    ctx.clearRect(0, 0, W, H);
+    // Faint radar grid
+    ctx.strokeStyle = 'rgba(70, 105, 160, 0.12)';
+    ctx.lineWidth = 1;
+    for (let x = 40; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    for (let y = 40; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+    // Range measurement rings from beacons
+    beacons.forEach((b, k) => {
+      ctx.save();
+      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, meas[k], 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+
+      // Beacon triangle
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#e0f2fe';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.fillStyle = '#bae6fd';
+      ctx.font = '11px Consolas, monospace';
+      ctx.fillText(`B${k + 1}`, b.x + 9, b.y + 4);
+    });
+
+    // Particles sized & colored by posterior weight
+    for (let i = 0; i < N; i++) {
+      const p = particles[i];
+      const rel = Math.min(1, p.w / Math.max(1e-6, maxW));
+      const rad = 1.6 + 5.2 * Math.sqrt(rel);
+      const alpha = 0.16 + 0.84 * Math.pow(rel, 0.55);
+      ctx.fillStyle = mode === 'sis'
+        ? `rgba(251, 113, 133, ${alpha})`
+        : `rgba(52, 211, 153, ${alpha})`;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // True target trail
+    if (target.trail.length > 1) {
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(target.trail[0][0], target.trail[0][1]);
+      for (let i = 1; i < target.trail.length; i++) ctx.lineTo(target.trail[i][0], target.trail[i][1]);
+      ctx.stroke();
+    }
+
+    // Posterior mean crosshair
+    ctx.strokeStyle = '#a78bfa';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(ex - 9, ey); ctx.lineTo(ex + 9, ey);
+    ctx.moveTo(ex, ey - 9); ctx.lineTo(ex, ey + 9);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(ex, ey, 6, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // True target beacon
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath();
+    ctx.arc(target.x, target.y, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    // Legend
+    ctx.fillStyle = 'rgba(10, 16, 28, 0.78)';
+    ctx.fillRect(10, 10, 290, 26);
+    ctx.font = '11px Consolas, monospace';
+    ctx.fillStyle = '#fbbf24'; ctx.fillText('● True', 18, 27);
+    ctx.fillStyle = '#a78bfa'; ctx.fillText('⊕ Mean E[x|y]', 80, 27);
+    ctx.fillStyle = mode === 'sis' ? '#fb7185' : '#34d399';
+    ctx.fillText(mode === 'sis' ? '● SIS (No Resample)' : '● SIR Particles', 182, 27);
+  }
+
+  function drawChart() {
+    const cw = ch.getBoundingClientRect().width;
+    const cH = ch.getBoundingClientRect().height;
+    cctx.clearRect(0, 0, cw, cH);
+
+    // Threshold line at 0.55*N
+    const yTh = cH - 18 - 0.55 * (cH - 30);
+    cctx.strokeStyle = 'rgba(255,255,255,0.14)';
+    cctx.setLineDash([4, 4]);
+    cctx.beginPath(); cctx.moveTo(0, yTh); cctx.lineTo(cw, yTh); cctx.stroke();
+    cctx.setLineDash([]);
+
+    if (essHist.length > 1) {
+      cctx.strokeStyle = mode === 'sis' ? '#fb7185' : '#34d399';
+      cctx.lineWidth = 2;
+      cctx.beginPath();
+      essHist.forEach((v, i) => {
+        const x = (i / 159) * cw;
+        const y = cH - 18 - (v / N) * (cH - 30);
+        if (i === 0) cctx.moveTo(x, y); else cctx.lineTo(x, y);
+      });
+      cctx.stroke();
+
+      cctx.strokeStyle = 'rgba(251, 191, 36, 0.75)';
+      cctx.lineWidth = 1.5;
+      cctx.beginPath();
+      errHist.forEach((v, i) => {
+        const x = (i / 159) * cw;
+        const y = cH - 18 - Math.min(1, v / 220) * (cH - 30);
+        if (i === 0) cctx.moveTo(x, y); else cctx.lineTo(x, y);
+      });
+      cctx.stroke();
+    }
+
+    cctx.font = '11px Consolas, monospace';
+    cctx.fillStyle = mode === 'sis' ? '#fb7185' : '#34d399';
+    cctx.fillText('— Effective Sample Size (ESS / 320)', 10, 14);
+    cctx.fillStyle = '#fbbf24';
+    cctx.fillText('— Position Error (0..220 px)', cw - 205, 14);
+  }
+
+  cv.addEventListener('pointerdown', (e) => {
+    const r = cv.getBoundingClientRect();
+    target.x = e.clientX - r.left;
+    target.y = e.clientY - r.top;
+    target.trail = [[target.x, target.y]];
+  });
+
+  document.getElementById('btnSys').addEventListener('click', () => {
+    mode = 'systematic';
+    document.getElementById('btnSys').classList.add('active');
+    document.getElementById('btnSIS').classList.remove('active');
+    resetCloud();
+  });
+  document.getElementById('btnSIS').addEventListener('click', () => {
+    mode = 'sis';
+    document.getElementById('btnSIS').classList.add('active');
+    document.getElementById('btnSys').classList.remove('active');
+    resetCloud();
+  });
+  document.querySelectorAll('[data-b]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-b]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      beaconCount = parseInt(btn.dataset.b, 10);
+      resetCloud();
+    });
+  });
+  document.getElementById('btnKidnap').addEventListener('click', () => {
+    target.x = 60 + Math.random() * (W - 120);
+    target.y = 60 + Math.random() * (H - 120);
+    target.trail = [[target.x, target.y]];
+    // Inject 15% global recovery scouts if in systematic mode
+    if (mode === 'systematic') {
+      for (let i = 0; i < 48; i++) {
+        particles[i].x = Math.random() * W;
+        particles[i].y = Math.random() * H;
+      }
+    }
+  });
+  document.getElementById('btnPause').addEventListener('click', () => {
+    paused = !paused;
+    document.getElementById('btnPause').textContent = paused ? 'Resume' : 'Pause';
+  });
+  document.getElementById('btnReset').addEventListener('click', resetCloud);
+  document.getElementById('slNoise').addEventListener('input', (e) => {
+    sigmaR = parseFloat(e.target.value);
+    document.getElementById('lblNoise').textContent = `${sigmaR.toFixed(0)} px`;
+  });
+  document.getElementById('slProc').addEventListener('input', (e) => {
+    sigmaP = parseFloat(e.target.value) / 10;
+    document.getElementById('lblProc').textContent = `${sigmaP.toFixed(1)} px`;
+  });
+
+  window.addEventListener('resize', resize);
+  resize();
+  resetCloud();
+  setInterval(() => { if (!paused) stepSim(); }, 55);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Belousov–Zhabotinsky Chemical Spiral Waves — Open Turn Studio Act LXXX</title>
+<style>
+  :root {
+    --fg: var(--foreground, #e8edf8);
+    --muted: var(--muted-foreground, #94a3b8);
+    --panel: var(--card, rgba(17, 24, 39, 0.74));
+    --border: var(--card-border, rgba(148, 163, 184, 0.22));
+    --accent: var(--primary, #38bdf8);
+    --amber: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--fg);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.35;
+    overflow: hidden;
+  }
+  .shell {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    content-visibility: auto;
+    contain-intrinsic-size: 380px;
+  }
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; }
+  .readout {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .readout strong { color: var(--amber); }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+  button {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: rgba(148, 163, 184, 0.10);
+    color: var(--fg);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  button:hover {
+    background: rgba(148, 163, 184, 0.22);
+    border-color: var(--accent);
+  }
+  button.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--accent);
+  }
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  input[type="range"] {
+    width: 88px;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .canvas-box {
+    width: 100%;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #060914;
+    touch-action: none;
+  }
+  canvas {
+    width: 100%;
+    height: 256px;
+    display: block;
+    cursor: crosshair;
+  }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<div class="shell" id="widgetRoot">
+  <div class="top">
+    <h1>Belousov–Zhabotinsky Chemical Spiral Waves</h1>
+    <div class="readout" id="bzStats">Excited: <strong>0%</strong> · <strong>Spiral Pacemakers</strong></div>
+  </div>
+
+  <div class="controls">
+    <button id="bSpiral" type="button" class="active">Self-Organizing Spirals</button>
+    <button id="bTwin" type="button">Twin Rotor Pair</button>
+    <button id="bTarget" type="button">Colliding Targets</button>
+    <button id="bTool" type="button" class="active">Brush: Slice Wave</button>
+    <button id="bPause" type="button">Pause</button>
+    <div class="slider-row">
+      <label for="slG">Speed g=<span id="valG">24</span></label>
+      <input id="slG" type="range" min="12" max="42" step="2" value="24" />
+    </div>
+  </div>
+
+  <div class="canvas-box">
+    <canvas id="dish" width="160" height="100" aria-label="Belousov-Zhabotinsky chemical spiral wave Petri dish"></canvas>
+  </div>
+
+  <div class="foot">
+    <span>Drag across any glowing wave to slice it open into counter-rotating spirals (or switch brush to Seed).</span>
+    <span>Colliding waves mutually annihilate!</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById("dish");
+  const ctx = canvas.getContext("2d");
+  const root = document.getElementById("widgetRoot");
+  const bzStats = document.getElementById("bzStats");
+  const slG = document.getElementById("slG");
+  const valG = document.getElementById("valG");
+
+  const bSpiral = document.getElementById("bSpiral");
+  const bTwin = document.getElementById("bTwin");
+  const bTarget = document.getElementById("bTarget");
+  const bTool = document.getElementById("bTool");
+  const bPause = document.getElementById("bPause");
+
+  const W = canvas.width, H = canvas.height, N = W * H;
+  const MAX_S = 100; // 0 = resting, 1..99 = infected/excited, 100 = refractory/ill -> resets to 0
+  let grid = new Uint8Array(N);
+  let nxt = new Uint8Array(N);
+  let gRate = 24;
+  let brushMode = "slice"; // "slice" (zero out -> breaks wave into spirals) or "seed"
+  let dragging = false;
+  const prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let running = !prefersReduced;
+  let isVisible = true;
+  let targetTimer = 0;
+  let presetName = "spiral";
+
+  // Smooth chemical twilight palette: 0=deep indigo -> 50=electric cyan -> 85=amber -> 100=coral crest
+  const PAL = new Uint8Array((MAX_S + 1) * 3);
+  for (let s = 0; s <= MAX_S; s++) {
+    const t = s / MAX_S;
+    let r, g, b;
+    if (t < 0.35) {
+      const u = t / 0.35;
+      r = 8 + u * 20; g = 12 + u * 55; b = 26 + u * 110;
+    } else if (t < 0.72) {
+      const u = (t - 0.35) / 0.37;
+      r = 28 + u * 35; g = 67 + u * 145; b = 136 + u * 115;
+    } else {
+      const u = (t - 0.72) / 0.28;
+      r = 63 + u * 190; g = 212 - u * 45; b = 251 - u * 185;
+    }
+    PAL[s * 3] = Math.round(r);
+    PAL[s * 3 + 1] = Math.round(g);
+    PAL[s * 3 + 2] = Math.round(b);
+  }
+
+  function stepBZ() {
+    // Classic Gerhardt-Schuster Hodgepodge BZ automaton (k1=2, k2=3)
+    for (let y = 0; y < H; y++) {
+      const ym = ((y + H - 1) % H) * W;
+      const y0 = y * W;
+      const yp = ((y + 1) % H) * W;
+      for (let x = 0; x < W; x++) {
+        const xm = (x + W - 1) % W;
+        const xp = (x + 1) % W;
+        const idx = y0 + x;
+        const cur = grid[idx];
+        if (cur === MAX_S) {
+          nxt[idx] = 0;
+          continue;
+        }
+        const nbs = [
+          grid[ym + xm], grid[ym + x], grid[ym + xp],
+          grid[y0 + xm],               grid[y0 + xp],
+          grid[yp + xm], grid[yp + x], grid[yp + xp]
+        ];
+        if (cur === 0) {
+          let inf = 0, ill = 0;
+          for (let k = 0; k < 8; k++) {
+            const v = nbs[k];
+            if (v === MAX_S) ill++;
+            else if (v > 0) inf++;
+          }
+          const val = (inf >> 1) + ((ill / 3) | 0);
+          nxt[idx] = val > MAX_S ? MAX_S : val;
+        } else {
+          let sum = cur, inf = 1;
+          for (let k = 0; k < 8; k++) {
+            const v = nbs[k];
+            if (v > 0) {
+              sum += v;
+              if (v < MAX_S) inf++;
+            }
+          }
+          const val = ((sum / inf) | 0) + gRate;
+          nxt[idx] = val >= MAX_S ? MAX_S : val;
+        }
+      }
+    }
+    const tmp = grid; grid = nxt; nxt = tmp;
+
+    if (presetName === "target") {
+      targetTimer++;
+      if (targetTimer % 18 === 0) {
+        // Two rhythmic pacemakers emitting colliding bullseyes that annihilate in the center!
+        seedDisk(44, 50, 3, 60);
+        seedDisk(116, 50, 3, 60);
+      }
+    }
+  }
+
+  function seedDisk(cx, cy, r, val) {
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if (dx * dx + dy * dy <= r * r) {
+          const x = (cx + dx + W) % W;
+          const y = (cy + dy + H) % H;
+          grid[y * W + x] = val;
+        }
+      }
+    }
+  }
+
+  function loadPreset(name) {
+    presetName = name;
+    targetTimer = 0;
+    [bSpiral, bTwin, bTarget].forEach((b) => b.classList.remove("active"));
+    if (name === "spiral") {
+      bSpiral.classList.add("active");
+      for (let i = 0; i < N; i++) grid[i] = (Math.random() * (MAX_S + 1)) | 0;
+      for (let k = 0; k < 55; k++) stepBZ();
+    } else if (name === "twin") {
+      bTwin.classList.add("active");
+      grid.fill(0);
+      // Half-bar wavefront paired with refractory wake -> immediately curls into a clean counter-rotating twin rotor!
+      for (let y = 32; y < 68; y++) {
+        for (let x = 76; x < 80; x++) grid[y * W + x] = 65;
+        for (let x = 80; x < 85; x++) grid[y * W + x] = MAX_S;
+      }
+      for (let k = 0; k < 35; k++) stepBZ();
+    } else {
+      bTarget.classList.add("active");
+      grid.fill(0);
+      seedDisk(44, 50, 3, 65);
+      seedDisk(116, 50, 3, 65);
+      for (let k = 0; k < 32; k++) stepBZ();
+    }
+    render();
+  }
+
+  const img = ctx.createImageData(W, H);
+  function render() {
+    const d = img.data;
+    let active = 0;
+    for (let i = 0; i < N; i++) {
+      const s = grid[i];
+      if (s > 15) active++;
+      const p = i * 4;
+      d[p] = PAL[s * 3];
+      d[p + 1] = PAL[s * 3 + 1];
+      d[p + 2] = PAL[s * 3 + 2];
+      d[p + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+    const pct = ((active / N) * 100).toFixed(1);
+    const lbl = presetName === "target" ? "Colliding Bullseyes" : presetName === "twin" ? "Twin Counter-Rotors" : "Self-Organizing Spirals";
+    bzStats.innerHTML = `Active: <strong>${pct}%</strong> · <strong>${lbl}</strong>`;
+  }
+
+  function applyBrush(ev) {
+    const rect = canvas.getBoundingClientRect();
+    const gx = Math.max(0, Math.min(W - 1, Math.floor(((ev.clientX - rect.left) / rect.width) * W)));
+    const gy = Math.max(0, Math.min(H - 1, Math.floor(((ev.clientY - rect.top) / rect.height) * H)));
+    if (brushMode === "slice") seedDisk(gx, gy, 5, 0);
+    else seedDisk(gx, gy, 3, 65);
+    render();
+  }
+
+  canvas.addEventListener("pointerdown", (ev) => {
+    dragging = true;
+    canvas.setPointerCapture(ev.pointerId);
+    applyBrush(ev);
+  });
+  canvas.addEventListener("pointermove", (ev) => { if (dragging) applyBrush(ev); });
+  canvas.addEventListener("pointerup", () => { dragging = false; });
+
+  bSpiral.addEventListener("click", () => loadPreset("spiral"));
+  bTwin.addEventListener("click", () => loadPreset("twin"));
+  bTarget.addEventListener("click", () => loadPreset("target"));
+  bTool.addEventListener("click", () => {
+    brushMode = brushMode === "slice" ? "seed" : "slice";
+    bTool.textContent = brushMode === "slice" ? "Brush: Slice Wave" : "Brush: Seed Pulse";
+  });
+  bPause.addEventListener("click", () => { running = !running; bPause.textContent = running ? "Pause" : "Play"; });
+  slG.addEventListener("input", () => { gRate = Number(slG.value); valG.textContent = String(gRate); });
+
+  let frame = 0;
+  function loop() {
+    if (isVisible && running) {
+      frame++;
+      if (frame % 2 === 0) {
+        stepBZ();
+        render();
+      }
+    }
+    requestAnimationFrame(loop);
+  }
+
+  root.addEventListener("contentvisibilityautostatechange", (e) => { isVisible = !e.skipped; });
+  if (typeof IntersectionObserver !== "undefined") {
+    new IntersectionObserver((entries) => { if (entries[0]) isVisible = entries[0].isIntersecting; }).observe(root);
+  }
+  loadPreset("spiral");
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

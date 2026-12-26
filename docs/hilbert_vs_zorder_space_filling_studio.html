@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 1,460 - Hilbert vs. Morton Z-Order Space-Filling Locality Studio</title>
+<style>
+  :root { --bg:#070b14; --panel:#0f172a; --border:#243554; --cyan:#22d3ee; --amber:#fbbf24; --rose:#fb7185; --mint:#34d399; --text:#e2e8f0; --muted:#94a3b8; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:radial-gradient(circle at 25% 10%, #132240, var(--bg) 65%); color:var(--text); font-family:'Segoe UI',system-ui,sans-serif; padding:18px; min-height:100vh; }
+  .wrap { max-width:1200px; margin:0 auto; display:flex; flex-direction:column; gap:14px; }
+  header { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:16px 20px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; }
+  h1 { font-size:21px; color:var(--cyan); }
+  .sub { font-size:13px; color:var(--muted); margin-top:3px; }
+  .panels { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  @media (max-width:900px) { .panels { grid-template-columns:1fr; } }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px; display:flex; flex-direction:column; gap:10px; }
+  .card h2 { font-size:14px; display:flex; justify-content:space-between; align-items:center; }
+  canvas { width:100%; border-radius:10px; background:#050911; border:1px solid #1e2d48; display:block; cursor:crosshair; }
+  .bar { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:12px 16px; display:flex; flex-wrap:wrap; gap:14px; align-items:center; justify-content:space-between; font-size:12px; }
+  input[type="range"] { accent-color:var(--cyan); }
+  button { background:#182742; color:var(--text); border:1px solid #354c73; border-radius:8px; padding:6px 12px; font-size:12px; font-weight:600; cursor:pointer; }
+  button:hover { border-color:var(--cyan); }
+  .badge { font-family:ui-monospace,Consolas,monospace; padding:4px 9px; border-radius:7px; font-size:12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>2D Hilbert Curve vs. Morton Z-Order Spatial Locality Studio</h1>
+      <div class="sub">Act 1,460 | Click or Drag on Either Grid to Move the 2D Range-Query Box and Compare Contiguous 1D Seek Runs Live</div>
+    </div>
+    <div style="font-size:12px;color:var(--mint);font-weight:700;">Hilbert: Exact L1 = 1 Every Hop!</div>
+  </header>
+
+  <div class="bar">
+    <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;">
+      <label>Order k: <strong id="ordLbl" style="color:var(--amber);">4 (16x16)</strong></label>
+      <input id="ordSlider" type="range" min="2" max="5" value="4">
+      <label>Box Size: <strong id="boxLbl" style="color:var(--cyan);">5x5</strong></label>
+      <input id="boxSlider" type="range" min="2" max="9" value="5">
+      <button id="btnAnim">Toggle Color Flow</button>
+    </div>
+    <div id="cmpLine" style="font-family:ui-monospace,Consolas,monospace;color:var(--mint);">Computing...</div>
+  </div>
+
+  <div class="panels">
+    <div class="card">
+      <h2><span style="color:var(--mint);">Hilbert Space-Filling Curve</span><span class="badge" id="hBadge" style="background:rgba(52,211,153,0.14);color:var(--mint);">Runs: -</span></h2>
+      <canvas id="hCanvas" width="520" height="520"></canvas>
+    </div>
+    <div class="card">
+      <h2><span style="color:var(--rose);">Morton Z-Order Curve</span><span class="badge" id="zBadge" style="background:rgba(251,113,133,0.14);color:var(--rose);">Runs: -</span></h2>
+      <canvas id="zCanvas" width="520" height="520"></canvas>
+    </div>
+  </div>
+</div>
+
+<script>
+(function() {
+  const hCanvas = document.getElementById('hCanvas');
+  const zCanvas = document.getElementById('zCanvas');
+  const hctx = hCanvas.getContext('2d');
+  const zctx = zCanvas.getContext('2d');
+  const ordSlider = document.getElementById('ordSlider');
+  const boxSlider = document.getElementById('boxSlider');
+  const ordLbl = document.getElementById('ordLbl');
+  const boxLbl = document.getElementById('boxLbl');
+  const hBadge = document.getElementById('hBadge');
+  const zBadge = document.getElementById('zBadge');
+  const cmpLine = document.getElementById('cmpLine');
+
+  let order = 4;
+  let boxW = 5;
+  let qx = 4, qy = 4;
+  let dragging = false;
+  let phase = 0, anim = true;
+
+  function rot(n, x, y, rx, ry) {
+    if (ry === 0) {
+      if (rx === 1) { x = n - 1 - x; y = n - 1 - y; }
+      const t = x; x = y; y = t;
+    }
+    return [x, y];
+  }
+  function d2xyHilbert(n, d) {
+    let x = 0, y = 0, t = d;
+    for (let s = 1; s < n; s <<= 1) {
+      const rx = 1 & (t >> 1);
+      const ry = 1 & (t ^ rx);
+      const p = rot(s, x, y, rx, ry);
+      x = p[0] + s * rx;
+      y = p[1] + s * ry;
+      t >>= 2;
+    }
+    return [x, y];
+  }
+  function d2xyMorton(d) {
+    let x = 0, y = 0;
+    for (let b = 0; b < 8; b++) {
+      x |= ((d >> (2 * b)) & 1) << b;
+      y |= ((d >> (2 * b + 1)) & 1) << b;
+    }
+    return [x, y];
+  }
+  function countRuns(arr) {
+    if (!arr.length) return 0;
+    arr.sort(function(a, b) { return a - b; });
+    let r = 1;
+    for (let i = 1; i < arr.length; i++) if (arr[i] !== arr[i - 1] + 1) r++;
+    return r;
+  }
+
+  function drawCurve(ctx, n, fn, isHilbert) {
+    const W = ctx.canvas.width;
+    const pad = 22;
+    const cell = (W - 2 * pad) / n;
+    ctx.clearRect(0, 0, W, W);
+
+    // Highlight query cells
+    const bx = Math.min(qx, n - boxW);
+    const by = Math.min(qy, n - boxW);
+    ctx.fillStyle = isHilbert ? 'rgba(52,211,153,0.16)' : 'rgba(251,113,133,0.16)';
+    ctx.fillRect(pad + bx * cell, pad + by * cell, boxW * cell, boxW * cell);
+
+    const total = n * n;
+    const insideIdx = [];
+    let maxJump = 0;
+    let prev = null;
+
+    for (let d = 0; d < total; d++) {
+      const pt = fn(d);
+      const x = pt[0], y = pt[1];
+      const inBox = x >= bx && x < bx + boxW && y >= by && y < by + boxW;
+      if (inBox) insideIdx.push(d);
+      const px = pad + (x + 0.5) * cell;
+      const py = pad + (y + 0.5) * cell;
+      if (prev) {
+        const jump = Math.abs(x - prev.x) + Math.abs(y - prev.y);
+        if (jump > maxJump) maxJump = jump;
+        const hue = ((d / total) * 300 + phase) % 360;
+        ctx.strokeStyle = (inBox && prev.inBox)
+          ? (isHilbert ? '#34d399' : '#fb7185')
+          : 'hsla(' + hue.toFixed(0) + ',80%,58%,' + (jump > 1 ? 0.32 : 0.72) + ')';
+        ctx.lineWidth = (inBox && prev.inBox) ? 3.2 : (jump > 1 ? 1.1 : 1.8);
+        ctx.beginPath();
+        ctx.moveTo(prev.px, prev.py);
+        ctx.lineTo(px, py);
+        ctx.stroke();
+      }
+      prev = { x, y, px, py, inBox };
+    }
+
+    // Query box outline
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 2.2;
+    ctx.strokeRect(pad + bx * cell, pad + by * cell, boxW * cell, boxW * cell);
+
+    return { runs: countRuns(insideIdx), maxJump };
+  }
+
+  function render() {
+    const n = 1 << order;
+    if (boxW > n) boxW = n;
+    ordLbl.textContent = order + ' (' + n + 'x' + n + ')';
+    boxLbl.textContent = boxW + 'x' + boxW;
+
+    const rh = drawCurve(hctx, n, function(d) { return d2xyHilbert(n, d); }, true);
+    const rz = drawCurve(zctx, n, function(d) { return d2xyMorton(d); }, false);
+    hBadge.textContent = '1D Runs: ' + rh.runs + ' | Max L1: ' + rh.maxJump;
+    zBadge.textContent = '1D Runs: ' + rz.runs + ' | Max L1: ' + rz.maxJump;
+    cmpLine.textContent = 'Query ' + boxW + 'x' + boxW + ': Hilbert ' + rh.runs + ' seeks vs Z-Order ' + rz.runs + ' seeks vs Row-Major ' + boxW + ' seeks';
+  }
+
+  function handlePointer(canvas, ev) {
+    const n = 1 << order;
+    const r = canvas.getBoundingClientRect();
+    const mx = (ev.clientX - r.left) * (canvas.width / r.width);
+    const my = (ev.clientY - r.top) * (canvas.height / r.height);
+    const pad = 22;
+    const cell = (canvas.width - 2 * pad) / n;
+    qx = Math.max(0, Math.min(n - boxW, Math.floor((mx - pad) / cell - boxW / 2)));
+    qy = Math.max(0, Math.min(n - boxW, Math.floor((my - pad) / cell - boxW / 2)));
+    render();
+  }
+
+  [hCanvas, zCanvas].forEach(function(cv) {
+    cv.addEventListener('mousedown', function(e) { dragging = true; handlePointer(cv, e); });
+    cv.addEventListener('mousemove', function(e) { if (dragging) handlePointer(cv, e); });
+  });
+  window.addEventListener('mouseup', function() { dragging = false; });
+
+  ordSlider.addEventListener('input', function() { order = Number(ordSlider.value); render(); });
+  boxSlider.addEventListener('input', function() { boxW = Number(boxSlider.value); render(); });
+  document.getElementById('btnAnim').addEventListener('click', function() { anim = !anim; });
+
+  function tick() {
+    if (anim) { phase = (phase + 0.8) % 360; render(); }
+    requestAnimationFrame(tick);
+  }
+  render();
+  tick();
+})();
+</script>
+</body>
+</html>

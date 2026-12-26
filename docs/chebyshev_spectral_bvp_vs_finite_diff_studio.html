@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Act 2,130 - Chebyshev Spectral Collocation D_N vs Finite Differences Studio</title>
+<style>
+:root { --bg:#080d16; --panel:#10192b; --border:#253759; --gold:#f2c96b; --spec:#34d399; --fd:#f4727c; --ex:#38bdf8; --text:#eef4ff; --muted:#95a8c9; }
+* { box-sizing:border-box; }
+body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:radial-gradient(circle at top,#142341 0%,var(--bg) 68%); color:var(--text); }
+.wrap { max-width:1100px; margin:0 auto; padding:20px 18px 44px; }
+h1 { margin:0 0 4px; font-family:Georgia,serif; font-size:clamp(22px,3vw,30px); color:#fff5dc; }
+.sub { color:var(--muted); font-size:13px; margin-bottom:14px; }
+.bar { display:flex; flex-wrap:wrap; gap:14px; align-items:center; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:10px 14px; margin-bottom:14px; font-size:13px; }
+select { background:#182742; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:6px 10px; font-weight:700; }
+.grid { display:grid; grid-template-columns:1.25fr 1fr; gap:14px; }
+@media(max-width:860px){ .grid { grid-template-columns:1fr; } }
+.card { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:14px; }
+canvas { width:100%; display:block; border-radius:10px; border:1px solid var(--border); background:#070c14; }
+.kpis { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:14px; }
+.kpi { background:#0b1220; border:1px solid var(--border); border-radius:10px; padding:10px 12px; }
+.kpi .lbl { font-size:11px; text-transform:uppercase; color:var(--muted); }
+.kpi .val { font-size:18px; font-weight:800; color:var(--gold); margin-top:2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Chebyshev Spectral Collocation vs Finite Differences Studio</h1>
+  <div class="sub">Act 2,130 - Slide grid size N from 6 to 32 and watch Chebyshev Spectral Collocation D_N drop 14 orders of magnitude to machine precision while 2nd-order Finite Differences crawl algebraically!</div>
+
+  <div class="bar">
+    <label>BVP Problem:
+      <select id="probSel" onchange="render()">
+        <option value="exp_sin">u'' + 2x u' - 4u = f, u = (1-x^2) exp(sin(2x))</option>
+        <option value="osc">u'' - 2u = f, u = sin(3 pi x) / 3</option>
+        <option value="bump">u'' + x u' - u = f, u = (1-x^2) / (1 + 4x^2)</option>
+      </select>
+    </label>
+    <label>Nodes N = <strong id="nVal">16</strong>
+      <input id="nSlider" type="range" min="6" max="32" step="2" value="16" oninput="render()">
+    </label>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><div class="lbl">Spectral Max Error</div><div class="val" id="kSpec" style="color:var(--spec);">-</div></div>
+    <div class="kpi"><div class="lbl">2nd-Order FD Max Error</div><div class="val" id="kFd" style="color:var(--fd);">-</div></div>
+    <div class="kpi"><div class="lbl">Spectral Advantage Ratio</div><div class="val" id="kRatio">-</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div style="font-size:12px;color:var(--muted);margin-bottom:6px;font-weight:700;">Solution u(x) &amp; Gauss-Lobatto Clustering Nodes</div>
+      <canvas id="solCv" width="580" height="360"></canvas>
+    </div>
+    <div class="card">
+      <div style="font-size:12px;color:var(--muted);margin-bottom:6px;font-weight:700;">Log10 Error Convergence Curve (N = 6 .. 32)</div>
+      <canvas id="errCv" width="460" height="360"></canvas>
+    </div>
+  </div>
+</div>
+
+<script>
+const PROBS = {
+  exp_sin: {
+    p: x => 2*x, q: x => -4,
+    exact(x) {
+      const s=Math.sin(2*x), c=Math.cos(2*x), e=Math.exp(s), g=1-x*x;
+      const u = g*e, up = -2*x*e + g*2*c*e;
+      const upp = -2*e - 8*x*c*e + g*(4*c*c - 4*s)*e;
+      return { u, rhs: upp + 2*x*up - 4*u };
+    }
+  },
+  osc: {
+    p: () => 0, q: () => -2,
+    exact(x) {
+      const k = 3*Math.PI;
+      const u = Math.sin(k*x)/3;
+      const upp = -k*k*u;
+      return { u, rhs: upp - 2*u };
+    }
+  },
+  bump: {
+    p: x => x, q: () => -1,
+    exact(x) {
+      const d = 1 + 4*x*x;
+      const u = (1 - x*x)/d;
+      const up = (-2*x*d - (1-x*x)*8*x)/(d*d);
+      const upp = ((-10*d + 40*x*x)*d - (-10*x)*2*d*8*x)/(d*d*d);
+      // Numeric 4th-order accurate exact derivative verification? Compute analytic exact:
+      // u = -1/4 + 5/(4*(1+4x^2))
+      const up2 = -10*x/(d*d);
+      const upp2 = (-10*d + 160*x*x)/(d*d*d);
+      return { u, rhs: upp2 + x*up2 - u };
+    }
+  }
+};
+
+function solveLin(A, b) {
+  const n = b.length;
+  const M = A.map((r, i) => [...r, b[i]]);
+  for (let k = 0; k < n; k++) {
+    let piv = k;
+    for (let i = k+1; i < n; i++) if (Math.abs(M[i][k]) > Math.abs(M[piv][k])) piv = i;
+    [M[k], M[piv]] = [M[piv], M[k]];
+    for (let i = k+1; i < n; i++) {
+      const f = M[i][k] / M[k][k];
+      for (let j = k; j <= n; j++) M[i][j] -= f * M[k][j];
+    }
+  }
+  const x = new Array(n).fill(0);
+  for (let i = n-1; i >= 0; i--) {
+    let s = M[i][n];
+    for (let j = i+1; j < n; j++) s -= M[i][j]*x[j];
+    x[i] = s / M[i][i];
+  }
+  return x;
+}
+
+function solveCheb(prob, N) {
+  const x = Array.from({length:N+1}, (_,j)=>Math.cos(Math.PI*j/N));
+  const c = Array.from({length:N+1}, (_,j)=>((j===0||j===N)?2:1)*(j%2?-1:1));
+  const D = Array.from({length:N+1}, ()=>new Array(N+1).fill(0));
+  for (let i=0;i<=N;i++){
+    let rs=0;
+    for (let j=0;j<=N;j++) if(i!==j){ const v=(c[i]/c[j])/(x[i]-x[j]); D[i][j]=v; rs+=v; }
+    D[i][i]=-rs;
+  }
+  const D2 = Array.from({length:N+1}, ()=>new Array(N+1).fill(0));
+  for (let i=0;i<=N;i++) for (let k=0;k<=N;k++) for (let j=0;j<=N;j++) D2[i][j]+=D[i][k]*D[k][j];
+  const m = N-1;
+  const L = Array.from({length:m}, ()=>new Array(m).fill(0));
+  const rhs = new Array(m), uex = new Array(m);
+  for (let ii=0; ii<m; ii++){
+    const i = ii+1, xi = x[i], ex = prob.exact(xi);
+    rhs[ii] = ex.rhs; uex[ii] = ex.u;
+    const pi = prob.p(xi), qi = prob.q(xi);
+    for (let jj=0; jj<m; jj++){
+      const j = jj+1;
+      L[ii][jj] = D2[i][j] + pi*D[i][j] + (i===j ? qi : 0);
+    }
+  }
+  const un = solveLin(L, rhs);
+  let err = 0;
+  for (let ii=0; ii<m; ii++) err = Math.max(err, Math.abs(un[ii]-uex[ii]));
+  return { x, u: [0, ...un, 0], err };
+}
+
+function solveFD(prob, N) {
+  const h = 2/N, m = N-1;
+  const a=new Array(m), b=new Array(m), c=new Array(m), d=new Array(m), uex=new Array(m), xs=new Array(N+1);
+  for(let i=0;i<=N;i++) xs[i] = -1 + i*h;
+  for(let ii=0; ii<m; ii++){
+    const xi = xs[ii+1], ex = prob.exact(xi), pi = prob.p(xi), qi = prob.q(xi);
+    uex[ii] = ex.u; d[ii] = ex.rhs;
+    a[ii] = 1/(h*h) - pi/(2*h);
+    b[ii] = -2/(h*h) + qi;
+    c[ii] = 1/(h*h) + pi/(2*h);
+  }
+  for(let i=1;i<m;i++){ const w=a[i]/b[i-1]; b[i]-=w*c[i-1]; d[i]-=w*d[i-1]; }
+  const u = new Array(m);
+  u[m-1] = d[m-1]/b[m-1];
+  for(let i=m-2;i>=0;i--) u[i]=(d[i]-c[i]*u[i+1])/b[i];
+  let err = 0;
+  for(let i=0;i<m;i++) err = Math.max(err, Math.abs(u[i]-uex[i]));
+  return { x: xs, u: [0, ...u, 0], err };
+}
+
+function render() {
+  const prob = PROBS[document.getElementById('probSel').value];
+  const N = parseInt(document.getElementById('nSlider').value, 10);
+  document.getElementById('nVal').textContent = N;
+  const sp = solveCheb(prob, N), fd = solveFD(prob, N);
+  document.getElementById('kSpec').textContent = sp.err.toExponential(2);
+  document.getElementById('kFd').textContent = fd.err.toExponential(2);
+  document.getElementById('kRatio').textContent = (fd.err / Math.max(sp.err, 1e-16)).toExponential(1) + 'x';
+
+  // Plot solution
+  const sc = document.getElementById('solCv'), ctx = sc.getContext('2d');
+  ctx.fillStyle = '#070c14'; ctx.fillRect(0,0,sc.width,sc.height);
+  const xsDense = Array.from({length:201}, (_,i)=>-1 + i*0.01);
+  const usDense = xsDense.map(x=>prob.exact(x).u);
+  const ymin = Math.min(-0.2, ...usDense, ...fd.u) - 0.15;
+  const ymax = Math.max(0.2, ...usDense, ...fd.u) + 0.15;
+  const px = x => 40 + (x+1)/2*(sc.width-64);
+  const py = y => 20 + (ymax-y)/(ymax-ymin)*(sc.height-48);
+
+  // Zero line
+  ctx.strokeStyle='rgba(255,255,255,0.12)'; ctx.beginPath(); ctx.moveTo(40,py(0)); ctx.lineTo(sc.width-24,py(0)); ctx.stroke();
+
+  // Exact curve
+  ctx.beginPath();
+  xsDense.forEach((x,i)=>{ if(i===0) ctx.moveTo(px(x),py(usDense[i])); else ctx.lineTo(px(x),py(usDense[i])); });
+  ctx.strokeStyle='#38bdf8'; ctx.lineWidth=2.4; ctx.stroke();
+
+  // FD curve
+  ctx.beginPath();
+  fd.x.forEach((x,i)=>{ if(i===0) ctx.moveTo(px(x),py(fd.u[i])); else ctx.lineTo(px(x),py(fd.u[i])); });
+  ctx.strokeStyle='#f4727c'; ctx.lineWidth=1.8; ctx.setLineDash([5,4]); ctx.stroke(); ctx.setLineDash([]);
+
+  // Chebyshev nodes
+  sp.x.forEach((x,i)=>{
+    ctx.beginPath(); ctx.arc(px(x), py(sp.u[i]), 3.5, 0, Math.PI*2);
+    ctx.fillStyle='#34d399'; ctx.fill();
+  });
+
+  // Convergence plot
+  const ec = document.getElementById('errCv'), ectx = ec.getContext('2d');
+  ectx.fillStyle = '#070c14'; ectx.fillRect(0,0,ec.width,ec.height);
+  const ns = [], es = [], ef = [];
+  for (let k=6; k<=32; k+=2){ ns.push(k); es.push(solveCheb(prob,k).err); ef.push(solveFD(prob,k).err); }
+  const ex = k => 42 + (k-6)/26*(ec.width-62);
+  const ey = e => 20 + (0 - Math.max(-15.5, Math.min(0, Math.log10(e+1e-16))))/15.5*(ec.height-46);
+
+  ectx.strokeStyle='rgba(255,255,255,0.08)'; ectx.fillStyle='#95a8c9'; ectx.font='11px monospace';
+  for(let p=0; p>=-15; p-=3){
+    const y = ey(10**p);
+    ectx.beginPath(); ectx.moveTo(42,y); ectx.lineTo(ec.width-20,y); ectx.stroke();
+    ectx.fillText('1e'+p, 4, y+4);
+  }
+  const plotL = (arr, col) => {
+    ectx.beginPath();
+    ns.forEach((k,i)=>{ if(i===0) ectx.moveTo(ex(k),ey(arr[i])); else ectx.lineTo(ex(k),ey(arr[i])); });
+    ectx.strokeStyle=col; ectx.lineWidth=2.5; ectx.stroke();
+  };
+  plotL(ef, '#f4727c');
+  plotL(es, '#34d399');
+  // Highlight current N
+  ectx.strokeStyle='rgba(242,201,107,0.6)'; ectx.beginPath(); ectx.moveTo(ex(N),16); ectx.lineTo(ex(N),ec.height-26); ectx.stroke();
+}
+render();
+</script>
+</body>
+</html>

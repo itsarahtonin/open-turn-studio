@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DCCXXVI (726) — Crane's Heat Method Geodesic Distance Lab</title>
+<style>
+  :root {
+    --bg: #080d1a;
+    --panel: #10192d;
+    --border: #243558;
+    --text: #e6eefc;
+    --muted: #8fa2c9;
+    --accent: #38bdf8;
+    --gold: #facc15;
+    --hot: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 18px;
+    background: radial-gradient(circle at 20% 0%, #162545 0%, #080d1a 65%);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, sans-serif;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    gap: 10px; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--border);
+  }
+  h1 { margin: 0; font-size: 1.32rem; }
+  .sub { font-size: 0.83rem; color: var(--muted); margin-top: 3px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
+  button {
+    background: #1a2947; color: var(--text); border: 1px solid #354c7c;
+    padding: 7px 12px; border-radius: 8px; font-size: 0.82rem; font-weight: 600; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); background: #22355c; }
+  button.active { background: linear-gradient(135deg, #0284c7, #2563eb); border-color: #93c5fd; }
+
+  .main { display: grid; grid-template-columns: 1.35fr 1fr; gap: 14px; }
+  @media (max-width: 880px) { .main { grid-template-columns: 1fr; } }
+  .panel {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px;
+  }
+  .ptitle {
+    font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted);
+    margin: 0 0 8px 0; display: flex; justify-content: space-between; align-items: center;
+  }
+  canvas { width: 100%; display: block; border-radius: 8px; background: #060a14; border: 1px solid #1e2d4d; cursor: crosshair; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px;
+    font-size: 0.82rem; color: var(--muted);
+  }
+  .stat-list { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
+  .scard { background: #0b1324; border: 1px solid #203152; border-radius: 8px; padding: 8px 10px; }
+  .slbl { font-size: 0.7rem; text-transform: uppercase; color: var(--muted); }
+  .sval { font-size: 1.1rem; font-weight: 800; margin-top: 2px; }
+  .step-card {
+    background: #0c1426; border-left: 3px solid var(--accent); border-radius: 6px;
+    padding: 8px 10px; margin-bottom: 8px; font-size: 0.8rem; line-height: 1.45; color: #c7d6f2;
+  }
+  .step-card strong { color: #fff; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act DCCXXVI (726) &mdash; Crane's Heat Method Geodesic Distance Lab</h1>
+      <div class="sub">Solve 2 linear PDEs &rArr; smooth multi-source geodesic distance &phi;(x) around arbitrary walls (Crane, Weischedel &amp; Wardetzky 2013)</div>
+    </div>
+    <div class="toolbar">
+      <button class="active" data-tool="source">Brush: Heat Source</button>
+      <button data-tool="wall">Brush: Barrier Wall</button>
+      <button data-tool="erase">Brush: Erase</button>
+      <button id="btnPresetMaze">Slit Wall Preset</button>
+      <button id="btnPresetDual">Voronoi Twin Sources</button>
+      <button id="btnPresetSpiral">Spiral Maze</button>
+    </div>
+  </header>
+
+  <div class="main">
+    <div class="panel">
+      <div class="ptitle">
+        <span>Click/Drag to Paint &bull; Hover to Trace Steepest-Descent Geodesic Path</span>
+        <span id="hoverReadout">d = &mdash;</span>
+      </div>
+      <canvas id="heatCanvas" width="600" height="480"></canvas>
+      <div class="controls">
+        <label>Stage View:
+          <select id="stageSel" style="background:#0c1426;color:#e6eefc;border:1px solid #354c7c;border-radius:6px;padding:4px 8px;">
+            <option value="phi" selected>Stage 3: Geodesic Distance &phi;(x) + Isolines</option>
+            <option value="heat">Stage 1: Short-Time Heat u(x) = (I - t&Delta;)⁻¹&delta;</option>
+            <option value="vec">Stage 2: Unit Gradient Field X = -&nabla;u / |&nabla;u|</option>
+          </select>
+        </label>
+        <label>Diffusion Time t/h&sup2;: <input type="range" id="timeSlider" min="1" max="12" step="0.5" value="3.5" style="accent-color:#38bdf8;"> <span id="timeVal">3.5</span></label>
+        <label><input type="checkbox" id="chkVec" checked> Show Unit Field X</label>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="ptitle"><span>PDE Telemetry &amp; 3-Step Pipeline</span></div>
+      <div class="stat-list">
+        <div class="scard"><div class="slbl">Grid Resolution</div><div class="sval" id="stRes">50&times;40</div></div>
+        <div class="scard"><div class="slbl">Active Sources</div><div class="sval" id="stSrc" style="color:#facc15">1</div></div>
+        <div class="scard"><div class="slbl">Max Geodesic &phi;</div><div class="sval" id="stMax" style="color:#38bdf8">&mdash;</div></div>
+        <div class="scard"><div class="slbl">Solve Time</div><div class="sval" id="stMs" style="color:#34d399">&mdash;</div></div>
+      </div>
+
+      <div class="step-card" style="border-left-color:#fb7185;">
+        <strong>Step 1 &mdash; Diffuse Heat (Varadhan's Formula):</strong><br>
+        Solve <code>(I &minus; t&Delta;) u = &delta;<sub>S</sub></code> with homogeneous Neumann wall boundaries. Even around sharp slits, heat flows smoothly along shortest geodesic corridors!
+      </div>
+      <div class="step-card" style="border-left-color:#facc15;">
+        <strong>Step 2 &mdash; Normalize Gradient Field:</strong><br>
+        Compute <code>X = &minus;&nabla;u / |&nabla;u|</code>. Stripping exponential decay turns heat flow into a unit-speed vector field pointing radially outward from the nearest source!
+      </div>
+      <div class="step-card" style="border-left-color:#38bdf8;">
+        <strong>Step 3 &mdash; Integrate via Poisson Equation:</strong><br>
+        Solve <code>&Delta;&phi; = &nabla;&middot;X</code> (with <code>&phi;=0</code> at sources). The resulting smooth isolines hug obstacles naturally, and multi-source Voronoi medial axes emerge automatically in <em>one</em> solve!
+      </div>
+      <div class="step-card" style="border-left-color:#34d399;">
+        <strong>Interactive Probe:</strong> Move your cursor anywhere over the domain to trace the exact steepest-descent geodesic ray back to the nearest source along <code>&minus;&nabla;&phi;</code>!
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const NX = 50, NY = 40;
+  const N = NX * NY;
+  let walls = new Uint8Array(N);
+  let sources = new Set();
+  let u = new Float64Array(N);
+  let vx = new Float64Array(N), vy = new Float64Array(N);
+  let phi = new Float64Array(N);
+  let tool = 'source';
+  let mouseDown = false;
+  let hoverPt = null;
+  let maxPhi = 1;
+
+  const idx = (x, y) => y * NX + x;
+
+  function loadPreset(name) {
+    walls.fill(0);
+    sources.clear();
+    if (name === 'slit') {
+      sources.add(idx(10, 20));
+      for (let y = 5; y < 35; y++) {
+        if (y < 17 || y > 22) walls[idx(25, y)] = 1;
+      }
+      for (let x = 25; x < 38; x++) walls[idx(x, 10)] = 1;
+      for (let x = 25; x < 38; x++) walls[idx(x, 30)] = 1;
+    } else if (name === 'dual') {
+      sources.add(idx(12, 20));
+      sources.add(idx(37, 20));
+      for (let y = 13; y <= 27; y++) walls[idx(25, y)] = 1;
+    } else if (name === 'spiral') {
+      sources.add(idx(25, 20));
+      for (let x = 15; x <= 35; x++) walls[idx(x, 12)] = 1;
+      for (let y = 12; y <= 28; y++) walls[idx(35, y)] = 1;
+      for (let x = 10; x <= 35; x++) walls[idx(x, 28)] = 1;
+      for (let y = 7; y <= 28; y++) walls[idx(10, y)] = 1;
+      for (let x = 10; x <= 42; x++) walls[idx(x, 7)] = 1;
+    }
+    solveHeatMethod();
+  }
+
+  function solveHeatMethod() {
+    const t0 = performance.now();
+    const tScale = parseFloat(document.getElementById('timeSlider').value);
+    const t = tScale * 1.0; // h = 1 in grid units
+
+    // Step 1: Backward Euler Heat Equation (I - t Delta) u = delta_S via Red-Black SOR
+    u.fill(0);
+    for (const s of sources) u[s] = 1.0;
+    const omegaH = 1.65;
+    for (let it = 0; it < 140; it++) {
+      for (let parity = 0; parity < 2; parity++) {
+        for (let y = 0; y < NY; y++) {
+          for (let x = (y + parity) & 1; x < NX; x += 2) {
+            const k = idx(x, y);
+            if (walls[k]) continue;
+            let sumN = 0, deg = 0;
+            if (x > 0 && !walls[k - 1]) { sumN += u[k - 1]; deg++; }
+            if (x < NX - 1 && !walls[k + 1]) { sumN += u[k + 1]; deg++; }
+            if (y > 0 && !walls[k - NX]) { sumN += u[k - NX]; deg++; }
+            if (y < NY - 1 && !walls[k + NX]) { sumN += u[k + NX]; deg++; }
+            const rhs = sources.has(k) ? 1.0 : 0.0;
+            const target = (rhs + t * sumN) / (1.0 + t * deg);
+            u[k] += omegaH * (target - u[k]);
+          }
+        }
+      }
+    }
+
+    // Step 2: Unit normalized gradient X = -grad(u) / |grad(u)|
+    vx.fill(0); vy.fill(0);
+    for (let y = 0; y < NY; y++) {
+      for (let x = 0; x < NX; x++) {
+        const k = idx(x, y);
+        if (walls[k]) continue;
+        const uL = (x > 0 && !walls[k - 1]) ? u[k - 1] : u[k];
+        const uR = (x < NX - 1 && !walls[k + 1]) ? u[k + 1] : u[k];
+        const uD = (y > 0 && !walls[k - NX]) ? u[k - NX] : u[k];
+        const uU = (y < NY - 1 && !walls[k + NX]) ? u[k + NX] : u[k];
+        const gx = 0.5 * (uR - uL);
+        const gy = 0.5 * (uU - uD);
+        const norm = Math.hypot(gx, gy);
+        if (norm > 1e-24) {
+          vx[k] = -gx / norm;
+          vy[k] = -gy / norm;
+        }
+      }
+    }
+
+    // Step 3: Divergence div(X) and Poisson solve Delta phi = div(X), pinned phi = 0 on sources
+    const divX = new Float64Array(N);
+    for (let y = 0; y < NY; y++) {
+      for (let x = 0; x < NX; x++) {
+        const k = idx(x, y);
+        if (walls[k]) continue;
+        const xL = (x > 0 && !walls[k - 1]) ? vx[k - 1] : 0;
+        const xR = (x < NX - 1 && !walls[k + 1]) ? vx[k + 1] : 0;
+        const yD = (y > 0 && !walls[k - NX]) ? vy[k - NX] : 0;
+        const yU = (y < NY - 1 && !walls[k + NX]) ? vy[k + NX] : 0;
+        divX[k] = 0.5 * (xR - xL + yU - yD);
+      }
+    }
+
+    phi.fill(0);
+    const omegaP = 1.82;
+    for (let it = 0; it < 260; it++) {
+      for (let parity = 0; parity < 2; parity++) {
+        for (let y = 0; y < NY; y++) {
+          for (let x = (y + parity) & 1; x < NX; x += 2) {
+            const k = idx(x, y);
+            if (walls[k] || sources.has(k)) { phi[k] = 0; continue; }
+            let sumN = 0, deg = 0;
+            if (x > 0 && !walls[k - 1]) { sumN += phi[k - 1]; deg++; }
+            if (x < NX - 1 && !walls[k + 1]) { sumN += phi[k + 1]; deg++; }
+            if (y > 0 && !walls[k - NX]) { sumN += phi[k - NX]; deg++; }
+            if (y < NY - 1 && !walls[k + NX]) { sumN += phi[k + NX]; deg++; }
+            if (deg === 0) continue;
+            // (sumN - deg * phi) = divX -> phi = (sumN - divX) / deg
+            const target = (sumN - divX[k]) / deg;
+            phi[k] += omegaP * (target - phi[k]);
+          }
+        }
+      }
+    }
+
+    maxPhi = 1e-6;
+    for (let k = 0; k < N; k++) {
+      if (!walls[k]) {
+        if (phi[k] < 0) phi[k] = 0;
+        if (phi[k] > maxPhi) maxPhi = phi[k];
+      }
+    }
+
+    const ms = performance.now() - t0;
+    document.getElementById('stSrc').textContent = String(sources.size);
+    document.getElementById('stMax').textContent = maxPhi.toFixed(1) + ' h';
+    document.getElementById('stMs').textContent = ms.toFixed(1) + ' ms';
+    draw();
+  }
+
+  function palette(t) {
+    // Deep sapphire -> cyan -> amber -> bright coral
+    const v = Math.max(0, Math.min(1, t));
+    const r = Math.round(14 + 240 * Math.pow(v, 1.3));
+    const g = Math.round(28 + 195 * Math.sin(v * Math.PI * 0.92));
+    const b = Math.round(70 + 170 * (1 - v) * Math.sin(v * Math.PI * 0.8 + 0.4));
+    return `rgb(${r},${g},${b})`;
+  }
+
+  function draw() {
+    const cv = document.getElementById('heatCanvas');
+    const ctx = cv.getContext('2d');
+    const W = cv.width, H = cv.height;
+    const cw = W / NX, ch = H / NY;
+    const stage = document.getElementById('stageSel').value;
+    const showVec = document.getElementById('chkVec').checked;
+    ctx.clearRect(0, 0, W, H);
+
+    let maxLogU = -30, minLogU = 0;
+    if (stage === 'heat') {
+      for (let k = 0; k < N; k++) if (!walls[k] && u[k] > 1e-18) {
+        const lu = Math.log10(u[k]);
+        if (lu > maxLogU) maxLogU = lu;
+        if (lu < minLogU) minLogU = lu;
+      }
+      if (minLogU > maxLogU - 0.5) minLogU = maxLogU - 6;
+    }
+
+    for (let y = 0; y < NY; y++) {
+      for (let x = 0; x < NX; x++) {
+        const k = idx(x, y);
+        if (walls[k]) {
+          ctx.fillStyle = '#1e293b';
+          ctx.fillRect(x * cw, y * ch, cw + 0.5, ch + 0.5);
+          ctx.strokeStyle = '#334155';
+          ctx.strokeRect(x * cw + 0.5, y * ch + 0.5, cw - 1, ch - 1);
+          continue;
+        }
+        if (stage === 'phi') {
+          const val = phi[k] / maxPhi;
+          const stripe = (phi[k] % 3.0) < 0.28;
+          ctx.fillStyle = stripe ? 'rgba(255,255,255,0.28)' : palette(val);
+          ctx.fillRect(x * cw, y * ch, cw + 0.6, ch + 0.6);
+          if (stripe) {
+            ctx.fillStyle = palette(val);
+            ctx.globalAlpha = 0.72;
+            ctx.fillRect(x * cw, y * ch, cw + 0.6, ch + 0.6);
+            ctx.globalAlpha = 1.0;
+          }
+        } else if (stage === 'heat') {
+          const lu = u[k] > 1e-18 ? Math.log10(u[k]) : minLogU;
+          const norm = (lu - minLogU) / Math.max(0.1, maxLogU - minLogU);
+          ctx.fillStyle = palette(norm);
+          ctx.fillRect(x * cw, y * ch, cw + 0.6, ch + 0.6);
+        } else {
+          ctx.fillStyle = '#0a1224';
+          ctx.fillRect(x * cw, y * ch, cw + 0.6, ch + 0.6);
+        }
+      }
+    }
+
+    // Unit vector field X overlay
+    if (showVec || stage === 'vec') {
+      ctx.strokeStyle = stage === 'vec' ? 'rgba(56,189,248,0.85)' : 'rgba(255,255,255,0.28)';
+      ctx.lineWidth = 1.1;
+      for (let y = 1; y < NY; y += 2) {
+        for (let x = 1; x < NX; x += 2) {
+          const k = idx(x, y);
+          if (walls[k] || sources.has(k)) continue;
+          const cx = (x + 0.5) * cw, cy = (y + 0.5) * ch;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy);
+          ctx.lineTo(cx + vx[k] * cw * 1.15, cy + vy[k] * ch * 1.15);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // Heat source stars
+    for (const s of sources) {
+      const sx = (s % NX + 0.5) * cw, sy = (Math.floor(s / NX) + 0.5) * ch;
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath(); ctx.arc(sx, sy, 6, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 2; ctx.stroke();
+    }
+
+    // Live steepest-descent geodesic ray from hover point back to nearest source
+    if (hoverPt && !walls[idx(hoverPt.gx, hoverPt.gy)]) {
+      let px = hoverPt.gx + 0.5, py = hoverPt.gy + 0.5;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(px * cw, py * ch);
+      for (let step = 0; step < 180; step++) {
+        const gx = Math.max(0, Math.min(NX - 1, Math.floor(px)));
+        const gy = Math.max(0, Math.min(NY - 1, Math.floor(py)));
+        const k = idx(gx, gy);
+        if (sources.has(k)) break;
+        // Descend -grad(phi)
+        const pL = (gx > 0 && !walls[k - 1]) ? phi[k - 1] : phi[k];
+        const pR = (gx < NX - 1 && !walls[k + 1]) ? phi[k + 1] : phi[k];
+        const pD = (gy > 0 && !walls[k - NX]) ? phi[k - NX] : phi[k];
+        const pU = (gy < NY - 1 && !walls[k + NX]) ? phi[k + NX] : phi[k];
+        const dx = pL - pR, dy = pD - pU;
+        const nrm = Math.hypot(dx, dy);
+        if (nrm < 1e-8) break;
+        const nxP = px + 0.45 * dx / nrm;
+        const nyP = py + 0.45 * dy / nrm;
+        const ngx = Math.max(0, Math.min(NX - 1, Math.floor(nxP)));
+        const ngy = Math.max(0, Math.min(NY - 1, Math.floor(nyP)));
+        if (walls[idx(ngx, ngy)]) break;
+        px = nxP; py = nyP;
+        ctx.lineTo(px * cw, py * ch);
+      }
+      ctx.stroke();
+    }
+  }
+
+  function cellFromEvent(e) {
+    const cv = document.getElementById('heatCanvas');
+    const r = cv.getBoundingClientRect();
+    const gx = Math.floor(((e.clientX - r.left) / r.width) * NX);
+    const gy = Math.floor(((e.clientY - r.top) / r.height) * NY);
+    if (gx < 0 || gx >= NX || gy < 0 || gy >= NY) return null;
+    return { gx, gy };
+  }
+
+  function paintCell(pt) {
+    if (!pt) return;
+    const k = idx(pt.gx, pt.gy);
+    if (tool === 'source') {
+      walls[k] = 0;
+      sources.add(k);
+    } else if (tool === 'wall') {
+      sources.delete(k);
+      walls[k] = 1;
+    } else {
+      walls[k] = 0;
+      sources.delete(k);
+    }
+    solveHeatMethod();
+  }
+
+  const cv = document.getElementById('heatCanvas');
+  cv.addEventListener('mousedown', e => { mouseDown = true; paintCell(cellFromEvent(e)); });
+  window.addEventListener('mouseup', () => { mouseDown = false; });
+  cv.addEventListener('mousemove', e => {
+    const pt = cellFromEvent(e);
+    hoverPt = pt;
+    if (pt) {
+      const k = idx(pt.gx, pt.gy);
+      document.getElementById('hoverReadout').textContent = walls[k] ? 'Wall' : `φ(${pt.gx},${pt.gy}) = ${phi[k].toFixed(2)} h`;
+    }
+    if (mouseDown && tool !== 'source') paintCell(pt);
+    else draw();
+  });
+  cv.addEventListener('mouseleave', () => { hoverPt = null; draw(); });
+
+  document.querySelectorAll('[data-tool]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-tool]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      tool = btn.dataset.tool;
+    });
+  });
+  document.getElementById('btnPresetMaze').addEventListener('click', () => loadPreset('slit'));
+  document.getElementById('btnPresetDual').addEventListener('click', () => loadPreset('dual'));
+  document.getElementById('btnPresetSpiral').addEventListener('click', () => loadPreset('spiral'));
+  document.getElementById('stageSel').addEventListener('change', draw);
+  document.getElementById('chkVec').addEventListener('change', draw);
+  document.getElementById('timeSlider').addEventListener('input', e => {
+    document.getElementById('timeVal').textContent = e.target.value;
+    solveHeatMethod();
+  });
+
+  loadPreset('slit');
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Act CCXXXVIII — 2D Haar Wavelet Multiresolution Pyramid Lab</title>
+<style>
+  :root {
+    --bg: #080d1a; --panel: #11182c; --border: #243356;
+    --text: #e6eefc; --muted: #8fa3c6; --accent: #38bdf8;
+    --gold: #fbbf24; --green: #34d399;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f4f7fb; --panel: #ffffff; --border: #d5dfee;
+      --text: #0f172a; --muted: #475569; --accent: #0284c7;
+      --gold: #d97706; --green: #059669;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 10px 12px; max-width: 920px; margin: 0 auto;
+    content-visibility: auto;
+  }
+  .hdr { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  h1 { font-size: 15px; font-weight: 700; }
+  .sub { font-size: 11.5px; color: var(--muted); }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 5px;
+  }
+  .ct { font-size: 11px; font-weight: 600; color: var(--muted); display: flex; justify-content: space-between; }
+  canvas { width: 100%; aspect-ratio: 1 / 1; max-height: 230px; display: block; border-radius: 6px; image-rendering: pixelated; }
+  .controls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 7px;
+    margin-top: 8px; padding: 7px 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  }
+  button {
+    background: transparent; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 9px; font-size: 11.5px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  label { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--muted); margin-left: 4px; }
+  input[type=range] { width: 115px; accent-color: var(--accent); }
+  .stats {
+    display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .stats b { color: var(--text); font-variant-numeric: tabular-nums; }
+  @media (max-width: 680px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="hdr">
+  <h1>Act CCXXXVIII — 2D Haar Wavelet Multiresolution Pyramid Compressor</h1>
+  <div class="sub">Recursive 4-quadrant <em>LL / LH / HL / HH</em> decomposition &middot; Scrub kept coefficients to see zero-ringing compression!</div>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <div class="ct"><span>Original (64&times;64 = 4,096 px)</span><span id="scBadge">Lunar Arch</span></div>
+    <canvas id="origCv" width="64" height="64"></canvas>
+  </div>
+  <div class="card">
+    <div class="ct"><span>2D Wavelet Pyramid (LL/LH/HL/HH)</span><span id="lvBadge">4 Levels</span></div>
+    <canvas id="pyrCv" width="64" height="64"></canvas>
+  </div>
+  <div class="card">
+    <div class="ct"><span>Sparse Reconstruction</span><span id="psnrBadge">PSNR: &infin;</span></div>
+    <canvas id="recCv" width="64" height="64"></canvas>
+  </div>
+</div>
+
+<div class="controls">
+  <button id="pArch" class="active">Lunar Arch</button>
+  <button id="pGeo">Crisp Geometry</button>
+  <button id="pZone">Zone Rings</button>
+  <label>Keep Top: <b id="kVal">8.0%</b><input id="kSlider" type="range" min="1" max="100" step="1" value="8"></label>
+  <label>Levels: <b id="lVal">4</b><input id="lSlider" type="range" min="1" max="6" step="1" value="4"></label>
+</div>
+
+<div class="stats">
+  <span>Kept Coefficients: <b id="stKept">328</b> / 4,096 (<b id="stRatio">12.5x</b> compression!)</span>
+  <span>Energy Retained (Parseval): <b id="stEng" style="color:var(--green)">99.5%</b></span>
+  <span>PSNR: <b id="stPsnr">34.0 dB</b></span>
+</div>
+
+<script>
+(() => {
+  const N = 64;
+  const origCtx = document.getElementById('origCv').getContext('2d');
+  const pyrCtx = document.getElementById('pyrCv').getContext('2d');
+  const recCtx = document.getElementById('recCv').getContext('2d');
+
+  let preset = 'arch';
+  let keepPct = 8;
+  let levels = 4;
+  let orig = new Float64Array(N * N);
+
+  function buildImage(kind) {
+    for (let y = 0; y < N; y++) {
+      const ny = y / N;
+      for (let x = 0; x < N; x++) {
+        const nx = x / N;
+        let v = 0;
+        if (kind === 'arch') {
+          // Smooth dusk gradient + crisp glowing moon + sharp silhouette archway!
+          v = 0.12 + 0.36 * ny;
+          if (Math.hypot(nx - 0.72, ny - 0.28) < 0.14) v = 0.96;
+          if (Math.hypot(nx - 0.76, ny - 0.25) < 0.12) v = 0.16 + 0.30 * ny; // Crescent!
+          // Stone bridge silhouette on bottom
+          const arch = Math.hypot(nx - 0.45, ny - 0.95);
+          if (ny > 0.64 && arch > 0.26) v = 0.06;
+          if (ny > 0.72 && Math.abs(nx - 0.45) < 0.25 && ny < 0.78) v = 0.55;
+        } else if (kind === 'geo') {
+          v = 0.14;
+          if (x >= 8 && x <= 32 && y >= 8 && y <= 32) v = 0.85;
+          if (x >= 14 && x <= 26 && y >= 14 && y <= 26) v = 0.28;
+          if (Math.hypot(x - 45, y - 42) < 13) v = 0.94;
+          if (x + y > 82 && x < 34 && y > 48) v = 0.68;
+        } else {
+          const r = Math.hypot(nx - 0.5, ny - 0.5);
+          v = 0.5 + 0.45 * Math.cos(r * r * 55) * Math.exp(-r * 1.1);
+        }
+        orig[y * N + x] = Math.max(0, Math.min(1, v));
+      }
+    }
+  }
+
+  function haar1DForward(arr, len) {
+    const s = Math.SQRT1_2;
+    const h = len >> 1;
+    const tmp = new Float64Array(len);
+    for (let i = 0; i < h; i++) {
+      tmp[i] = (arr[2 * i] + arr[2 * i + 1]) * s;
+      tmp[h + i] = (arr[2 * i] - arr[2 * i + 1]) * s;
+    }
+    for (let i = 0; i < len; i++) arr[i] = tmp[i];
+  }
+
+  function haar1DInverse(arr, len) {
+    const s = Math.SQRT1_2;
+    const h = len >> 1;
+    const tmp = new Float64Array(len);
+    for (let i = 0; i < h; i++) {
+      tmp[2 * i] = (arr[i] + arr[h + i]) * s;
+      tmp[2 * i + 1] = (arr[i] - arr[h + i]) * s;
+    }
+    for (let i = 0; i < len; i++) arr[i] = tmp[i];
+  }
+
+  function haar2DForward(src, lv) {
+    const c = Float64Array.from(src);
+    const buf = new Float64Array(N);
+    let size = N;
+    for (let l = 0; l < lv; l++) {
+      // Rows
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) buf[x] = c[y * N + x];
+        haar1DForward(buf, size);
+        for (let x = 0; x < size; x++) c[y * N + x] = buf[x];
+      }
+      // Columns
+      for (let x = 0; x < size; x++) {
+        for (let y = 0; y < size; y++) buf[y] = c[y * N + x];
+        haar1DForward(buf, size);
+        for (let y = 0; y < size; y++) c[y * N + x] = buf[y];
+      }
+      size >>= 1;
+    }
+    return c;
+  }
+
+  function haar2DInverse(src, lv) {
+    const c = Float64Array.from(src);
+    const buf = new Float64Array(N);
+    let size = N >> (lv - 1);
+    for (let l = 0; l < lv; l++) {
+      // Columns
+      for (let x = 0; x < size; x++) {
+        for (let y = 0; y < size; y++) buf[y] = c[y * N + x];
+        haar1DInverse(buf, size);
+        for (let y = 0; y < size; y++) c[y * N + x] = buf[y];
+      }
+      // Rows
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) buf[x] = c[y * N + x];
+        haar1DInverse(buf, size);
+        for (let x = 0; x < size; x++) c[y * N + x] = buf[x];
+      }
+      size <<= 1;
+    }
+    return c;
+  }
+
+  function paintGray(ctx, buf, isPyramid) {
+    const img = ctx.createImageData(N, N);
+    const d = img.data;
+    const llSize = N >> levels;
+    for (let y = 0; y < N; y++) {
+      for (let x = 0; x < N; x++) {
+        const i = y * N + x;
+        let v;
+        if (!isPyramid) {
+          v = Math.max(0, Math.min(1, buf[i]));
+          const g = Math.round(v * 255);
+          d[i * 4] = Math.round(g * 0.92);
+          d[i * 4 + 1] = Math.round(g * 0.96);
+          d[i * 4 + 2] = g;
+        } else if (x < llSize && y < llSize) {
+          // Low-pass LL approximation scaled by 2^(-levels)
+          v = Math.max(0, Math.min(1, buf[i] / (1 << levels)));
+          const g = Math.round(v * 255);
+          d[i * 4] = g; d[i * 4 + 1] = Math.round(g * 0.92); d[i * 4 + 2] = Math.round(g * 0.65);
+        } else {
+          // High-pass detail sub-bands: cyan (+) vs coral (-)!
+          const mag = Math.min(1, Math.log1p(Math.abs(buf[i]) * 18) / Math.log1p(18));
+          if (buf[i] >= 0) {
+            d[i * 4] = Math.round(14 + 42 * mag);
+            d[i * 4 + 1] = Math.round(22 + 195 * mag);
+            d[i * 4 + 2] = Math.round(38 + 215 * mag);
+          } else {
+            d[i * 4] = Math.round(14 + 235 * mag);
+            d[i * 4 + 1] = Math.round(22 + 88 * mag);
+            d[i * 4 + 2] = Math.round(38 + 98 * mag);
+          }
+        }
+        d[i * 4 + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    // Draw crisp quadrant dividers on pyramid
+    if (isPyramid) {
+      ctx.strokeStyle = 'rgba(251,191,36,0.55)';
+      ctx.lineWidth = 0.7;
+      let s = N;
+      for (let l = 0; l < levels; l++) {
+        const h = s >> 1;
+        ctx.beginPath();
+        ctx.moveTo(h, 0); ctx.lineTo(h, s);
+        ctx.moveTo(0, h); ctx.lineTo(s, h);
+        ctx.stroke();
+        s = h;
+      }
+    }
+  }
+
+  function update() {
+    const coeffs = haar2DForward(orig, levels);
+    const total = N * N;
+    const kKeep = Math.max(1, Math.round((keepPct / 100) * total));
+
+    // Rank coefficients by magnitude
+    const order = Array.from({ length: total }, (_, i) => i).sort((a, b) => Math.abs(coeffs[b]) - Math.abs(coeffs[a]));
+    const pruned = new Float64Array(total);
+    let totalE = 0, keptE = 0;
+    for (let i = 0; i < total; i++) totalE += coeffs[i] * coeffs[i];
+    for (let r = 0; r < kKeep; r++) {
+      const idx = order[r];
+      pruned[idx] = coeffs[idx];
+      keptE += coeffs[idx] * coeffs[idx];
+    }
+
+    const rec = haar2DInverse(pruned, levels);
+    let mse = 0;
+    for (let i = 0; i < total; i++) mse += (rec[i] - orig[i]) ** 2;
+    mse /= total;
+    const psnr = mse < 1e-12 ? Infinity : 10 * Math.log10(1 / mse);
+
+    paintGray(origCtx, orig, false);
+    paintGray(pyrCtx, pruned, true);
+    paintGray(recCtx, rec, false);
+
+    document.getElementById('kVal').textContent = keepPct + '%';
+    document.getElementById('lVal').textContent = levels;
+    document.getElementById('lvBadge').textContent = `${levels} Levels`;
+    document.getElementById('stKept').textContent = kKeep.toLocaleString();
+    document.getElementById('stRatio').textContent = (total / kKeep).toFixed(1) + 'x';
+    document.getElementById('stEng').textContent = ((100 * keptE) / Math.max(1e-9, totalE)).toFixed(2) + '%';
+    const psnrStr = Number.isFinite(psnr) ? psnr.toFixed(1) + ' dB' : '\u221E dB (Exact)';
+    document.getElementById('stPsnr').textContent = psnrStr;
+    document.getElementById('psnrBadge').textContent = `PSNR: ${psnrStr}`;
+  }
+
+  function setPreset(p, label) {
+    preset = p;
+    ['pArch', 'pGeo', 'pZone'].forEach((id) => {
+      document.getElementById(id).classList.toggle('active', id.toLowerCase().slice(1) === p);
+    });
+    document.getElementById('scBadge').textContent = label;
+    buildImage(p);
+    update();
+  }
+  document.getElementById('pArch').onclick = () => setPreset('arch', 'Lunar Arch');
+  document.getElementById('pGeo').onclick = () => setPreset('geo', 'Crisp Geometry');
+  document.getElementById('pZone').onclick = () => setPreset('zone', 'Zone Rings');
+  document.getElementById('kSlider').oninput = (e) => { keepPct = parseInt(e.target.value, 10); update(); };
+  document.getElementById('lSlider').oninput = (e) => { levels = parseInt(e.target.value, 10); update(); };
+
+  buildImage('arch');
+  update();
+})();
+</script>
+</body>
+</html>

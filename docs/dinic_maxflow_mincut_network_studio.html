@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,528: Dinic Max-Flow &amp; Min-Cut Network Studio</title>
+<style>
+  :root {
+    --bg: #070c15; --panel: #10192a; --border: #1e2d48;
+    --text: #e2e8f0; --muted: #94a3b8;
+    --flow: #38bdf8; --sat: #f43f5e; --path: #fbbf24; --sSide: #34d399;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; padding: 18px; }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { font-size: 1.35rem; font-weight: 700; margin-bottom: 4px; color: #f8fafc; }
+  .sub { color: var(--muted); font-size: 0.88rem; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: 1fr 310px; gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  canvas { width: 100%; height: 480px; display: block; background: #050911; border-radius: 8px; border: 1px solid #162238; cursor: pointer; }
+  .btns { display: flex; gap: 8px; margin-bottom: 10px; }
+  button { flex: 1; background: #1e293b; color: #f1f5f9; border: 1px solid #334155; border-radius: 6px; padding: 8px; cursor: pointer; font-weight: 600; font-size: 0.82rem; }
+  button:hover { background: #334155; }
+  button.primary { background: #0ea5e9; color: #04131c; border-color: #38bdf8; }
+  .stat { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #17233a; font-size: 0.84rem; }
+  .stat:last-child { border-bottom: none; }
+  .badge { margin-top: 10px; padding: 8px 10px; border-radius: 6px; background: rgba(52,211,153,0.12); border: 1px solid rgba(52,211,153,0.35); color: #6ee7b7; font-size: 0.8rem; }
+  .hint { margin-top: 8px; font-size: 0.78rem; color: var(--muted); line-height: 1.4; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act 1,528: Dinic Blocking-Flow Max-Flow &amp; Min-Cut Studio</h1>
+  <div class="sub">Step through BFS level-graph blocking flows, inspect saturated Min-Cut edges separating S (green) from T (slate), or click any edge label to bump its capacity.</div>
+  <div class="grid">
+    <div class="card">
+      <canvas id="net" width="760" height="480"></canvas>
+    </div>
+    <div class="card">
+      <div class="btns">
+        <button id="stepBtn" class="primary">Next Augment</button>
+        <button id="fullBtn">Run Full</button>
+      </div>
+      <div class="btns">
+        <button id="resetFlowBtn">Zero Flow</button>
+        <button id="randBtn">Random Caps</button>
+      </div>
+      <div class="stat"><span>Augmenting Step</span><strong id="stepOut">0</strong></div>
+      <div class="stat"><span>Current Flow</span><strong id="curFlowOut" style="color:var(--flow)">0</strong></div>
+      <div class="stat"><span>Optimal Max-Flow</span><strong id="maxFlowOut" style="color:var(--sSide)">0</strong></div>
+      <div class="stat"><span>Min-Cut Capacity</span><strong id="minCutOut" style="color:var(--sat)">0</strong></div>
+      <div class="stat"><span>S-Side Vertices</span><strong id="sSideOut">{S}</strong></div>
+      <div class="badge" id="statusBox">Max-Flow == Min-Cut certified!</div>
+      <div class="hint">Tip: Click near the midpoint of any pipe to cycle its capacity (+4) and immediately recompute Dinic's Max-Flow and Min-Cut.</div>
+    </div>
+  </div>
+</div>
+<script>
+const canvas = document.getElementById('net');
+const ctx = canvas.getContext('2d');
+
+const nodes = [
+  { id: 0, label: 'S', x: 75,  y: 240 },
+  { id: 1, label: 'A', x: 240, y: 105 },
+  { id: 2, label: 'B', x: 240, y: 240 },
+  { id: 3, label: 'C', x: 240, y: 375 },
+  { id: 4, label: 'D', x: 475, y: 105 },
+  { id: 5, label: 'E', x: 475, y: 240 },
+  { id: 6, label: 'F', x: 475, y: 375 },
+  { id: 7, label: 'T', x: 675, y: 240 }
+];
+
+const edgeSpecs = [
+  [0,1,12],[0,2,10],[0,3,11],
+  [1,4,8],[1,5,6],[2,1,5],[2,5,9],[2,6,4],[3,2,4],[3,6,10],
+  [4,5,4],[4,7,13],[5,7,10],[6,5,6],[6,7,9]
+];
+
+let caps = edgeSpecs.map(e => e[2]);
+let snapshots = [];
+let snapIdx = 0;
+
+function runDinicSnapshots() {
+  const n = nodes.length;
+  const adj = Array.from({length: n}, () => []);
+  const edgeRefs = [];
+  edgeSpecs.forEach(([u, v], idx) => {
+    const cap = caps[idx];
+    const fwd = { to: v, cap: cap, orig: cap, rev: adj[v].length, eid: idx };
+    const rev = { to: u, cap: 0, orig: 0, rev: adj[u].length, eid: -1 };
+    adj[u].push(fwd);
+    adj[v].push(rev);
+    edgeRefs.push(fwd);
+  });
+
+  snapshots = [];
+  const capture = (flowNow, pathEids, level, done) => {
+    const flows = edgeRefs.map(e => e.orig - e.cap);
+    const sSet = new Set();
+    for (let i = 0; i < n; i++) if (level[i] >= 0) sSet.add(i);
+    snapshots.push({ flowNow, flows, pathEids: new Set(pathEids), sSet, done });
+  };
+
+  let flow = 0;
+  capture(0, [], [0,-1,-1,-1,-1,-1,-1,-1], false);
+
+  while (true) {
+    const level = new Array(n).fill(-1);
+    level[0] = 0;
+    const q = [0];
+    while (q.length) {
+      const u = q.shift();
+      for (const e of adj[u]) {
+        if (e.cap > 0 && level[e.to] < 0) { level[e.to] = level[u] + 1; q.push(e.to); }
+      }
+    }
+    if (level[n - 1] < 0) {
+      capture(flow, [], level, true);
+      break;
+    }
+    const it = new Array(n).fill(0);
+    const dfs = (u, pushed, trail) => {
+      if (u === n - 1 || pushed === 0) return pushed;
+      while (it[u] < adj[u].length) {
+        const e = adj[u][it[u]];
+        if (e.cap > 0 && level[e.to] === level[u] + 1) {
+          const tr = dfs(e.to, Math.min(pushed, e.cap), trail);
+          if (tr > 0) {
+            e.cap -= tr;
+            adj[e.to][e.rev].cap += tr;
+            if (e.eid >= 0) trail.push(e.eid);
+            return tr;
+          }
+        }
+        it[u]++;
+      }
+      return 0;
+    };
+    while (true) {
+      const trail = [];
+      const pushed = dfs(0, 1e9, trail);
+      if (pushed === 0) break;
+      flow += pushed;
+      capture(flow, trail, level, false);
+    }
+  }
+  snapIdx = snapshots.length - 1;
+}
+
+function drawArrow(x1, y1, x2, y2, col, lw, dash) {
+  const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
+  const ux = dx / len, uy = dy / len;
+  const sx = x1 + ux * 22, sy = y1 + uy * 22;
+  const ex = x2 - ux * 24, ey = y2 - uy * 24;
+  ctx.save();
+  ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.setLineDash(dash || []);
+  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = col;
+  ctx.beginPath();
+  ctx.moveTo(ex, ey);
+  ctx.lineTo(ex - ux*10 - uy*5, ey - uy*10 + ux*5);
+  ctx.lineTo(ex - ux*10 + uy*5, ey - uy*10 - ux*5);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+
+function render() {
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  const snap = snapshots[snapIdx];
+  const finalSnap = snapshots[snapshots.length - 1];
+
+  let cutCap = 0;
+  edgeSpecs.forEach(([u, v], idx) => {
+    const a = nodes[u], b = nodes[v];
+    const f = snap.flows[idx], c = caps[idx];
+    const isCut = snap.done && snap.sSet.has(u) && !snap.sSet.has(v);
+    if (finalSnap.sSet.has(u) && !finalSnap.sSet.has(v)) cutCap += c;
+
+    let col = '#334155', lw = 2.0, dash = [];
+    if (f > 0) { col = '#38bdf8'; lw = 2.2 + 2.4 * (f / Math.max(1, c)); }
+    if (snap.pathEids.has(idx)) { col = '#fbbf24'; lw = 4.2; }
+    if (isCut) { col = '#f43f5e'; lw = 4.2; dash = [7, 4]; }
+
+    drawArrow(a.x, a.y, b.x, b.y, col, lw, dash);
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    ctx.fillStyle = '#0b1220';
+    ctx.fillRect(mx - 22, my - 11, 44, 18);
+    ctx.strokeStyle = isCut ? '#f43f5e' : '#1e293b';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(mx - 22, my - 11, 44, 18);
+    ctx.fillStyle = isCut ? '#fda4af' : (f > 0 ? '#e0f2fe' : '#94a3b8');
+    ctx.font = 'bold 11px system-ui';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(f + '/' + c, mx, my - 2);
+  });
+
+  for (const nd of nodes) {
+    const inS = snap.done ? snap.sSet.has(nd.id) : (nd.id === 0);
+    ctx.fillStyle = inS ? '#064e3b' : '#0f172a';
+    ctx.strokeStyle = inS ? '#34d399' : '#38bdf8';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.arc(nd.x, nd.y, 20, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 14px system-ui';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(nd.label, nd.x, nd.y);
+  }
+
+  document.getElementById('stepOut').textContent = snapIdx + ' / ' + (snapshots.length - 1);
+  document.getElementById('curFlowOut').textContent = String(snap.flowNow);
+  document.getElementById('maxFlowOut').textContent = String(finalSnap.flowNow);
+  document.getElementById('minCutOut').textContent = String(cutCap);
+  const sLabels = Array.from(finalSnap.sSet).map(i => nodes[i].label).join(', ');
+  document.getElementById('sSideOut').textContent = '{' + sLabels + '}';
+  document.getElementById('statusBox').textContent = snap.done
+    ? ('Certified: Max-Flow (' + finalSnap.flowNow + ') == Min-Cut (' + cutCap + ')!')
+    : ('Augmenting along Dinic level-graph path...');
+}
+
+canvas.addEventListener('click', ev => {
+  const rect = canvas.getBoundingClientRect();
+  const x = (ev.clientX - rect.left) * (canvas.width / rect.width);
+  const y = (ev.clientY - rect.top) * (canvas.height / rect.height);
+  let best = -1, bestD = 32;
+  edgeSpecs.forEach(([u, v], idx) => {
+    const mx = (nodes[u].x + nodes[v].x) / 2, my = (nodes[u].y + nodes[v].y) / 2;
+    const d = Math.hypot(x - mx, y - my);
+    if (d < bestD) { bestD = d; best = idx; }
+  });
+  if (best >= 0) {
+    caps[best] = ((caps[best] + 3) % 18) + 2;
+    runDinicSnapshots();
+    render();
+  }
+});
+
+document.getElementById('stepBtn').onclick = () => { snapIdx = (snapIdx + 1) % snapshots.length; render(); };
+document.getElementById('fullBtn').onclick = () => { snapIdx = snapshots.length - 1; render(); };
+document.getElementById('resetFlowBtn').onclick = () => { snapIdx = 0; render(); };
+document.getElementById('randBtn').onclick = () => {
+  caps = caps.map(() => 3 + Math.floor(Math.random() * 14));
+  runDinicSnapshots(); render();
+};
+
+runDinicSnapshots();
+render();
+</script>
+</body>
+</html>

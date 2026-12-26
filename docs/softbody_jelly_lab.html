@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Soft-Body Jelly &amp; Pressurized Balloon Lab</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #34d399;
+    --gold: #f6ad55;
+    --canvas-bg: #090c12;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #059669;
+      --gold: #d97706;
+      --canvas-bg: #0f1420;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  canvas {
+    width: 100%;
+    height: 266px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    cursor: grab;
+    touch-action: none;
+  }
+  canvas:active { cursor: grabbing; }
+  .controls {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 8px;
+  }
+  .ctrl { font-size: 11px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; }
+  .ctrl-top { display: flex; justify-content: space-between; color: var(--text); font-weight: 600; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .footer {
+    margin-top: 6px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">Soft-Body Jelly &amp; Ideal-Gas Pressurized Balloon</div>
+      <div class="sub">Grab, stretch, and fling the soft body into the walls or pegs · switch between Spring Jelly and Ideal-Gas Ring</div>
+    </div>
+    <div class="btns">
+      <button id="btnBalloon" class="active">Gas Balloon</button>
+      <button id="btnJelly">5×5 Jelly Cube</button>
+      <button id="btnGrav" class="active">Gravity: On</button>
+      <button id="btnDrop">Bounce Drop</button>
+    </div>
+  </div>
+
+  <canvas id="cv" width="756" height="266" aria-label="Interactive soft-body jelly and balloon physics canvas"></canvas>
+
+  <div class="controls">
+    <div class="ctrl">
+      <div class="ctrl-top"><span>Elasticity / Pressure</span><span id="vStiff">1.00</span></div>
+      <input id="slStiff" type="range" min="0.35" max="2.0" step="0.05" value="1.00">
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-top"><span>Damping</span><span id="vDamp">0.992</span></div>
+      <input id="slDamp" type="range" min="0.960" max="0.998" step="0.002" value="0.992">
+    </div>
+  </div>
+
+  <div class="footer">
+    <span>Pressurized balloon applies Boyle's Law P = k·(A₀ − A)/A outward on every perimeter segment!</span>
+    <span class="badge" id="stats">Area Ratio: 100.0% · Nodes: 24</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const btnBalloon = document.getElementById('btnBalloon');
+  const btnJelly = document.getElementById('btnJelly');
+  const btnGrav = document.getElementById('btnGrav');
+  const btnDrop = document.getElementById('btnDrop');
+  const slStiff = document.getElementById('slStiff');
+  const slDamp = document.getElementById('slDamp');
+  const vStiff = document.getElementById('vStiff');
+  const vDamp = document.getElementById('vDamp');
+  const stats = document.getElementById('stats');
+
+  const W = cv.width, H = cv.height;
+  const PEGS = [
+    { x: W * 0.30, y: H * 0.68, r: 22 },
+    { x: W * 0.70, y: H * 0.68, r: 22 }
+  ];
+
+  let mode = 'balloon'; // 'balloon' | 'jelly'
+  let gravityOn = true;
+  let stiffness = 1.0;
+  let damping = 0.992;
+  let nodes = [];
+  let springs = [];
+  let restArea = 1;
+  let dragIdx = -1;
+  let pointer = { x: 0, y: 0 };
+  let visible = true;
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function polyArea() {
+    let a = 0;
+    const n = nodes.length;
+    for (let i = 0; i < n; i++) {
+      const p = nodes[i], q = nodes[(i + 1) % n];
+      a += p.x * q.y - q.x * p.y;
+    }
+    return Math.abs(a) * 0.5;
+  }
+
+  function buildBody(cx = W * 0.5, cy = 96) {
+    nodes = [];
+    springs = [];
+    if (mode === 'balloon') {
+      const N = 24, R = 52;
+      for (let i = 0; i < N; i++) {
+        const a = (i / N) * Math.PI * 2;
+        const x = cx + Math.cos(a) * R;
+        const y = cy + Math.sin(a) * R;
+        nodes.push({ x, y, ox: x - 1.4, oy: y });
+      }
+      for (let i = 0; i < N; i++) {
+        const j = (i + 1) % N;
+        const k = (i + 2) % N;
+        const d1 = Math.hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y);
+        const d2 = Math.hypot(nodes[i].x - nodes[k].x, nodes[i].y - nodes[k].y);
+        springs.push({ a: i, b: j, rest: d1, k: 0.45 });
+        springs.push({ a: i, b: k, rest: d2, k: 0.14 });
+      }
+      restArea = polyArea();
+    } else {
+      const G = 5, sp = 24;
+      const sx = cx - (G - 1) * sp * 0.5;
+      const sy = cy - (G - 1) * sp * 0.5;
+      for (let r = 0; r < G; r++) {
+        for (let c = 0; c < G; c++) {
+          const x = sx + c * sp, y = sy + r * sp;
+          nodes.push({ x, y, ox: x - 1.6, oy: y + (r - 2) * 0.25 });
+        }
+      }
+      const addS = (i, j, k) => {
+        const d = Math.hypot(nodes[i].x - nodes[j].x, nodes[i].y - nodes[j].y);
+        springs.push({ a: i, b: j, rest: d, k });
+      };
+      for (let r = 0; r < G; r++) {
+        for (let c = 0; c < G; c++) {
+          const i = r * G + c;
+          if (c + 1 < G) addS(i, i + 1, 0.32);
+          if (r + 1 < G) addS(i, i + G, 0.32);
+          if (c + 1 < G && r + 1 < G) addS(i, i + G + 1, 0.22);
+          if (c > 0 && r + 1 < G) addS(i, i + G - 1, 0.22);
+          if (c + 2 < G) addS(i, i + 2, 0.10);
+          if (r + 2 < G) addS(i, i + 2 * G, 0.10);
+        }
+      }
+      restArea = (G - 1) * sp * (G - 1) * sp;
+    }
+  }
+
+  function stepPhysics() {
+    const grav = gravityOn ? 0.26 : 0.0;
+    for (let i = 0; i < nodes.length; i++) {
+      const p = nodes[i];
+      if (i === dragIdx) {
+        p.ox = p.x; p.oy = p.y;
+        p.x += (pointer.x - p.x) * 0.45;
+        p.y += (pointer.y - p.y) * 0.45;
+        continue;
+      }
+      const vx = (p.x - p.ox) * damping;
+      const vy = (p.y - p.oy) * damping;
+      p.ox = p.x; p.oy = p.y;
+      p.x += vx;
+      p.y += vy + grav;
+    }
+
+    // Ideal-gas internal pressure for balloon mode
+    if (mode === 'balloon') {
+      const area = Math.max(400, polyArea());
+      // Compute signed winding to ensure outward normal points OUT
+      let signed = 0;
+      const n = nodes.length;
+      for (let i = 0; i < n; i++) {
+        const p = nodes[i], q = nodes[(i + 1) % n];
+        signed += p.x * q.y - q.x * p.y;
+      }
+      const sign = signed >= 0 ? 1 : -1;
+      const pressure = ((restArea - area) / restArea) * 2.6 * stiffness;
+      for (let i = 0; i < n; i++) {
+        const p = nodes[i], q = nodes[(i + 1) % n];
+        const ex = q.x - p.x, ey = q.y - p.y;
+        const len = Math.hypot(ex, ey) || 1;
+        // Outward normal for clockwise screen coordinates (y down, signed > 0)
+        const nx = (ey / len) * sign;
+        const ny = (-ex / len) * sign;
+        const fx = nx * pressure;
+        const fy = ny * pressure;
+        p.x += fx; p.y += fy;
+        q.x += fx; q.y += fy;
+      }
+    }
+
+    // Relax springs (6 solver iterations)
+    for (let it = 0; it < 6; it++) {
+      for (const s of springs) {
+        const a = nodes[s.a], b = nodes[s.b];
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const d = Math.hypot(dx, dy) || 1e-6;
+        const diff = ((d - s.rest) / d) * Math.min(0.65, s.k * stiffness);
+        const mx = dx * diff * 0.5, my = dy * diff * 0.5;
+        if (s.a !== dragIdx) { a.x += mx; a.y += my; }
+        if (s.b !== dragIdx) { b.x -= mx; b.y -= my; }
+      }
+      // Walls & pegs
+      for (const p of nodes) {
+        const m = 8;
+        if (p.x < m) p.x = m;
+        if (p.x > W - m) p.x = W - m;
+        if (p.y < m) p.y = m;
+        if (p.y > H - m) {
+          p.y = H - m;
+          // gentle floor friction
+          p.ox += (p.x - p.ox) * 0.08;
+        }
+        for (const peg of PEGS) {
+          const dx = p.x - peg.x, dy = p.y - peg.y;
+          const d = Math.hypot(dx, dy) || 1;
+          const minD = peg.r + 4;
+          if (d < minD) {
+            p.x = peg.x + (dx / d) * minD;
+            p.y = peg.y + (dy / d) * minD;
+          }
+        }
+      }
+    }
+  }
+
+  function render() {
+    ctx.fillStyle = '#090c12';
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle chamber grid
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.06)';
+    ctx.lineWidth = 1;
+    for (let x = 42; x < W; x += 42) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+    for (let y = 42; y < H; y += 42) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+
+    // Obstacle pegs
+    for (const peg of PEGS) {
+      ctx.fillStyle = '#1e2638';
+      ctx.beginPath(); ctx.arc(peg.x, peg.y, peg.r, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#475573'; ctx.lineWidth = 2; ctx.stroke();
+    }
+
+    if (mode === 'balloon') {
+      // Smooth closed membrane
+      ctx.beginPath();
+      const n = nodes.length;
+      for (let i = 0; i < n; i++) {
+        const p = nodes[i], q = nodes[(i + 1) % n];
+        const mx = (p.x + q.x) * 0.5, my = (p.y + q.y) * 0.5;
+        if (i === 0) ctx.moveTo(mx, my); else ctx.quadraticCurveTo(p.x, p.y, mx, my);
+      }
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(244, 114, 182, 0.28)';
+      ctx.fill();
+      ctx.strokeStyle = '#f472b6';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+
+      for (const p of nodes) {
+        ctx.fillStyle = '#fbcfe8';
+        ctx.beginPath(); ctx.arc(p.x, p.y, 2.6, 0, Math.PI * 2); ctx.fill();
+      }
+      const ratio = (polyArea() / restArea) * 100;
+      stats.textContent = `Balloon Area: ${ratio.toFixed(1)}% of Rest · Perimeter Nodes: ${n}`;
+    } else {
+      // Filled jelly cells (4x4 quads)
+      const G = 5;
+      ctx.fillStyle = 'rgba(52, 211, 153, 0.25)';
+      for (let r = 0; r < G - 1; r++) {
+        for (let c = 0; c < G - 1; c++) {
+          const a = nodes[r * G + c], b = nodes[r * G + c + 1];
+          const d = nodes[(r + 1) * G + c], e = nodes[(r + 1) * G + c + 1];
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(e.x, e.y); ctx.lineTo(d.x, d.y);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.55)';
+      ctx.lineWidth = 1.2;
+      for (const s of springs) {
+        if (s.k >= 0.20) {
+          ctx.beginPath();
+          ctx.moveTo(nodes[s.a].x, nodes[s.a].y);
+          ctx.lineTo(nodes[s.b].x, nodes[s.b].y);
+          ctx.stroke();
+        }
+      }
+      for (const p of nodes) {
+        ctx.fillStyle = '#a7f3d0';
+        ctx.beginPath(); ctx.arc(p.x, p.y, 3.0, 0, Math.PI * 2); ctx.fill();
+      }
+      stats.textContent = `5×5 Spring Jelly · Nodes: 25 · Springs: ${springs.length}`;
+    }
+  }
+
+  function pos(e) {
+    const r = cv.getBoundingClientRect();
+    return {
+      x: Math.max(8, Math.min(W - 8, (e.clientX - r.left) * (W / r.width))),
+      y: Math.max(8, Math.min(H - 8, (e.clientY - r.top) * (H / r.height)))
+    };
+  }
+
+  cv.addEventListener('pointerdown', (e) => {
+    pointer = pos(e);
+    let best = -1, bestD = 36;
+    for (let i = 0; i < nodes.length; i++) {
+      const d = Math.hypot(pointer.x - nodes[i].x, pointer.y - nodes[i].y);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    if (best !== -1) { dragIdx = best; cv.setPointerCapture(e.pointerId); }
+  });
+  cv.addEventListener('pointermove', (e) => { if (dragIdx !== -1) pointer = pos(e); });
+  window.addEventListener('pointerup', () => { dragIdx = -1; });
+
+  btnBalloon.addEventListener('click', () => {
+    mode = 'balloon'; btnBalloon.classList.add('active'); btnJelly.classList.remove('active'); buildBody();
+  });
+  btnJelly.addEventListener('click', () => {
+    mode = 'jelly'; btnJelly.classList.add('active'); btnBalloon.classList.remove('active'); buildBody();
+  });
+  btnGrav.addEventListener('click', () => {
+    gravityOn = !gravityOn;
+    btnGrav.textContent = gravityOn ? 'Gravity: On' : 'Zero-G';
+    btnGrav.classList.toggle('active', gravityOn);
+  });
+  btnDrop.addEventListener('click', () => buildBody(W * (0.35 + Math.random() * 0.3), 72));
+  slStiff.addEventListener('input', () => { stiffness = parseFloat(slStiff.value); vStiff.textContent = stiffness.toFixed(2); });
+  slDamp.addEventListener('input', () => { damping = parseFloat(slDamp.value); vDamp.textContent = damping.toFixed(3); });
+
+  function loop() {
+    if (visible && !reducedMotion) {
+      stepPhysics();
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; }).observe(cv);
+  }
+
+  buildBody();
+  render();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

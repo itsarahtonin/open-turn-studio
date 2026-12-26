@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,422 - LQR Optimal Inverted-Pendulum Stabilization &amp; Phase-Space Studio</title>
+<style>
+  :root { --bg:#080c17; --panel:#10192c; --ink:#ecf3ff; --muted:#91a7cc; --sky:#38bdf8; --gold:#f59e0b; --mint:#34d399; --rose:#fb7185; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:radial-gradient(circle at top,#14233f,#060a13 74%); color:var(--ink); min-height:100vh; padding:18px; }
+  .wrap { max-width:1140px; margin:0 auto; }
+  header { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:1px solid #223456; padding-bottom:12px; margin-bottom:14px; flex-wrap:wrap; gap:10px; }
+  h1 { font-size:1.32rem; color:var(--sky); }
+  .sub { font-size:.85rem; color:var(--muted); margin-top:4px; }
+  .grid { display:grid; grid-template-columns:1.15fr .85fr; gap:14px; }
+  @media (max-width:880px){ .grid{ grid-template-columns:1fr; } }
+  .card { background:rgba(16,25,44,.93); border:1px solid #233659; border-radius:12px; padding:14px; box-shadow:0 12px 30px rgba(0,0,0,.45); }
+  canvas { width:100%; height:auto; display:block; border-radius:8px; background:#050914; border:1px solid #1d2f52; }
+  .ctrl { display:flex; flex-direction:column; gap:10px; }
+  label { display:flex; justify-content:space-between; font-size:.82rem; color:var(--muted); margin-bottom:4px; }
+  label strong { color:var(--ink); }
+  input[type=range] { width:100%; accent-color:var(--sky); }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:7px; }
+  button { background:#182642; color:var(--ink); border:1px solid #2c446e; border-radius:8px; padding:8px 10px; font-size:.8rem; font-weight:600; cursor:pointer; }
+  button:hover { border-color:var(--sky); }
+  button.primary { background:linear-gradient(135deg,#0284c7,#2563eb); border-color:#7dd3fc; }
+  button.danger { background:linear-gradient(135deg,#be123c,#e11d48); border-color:#fb7185; }
+  .metrics { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .m { background:#0b1324; border:1px solid #1d2f52; border-radius:8px; padding:8px 10px; }
+  .m .k { font-size:.69rem; color:var(--muted); text-transform:uppercase; }
+  .m .v { font-size:.96rem; font-weight:700; color:var(--mint); margin-top:2px; font-variant-numeric:tabular-nums; }
+  .note { font-size:.77rem; color:var(--muted); line-height:1.46; background:#0b1324; border-left:3px solid var(--sky); padding:9px 10px; border-radius:6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,422: LQR Optimal Inverted-Pendulum Stabilization &amp; Phase-Space Studio</h1>
+      <div class="sub">Full nonlinear RK4 cart-pole stabilized by live Discrete Algebraic Riccati (DARE) feedback u = -K(x - x_ref): kick the pole or shift the target to test stability!</div>
+    </div>
+    <div style="font-size:.8rem;color:var(--gold);font-weight:700;">Exact Online DARE Gain Re-Solve</div>
+  </header>
+  <div class="grid">
+    <div class="card">
+      <canvas id="simCv" width="660" height="360"></canvas>
+      <canvas id="phaseCv" width="660" height="160" style="margin-top:10px;"></canvas>
+    </div>
+    <div class="card ctrl">
+      <div>
+        <label><span>Target Cart Position (x_ref)</span><strong id="xVal">0.00 m</strong></label>
+        <input id="xSl" type="range" min="-1.40" max="1.40" step="0.05" value="0.00">
+      </div>
+      <div>
+        <label><span>Angle Penalty (Q_theta)</span><strong id="qVal">25</strong></label>
+        <input id="qSl" type="range" min="5" max="120" step="5" value="25">
+      </div>
+      <div>
+        <label><span>Control Cost (R)</span><strong id="rVal">0.15</strong></label>
+        <input id="rSl" type="range" min="0.03" max="1.20" step="0.03" value="0.15">
+      </div>
+      <div class="btns">
+        <button id="kickL" class="danger">Kick Pole Left</button>
+        <button id="kickR" class="danger">Kick Pole Right</button>
+        <button id="lqrBtn" class="primary">LQR Controller: ON</button>
+        <button id="resetBtn">Reset Upright</button>
+      </div>
+      <div class="metrics">
+        <div class="m"><div class="k">Pole Angle (deg)</div><div id="mTh" class="v">0.00&deg;</div></div>
+        <div class="m"><div class="k">Cart Force u (N)</div><div id="mU" class="v" style="color:var(--gold)">0.00 N</div></div>
+        <div class="m"><div class="k">Cart Position</div><div id="mX" class="v" style="color:var(--sky)">0.00 m</div></div>
+        <div class="m"><div class="k">Gain K_theta</div><div id="mK" class="v">0.0</div></div>
+      </div>
+      <div class="note">
+        <strong>Optimal Feedback:</strong> Notice how commanding a rightward target step makes the LQR cart first jerk slightly <em>left</em> to lean the pole right, accelerate cleanly, then catch the pole upright at <code>x_ref</code>!
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const simCv = document.getElementById('simCv'), sCtx = simCv.getContext('2d');
+const phCv = document.getElementById('phaseCv'), pCtx = phCv.getContext('2d');
+const M = 1.0, m = 0.2, L = 0.55, g = 9.81, dt = 0.016;
+let state = [0, 0, 0.26, 0]; // [x, xdot, theta, thetadot]
+let xRef = 0, lqrOn = true, K = [0, 0, 0, 0], lastU = 0, trail = [];
+
+const xSl = document.getElementById('xSl'), qSl = document.getElementById('qSl'), rSl = document.getElementById('rSl');
+
+function matMul(A, B) {
+  const r = A.length, c = B[0].length, kN = B.length;
+  const C = Array.from({ length: r }, () => new Float64Array(c));
+  for (let i = 0; i < r; i++) for (let j = 0; j < c; j++) {
+    let s = 0; for (let k = 0; k < kN; k++) s += A[i][k] * B[k][j];
+    C[i][j] = s;
+  }
+  return C;
+}
+function transpose(A) {
+  const r = A.length, c = A[0].length;
+  return Array.from({ length: c }, (_, j) => Float64Array.from({ length: r }, (_, i) => A[i][j]));
+}
+
+function recomputeLQR() {
+  const qTh = parseFloat(qSl.value), rVal = parseFloat(rSl.value);
+  document.getElementById('qVal').textContent = String(qTh);
+  document.getElementById('rVal').textContent = rVal.toFixed(2);
+  // Euler-2nd-order discrete A, B
+  const Ac = [
+    [0, 1, 0, 0],
+    [0, 0, -m * g / M, 0],
+    [0, 0, 0, 1],
+    [0, 0, (M + m) * g / (M * L), 0]
+  ];
+  const Bc = [[0], [1 / M], [0], [-1 / (M * L)]];
+  const A = Array.from({ length: 4 }, (_, i) => Array.from({ length: 4 }, (_, j) => (i === j ? 1 : 0) + Ac[i][j] * dt));
+  const A2 = matMul(Ac, Ac);
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) A[i][j] += 0.5 * dt * dt * A2[i][j];
+  const AB = matMul(Ac, Bc);
+  const B = Array.from({ length: 4 }, (_, i) => [Bc[i][0] * dt + 0.5 * dt * dt * AB[i][0]]);
+  const Q = [[3.0,0,0,0],[0,0.6,0,0],[0,0,qTh,0],[0,0,0,2.2]];
+  let P = Q.map((row) => row.slice());
+  const AT = transpose(A), BT = transpose(B);
+  for (let it = 0; it < 600; it++) {
+    const BTP = matMul(BT, P);
+    const S = rVal + matMul(BTP, B)[0][0];
+    const BTPA = matMul(BTP, A)[0];
+    const Krow = BTPA.map((v) => v / S);
+    const ABK = Array.from({ length: 4 }, (_, i) => Array.from({ length: 4 }, (_, j) => A[i][j] - B[i][0] * Krow[j]));
+    const Pn = matMul(matMul(AT, P), ABK);
+    let diff = 0;
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+      const v = Q[i][j] + 0.5 * (Pn[i][j] + Pn[j][i]);
+      diff = Math.max(diff, Math.abs(v - P[i][j]));
+      P[i][j] = v;
+    }
+    if (diff < 1e-10) break;
+  }
+  const BTP = matMul(BT, P);
+  const S = rVal + matMul(BTP, B)[0][0];
+  K = Array.from(matMul(BTP, A)[0], (v) => v / S);
+  document.getElementById('mK').textContent = Math.abs(K[2]).toFixed(1);
+}
+
+function rk4Step(s, u) {
+  function rhs(v) {
+    const xd = v[1], th = v[2], thd = v[3];
+    const st = Math.sin(th), ct = Math.cos(th), den = M + m * st * st;
+    const xdd = (u + m * st * (L * thd * thd - g * ct)) / den;
+    const thdd = (-u * ct - m * L * thd * thd * ct * st + (M + m) * g * st) / (L * den);
+    return [xd, xdd, thd, thdd];
+  }
+  const k1 = rhs(s);
+  const k2 = rhs(s.map((v, i) => v + 0.5 * dt * k1[i]));
+  const k3 = rhs(s.map((v, i) => v + 0.5 * dt * k2[i]));
+  const k4 = rhs(s.map((v, i) => v + dt * k3[i]));
+  return s.map((v, i) => v + (dt / 6) * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]));
+}
+
+function render() {
+  const W = simCv.width, H = simCv.height;
+  sCtx.fillStyle = '#050914'; sCtx.fillRect(0, 0, W, H);
+  const scale = 155, cy = H * 0.68, cx0 = W * 0.5;
+  // Track rail
+  sCtx.strokeStyle = '#334155'; sCtx.lineWidth = 4;
+  sCtx.beginPath(); sCtx.moveTo(30, cy); sCtx.lineTo(W - 30, cy); sCtx.stroke();
+  // Target marker
+  const rx = cx0 + xRef * scale;
+  sCtx.strokeStyle = '#34d399'; sCtx.setLineDash([5, 4]); sCtx.lineWidth = 2;
+  sCtx.beginPath(); sCtx.moveTo(rx, 40); sCtx.lineTo(rx, cy + 28); sCtx.stroke();
+  sCtx.setLineDash([]);
+
+  const cartX = cx0 + state[0] * scale;
+  const bobX = cartX + Math.sin(state[2]) * L * scale * 2.1;
+  const bobY = cy - 16 - Math.cos(state[2]) * L * scale * 2.1;
+
+  // Force vector arrow
+  const fLen = Math.max(-90, Math.min(90, lastU * 3.5));
+  if (Math.abs(fLen) > 2) {
+    sCtx.strokeStyle = '#fbbf24'; sCtx.lineWidth = 4;
+    sCtx.beginPath(); sCtx.moveTo(cartX, cy); sCtx.lineTo(cartX + fLen, cy); sCtx.stroke();
+  }
+
+  // Cart
+  sCtx.fillStyle = '#1e3a8a'; sCtx.strokeStyle = '#38bdf8'; sCtx.lineWidth = 2;
+  sCtx.fillRect(cartX - 34, cy - 18, 68, 30); sCtx.strokeRect(cartX - 34, cy - 18, 68, 30);
+  // Pole & bob
+  sCtx.strokeStyle = '#e2e8f0'; sCtx.lineWidth = 5;
+  sCtx.beginPath(); sCtx.moveTo(cartX, cy - 16); sCtx.lineTo(bobX, bobY); sCtx.stroke();
+  sCtx.beginPath(); sCtx.arc(bobX, bobY, 13, 0, Math.PI * 2);
+  sCtx.fillStyle = Math.abs(state[2]) < 0.08 ? '#34d399' : '#fb7185'; sCtx.fill();
+  sCtx.strokeStyle = '#fff'; sCtx.lineWidth = 2; sCtx.stroke();
+
+  // Phase-space & time plot
+  const PW = phCv.width, PH = phCv.height;
+  pCtx.fillStyle = '#050914'; pCtx.fillRect(0, 0, PW, PH);
+  pCtx.strokeStyle = 'rgba(148,184,230,0.22)'; pCtx.lineWidth = 1;
+  pCtx.beginPath(); pCtx.moveTo(0, PH / 2); pCtx.lineTo(PW, PH / 2); pCtx.stroke();
+  pCtx.strokeStyle = '#38bdf8'; pCtx.lineWidth = 2;
+  pCtx.beginPath();
+  for (let i = 0; i < trail.length; i++) {
+    const px = (i / Math.max(1, trail.length - 1)) * PW;
+    const py = PH / 2 - trail[i][0] * 110;
+    if (i === 0) pCtx.moveTo(px, py); else pCtx.lineTo(px, py);
+  }
+  pCtx.stroke();
+  pCtx.strokeStyle = '#fbbf24'; pCtx.lineWidth = 1.6;
+  pCtx.beginPath();
+  for (let i = 0; i < trail.length; i++) {
+    const px = (i / Math.max(1, trail.length - 1)) * PW;
+    const py = PH / 2 - trail[i][1] * 2.4;
+    if (i === 0) pCtx.moveTo(px, py); else pCtx.lineTo(px, py);
+  }
+  pCtx.stroke();
+  pCtx.fillStyle = '#91a7cc'; pCtx.font = '11px Segoe UI, sans-serif';
+  pCtx.fillText('Blue: Pole Angle theta(t)  |  Gold: LQR Force u(t)', 10, 16);
+
+  document.getElementById('mTh').textContent = (state[2] * 180 / Math.PI).toFixed(2) + ' deg';
+  document.getElementById('mU').textContent = lastU.toFixed(2) + ' N';
+  document.getElementById('mX').textContent = state[0].toFixed(2) + ' m';
+}
+
+xSl.addEventListener('input', () => { xRef = parseFloat(xSl.value); document.getElementById('xVal').textContent = xRef.toFixed(2) + ' m'; });
+qSl.addEventListener('input', recomputeLQR);
+rSl.addEventListener('input', recomputeLQR);
+document.getElementById('kickL').addEventListener('click', () => { state[3] -= 1.35; });
+document.getElementById('kickR').addEventListener('click', () => { state[3] += 1.35; });
+document.getElementById('lqrBtn').addEventListener('click', (e) => {
+  lqrOn = !lqrOn;
+  e.target.textContent = 'LQR Controller: ' + (lqrOn ? 'ON' : 'OFF');
+});
+document.getElementById('resetBtn').addEventListener('click', () => { state = [xRef, 0, 0.22, 0]; trail = []; });
+
+recomputeLQR();
+function loop() {
+  const err = [state[0] - xRef, state[1], state[2], state[3]];
+  lastU = lqrOn ? -(K[0] * err[0] + K[1] * err[1] + K[2] * err[2] + K[3] * err[3]) : 0;
+  lastU = Math.max(-35, Math.min(35, lastU));
+  state = rk4Step(state, lastU);
+  if (state[0] < -1.9) { state[0] = -1.9; state[1] *= -0.3; }
+  if (state[0] > 1.9) { state[0] = 1.9; state[1] *= -0.3; }
+  trail.push([state[2], lastU]);
+  if (trail.length > 220) trail.shift();
+  render();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 825 — FFT Wiener &amp; Richardson–Lucy Astronomical Deconvolution Studio</title>
+<style>
+  :root { --bg:#050811; --panel:#0d1424; --ink:#e2e8f0; --muted:#94a3b8; --cyan:#38bdf8; --gold:#fbbf24; --green:#34d399; --rose:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; padding:18px; }
+  h1 { margin:0 0 4px; font-size:1.3rem; color:var(--cyan); }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .top { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; max-width:1120px; margin-bottom:12px; }
+  .card { background:var(--panel); border:1px solid #1e293b; border-radius:12px; padding:12px; }
+  .card h3 { margin:0 0 6px; font-size:0.82rem; color:var(--gold); text-transform:uppercase; letter-spacing:0.04em; }
+  canvas.sky { display:block; width:100%; aspect-ratio:1; image-rendering:pixelated; border-radius:8px; border:1px solid #1e293b; background:#02040a; }
+  .bot { display:grid; grid-template-columns:1fr 330px; gap:12px; max-width:1120px; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:8px 0; font-size:0.82rem; }
+  input[type=range] { width:145px; accent-color:var(--cyan); }
+  .meta { font-size:0.76rem; color:var(--muted); margin-top:5px; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<h1>Act DCCCXXV (825) — 2D FFT Wiener &amp; Richardson–Lucy Astronomical Deconvolution</h1>
+<div class="sub">Real-time 64×64 Radix-2 2D FFT optical PSF inversion on a tight binary star pair &amp; ring nebula! Watch <b>Wiener</b> and non-negative <b>Richardson–Lucy ML</b> split blurred twin stars back past the Rayleigh limit.</div>
+
+<div class="top">
+  <div class="card"><h3>1. Ground Truth Sky</h3><canvas id="cGT" class="sky" width="64" height="64"></canvas><div class="meta" id="mGT">Dip: —</div></div>
+  <div class="card"><h3>2. Blurred + Noisy Obs</h3><canvas id="cObs" class="sky" width="64" height="64"></canvas><div class="meta" id="mObs">PSNR: —</div></div>
+  <div class="card"><h3>3. FFT Wiener Filter</h3><canvas id="cWie" class="sky" width="64" height="64"></canvas><div class="meta" id="mWie">PSNR: —</div></div>
+  <div class="card"><h3>4. Richardson–Lucy ML</h3><canvas id="cRL" class="sky" width="64" height="64"></canvas><div class="meta" id="mRL">PSNR: —</div></div>
+</div>
+
+<div class="bot">
+  <div class="card">
+    <h3>1D Rayleigh Binary-Star Cross-Section (Row y = 32 across Stars at x = 29 &amp; x = 35)</h3>
+    <canvas id="prof" width="720" height="190" style="width:100%;background:#04070f;border-radius:8px;border:1px solid #1e293b"></canvas>
+    <div class="meta" style="display:flex;gap:16px">
+      <span style="color:#94a3b8">━━ Ground Truth</span>
+      <span style="color:#fb7185">━━ Blurred Obs</span>
+      <span style="color:#38bdf8">━━ FFT Wiener</span>
+      <span style="color:#34d399">━━ Richardson–Lucy ML</span>
+    </div>
+  </div>
+  <div class="card">
+    <h3>Optics &amp; Deconvolution Controls</h3>
+    <div class="row"><span>PSF Blur σ (px)</span><input id="sig" type="range" min="1.0" max="3.0" step="0.1" value="2.0"><span id="sigV">2.0</span></div>
+    <div class="row"><span>Sensor Noise σ<sub>n</sub></span><input id="noi" type="range" min="0.001" max="0.030" step="0.001" value="0.008"><span id="noiV">0.008</span></div>
+    <div class="row"><span>Wiener Reg K</span><input id="wk" type="range" min="-4.0" max="-1.0" step="0.1" value="-2.4"><span id="wkV">0.0040</span></div>
+    <div class="row"><span>RL Iterations</span><input id="rlIt" type="range" min="1" max="40" step="1" value="22"><span id="rlItV">22</span></div>
+    <div class="meta" style="margin-top:10px;line-height:1.45" id="summary">Computing...</div>
+  </div>
+</div>
+
+<script>
+const N = 64;
+function fft1d(re, im, inv) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = (2*Math.PI/len) * (inv ? 1 : -1), wr0 = Math.cos(ang), wi0 = Math.sin(ang);
+    for (let i = 0; i < n; i += len) {
+      let wr = 1, wi = 0;
+      for (let k = 0; k < (len >> 1); k++) {
+        const uR = re[i+k], uI = im[i+k];
+        const vR = re[i+k+(len>>1)]*wr - im[i+k+(len>>1)]*wi;
+        const vI = re[i+k+(len>>1)]*wi + im[i+k+(len>>1)]*wr;
+        re[i+k] = uR + vR; im[i+k] = uI + vI;
+        re[i+k+(len>>1)] = uR - vR; im[i+k+(len>>1)] = uI - vI;
+        const nr = wr*wr0 - wi*wi0; wi = wr*wi0 + wi*wr0; wr = nr;
+      }
+    }
+  }
+  if (inv) for (let i = 0; i < n; i++) { re[i] /= n; im[i] /= n; }
+}
+
+function fft2d(re, im, inv) {
+  const rR = new Float64Array(N), rI = new Float64Array(N);
+  for (let r = 0; r < N; r++) {
+    for (let c = 0; c < N; c++) { rR[c] = re[r*N+c]; rI[c] = im[r*N+c]; }
+    fft1d(rR, rI, inv);
+    for (let c = 0; c < N; c++) { re[r*N+c] = rR[c]; im[r*N+c] = rI[c]; }
+  }
+  for (let c = 0; c < N; c++) {
+    for (let r = 0; r < N; r++) { rR[r] = re[r*N+c]; rI[r] = im[r*N+c]; }
+    fft1d(rR, rI, inv);
+    for (let r = 0; r < N; r++) { re[r*N+c] = rR[r]; im[r*N+c] = rI[r]; }
+  }
+}
+
+function convFFT(img, hRe, hIm) {
+  const re = Float64Array.from(img), im = new Float64Array(N*N);
+  fft2d(re, im, false);
+  for (let i = 0; i < N*N; i++) {
+    const a = re[i], b = im[i];
+    re[i] = a*hRe[i] - b*hIm[i];
+    im[i] = a*hIm[i] + b*hRe[i];
+  }
+  fft2d(re, im, true);
+  return re;
+}
+
+// Build fixed Ground Truth & fixed Gaussian noise map
+const GT = new Float64Array(N*N), NOISE = new Float64Array(N*N);
+const stars = [[32,29,1.0,1.0],[32,35,0.95,1.0],[16,18,0.85,1.1],[48,46,0.90,1.0],[18,48,0.72,1.1]];
+let sRng = 825;
+function rand() { sRng = (sRng*1664525 + 1013904223) >>> 0; return sRng / 4294967296; }
+for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+  let v = 0.015;
+  for (const [sr, sc, a, rad] of stars) v += a * Math.exp(-((r-sr)**2 + (c-sc)**2)/(2*rad*rad));
+  const dr = Math.hypot(r-45, c-20);
+  v += 0.25 * Math.exp(-(((dr-6)**2)/2.4));
+  GT[r*N+c] = Math.min(1, v);
+  NOISE[r*N+c] = Math.sqrt(-2*Math.log(Math.max(1e-9, rand()))) * Math.cos(2*Math.PI*rand());
+}
+
+function drawSky(id, arr) {
+  const cv = document.getElementById(id), ctx = cv.getContext('2d');
+  const img = ctx.createImageData(N, N);
+  for (let i = 0; i < N*N; i++) {
+    const v = Math.max(0, Math.min(1, arr[i]));
+    const g = Math.pow(v, 0.72);
+    img.data[4*i]   = Math.round(255 * Math.min(1, g*1.15));
+    img.data[4*i+1] = Math.round(255 * Math.min(1, Math.pow(g, 1.05)));
+    img.data[4*i+2] = Math.round(255 * Math.min(1, 0.12 + g*1.25));
+    img.data[4*i+3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+function psnr(a) {
+  let mse = 0;
+  for (let i = 0; i < N*N; i++) mse += (a[i] - GT[i])**2;
+  return 10 * Math.log10(1 / Math.max(1e-18, mse / (N*N)));
+}
+function dip(a) {
+  const pk = 0.5*(a[32*N+29] + a[32*N+35]);
+  return Math.max(0, 1 - a[32*N+32] / Math.max(1e-9, pk));
+}
+
+function run() {
+  const sig = +document.getElementById('sig').value;
+  const noi = +document.getElementById('noi').value;
+  const K = Math.pow(10, +document.getElementById('wk').value);
+  const iters = +document.getElementById('rlIt').value;
+  document.getElementById('sigV').textContent = sig.toFixed(1);
+  document.getElementById('noiV').textContent = noi.toFixed(3);
+  document.getElementById('wkV').textContent = K.toFixed(4);
+  document.getElementById('rlItV').textContent = String(iters);
+
+  // PSF FFT
+  const hRe = new Float64Array(N*N), hIm = new Float64Array(N*N);
+  let hs = 0;
+  for (let r = 0; r < N; r++) {
+    const dr = r <= N/2 ? r : r - N;
+    for (let c = 0; c < N; c++) {
+      const dc = c <= N/2 ? c : c - N;
+      const v = Math.exp(-(dr*dr + dc*dc)/(2*sig*sig));
+      hRe[r*N+c] = v; hs += v;
+    }
+  }
+  for (let i = 0; i < N*N; i++) hRe[i] /= hs;
+  fft2d(hRe, hIm, false);
+  const hcIm = Float64Array.from(hIm, v => -v);
+
+  // Blurred + Noisy Observation
+  const clean = convFFT(GT, hRe, hIm);
+  const obs = new Float64Array(N*N);
+  for (let i = 0; i < N*N; i++) obs[i] = Math.max(1e-5, clean[i] + noi*NOISE[i]);
+
+  // Wiener
+  const yRe = Float64Array.from(obs), yIm = new Float64Array(N*N);
+  fft2d(yRe, yIm, false);
+  const wRe = new Float64Array(N*N), wIm = new Float64Array(N*N);
+  for (let i = 0; i < N*N; i++) {
+    const den = hRe[i]*hRe[i] + hIm[i]*hIm[i] + K;
+    wRe[i] = (hRe[i]*yRe[i] + hIm[i]*yIm[i]) / den;
+    wIm[i] = (hRe[i]*yIm[i] - hIm[i]*yRe[i]) / den;
+  }
+  fft2d(wRe, wIm, true);
+  const wie = Float64Array.from(wRe, v => Math.max(0, Math.min(1, v)));
+
+  // Richardson-Lucy
+  let rl = Float64Array.from(obs);
+  const ratio = new Float64Array(N*N);
+  for (let k = 0; k < iters; k++) {
+    const cvv = convFFT(rl, hRe, hIm);
+    for (let i = 0; i < N*N; i++) ratio[i] = obs[i] / Math.max(1e-10, cvv[i]);
+    const corr = convFFT(ratio, hRe, hcIm);
+    for (let i = 0; i < N*N; i++) rl[i] = Math.max(0, rl[i] * corr[i]);
+  }
+
+  drawSky('cGT', GT); drawSky('cObs', obs); drawSky('cWie', wie); drawSky('cRL', rl);
+  document.getElementById('mGT').textContent = `Binary Dip: ${(dip(GT)*100).toFixed(1)}%`;
+  document.getElementById('mObs').textContent = `PSNR ${psnr(obs).toFixed(2)} dB · Dip ${(dip(obs)*100).toFixed(1)}%`;
+  document.getElementById('mWie').textContent = `PSNR ${psnr(wie).toFixed(2)} dB · Dip ${(dip(wie)*100).toFixed(1)}%`;
+  document.getElementById('mRL').textContent = `PSNR ${psnr(rl).toFixed(2)} dB · Dip ${(dip(rl)*100).toFixed(1)}%`;
+  document.getElementById('summary').innerHTML = `<b>Wiener Gain:</b> +${(psnr(wie)-psnr(obs)).toFixed(2)} dB<br><b>RL Gain:</b> +${(psnr(rl)-psnr(obs)).toFixed(2)} dB<br>Richardson–Lucy splits the blurred binary star saddle from <b>${(dip(obs)*100).toFixed(1)}%</b> back to <b>${(dip(rl)*100).toFixed(1)}%</b> while preserving exact total photon flux!`;
+
+  // Draw 1D profile across row y = 32, cols 18..46
+  const pcv = document.getElementById('prof'), pctx = pcv.getContext('2d');
+  const pw = pcv.width, ph = pcv.height;
+  pctx.clearRect(0, 0, pw, ph);
+  const series = [[GT,'#94a3b8',1.6],[obs,'#fb7185',2.0],[wie,'#38bdf8',2.2],[rl,'#34d399',2.6]];
+  for (const [arr, col, lw] of series) {
+    pctx.strokeStyle = col; pctx.lineWidth = lw;
+    pctx.beginPath();
+    for (let c = 18; c <= 46; c++) {
+      const px = 20 + (pw - 40) * ((c - 18) / 28);
+      const py = ph - 16 - (ph - 30) * Math.min(1.15, arr[32*N + c]) / 1.15;
+      c === 18 ? pctx.moveTo(px, py) : pctx.lineTo(px, py);
+    }
+    pctx.stroke();
+  }
+}
+
+for (const id of ['sig','noi','wk','rlIt']) document.getElementById(id).oninput = run;
+run();
+</script>
+</body>
+</html>

@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,433 - Interactive Rank-k SVD Image Compression &amp; Singular-Value Spectrum Studio</title>
+<style>
+  :root { --bg:#080c17; --panel:#10192c; --ink:#ecf3ff; --muted:#91a7cc; --sky:#38bdf8; --gold:#f59e0b; --mint:#34d399; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:radial-gradient(circle at top,#14233f,#060a13 74%); color:var(--ink); min-height:100vh; padding:18px; }
+  .wrap { max-width:1160px; margin:0 auto; }
+  header { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:1px solid #223456; padding-bottom:12px; margin-bottom:14px; flex-wrap:wrap; gap:10px; }
+  h1 { font-size:1.32rem; color:var(--sky); }
+  .sub { font-size:.85rem; color:var(--muted); margin-top:4px; }
+  .top { display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; margin-bottom:12px; }
+  @media (max-width:860px){ .top{ grid-template-columns:1fr; } }
+  .card { background:rgba(16,25,44,.93); border:1px solid #233659; border-radius:12px; padding:13px; box-shadow:0 12px 30px rgba(0,0,0,.45); }
+  .card h3 { font-size:.88rem; color:var(--gold); margin-bottom:8px; text-align:center; }
+  canvas { width:100%; height:auto; display:block; border-radius:8px; background:#050914; border:1px solid #1d2f52; image-rendering:pixelated; }
+  .bot { display:grid; grid-template-columns:1.1fr .9fr; gap:12px; }
+  @media (max-width:860px){ .bot{ grid-template-columns:1fr; } }
+  label { display:flex; justify-content:space-between; font-size:.84rem; color:var(--muted); margin-bottom:6px; }
+  label strong { color:var(--ink); }
+  input[type=range] { width:100%; accent-color:var(--sky); margin-bottom:10px; }
+  .btns { display:grid; grid-template-columns:repeat(4,1fr); gap:7px; margin-bottom:10px; }
+  button { background:#182642; color:var(--ink); border:1px solid #2c446e; border-radius:8px; padding:8px 6px; font-size:.78rem; font-weight:600; cursor:pointer; }
+  button:hover { border-color:var(--sky); }
+  button.active { background:linear-gradient(135deg,#0284c7,#2563eb); border-color:#7dd3fc; }
+  .metrics { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+  .m { background:#0b1324; border:1px solid #1d2f52; border-radius:8px; padding:8px 9px; }
+  .m .k { font-size:.67rem; color:var(--muted); text-transform:uppercase; }
+  .m .v { font-size:.95rem; font-weight:700; color:var(--mint); margin-top:2px; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,433: Exact Rank-k SVD Image Compression &amp; Eckart-Young Spectrum Studio</h1>
+      <div class="sub">Real-time Jacobi SVD of 36x36 grayscale scenes: drag Rank k to watch the optimal low-rank reconstruction A_k, residual error heatmap, and singular value spectrum respond instantaneously.</div>
+    </div>
+    <div style="font-size:.8rem;color:var(--mint);font-weight:700;">Exact ||A - A_k||_F = sqrt(sum sigma_i^2)</div>
+  </header>
+  <div class="top">
+    <div class="card"><h3>Original Matrix A (36 &times; 36)</h3><canvas id="origCv" width="288" height="288"></canvas></div>
+    <div class="card"><h3>Rank-k Reconstruction A<sub>k</sub></h3><canvas id="recCv" width="288" height="288"></canvas></div>
+    <div class="card"><h3>Residual |A - A<sub>k</sub>| (4&times; Boost)</h3><canvas id="errCv" width="288" height="288"></canvas></div>
+  </div>
+  <div class="bot">
+    <div class="card">
+      <label><span>Truncation Rank (k)</span><strong id="kVal">4 / 36</strong></label>
+      <input id="kSl" type="range" min="1" max="36" step="1" value="4">
+      <div class="btns">
+        <button data-s="rings" class="active">Concentric Rings</button>
+        <button data-s="crest">Geometric Crest</button>
+        <button data-s="checker">Rotated Checker</button>
+        <button data-s="wave">Wave Interference</button>
+      </div>
+      <div class="metrics">
+        <div class="m"><div class="k">Frob. Energy</div><div id="mEn" class="v">0.0%</div></div>
+        <div class="m"><div class="k">Rel. Error</div><div id="mErr" class="v" style="color:var(--gold)">0.0%</div></div>
+        <div class="m"><div class="k">Storage Ratio</div><div id="mComp" class="v" style="color:var(--sky)">1.0x</div></div>
+        <div class="m"><div class="k">Next sigma_{k+1}</div><div id="mSig" class="v">0.00</div></div>
+      </div>
+    </div>
+    <div class="card">
+      <h3 style="text-align:left;">Singular Value Spectrum (Log Scale)</h3>
+      <canvas id="specCv" width="460" height="150" style="image-rendering:auto;"></canvas>
+    </div>
+  </div>
+</div>
+<script>
+const N = 36;
+const origCv = document.getElementById('origCv'), oCtx = origCv.getContext('2d');
+const recCv = document.getElementById('recCv'), rCtx = recCv.getContext('2d');
+const errCv = document.getElementById('errCv'), eCtx = errCv.getContext('2d');
+const specCv = document.getElementById('specCv'), sCtx = specCv.getContext('2d');
+const kSl = document.getElementById('kSl'), kVal = document.getElementById('kVal');
+
+let A = [], U = [], S = [], V = [], totE = 1;
+
+function makeScene(kind) {
+  A = Array.from({ length: N }, () => new Float64Array(N));
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const nx = (x - N / 2) / (N / 2), ny = (y - N / 2) / (N / 2);
+      const r = Math.hypot(nx, ny);
+      let v = 0;
+      if (kind === 'rings') {
+        v = 0.5 + 0.45 * Math.cos(r * 14) * Math.exp(-r * 0.7) + 0.15 * Math.sin(nx * 4);
+      } else if (kind === 'crest') {
+        const box = (Math.abs(nx) < 0.65 && Math.abs(ny) < 0.65) ? 0.65 : 0.08;
+        const diam = (Math.abs(nx) + Math.abs(ny) < 0.58) ? 0.35 : 0;
+        const hole = r < 0.22 ? -0.55 : 0;
+        v = Math.max(0, Math.min(1, box + diam + hole));
+      } else if (kind === 'checker') {
+        const u = nx * 0.8 + ny * 0.6, w = -nx * 0.6 + ny * 0.8;
+        v = ((Math.floor(u * 4) + Math.floor(w * 4)) & 1) ? 0.92 : 0.12;
+      } else {
+        const r1 = Math.hypot(nx + 0.38, ny + 0.22), r2 = Math.hypot(nx - 0.38, ny - 0.22);
+        v = 0.5 + 0.25 * Math.sin(r1 * 18) + 0.25 * Math.sin(r2 * 18);
+      }
+      A[y][x] = Math.max(0, Math.min(1, v));
+    }
+  }
+  computeSVD();
+  renderAll();
+}
+
+// Symmetric Jacobi eigen-decomposition of A^T A -> exact SVD (V, S, U)
+function computeSVD() {
+  const G = Array.from({ length: N }, () => new Float64Array(N));
+  for (let i = 0; i < N; i++) {
+    for (let j = i; j < N; j++) {
+      let s = 0;
+      for (let r = 0; r < N; r++) s += A[r][i] * A[r][j];
+      G[i][j] = s; G[j][i] = s;
+    }
+  }
+  const Vmat = Array.from({ length: N }, (_, i) => {
+    const row = new Float64Array(N); row[i] = 1; return row;
+  });
+  for (let sweep = 0; sweep < 14; sweep++) {
+    for (let p = 0; p < N - 1; p++) {
+      for (let q = p + 1; q < N; q++) {
+        const gpq = G[p][q];
+        if (Math.abs(gpq) < 1e-11) continue;
+        const tau = (G[q][q] - G[p][p]) / (2 * gpq);
+        const t = (tau >= 0 ? 1 : -1) / (Math.abs(tau) + Math.sqrt(1 + tau * tau));
+        const c = 1 / Math.sqrt(1 + t * t), s = t * c;
+        for (let i = 0; i < N; i++) {
+          if (i !== p && i !== q) {
+            const gip = G[i][p], giq = G[i][q];
+            G[i][p] = G[p][i] = c * gip - s * giq;
+            G[i][q] = G[q][i] = s * gip + c * giq;
+          }
+          const vip = Vmat[i][p], viq = Vmat[i][q];
+          Vmat[i][p] = c * vip - s * viq;
+          Vmat[i][q] = s * vip + c * viq;
+        }
+        const gpp = G[p][p], gqq = G[q][q];
+        G[p][p] = c * c * gpp - 2 * s * c * gpq + s * s * gqq;
+        G[q][q] = s * s * gpp + 2 * s * c * gpq + c * c * gqq;
+        G[p][q] = G[q][p] = 0;
+      }
+    }
+  }
+  const idx = Array.from({ length: N }, (_, i) => i).sort((a, b) => G[b][b] - G[a][a]);
+  S = idx.map((i) => Math.sqrt(Math.max(0, G[i][i])));
+  V = Array.from({ length: N }, (_, r) => Float64Array.from({ length: N }, (_, k) => Vmat[r][idx[k]]));
+  U = Array.from({ length: N }, () => new Float64Array(N));
+  for (let k = 0; k < N; k++) {
+    const sk = S[k];
+    if (sk > 1e-9) {
+      for (let r = 0; r < N; r++) {
+        let sum = 0;
+        for (let c = 0; c < N; c++) sum += A[r][c] * V[c][k];
+        U[r][k] = sum / sk;
+      }
+    }
+  }
+  totE = S.reduce((acc, v) => acc + v * v, 0);
+}
+
+function drawMatrix(ctx, mat, colorMode) {
+  const cell = ctx.canvas.width / N;
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const val = Math.max(0, Math.min(1, mat[y][x]));
+      if (colorMode === 'err') {
+        const b = Math.min(1, val * 4.0);
+        ctx.fillStyle = 'rgb(' + Math.round(18 + 237 * b) + ',' + Math.round(20 + 85 * b * (1 - b * 0.5)) + ',' + Math.round(45 + 65 * (1 - b)) + ')';
+      } else {
+        const c = Math.round(val * 245);
+        ctx.fillStyle = 'rgb(' + Math.round(c * 0.85) + ',' + Math.round(c * 0.95) + ',' + Math.min(255, Math.round(c * 1.08 + 12)) + ')';
+      }
+      ctx.fillRect(x * cell, y * cell, Math.ceil(cell), Math.ceil(cell));
+    }
+  }
+}
+
+function renderAll() {
+  const K = parseInt(kSl.value, 10);
+  kVal.textContent = K + ' / ' + N;
+  const Ak = Array.from({ length: N }, () => new Float64Array(N));
+  const Err = Array.from({ length: N }, () => new Float64Array(N));
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      let s = 0;
+      for (let k = 0; k < K; k++) s += U[y][k] * S[k] * V[x][k];
+      Ak[y][x] = s;
+      Err[y][x] = Math.abs(A[y][x] - s);
+    }
+  }
+  drawMatrix(oCtx, A, 'gray');
+  drawMatrix(rCtx, Ak, 'gray');
+  drawMatrix(eCtx, Err, 'err');
+
+  let capE = 0;
+  for (let k = 0; k < K; k++) capE += S[k] * S[k];
+  const enPct = (100 * capE) / Math.max(1e-9, totE);
+  const relErr = 100 * Math.sqrt(Math.max(0, 1 - capE / Math.max(1e-9, totE)));
+  const ratio = (N * N) / (K * (2 * N + 1));
+
+  document.getElementById('mEn').textContent = enPct.toFixed(2) + '%';
+  document.getElementById('mErr').textContent = relErr.toFixed(2) + '%';
+  document.getElementById('mComp').textContent = ratio.toFixed(2) + 'x';
+  document.getElementById('mSig').textContent = (K < N ? S[K] : 0).toFixed(3);
+
+  // Draw spectrum bar chart
+  const sw = specCv.width, sh = specCv.height;
+  sCtx.fillStyle = '#050914'; sCtx.fillRect(0, 0, sw, sh);
+  const sMax = Math.max(1e-6, S[0]);
+  const bw = (sw - 24) / N;
+  for (let i = 0; i < N; i++) {
+    const norm = Math.max(0, (Math.log10(Math.max(1e-4, S[i] / sMax)) + 4) / 4);
+    const bh = norm * (sh - 24);
+    sCtx.fillStyle = i < K ? '#38bdf8' : 'rgba(148,184,230,0.25)';
+    sCtx.fillRect(12 + i * bw, sh - 12 - bh, Math.max(2, bw - 2), bh);
+  }
+}
+
+kSl.addEventListener('input', renderAll);
+document.querySelectorAll('button[data-s]').forEach((b) => {
+  b.addEventListener('click', () => {
+    document.querySelectorAll('button[data-s]').forEach((x) => x.classList.remove('active'));
+    b.classList.add('active');
+    makeScene(b.getAttribute('data-s'));
+  });
+});
+makeScene('rings');
+</script>
+</body>
+</html>

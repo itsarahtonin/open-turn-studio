@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>k-Means++ vs. Naive Seeding Voronoi Lab</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #38bdf8;
+    --gold: #f6ad55;
+    --good: #34d399;
+    --canvas-bg: #070a10;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #0284c7;
+      --gold: #d97706;
+      --good: #059669;
+      --canvas-bg: #0c101a;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.active {
+    background: color-mix(in srgb, var(--gold) 20%, transparent);
+    border-color: var(--gold);
+    color: var(--gold);
+  }
+  canvas {
+    width: 100%;
+    height: 274px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    cursor: crosshair;
+  }
+  .footer {
+    margin-top: 7px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">k-Means++ (D² Seeding) vs. Naive Random-Seed Voronoi Lab</div>
+      <div class="sub">Compare how k-Means++ spreads 7 seeds across all 7 islands while Naive Forgy often strands clusters · click to drop points</div>
+    </div>
+    <div class="btns">
+      <button id="btnPP" class="active">Seed: k-Means++</button>
+      <button id="btnNaive">Seed: Naive Random</button>
+      <button id="btnStep" class="primary">Lloyd Step +1</button>
+      <button id="btnRun">Auto-Converge</button>
+      <button id="btnData">Map: 7 Islands</button>
+    </div>
+  </div>
+
+  <canvas id="cv" width="756" height="274" aria-label="Interactive k-Means Voronoi clustering canvas"></canvas>
+
+  <div class="footer">
+    <span>Each Voronoi cell captures every pixel closest to its star centroid — watch white dashed centroid trails converge!</span>
+    <span class="badge" id="stats">Iter: 0 · SSE: 0 · Converged: No</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const btnPP = document.getElementById('btnPP');
+  const btnNaive = document.getElementById('btnNaive');
+  const btnStep = document.getElementById('btnStep');
+  const btnRun = document.getElementById('btnRun');
+  const btnData = document.getElementById('btnData');
+  const stats = document.getElementById('stats');
+
+  const W = cv.width, H = cv.height;
+  const K = 7;
+  const PALETTE = [
+    [56, 189, 248],
+    [246, 173, 85],
+    [52, 211, 153],
+    [244, 114, 182],
+    [167, 139, 250],
+    [250, 204, 21],
+    [248, 113, 113]
+  ];
+
+  // Low-res Voronoi backdrop offscreen canvas for smooth 60fps shading
+  const VW = 189, VH = 69;
+  const vOff = document.createElement('canvas');
+  vOff.width = VW; vOff.height = VH;
+  const vCtx = vOff.getContext('2d');
+  const vImg = vCtx.createImageData(VW, VH);
+
+  let dataMode = 0; // 0 = 7 Islands, 1 = Twin Arcs, 2 = Uniform Cloud
+  const DATA_NAMES = ['7 Islands', 'Skewed Clusters', 'Uniform Cloud'];
+  let usePP = true;
+  let pts = [];
+  let centroids = [];
+  let trails = [];
+  let assign = [];
+  let iter = 0;
+  let converged = false;
+  let autoTimer = null;
+
+  function gauss() {
+    let u = 0, v = 0;
+    while (u === 0) u = Math.random();
+    while (v === 0) v = Math.random();
+    return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
+  }
+
+  function buildData() {
+    pts = [];
+    if (dataMode === 0) {
+      const centers = [
+        [105, 72], [265, 64], [470, 68], [655, 76],
+        [155, 204], [385, 198], [605, 206]
+      ];
+      for (const [cx, cy] of centers) {
+        for (let i = 0; i < 36; i++) {
+          pts.push({
+            x: Math.max(16, Math.min(W - 16, cx + gauss() * 21)),
+            y: Math.max(16, Math.min(H - 16, cy + gauss() * 19))
+          });
+        }
+      }
+    } else if (dataMode === 1) {
+      // One giant dense mega-cluster + 6 small distant satellites (classic Forgy failure trap!)
+      for (let i = 0; i < 150; i++) {
+        pts.push({
+          x: Math.max(16, Math.min(W - 16, W * 0.5 + gauss() * 44)),
+          y: Math.max(16, Math.min(H - 16, H * 0.5 + gauss() * 34))
+        });
+      }
+      const sats = [[78, 52], [678, 52], [78, 224], [678, 224], [205, 42], [550, 232]];
+      for (const [cx, cy] of sats) {
+        for (let i = 0; i < 16; i++) {
+          pts.push({
+            x: Math.max(16, Math.min(W - 16, cx + gauss() * 14)),
+            y: Math.max(16, Math.min(H - 16, cy + gauss() * 13))
+          });
+        }
+      }
+    } else {
+      for (let i = 0; i < 240; i++) {
+        pts.push({ x: 24 + Math.random() * (W - 48), y: 20 + Math.random() * (H - 40) });
+      }
+    }
+    reseed(usePP);
+  }
+
+  function d2(a, b) { const dx = a.x - b.x, dy = a.y - b.y; return dx * dx + dy * dy; }
+
+  function reseed(pp) {
+    if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+    usePP = pp;
+    btnPP.classList.toggle('active', pp);
+    btnNaive.classList.toggle('active', !pp);
+    iter = 0;
+    converged = false;
+    centroids = [];
+
+    if (pp) {
+      centroids.push({ ...pts[(Math.random() * pts.length) | 0] });
+      for (let c = 1; c < K; c++) {
+        const dists = pts.map(p => Math.min(...centroids.map(q => d2(p, q))));
+        const tot = dists.reduce((a, b) => a + b, 0);
+        let r = Math.random() * tot, pick = pts.length - 1;
+        for (let i = 0; i < pts.length; i++) { r -= dists[i]; if (r <= 0) { pick = i; break; } }
+        centroids.push({ ...pts[pick] });
+      }
+    } else {
+      const idxs = new Set();
+      while (idxs.size < K) idxs.add((Math.random() * pts.length) | 0);
+      for (const i of idxs) centroids.push({ ...pts[i] });
+    }
+    trails = centroids.map(c => [{ x: c.x, y: c.y }]);
+    assignPoints();
+    render();
+  }
+
+  function assignPoints() {
+    let changed = false;
+    const nxt = new Int32Array(pts.length);
+    for (let i = 0; i < pts.length; i++) {
+      let best = 0, bestD = d2(pts[i], centroids[0]);
+      for (let k = 1; k < K; k++) {
+        const dist = d2(pts[i], centroids[k]);
+        if (dist < bestD) { bestD = dist; best = k; }
+      }
+      nxt[i] = best;
+      if (assign[i] !== best) changed = true;
+    }
+    assign = nxt;
+    return changed;
+  }
+
+  function lloydStep() {
+    if (converged) return false;
+    const sx = new Float64Array(K), sy = new Float64Array(K), cnt = new Int32Array(K);
+    for (let i = 0; i < pts.length; i++) {
+      const k = assign[i];
+      sx[k] += pts[i].x; sy[k] += pts[i].y; cnt[k]++;
+    }
+    let moved = 0;
+    for (let k = 0; k < K; k++) {
+      if (cnt[k] > 0) {
+        const nx = sx[k] / cnt[k], ny = sy[k] / cnt[k];
+        moved += Math.hypot(nx - centroids[k].x, ny - centroids[k].y);
+        centroids[k] = { x: nx, y: ny };
+        trails[k].push({ x: nx, y: ny });
+      }
+    }
+    const changed = assignPoints();
+    iter++;
+    if (!changed && moved < 0.25) converged = true;
+    render();
+    return !converged;
+  }
+
+  function render() {
+    // Paint Voronoi territory background
+    const data = vImg.data;
+    for (let y = 0; y < VH; y++) {
+      const wy = (y + 0.5) * (H / VH);
+      for (let x = 0; x < VW; x++) {
+        const wx = (x + 0.5) * (W / VW);
+        let best = 0, bestD = Infinity, secondD = Infinity;
+        for (let k = 0; k < K; k++) {
+          const dx = wx - centroids[k].x, dy = wy - centroids[k].y;
+          const dd = dx * dx + dy * dy;
+          if (dd < bestD) { secondD = bestD; bestD = dd; best = k; }
+          else if (dd < secondD) secondD = dd;
+        }
+        const border = (Math.sqrt(secondD) - Math.sqrt(bestD)) < 3.2;
+        const rgb = PALETTE[best];
+        const o = (y * VW + x) * 4;
+        const mix = border ? 0.36 : 0.14;
+        data[o] = 7 + rgb[0] * mix;
+        data[o + 1] = 10 + rgb[1] * mix;
+        data[o + 2] = 16 + rgb[2] * mix;
+        data[o + 3] = 255;
+      }
+    }
+    vCtx.putImageData(vImg, 0, 0);
+    ctx.drawImage(vOff, 0, 0, W, H);
+
+    // Data points colored by cluster assignment
+    let sse = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const k = assign[i];
+      sse += d2(pts[i], centroids[k]);
+      const rgb = PALETTE[k];
+      ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+      ctx.beginPath();
+      ctx.arc(pts[i].x, pts[i].y, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Centroid motion trails + star markers
+    for (let k = 0; k < K; k++) {
+      const tr = trails[k];
+      if (tr.length > 1) {
+        ctx.save();
+        ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = 'rgba(255,255,255,0.65)';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(tr[0].x, tr[0].y);
+        for (let i = 1; i < tr.length; i++) ctx.lineTo(tr[i].x, tr[i].y);
+        ctx.stroke();
+        ctx.restore();
+      }
+      const c = centroids[k];
+      const rgb = PALETTE[k];
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(c.x, c.y, 7.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+      ctx.beginPath(); ctx.arc(c.x, c.y, 4.8, 0, Math.PI * 2); ctx.fill();
+    }
+
+    stats.textContent = `Method: ${usePP ? 'k-Means++' : 'Naive'} · Iter: ${iter} · SSE: ${(sse / 1000).toFixed(1)}k${converged ? ' · Converged ✓' : ''}`;
+  }
+
+  cv.addEventListener('click', (e) => {
+    const r = cv.getBoundingClientRect();
+    const x = (e.clientX - r.left) * (W / r.width);
+    const y = (e.clientY - r.top) * (H / r.height);
+    for (let i = 0; i < 8; i++) {
+      pts.push({ x: Math.max(12, Math.min(W - 12, x + gauss() * 14)), y: Math.max(12, Math.min(H - 12, y + gauss() * 14)) });
+    }
+    converged = false;
+    assignPoints();
+    render();
+  });
+
+  btnPP.addEventListener('click', () => reseed(true));
+  btnNaive.addEventListener('click', () => reseed(false));
+  btnStep.addEventListener('click', () => lloydStep());
+  btnRun.addEventListener('click', () => {
+    if (autoTimer) { clearInterval(autoTimer); autoTimer = null; return; }
+    if (converged) reseed(usePP);
+    autoTimer = setInterval(() => {
+      if (!lloydStep()) { clearInterval(autoTimer); autoTimer = null; }
+    }, 260);
+  });
+  btnData.addEventListener('click', () => {
+    dataMode = (dataMode + 1) % DATA_NAMES.length;
+    btnData.textContent = `Map: ${DATA_NAMES[dataMode]}`;
+    buildData();
+  });
+
+  buildData();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Lights Out GF(2) Solver &amp; Quiet-Pattern X-Ray — Open Turn Studio Act LXXXII</title>
+<style>
+  :root {
+    --fg: var(--foreground, #e8edf8);
+    --muted: var(--muted-foreground, #94a3b8);
+    --panel: var(--card, rgba(17, 24, 39, 0.74));
+    --border: var(--card-border, rgba(148, 163, 184, 0.22));
+    --accent: var(--primary, #38bdf8);
+    --amber: #f59e0b;
+    --coral: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--fg);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.35;
+    overflow: hidden;
+  }
+  .shell {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    display: grid;
+    grid-template-columns: 266px 1fr;
+    gap: 14px;
+    align-items: center;
+    content-visibility: auto;
+    contain-intrinsic-size: 310px;
+  }
+  @media (max-width: 560px) {
+    .shell { grid-template-columns: 1fr; }
+  }
+  .board {
+    width: 266px;
+    height: 266px;
+    margin: 0 auto;
+    display: grid;
+    gap: 6px;
+    padding: 8px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: #070b16;
+  }
+  .cell {
+    position: relative;
+    border-radius: 7px;
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    background: #111827;
+    cursor: pointer;
+    transition: background 110ms ease, transform 80ms ease, box-shadow 110ms ease;
+    padding: 0;
+  }
+  .cell:active { transform: scale(0.94); }
+  .cell.on {
+    background: linear-gradient(145deg, #38bdf8, #0284c7);
+    border-color: #7dd3fc;
+    box-shadow: 0 0 12px rgba(56, 189, 248, 0.45);
+  }
+  .cell.hint::after {
+    content: "";
+    position: absolute;
+    inset: 22%;
+    border-radius: 50%;
+    border: 2.5px solid #f59e0b;
+    background: rgba(245, 158, 11, 0.25);
+    pointer-events: none;
+  }
+  .cell.quiet::before {
+    content: "";
+    position: absolute;
+    inset: 12%;
+    border-radius: 4px;
+    border: 2px dashed #fb7185;
+    pointer-events: none;
+  }
+  .panel {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; }
+  .sub { margin: 0; font-size: 12px; color: var(--muted); }
+  .btn-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  button.ctrl {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: rgba(148, 163, 184, 0.10);
+    color: var(--fg);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  button.ctrl:hover {
+    background: rgba(148, 163, 184, 0.22);
+    border-color: var(--accent);
+  }
+  button.ctrl.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--accent);
+  }
+  .status {
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: rgba(15, 23, 42, 0.36);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .ok { color: #34d399; font-weight: 600; }
+  .bad { color: #fb7185; font-weight: 600; }
+  .gold { color: #f59e0b; font-weight: 600; }
+</style>
+</head>
+<body>
+<div class="shell" id="widgetRoot">
+  <div class="board" id="board" role="grid" aria-label="Lights Out puzzle grid"></div>
+
+  <div class="panel">
+    <h1>Lights Out — Live GF(2) Solver</h1>
+    <p class="sub">Click tiles to toggle cross-neighbors. Turn on <strong>GF(2) Hint</strong> for exact minimum-press rings, or flip to <strong>Paint Cell</strong> to test an unsolvable board!</p>
+
+    <div class="btn-row">
+      <button id="b4" type="button" class="ctrl">4×4 (1/16)</button>
+      <button id="b5" type="button" class="ctrl active">5×5 (1/4)</button>
+      <button id="b6" type="button" class="ctrl">6×6 (100%)</button>
+    </div>
+
+    <div class="btn-row">
+      <button id="bAllOn" type="button" class="ctrl">All On</button>
+      <button id="bRand" type="button" class="ctrl">Solvable Scramble</button>
+      <button id="bClear" type="button" class="ctrl">All Off</button>
+    </div>
+
+    <div class="btn-row">
+      <button id="bHint" type="button" class="ctrl active">GF(2) Hint: ON</button>
+      <button id="bQuiet" type="button" class="ctrl">Quiet Pattern</button>
+      <button id="bPaint" type="button" class="ctrl">Mode: Play</button>
+    </div>
+
+    <div class="status" id="statusBox">Computing GF(2) rank…</div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const boardEl = document.getElementById("board");
+  const statusBox = document.getElementById("statusBox");
+  const b4 = document.getElementById("b4");
+  const b5 = document.getElementById("b5");
+  const b6 = document.getElementById("b6");
+  const bAllOn = document.getElementById("bAllOn");
+  const bRand = document.getElementById("bRand");
+  const bClear = document.getElementById("bClear");
+  const bHint = document.getElementById("bHint");
+  const bQuiet = document.getElementById("bQuiet");
+  const bPaint = document.getElementById("bPaint");
+
+  let N = 5;
+  let state = [];
+  let showHint = true;
+  let showQuiet = false;
+  let paintMode = false;
+  let moves = 0;
+
+  // Exact BigInt GF(2) Gaussian elimination for any N <= 8!
+  function solveBoard(n, lights) {
+    const M = n * n;
+    const rows = new Array(M);
+    const rhsBit = 1n << BigInt(M);
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        const i = r * n + c;
+        let mask = 1n << BigInt(i);
+        if (r > 0) mask |= 1n << BigInt((r - 1) * n + c);
+        if (r < n - 1) mask |= 1n << BigInt((r + 1) * n + c);
+        if (c > 0) mask |= 1n << BigInt(r * n + (c - 1));
+        if (c < n - 1) mask |= 1n << BigInt(r * n + (c + 1));
+        if (lights[i]) mask |= rhsBit;
+        rows[i] = mask;
+      }
+    }
+
+    const pivots = [];
+    let r = 0;
+    for (let col = 0; col < M; col++) {
+      const bit = 1n << BigInt(col);
+      let piv = -1;
+      for (let i = r; i < M; i++) {
+        if ((rows[i] & bit) !== 0n) { piv = i; break; }
+      }
+      if (piv === -1) continue;
+      const tmp = rows[r]; rows[r] = rows[piv]; rows[piv] = tmp;
+      const pr = rows[r];
+      for (let i = 0; i < M; i++) {
+        if (i !== r && (rows[i] & bit) !== 0n) rows[i] ^= pr;
+      }
+      pivots.push([r, col]);
+      r++;
+    }
+
+    const rank = pivots.length;
+    const nullity = M - rank;
+    let solvable = true;
+    for (let i = rank; i < M; i++) {
+      if ((rows[i] & rhsBit) !== 0n) { solvable = false; break; }
+    }
+
+    const pivSet = new Set(pivots.map((p) => p[1]));
+    const freeCols = [];
+    for (let c = 0; c < M; c++) if (!pivSet.has(c)) freeCols.push(c);
+
+    const nullBasis = [];
+    for (const fc of freeCols) {
+      let v = 1n << BigInt(fc);
+      const fbit = 1n << BigInt(fc);
+      for (const [ri, col] of pivots) {
+        if ((rows[ri] & fbit) !== 0n) v |= 1n << BigInt(col);
+      }
+      nullBasis.push(v);
+    }
+
+    let bestSol = null;
+    let bestW = M + 1;
+    if (solvable) {
+      let x0 = 0n;
+      for (const [ri, col] of pivots) {
+        if ((rows[ri] & rhsBit) !== 0n) x0 |= 1n << BigInt(col);
+      }
+      const total = 1 << nullity;
+      for (let m = 0; m < total; m++) {
+        let cand = x0;
+        for (let b = 0; b < nullity; b++) {
+          if ((m >> b) & 1) cand ^= nullBasis[b];
+        }
+        // popcount
+        let w = 0, tmp = cand;
+        while (tmp > 0n) { tmp &= tmp - 1n; w++; }
+        if (w < bestW) { bestW = w; bestSol = cand; }
+      }
+    }
+    return { solvable, nullity, bestSol, bestW, nullBasis };
+  }
+
+  function pressTile(idx) {
+    if (paintMode) {
+      state[idx] ^= 1;
+      render();
+      return;
+    }
+    const r = Math.floor(idx / N), c = idx % N;
+    const dirs = [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]];
+    for (const [dr, dc] of dirs) {
+      const nr = r + dr, nc = c + dc;
+      if (nr >= 0 && nr < N && nc >= 0 && nc < N) state[nr * N + nc] ^= 1;
+    }
+    moves++;
+    render();
+  }
+
+  function buildBoardDOM() {
+    boardEl.style.gridTemplateColumns = `repeat(${N}, 1fr)`;
+    boardEl.innerHTML = "";
+    for (let i = 0; i < N * N; i++) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "cell";
+      btn.setAttribute("aria-label", `Row ${Math.floor(i / N) + 1} Col ${(i % N) + 1}`);
+      btn.addEventListener("click", () => pressTile(i));
+      boardEl.appendChild(btn);
+    }
+  }
+
+  function render() {
+    const res = solveBoard(N, state);
+    const cells = boardEl.children;
+    const qMask = res.nullBasis.length > 0 ? res.nullBasis[0] : 0n;
+    let lit = 0;
+    for (let i = 0; i < N * N; i++) {
+      const on = state[i] === 1;
+      if (on) lit++;
+      const el = cells[i];
+      el.classList.toggle("on", on);
+      const isHint = showHint && res.solvable && ((res.bestSol >> BigInt(i)) & 1n) !== 0n;
+      el.classList.toggle("hint", isHint);
+      const isQuiet = showQuiet && res.nullity > 0 && ((qMask >> BigInt(i)) & 1n) !== 0n;
+      el.classList.toggle("quiet", isQuiet);
+    }
+
+    const qText = res.nullity === 0
+      ? `Nullity = 0 (100% solvable, no quiet patterns)`
+      : `Nullity = ${res.nullity} (1/${1 << res.nullity} solvable)`;
+    if (lit === 0) {
+      statusBox.innerHTML = `<span class="ok">ALL LIGHTS OUT!</span> (Moves: ${moves})<br />${qText}`;
+    } else if (!res.solvable) {
+      statusBox.innerHTML = `<span class="bad">UNSOLVABLE!</span> Fails GF(2) orthogonality to quiet pattern.<br />${qText}`;
+    } else {
+      statusBox.innerHTML =
+        `Lit: <strong>${lit}</strong> · Min presses left: <span class="gold">${res.bestW}</span> (Moves: ${moves})<br />${qText}`;
+    }
+  }
+
+  function initSize(n, allOn) {
+    N = n;
+    state = new Array(N * N).fill(allOn ? 1 : 0);
+    moves = 0;
+    [b4, b5, b6].forEach((b) => b.classList.remove("active"));
+    if (n === 4) b4.classList.add("active");
+    else if (n === 5) b5.classList.add("active");
+    else b6.classList.add("active");
+    buildBoardDOM();
+    render();
+  }
+
+  b4.addEventListener("click", () => initSize(4, true));
+  b5.addEventListener("click", () => initSize(5, true));
+  b6.addEventListener("click", () => initSize(6, true));
+  bAllOn.addEventListener("click", () => { state.fill(1); moves = 0; render(); });
+  bClear.addEventListener("click", () => { state.fill(0); moves = 0; render(); });
+  bRand.addEventListener("click", () => {
+    state.fill(0);
+    const prevPaint = paintMode;
+    paintMode = false;
+    for (let i = 0; i < N * N; i++) if (Math.random() < 0.45) pressTile(i);
+    paintMode = prevPaint;
+    moves = 0;
+    render();
+  });
+  bHint.addEventListener("click", () => {
+    showHint = !showHint;
+    bHint.textContent = showHint ? "GF(2) Hint: ON" : "GF(2) Hint: OFF";
+    bHint.classList.toggle("active", showHint);
+    render();
+  });
+  bQuiet.addEventListener("click", () => {
+    showQuiet = !showQuiet;
+    bQuiet.classList.toggle("active", showQuiet);
+    render();
+  });
+  bPaint.addEventListener("click", () => {
+    paintMode = !paintMode;
+    bPaint.textContent = paintMode ? "Mode: Paint Cell" : "Mode: Play";
+    bPaint.classList.toggle("active", paintMode);
+  });
+
+  initSize(5, true);
+})();
+</script>
+</body>
+</html>

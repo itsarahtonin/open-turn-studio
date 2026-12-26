@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Elliptic Curve Group Law & Schnorr Zero-Knowledge Proof Studio</title>
+<style>
+:root{--bg:#090d16;--panel:#121929;--border:#2c3e5e;--gold:#f0c25c;--sky:#38bdf8;--eme:#34d399;--rose:#f4727c;--text:#f1f5f9;--muted:#9aa9c4;}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:radial-gradient(circle at top,#18243e 0%,var(--bg) 70%);color:var(--text);padding:16px}
+.wrap{max-width:1080px;margin:0 auto}
+header{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:14px 18px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px}
+h1{margin:0;font-size:20px;color:#fff4da;font-family:Georgia,serif}
+.sub{font-size:12.5px;color:var(--muted)}
+.grid{display:grid;grid-template-columns:1.3fr 1fr;gap:14px}
+@media(max-width:840px){.grid{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:14px}
+canvas{width:100%;height:auto;display:block;border-radius:10px;background:#070a11;border:1px solid #24334d;cursor:pointer}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px}
+button,select,input{background:#1b2740;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-weight:700;font-size:12.5px}
+button{cursor:pointer}
+button:hover{border-color:var(--gold)}
+button.primary{background:linear-gradient(135deg,#c98a3b,#f0c25c);color:#090d16;border-color:var(--gold)}
+.box{background:#0b111e;border:1px solid #24334d;border-radius:10px;padding:10px;font-family:Consolas,monospace;font-size:12px;line-height:1.55;margin-top:8px}
+.ok{color:var(--eme);font-weight:800}
+.bad{color:var(--rose);font-weight:800}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Elliptic Curve Finite-Field Group Law &amp; Schnorr ZKP Studio</h1>
+      <div class="sub">Interactive toy secp256k1-family curve y^2 = x^3 + 7 (mod p) | Click lattice points to add P + Q, compute ECDH &amp; verify Schnorr ZKP!</div>
+    </div>
+    <div class="row" style="margin:0;">
+      <select id="primeSel">
+        <option value="43">p = 43 (Order 31 prime!)</option>
+        <option value="67" selected>p = 67 (Order 79 prime!)</option>
+        <option value="97">p = 97 (Order 79 prime subgroup)</option>
+      </select>
+      <button class="primary" id="btnRand">Random Keys</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <div class="row" style="justify-content:space-between;">
+        <span style="font-weight:800;color:var(--gold);" id="curveLbl">E(F_67): y^2 = x^3 + 7 mod 67</span>
+        <span class="sub">Gold = P, Sky = Q, Emerald = P + Q, Rose = -(P+Q)</span>
+      </div>
+      <canvas id="cv" width="560" height="460"></canvas>
+    </div>
+
+    <div class="card">
+      <div style="font-weight:800;color:var(--gold);margin-bottom:6px;">1. Chord-and-Tangent Point Addition</div>
+      <div class="row">
+        <label class="sub">a = <input id="inA" type="number" value="5" min="1" max="78" style="width:62px"></label>
+        <label class="sub">b = <input id="inB" type="number" value="11" min="1" max="78" style="width:62px"></label>
+        <button id="btnStep">a + 1</button>
+      </div>
+      <div class="box" id="addBox"></div>
+
+      <div style="font-weight:800;color:var(--sky);margin:12px 0 6px;">2. ECDH &amp; Schnorr Zero-Knowledge Proof</div>
+      <div class="row">
+        <label class="sub">Nonce k = <input id="inK" type="number" value="17" min="1" max="78" style="width:62px"></label>
+        <label class="sub">Challenge e = <input id="inE" type="number" value="23" min="1" max="78" style="width:62px"></label>
+        <button class="primary" id="btnTamper">Tamper s (+1)</button>
+      </div>
+      <div class="box" id="zkpBox"></div>
+    </div>
+  </div>
+</div>
+<script>
+let P = 67, pts = [], G = null, N = 1, tamper = 0;
+
+function mod(a, m) { return ((a % m) + m) % m; }
+function inv(a, m) {
+  a = mod(a, m);
+  let t = 0, nt = 1, r = m, nr = a;
+  while (nr !== 0) {
+    const q = Math.floor(r / nr);
+    [t, nt] = [nt, t - q * nt];
+    [r, nr] = [nr, r - q * nr];
+  }
+  return mod(t, m);
+}
+function add(p1, p2) {
+  if (!p1) return p2;
+  if (!p2) return p1;
+  const [x1, y1] = p1, [x2, y2] = p2;
+  if (x1 === x2) {
+    if (mod(y1 + y2, P) === 0) return null;
+    const lam = mod(3 * x1 * x1 * inv(2 * y1, P), P);
+    const x3 = mod(lam * lam - 2 * x1, P);
+    return [x3, mod(lam * (x1 - x3) - y1, P)];
+  }
+  const lam = mod((y2 - y1) * inv(x2 - x1, P), P);
+  const x3 = mod(lam * lam - x1 - x2, P);
+  return [x3, mod(lam * (x1 - x3) - y1, P)];
+}
+function mul(k, pt) {
+  k = mod(k, N);
+  let acc = null, cur = pt;
+  while (k > 0) {
+    if (k & 1) acc = add(acc, cur);
+    cur = add(cur, cur);
+    k >>= 1;
+  }
+  return acc;
+}
+function pointOrder(pt) {
+  let cur = pt, k = 1;
+  while (cur && k <= P + 40) { cur = add(cur, pt); k++; }
+  return k;
+}
+function initCurve() {
+  P = parseInt(document.getElementById('primeSel').value, 10);
+  pts = [];
+  for (let x = 0; x < P; x++) {
+    const rhs = mod(x*x*x + 7, P);
+    for (let y = 0; y < P; y++) if (mod(y*y, P) === rhs) pts.push([x, y]);
+  }
+  // Pick generator of largest prime-order cyclic subgroup
+  let bestG = pts[0], bestN = 1;
+  for (const pt of pts) {
+    const ord = pointOrder(pt);
+    if (ord > bestN) { bestN = ord; bestG = pt; }
+  }
+  G = bestG; N = bestN; tamper = 0;
+  document.getElementById('curveLbl').textContent = 'E(F_' + P + '): y^2 = x^3 + 7 (mod ' + P + ') | |E|=' + (pts.length+1) + ' | G=(' + G[0] + ',' + G[1] + '), ord(G)=' + N;
+  render();
+}
+function fmt(pt) { return pt ? '(' + pt[0] + ', ' + pt[1] + ')' : 'O (Infinity)'; }
+function render() {
+  const a = Math.max(1, parseInt(document.getElementById('inA').value, 10) || 1);
+  const b = Math.max(1, parseInt(document.getElementById('inB').value, 10) || 1);
+  const k = Math.max(1, parseInt(document.getElementById('inK').value, 10) || 1);
+  const e = Math.max(1, parseInt(document.getElementById('inE').value, 10) || 1);
+
+  const Pt = mul(a, G), Qt = mul(b, G), Sum = add(Pt, Qt);
+  const NegSum = Sum ? [Sum[0], mod(-Sum[1], P)] : null;
+  document.getElementById('addBox').innerHTML =
+    'P = ' + a + '*G = <strong style="color:var(--gold)">' + fmt(Pt) + '</strong><br>' +
+    'Q = ' + b + '*G = <strong style="color:var(--sky)">' + fmt(Qt) + '</strong><br>' +
+    'P + Q = (' + (a+b) + ' mod ' + N + ')*G = <strong style="color:var(--eme)">' + fmt(Sum) + '</strong><br>' +
+    'Reflection -(P+Q) = <strong style="color:var(--rose)">' + fmt(NegSum) + '</strong>';
+
+  const S1 = mul(a, Qt), S2 = mul(b, Pt);
+  const Pub = Pt, R = mul(k, G);
+  const s = mod(k + e * a + tamper, N);
+  const lhs = mul(s, G), rhs = add(R, mul(e, Pub));
+  const ok = (lhs === null && rhs === null) || (lhs && rhs && lhs[0] === rhs[0] && lhs[1] === rhs[1]);
+  document.getElementById('zkpBox').innerHTML =
+    '<strong>ECDH Shared Secret:</strong><br>' +
+    'a*(b*G) = ' + fmt(S1) + ' == b*(a*G) = ' + fmt(S2) + ' <span class="ok">[EXACT]</span><br><br>' +
+    '<strong>Schnorr Proof of Secret a (Pub = a*G):</strong><br>' +
+    'Commit R = k*G = ' + fmt(R) + '<br>' +
+    'Response s = (k + e*a' + (tamper ? ' + 1 TAMPER' : '') + ') mod ' + N + ' = <strong>' + s + '</strong><br>' +
+    'Check s*G = ' + fmt(lhs) + ' vs R + e*Pub = ' + fmt(rhs) + '<br>' +
+    'Verdict: ' + (ok ? '<span class="ok">PROOF VERIFIED (Zero Knowledge!)</span>' : '<span class="bad">TAMPER DETECTED - REJECTED!</span>');
+
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const pad = 34, W = cv.width - 2*pad, H = cv.height - 2*pad;
+  const toXY = ([x, y]) => [pad + (x / (P - 1)) * W, pad + H - (y / (P - 1)) * H];
+
+  // Symmetry line y = P/2
+  ctx.strokeStyle = 'rgba(255,255,255,0.08)'; ctx.setLineDash([4,4]);
+  ctx.beginPath(); ctx.moveTo(pad, pad + H/2); ctx.lineTo(pad + W, pad + H/2); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // All curve points
+  for (const pt of pts) {
+    const [cx, cy] = toXY(pt);
+    ctx.beginPath(); ctx.arc(cx, cy, 3.2, 0, Math.PI*2);
+    ctx.fillStyle = 'rgba(148,163,184,0.42)'; ctx.fill();
+  }
+  // Chord line & reflection drop
+  if (Pt && Qt) {
+    const [x1,y1] = toXY(Pt), [x2,y2] = toXY(Qt);
+    ctx.strokeStyle = 'rgba(240,194,92,0.55)'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(x1,y1); ctx.lineTo(x2,y2); ctx.stroke();
+  }
+  if (Sum && NegSum) {
+    const [sx,sy] = toXY(Sum), [nx,ny] = toXY(NegSum);
+    ctx.strokeStyle = 'rgba(52,211,153,0.6)'; ctx.setLineDash([3,3]);
+    ctx.beginPath(); ctx.moveTo(nx,ny); ctx.lineTo(sx,sy); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  const drawMark = (pt, col, lbl) => {
+    if (!pt) return;
+    const [cx, cy] = toXY(pt);
+    ctx.beginPath(); ctx.arc(cx, cy, 7, 0, Math.PI*2);
+    ctx.fillStyle = col; ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 11px Segoe UI';
+    ctx.fillText(lbl, cx + 9, cy + 4);
+  };
+  drawMark(NegSum, '#f4727c', '-(P+Q)');
+  drawMark(Pt, '#f0c25c', 'P');
+  drawMark(Qt, '#38bdf8', 'Q');
+  drawMark(Sum, '#34d399', 'P+Q');
+}
+
+document.getElementById('primeSel').addEventListener('change', initCurve);
+['inA','inB','inK','inE'].forEach(id => document.getElementById(id).addEventListener('input', () => { tamper = 0; render(); }));
+document.getElementById('btnStep').addEventListener('click', () => {
+  const el = document.getElementById('inA');
+  el.value = (parseInt(el.value,10) % (N-1)) + 1; tamper = 0; render();
+});
+document.getElementById('btnRand').addEventListener('click', () => {
+  document.getElementById('inA').value = 1 + Math.floor(Math.random()*(N-1));
+  document.getElementById('inB').value = 1 + Math.floor(Math.random()*(N-1));
+  document.getElementById('inK').value = 1 + Math.floor(Math.random()*(N-1));
+  document.getElementById('inE').value = 1 + Math.floor(Math.random()*(N-1));
+  tamper = 0; render();
+});
+document.getElementById('btnTamper').addEventListener('click', () => { tamper = tamper ? 0 : 1; render(); });
+initCurve();
+</script>
+</body>
+</html>

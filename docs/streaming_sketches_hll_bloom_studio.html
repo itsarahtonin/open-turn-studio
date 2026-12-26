@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act MVII (1,007) — Bloom Filter &amp; HyperLogLog Streaming Sketches Studio</title>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --gold:#f0b94a; --cyan:#58a6ff; --green:#3fb950; --pink:#f778ba; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; }
+  body { background:var(--bg); color:var(--text); padding:18px; }
+  h1 { font-size:1.22rem; color:var(--gold); margin-bottom:4px; }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .bar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; background:var(--card); border:1px solid var(--border); padding:12px; border-radius:10px; margin-bottom:14px; }
+  input[type=text] { background:#0d1117; color:var(--text); border:1px solid var(--border); padding:7px 10px; border-radius:6px; font-family:monospace; font-size:0.88rem; width:170px; }
+  button { background:#21262d; color:var(--text); border:1px solid var(--border); padding:7px 11px; border-radius:6px; font-size:0.82rem; font-weight:600; cursor:pointer; }
+  button:hover { border-color:var(--gold); }
+  button.primary { background:#238636; border-color:#2ea043; }
+  .grid { display:grid; grid-template-columns: 1fr 1fr; gap:14px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; }
+  .card h2 { font-size:0.82rem; text-transform:uppercase; letter-spacing:0.07em; color:var(--muted); margin-bottom:10px; }
+  .bits { display:grid; grid-template-columns:repeat(16,1fr); gap:4px; }
+  .bit { height:24px; border-radius:4px; background:#0d141d; border:1px solid #243144; font-family:monospace; font-size:0.7rem; display:flex; align-items:center; justify-content:center; color:#52647c; }
+  .bit.on { background:rgba(63,185,80,0.28); border-color:var(--green); color:#fff; font-weight:700; }
+  .bit.hit { background:rgba(240,185,74,0.45); border-color:var(--gold); color:#fff; }
+  .bit.miss { background:rgba(247,120,186,0.35); border-color:var(--pink); color:#fff; }
+  canvas { width:100%; height:240px; display:block; background:#090d12; border-radius:8px; border:1px solid #21262d; }
+  .kv { display:flex; justify-content:space-between; padding:6px 0; border-bottom:1px solid #21262d; font-size:0.83rem; }
+  .kv span:last-child { font-family:monospace; font-weight:600; color:var(--cyan); }
+</style>
+</head>
+<body>
+<h1>Act MVII (1,007) — Bloom Filter &amp; HyperLogLog Streaming Sketches Studio</h1>
+<div class="sub">Insert words or stream thousands of unique IDs — inspect exact Bloom Filter bit collisions (zero false negatives!) and watch 64-byte HyperLogLog registers estimate massive cardinalities!</div>
+<div class="bar">
+  <input id="wordIn" type="text" placeholder="Type word..." value="carcassonne">
+  <button id="btnAdd" class="primary">Insert into Both</button>
+  <button id="btnQuery">Query Bloom Filter</button>
+  <button id="btnStream1k">Stream +1,000 Unique IDs (HLL)</button>
+  <button id="btnDups">Stream +1,000 Duplicates (0 HLL drift!)</button>
+  <button id="btnReset">Reset Sketches</button>
+</div>
+<div class="grid">
+  <div class="card">
+    <h2>Bloom Filter Bit Array (m = 128 bits, k = 3 hashes)</h2>
+    <div id="bitGrid" class="bits"></div>
+    <div id="bfStatus" style="margin-top:10px;font-family:monospace;font-size:0.82rem;color:var(--gold);min-height:20px;"></div>
+    <div class="kv"><span>Inserted Unique Keys (Bloom)</span><span id="bfN">0</span></div>
+    <div class="kv"><span>Fill Ratio (Bits Set / 128)</span><span id="bfFill">0%</span></div>
+    <div class="kv"><span>Theoretical False-Positive Rate</span><span id="bfFP" style="color:var(--pink)">0.00%</span></div>
+  </div>
+  <div class="card">
+    <h2>Flajolet HyperLogLog (m = 64 Registers = 64 Bytes!)</h2>
+    <canvas id="hllCanvas" width="440" height="240"></canvas>
+    <div class="kv"><span>True Exact Distinct Count</span><span id="hllTrue">0</span></div>
+    <div class="kv"><span>Total Stream Events Seen</span><span id="hllTot">0</span></div>
+    <div class="kv"><span>HyperLogLog 64-Byte Estimate</span><span id="hllEst" style="color:var(--green)">0</span></div>
+  </div>
+</div>
+<script>
+const M_BF = 128, K_BF = 3, P_HLL = 6, M_HLL = 1 << P_HLL;
+let bfBits = new Uint8Array(M_BF), bfSet = new Set(), lastHighlight = new Map();
+let hllRegs = new Uint8Array(M_HLL), hllExact = new Set(), hllEvents = 0, nextUid = 1;
+
+function fnvHash(str, seed) {
+  let h = (0x811c9dc5 ^ seed) >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b) >>> 0;
+  h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35) >>> 0;
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+function bfPos(str) {
+  const h1 = fnvHash(str, 17), h2 = fnvHash(str, 997) | 1;
+  return Array.from({length: K_BF}, (_, i) => ((h1 + i * h2) >>> 0) % M_BF);
+}
+
+function hllAdd(str) {
+  hllEvents++; hllExact.add(str);
+  const h = fnvHash(str, 1007);
+  const idx = h >>> (32 - P_HLL);
+  const rem = (h << P_HLL) >>> 0;
+  const rho = rem === 0 ? (32 - P_HLL + 1) : (Math.clz32(rem) + 1);
+  if (rho > hllRegs[idx]) hllRegs[idx] = rho;
+}
+
+function hllEstimate() {
+  const alpha = 0.709; // exact Flajolet alpha_64
+  let inv = 0, zeros = 0;
+  for (let i = 0; i < M_HLL; i++) { inv += Math.pow(2, -hllRegs[i]); if (hllRegs[i] === 0) zeros++; }
+  let est = alpha * M_HLL * M_HLL / inv;
+  if (est <= 2.5 * M_HLL && zeros > 0) est = M_HLL * Math.log(M_HLL / zeros);
+  return est;
+}
+
+function resetAll() {
+  bfBits.fill(0); bfSet.clear(); lastHighlight.clear();
+  hllRegs.fill(0); hllExact.clear(); hllEvents = 0; nextUid = 1;
+  document.getElementById("bfStatus").textContent = "Sketches reset. Insert or query any string!";
+  for (const w of ["dominion", "carcassonne", "acquire", "kingdomino", "euler", "gauss"]) {
+    bfSet.add(w); for (const p of bfPos(w)) bfBits[p] = 1;
+    hllAdd(w);
+  }
+  render();
+}
+
+function render() {
+  const bg = document.getElementById("bitGrid"); bg.innerHTML = "";
+  let setCnt = 0;
+  for (let i = 0; i < M_BF; i++) {
+    if (bfBits[i]) setCnt++;
+    const d = document.createElement("div");
+    const hi = lastHighlight.get(i);
+    d.className = "bit" + (hi ? " " + hi : (bfBits[i] ? " on" : ""));
+    d.textContent = bfBits[i] ? "1" : "0";
+    bg.appendChild(d);
+  }
+  const n = bfSet.size;
+  const fp = Math.pow(1 - Math.exp(-K_BF * n / M_BF), K_BF);
+  document.getElementById("bfN").textContent = n;
+  document.getElementById("bfFill").textContent = `${setCnt}/128 (${(100*setCnt/M_BF).toFixed(1)}%)`;
+  document.getElementById("bfFP").textContent = (100 * fp).toFixed(2) + "%";
+
+  const est = hllEstimate(), tr = hllExact.size;
+  const rel = tr ? (100 * Math.abs(est - tr) / tr).toFixed(2) : "0.00";
+  document.getElementById("hllTrue").textContent = tr.toLocaleString();
+  document.getElementById("hllTot").textContent = hllEvents.toLocaleString();
+  document.getElementById("hllEst").textContent = `${Math.round(est).toLocaleString()} (err ${rel}%)`;
+
+  const cv = document.getElementById("hllCanvas"), ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const bw = (cv.width - 24) / M_HLL, maxR = Math.max(8, ...hllRegs);
+  for (let i = 0; i < M_HLL; i++) {
+    const h = (hllRegs[i] / maxR) * (cv.height - 34);
+    ctx.fillStyle = hllRegs[i] > 0 ? "#58a6ff" : "#1e2736";
+    ctx.fillRect(12 + i * bw, cv.height - 18 - h, Math.max(2, bw - 1.2), h);
+  }
+  ctx.fillStyle = "#8b949e"; ctx.font = "11px monospace";
+  ctx.fillText("64 HyperLogLog Register Heights ρ_j (max leading zeros + 1)", 14, 16);
+}
+
+document.getElementById("btnAdd").onclick = () => {
+  const w = document.getElementById("wordIn").value.trim(); if (!w) return;
+  bfSet.add(w); lastHighlight.clear();
+  for (const p of bfPos(w)) { bfBits[p] = 1; lastHighlight.set(p, "hit"); }
+  hllAdd(w);
+  document.getElementById("bfStatus").textContent = `Inserted "${w}" -> set bits [${bfPos(w).join(", ")}]`;
+  render();
+};
+document.getElementById("btnQuery").onclick = () => {
+  const w = document.getElementById("wordIn").value.trim(); if (!w) return;
+  lastHighlight.clear();
+  const pos = bfPos(w);
+  let allHit = true;
+  for (const p of pos) {
+    if (bfBits[p]) lastHighlight.set(p, "hit");
+    else { lastHighlight.set(p, "miss"); allHit = false; }
+  }
+  const actual = bfSet.has(w);
+  document.getElementById("bfStatus").textContent = allHit
+    ? (actual ? `"${w}" -> PROBABLY PRESENT (True Positive!)` : `"${w}" -> FALSE POSITIVE COLLISION on [${pos.join(",")}]!`)
+    : `"${w}" -> DEFINITELY ABSENT (0% false negative guarantee!)`;
+  render();
+};
+document.getElementById("btnStream1k").onclick = () => {
+  for (let i = 0; i < 1000; i++) hllAdd("stream_id_" + (nextUid++));
+  render();
+};
+document.getElementById("btnDups").onclick = () => {
+  const keys = [...hllExact];
+  for (let i = 0; i < 1000; i++) hllAdd(keys[i % keys.length]);
+  render();
+};
+document.getElementById("btnReset").onclick = resetAll;
+resetAll();
+</script>
+</body>
+</html>

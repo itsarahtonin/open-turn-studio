@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DCCLXXXIII (783) — Stochastic MDP Value Iteration &amp; Cliff-Risk Gridworld</title>
+<style>
+  :root {
+    --bg: #080d18;
+    --panel: #10192c;
+    --border: #233457;
+    --text: #e7effd;
+    --muted: #8ea5cc;
+    --cyan: #38bdf8;
+    --gold: #fbbf24;
+    --rose: #fb7185;
+    --mint: #34d399;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    background: radial-gradient(circle at 22% 0%, #142340 0%, var(--bg) 72%);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 15px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+  header {
+    width: 100%;
+    max-width: 1100px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 8px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 9px;
+  }
+  h1 { font-size: 1.24rem; font-weight: 700; }
+  h1 span { color: var(--gold); }
+  .sub { font-size: 0.83rem; color: var(--muted); }
+  .grid {
+    width: 100%;
+    max-width: 1100px;
+    display: grid;
+    grid-template-columns: 1fr 330px;
+    gap: 13px;
+  }
+  @media (max-width: 840px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  }
+  canvas {
+    width: 100%;
+    height: 520px;
+    display: block;
+    border-radius: 8px;
+    background: #060a13;
+    cursor: pointer;
+  }
+  .controls { display: flex; flex-direction: column; gap: 11px; }
+  .sec {
+    font-size: 0.72rem;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--muted);
+    margin-bottom: 4px;
+  }
+  .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button {
+    background: #1a2845;
+    color: var(--text);
+    border: 1px solid #2e4673;
+    border-radius: 7px;
+    padding: 7px 9px;
+    font-size: 0.79rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.14s;
+  }
+  button:hover { background: #263961; border-color: var(--cyan); }
+  button.active { background: linear-gradient(135deg, #0369a1, #1d4ed8); border-color: var(--cyan); color: #fff; }
+  button.gold { background: linear-gradient(135deg, #854d0e, #b45309); border-color: var(--gold); color: #fff; }
+  button.mint { background: linear-gradient(135deg, #065f46, #047857); border-color: var(--mint); color: #fff; }
+  .slider-row { display: flex; flex-direction: column; gap: 3px; font-size: 0.8rem; }
+  .slider-head { display: flex; justify-content: space-between; color: #c8d8f4; }
+  input[type=range] { width: 100%; accent-color: var(--gold); }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .stat {
+    background: #0b1120;
+    border: 1px solid #1d2c4a;
+    border-radius: 8px;
+    padding: 7px 9px;
+  }
+  .stat-k { font-size: 0.67rem; color: var(--muted); text-transform: uppercase; }
+  .stat-v { font-family: 'Consolas', monospace; font-size: 0.92rem; font-weight: 700; margin-top: 2px; }
+  .c-mint { color: var(--mint); }
+  .c-gold { color: var(--gold); }
+  .c-cyan { color: var(--cyan); }
+  .c-rose { color: var(--rose); }
+  .note {
+    font-size: 0.75rem;
+    color: var(--muted);
+    line-height: 1.44;
+    border-left: 2px solid var(--gold);
+    padding-left: 8px;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1><span>Act DCCLXXXIII (783)</span> · Stochastic MDP Value Iteration &amp; Cliff-Risk Gridworld</h1>
+    <div class="sub">Scrub Slip Probability from 0% → 25% to watch Bellman’s optimal policy arrows abandon the cliff edge and route safely inland!</div>
+  </div>
+  <div class="sub">Click tiles to paint Terrain · Launch Stochastic Walker Rollout</div>
+</header>
+
+<div class="grid">
+  <div class="card">
+    <canvas id="cv"></canvas>
+  </div>
+
+  <div class="card controls">
+    <div>
+      <div class="sec">Bellman Solver Actions</div>
+      <div class="btn-row">
+        <button class="active" id="btnStep">1 Bellman Sweep</button>
+        <button class="gold" id="btnSolve">Converge V*</button>
+        <button class="mint" id="btnWalk">Run Walker</button>
+        <button id="btnResetV">Zero Values V=0</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec">Click-to-Paint Brush</div>
+      <div class="btn-row">
+        <button data-brush="lava" class="active">🔥 Lava (−10)</button>
+        <button data-brush="wall">🧱 Wall</button>
+        <button data-brush="goal">🏆 Goal (+10)</button>
+        <button data-brush="empty">⬜ Clear Tile</button>
+      </div>
+    </div>
+
+    <div class="slider-row">
+      <div class="slider-head"><span>Side-Slip Noise p_slip</span><span id="lblSlip">20%</span></div>
+      <input type="range" id="slSlip" min="0" max="45" value="20">
+    </div>
+
+    <div class="slider-row">
+      <div class="slider-head"><span>Discount Factor γ</span><span id="lblGam">0.95</span></div>
+      <input type="range" id="slGam" min="70" max="99" value="95">
+    </div>
+
+    <div class="slider-row">
+      <div class="slider-head"><span>Living Step Cost</span><span id="lblStep">−0.10</span></div>
+      <input type="range" id="slStep" min="0" max="50" value="10">
+    </div>
+
+    <div>
+      <div class="sec">Bellman Telemetry</div>
+      <div class="stats">
+        <div class="stat"><div class="stat-k">VI Sweeps</div><div class="stat-v c-cyan" id="stSweep">0</div></div>
+        <div class="stat"><div class="stat-k">Residual ‖ΔV‖_∞</div><div class="stat-v c-gold" id="stDelta">0.000</div></div>
+        <div class="stat"><div class="stat-k">Start V*(7, 0)</div><div class="stat-v c-mint" id="stStart">0.00</div></div>
+        <div class="stat"><div class="stat-k">Cliff Edge (6, 1)</div><div class="stat-v c-rose" id="stEdge">↑</div></div>
+      </div>
+    </div>
+
+    <div class="note">
+      <strong>Risk Phase Transition:</strong> Drag <strong>Side-Slip Noise</strong> to <code>0%</code>: tile <code>(6, 1)</code> immediately points <code>→</code> straight along the lava cliff! Raise slip to <code>15–25%</code>: the arrow flips to <code>↑</code>, taking a longer inland route because one orthogonal slip into <code>−10</code> lava outweighs 4 extra steps!
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+
+  const R = 8, C = 8;
+  const DIRS = [[-1, 0], [0, 1], [1, 0], [0, -1]];
+  const ARROWS = ['↑', '→', '↓', '←'];
+
+  let grid = []; // 0: empty, 1: wall, 2: lava, 3: goal
+  let V = [];
+  let pi = [];
+  let sweeps = 0;
+  let lastDelta = 0;
+  let pSlip = 0.20;
+  let gamma = 0.95;
+  let stepCost = -0.10;
+  let brush = 'lava';
+  let walker = null; // {r, c, trail, timer}
+
+  function initGrid() {
+    grid = Array.from({ length: R }, () => new Array(C).fill(0));
+    for (let c = 1; c < C - 1; c++) grid[R - 1][c] = 2; // bottom lava cliff
+    grid[3][3] = 2; grid[3][4] = 2; grid[4][4] = 2;
+    grid[1][2] = 1; grid[2][2] = 1; grid[2][5] = 1; grid[5][2] = 1; grid[5][5] = 1;
+    grid[R - 1][C - 1] = 3; // Gold goal
+    resetValues();
+    convergeVI();
+  }
+
+  function resetValues() {
+    stopWalker();
+    V = Array.from({ length: R }, () => new Array(C).fill(0));
+    pi = Array.from({ length: R }, () => new Array(C).fill(1));
+    sweeps = 0;
+    lastDelta = 0;
+    updateUI();
+    draw();
+  }
+
+  function stepDet(r, c, a) {
+    const nr = r + DIRS[a][0], nc = c + DIRS[a][1];
+    if (nr >= 0 && nr < R && nc >= 0 && nc < C && grid[nr][nc] !== 1) return [nr, nc];
+    return [r, c];
+  }
+
+  function qValue(r, c, a) {
+    const branches = [
+      [1 - pSlip, a],
+      [0.5 * pSlip, (a + 3) % 4],
+      [0.5 * pSlip, (a + 1) % 4],
+    ];
+    let q = 0;
+    for (const [prob, act] of branches) {
+      if (prob <= 0) continue;
+      const [nr, nc] = stepDet(r, c, act);
+      const cell = grid[nr][nc];
+      const rew = cell === 3 ? 10.0 : (cell === 2 ? -10.0 : stepCost);
+      const nextV = (cell === 2 || cell === 3) ? 0.0 : V[nr][nc];
+      q += prob * (rew + gamma * nextV);
+    }
+    return q;
+  }
+
+  function bellmanSweep() {
+    const nV = Array.from({ length: R }, () => new Array(C).fill(0));
+    let delta = 0;
+    for (let r = 0; r < R; r++) {
+      for (let c = 0; c < C; c++) {
+        if (grid[r][c] !== 0) continue;
+        let bestQ = -1e9, bestA = 0;
+        for (let a = 0; a < 4; a++) {
+          const q = qValue(r, c, a);
+          if (q > bestQ) { bestQ = q; bestA = a; }
+        }
+        nV[r][c] = bestQ;
+        pi[r][c] = bestA;
+        delta = Math.max(delta, Math.abs(bestQ - V[r][c]));
+      }
+    }
+    V = nV;
+    sweeps++;
+    lastDelta = delta;
+    return delta;
+  }
+
+  function convergeVI() {
+    stopWalker();
+    for (let i = 0; i < 400; i++) {
+      if (bellmanSweep() < 1e-6) break;
+    }
+    updateUI();
+    draw();
+  }
+
+  function stopWalker() {
+    if (walker && walker.timer) clearInterval(walker.timer);
+    walker = null;
+  }
+
+  function launchWalker() {
+    stopWalker();
+    walker = { r: R - 1, c: 0, trail: [[R - 1, 0]], timer: null };
+    draw();
+    walker.timer = setInterval(() => {
+      if (!walker) return;
+      if (grid[walker.r][walker.c] === 2 || grid[walker.r][walker.c] === 3 || walker.trail.length > 60) {
+        clearInterval(walker.timer);
+        walker.timer = null;
+        return;
+      }
+      const a = pi[walker.r][walker.c];
+      const u = Math.random();
+      let act = a;
+      if (u < 0.5 * pSlip) act = (a + 3) % 4;
+      else if (u < pSlip) act = (a + 1) % 4;
+      const [nr, nc] = stepDet(walker.r, walker.c, act);
+      walker.r = nr; walker.c = nc;
+      walker.trail.push([nr, nc]);
+      draw();
+    }, 150);
+  }
+
+  function updateUI() {
+    document.getElementById('stSweep').textContent = sweeps;
+    document.getElementById('stDelta').textContent = lastDelta.toExponential(2);
+    document.getElementById('stStart').textContent = V[R - 1][0].toFixed(2);
+    document.getElementById('stEdge').textContent = grid[6][1] === 0 ? `${ARROWS[pi[6][1]]} (${V[6][1].toFixed(2)})` : '—';
+  }
+
+  function valueColor(v) {
+    const t = Math.max(-1, Math.min(1, v / 10));
+    if (t >= 0) {
+      const r = Math.round(14 + 26 * t);
+      const g = Math.round(28 + 135 * t);
+      const b = Math.round(48 + 85 * t);
+      return `rgb(${r},${g},${b})`;
+    } else {
+      const s = -t;
+      const r = Math.round(24 + 145 * s);
+      const g = Math.round(22 + 18 * s);
+      const b = Math.round(38 + 20 * s);
+      return `rgb(${r},${g},${b})`;
+    }
+  }
+
+  function resize() {
+    const dpr = window.devicePixelRatio || 1;
+    const rect = cv.getBoundingClientRect();
+    cv.width = Math.round(rect.width * dpr);
+    cv.height = Math.round(rect.height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    draw();
+  }
+
+  function cellGeom() {
+    const W = cv.getBoundingClientRect().width;
+    const H = cv.getBoundingClientRect().height;
+    const size = Math.min((W - 28) / C, (H - 28) / R);
+    const ox = (W - size * C) * 0.5;
+    const oy = (H - size * R) * 0.5;
+    return { size, ox, oy };
+  }
+
+  function draw() {
+    const W = cv.getBoundingClientRect().width;
+    const H = cv.getBoundingClientRect().height;
+    ctx.clearRect(0, 0, W, H);
+    const { size, ox, oy } = cellGeom();
+
+    for (let r = 0; r < R; r++) {
+      for (let c = 0; c < C; c++) {
+        const x = ox + c * size, y = oy + r * size;
+        const cell = grid[r][c];
+        if (cell === 1) ctx.fillStyle = '#25324a';
+        else if (cell === 2) ctx.fillStyle = '#7f1d1d';
+        else if (cell === 3) ctx.fillStyle = '#065f46';
+        else ctx.fillStyle = valueColor(V[r][c]);
+
+        ctx.fillRect(x + 2, y + 2, size - 4, size - 4);
+        ctx.strokeStyle = (r === R - 1 && c === 0) ? '#38bdf8' : 'rgba(148, 163, 184, 0.22)';
+        ctx.lineWidth = (r === R - 1 && c === 0) ? 2.5 : 1;
+        ctx.strokeRect(x + 2, y + 2, size - 4, size - 4);
+
+        ctx.textAlign = 'center';
+        if (cell === 1) {
+          ctx.fillStyle = '#64748b'; ctx.font = 'bold 18px sans-serif';
+          ctx.fillText('🧱', x + size * 0.5, y + size * 0.58);
+        } else if (cell === 2) {
+          ctx.fillStyle = '#fca5a5'; ctx.font = 'bold 16px Consolas, monospace';
+          ctx.fillText('−10', x + size * 0.5, y + size * 0.58);
+        } else if (cell === 3) {
+          ctx.fillStyle = '#fde68a'; ctx.font = 'bold 16px Consolas, monospace';
+          ctx.fillText('+10', x + size * 0.5, y + size * 0.58);
+        } else {
+          // Policy arrow
+          ctx.fillStyle = '#f8fafc';
+          ctx.font = `bold ${Math.round(size * 0.36)}px Segoe UI, sans-serif`;
+          ctx.fillText(ARROWS[pi[r][c]], x + size * 0.5, y + size * 0.48);
+          // Value number
+          ctx.fillStyle = '#cbd5e1';
+          ctx.font = '11px Consolas, monospace';
+          ctx.fillText(V[r][c].toFixed(2), x + size * 0.5, y + size * 0.78);
+        }
+
+        if (r === R - 1 && c === 0) {
+          ctx.fillStyle = '#38bdf8';
+          ctx.font = 'bold 9px Consolas, monospace';
+          ctx.fillText('START', x + size * 0.5, y + 13);
+        }
+      }
+    }
+
+    // Draw stochastic walker trail
+    if (walker && walker.trail.length > 0) {
+      ctx.save();
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      walker.trail.forEach(([r, c], idx) => {
+        const px = ox + (c + 0.5) * size, py = oy + (r + 0.5) * size;
+        if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+      const [wr, wc] = walker.trail[walker.trail.length - 1];
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(ox + (wc + 0.5) * size, oy + (wr + 0.5) * size, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  cv.addEventListener('pointerdown', (e) => {
+    const rect = cv.getBoundingClientRect();
+    const { size, ox, oy } = cellGeom();
+    const c = Math.floor((e.clientX - rect.left - ox) / size);
+    const r = Math.floor((e.clientY - rect.top - oy) / size);
+    if (r < 0 || r >= R || c < 0 || c >= C || (r === R - 1 && c === 0)) return;
+    const val = brush === 'wall' ? 1 : (brush === 'lava' ? 2 : (brush === 'goal' ? 3 : 0));
+    grid[r][c] = (grid[r][c] === val) ? 0 : val;
+    resetValues();
+    convergeVI();
+  });
+
+  document.getElementById('btnStep').addEventListener('click', () => { stopWalker(); bellmanSweep(); updateUI(); draw(); });
+  document.getElementById('btnSolve').addEventListener('click', convergeVI);
+  document.getElementById('btnWalk').addEventListener('click', launchWalker);
+  document.getElementById('btnResetV').addEventListener('click', resetValues);
+
+  document.querySelectorAll('[data-brush]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-brush]').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      brush = btn.dataset.brush;
+    });
+  });
+
+  document.getElementById('slSlip').addEventListener('input', (e) => {
+    pSlip = parseInt(e.target.value, 10) / 100;
+    document.getElementById('lblSlip').textContent = `${Math.round(pSlip * 100)}%`;
+    resetValues(); convergeVI();
+  });
+  document.getElementById('slGam').addEventListener('input', (e) => {
+    gamma = parseInt(e.target.value, 10) / 100;
+    document.getElementById('lblGam').textContent = gamma.toFixed(2);
+    resetValues(); convergeVI();
+  });
+  document.getElementById('slStep').addEventListener('input', (e) => {
+    stepCost = -parseInt(e.target.value, 10) / 100;
+    document.getElementById('lblStep').textContent = stepCost.toFixed(2);
+    resetValues(); convergeVI();
+  });
+
+  window.addEventListener('resize', resize);
+  initGrid();
+  resize();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,570: 3D Lorenz Strange Attractor &amp; Lyapunov Divergence Studio</title>
+<style>
+  :root {
+    --bg: #050812; --panel: #0e1628; --border: #1e2d48;
+    --text: #e2e8f0; --muted: #94a3b8;
+    --a: #38bdf8; --b: #fb7185; --gold: #fbbf24;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; padding: 18px; }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { font-size: 1.35rem; font-weight: 700; margin-bottom: 4px; color: #f8fafc; }
+  .sub { color: var(--muted); font-size: 0.88rem; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: 1fr 310px; gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  canvas { width: 100%; height: 495px; display: block; background: #03060e; border-radius: 8px; border: 1px solid #162238; cursor: grab; }
+  .btns { display: flex; gap: 8px; margin-bottom: 12px; }
+  button { flex: 1; background: #1e293b; color: #f1f5f9; border: 1px solid #334155; border-radius: 6px; padding: 8px; cursor: pointer; font-weight: 600; font-size: 0.8rem; }
+  button.primary { background: #0ea5e9; color: #04131c; border-color: #38bdf8; }
+  .ctrl { margin-bottom: 12px; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
+  input[type=range] { width: 100%; accent-color: var(--a); }
+  .stat { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #17233a; font-size: 0.83rem; }
+  .stat:last-child { border-bottom: none; }
+  .hint { margin-top: 10px; font-size: 0.78rem; color: var(--muted); line-height: 1.45; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act 1,570: 3D Lorenz Attractor &amp; Twin-Butterfly Lyapunov Studio</h1>
+  <div class="sub">Drag to orbit the 3D phase space. Two trajectories start separated by just 1e-4 and diverge exponentially along the positive Lyapunov exponent (+0.906) onto opposite wings.</div>
+  <div class="grid">
+    <div class="card">
+      <canvas id="lor" width="760" height="495"></canvas>
+    </div>
+    <div class="card">
+      <div class="btns">
+        <button id="toggleBtn" class="primary">Pause</button>
+        <button id="resetBtn">Re-Launch Twins</button>
+      </div>
+      <div class="ctrl">
+        <label><span>Rayleigh Parameter rho</span><span id="rhoVal">28.0</span></label>
+        <input id="rhoSlider" type="range" min="10" max="42" step="0.5" value="28" />
+      </div>
+      <div class="ctrl">
+        <label><span>Auto-Orbit Speed</span><span id="spinVal">0.40</span></label>
+        <input id="spinSlider" type="range" min="0" max="1.2" step="0.1" value="0.4" />
+      </div>
+      <div class="stat"><span>Simulation Time t</span><strong id="tOut">0.00</strong></div>
+      <div class="stat"><span>Twin Separation ||dx||</span><strong id="sepOut" style="color:var(--gold)">1.00e-4</strong></div>
+      <div class="stat"><span>Lyapunov Spectrum</span><strong style="color:var(--a)">+0.906, 0, -14.57</strong></div>
+      <div class="stat"><span>Volume Contraction</span><strong>-41/3 = -13.667</strong></div>
+      <div class="stat"><span>Kaplan-Yorke Dim.</span><strong style="color:#34d399">2.062</strong></div>
+      <div class="hint">Cyan &amp; Rose trajectories begin 0.0001 apart. Drag on the canvas to inspect the folded 2.062-dimensional strange attractor from any angle!</div>
+    </div>
+  </div>
+</div>
+<script>
+const canvas = document.getElementById('lor');
+const ctx = canvas.getContext('2d');
+const SIGMA = 10.0, BETA = 8.0 / 3.0;
+let running = true;
+let yaw = 0.65, pitch = 0.25;
+let dragging = false, lastX = 0, lastY = 0;
+let sA, sB, trA, trB, tSim;
+
+function rhs(s, rho) {
+  return [SIGMA * (s[1] - s[0]), s[0] * (rho - s[2]) - s[1], s[0] * s[1] - BETA * s[2]];
+}
+function rk4(s, dt, rho) {
+  const k1 = rhs(s, rho);
+  const k2 = rhs(s.map((v, i) => v + 0.5 * dt * k1[i]), rho);
+  const k3 = rhs(s.map((v, i) => v + 0.5 * dt * k2[i]), rho);
+  const k4 = rhs(s.map((v, i) => v + dt * k3[i]), rho);
+  return s.map((v, i) => v + (dt / 6) * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]));
+}
+
+function resetTwins() {
+  sA = [1.0, 1.0, 20.0];
+  sB = [1.0 + 1e-4, 1.0, 20.0];
+  trA = [sA.slice()];
+  trB = [sB.slice()];
+  tSim = 0;
+}
+
+function project(p) {
+  const x = p[0], y = p[1], z = p[2] - 25.0;
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+  const cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const x1 = cy * x - sy * y;
+  const y1 = sy * x + cy * y;
+  const z2 = cp * z - sp * y1;
+  const y2 = sp * z + cp * y1;
+  const sc = 540 / (76 + y2);
+  return [canvas.width / 2 + x1 * sc, canvas.height / 2 - z2 * sc];
+}
+
+function stepAndRender() {
+  const rho = parseFloat(document.getElementById('rhoSlider').value);
+  const spin = parseFloat(document.getElementById('spinSlider').value);
+  if (running) {
+    for (let k = 0; k < 4; k++) {
+      sA = rk4(sA, 0.006, rho);
+      sB = rk4(sB, 0.006, rho);
+      tSim += 0.006;
+    }
+    trA.push(sA.slice());
+    trB.push(sB.slice());
+    if (trA.length > 900) { trA.shift(); trB.shift(); }
+    if (!dragging) yaw += 0.006 * spin;
+  }
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  const drawTrail = (tr, col) => {
+    if (tr.length < 2) return;
+    ctx.strokeStyle = col; ctx.lineWidth = 1.65;
+    ctx.beginPath();
+    for (let i = 0; i < tr.length; i++) {
+      const p = project(tr[i]);
+      if (i === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]);
+    }
+    ctx.stroke();
+    const head = project(tr[tr.length - 1]);
+    ctx.fillStyle = col;
+    ctx.beginPath(); ctx.arc(head[0], head[1], 5, 0, Math.PI * 2); ctx.fill();
+  };
+
+  drawTrail(trA, 'rgba(56,189,248,0.85)');
+  drawTrail(trB, 'rgba(251,113,133,0.85)');
+
+  const sep = Math.hypot(sA[0] - sB[0], sA[1] - sB[1], sA[2] - sB[2]);
+  document.getElementById('tOut').textContent = tSim.toFixed(2);
+  document.getElementById('sepOut').textContent = sep < 0.01 ? sep.toExponential(2) : sep.toFixed(3);
+}
+
+canvas.addEventListener('mousedown', e => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
+window.addEventListener('mousemove', e => {
+  if (!dragging) return;
+  yaw += (e.clientX - lastX) * 0.009;
+  pitch = Math.max(-1.3, Math.min(1.3, pitch + (e.clientY - lastY) * 0.009));
+  lastX = e.clientX; lastY = e.clientY;
+});
+window.addEventListener('mouseup', () => { dragging = false; });
+
+document.getElementById('rhoSlider').oninput = e => { document.getElementById('rhoVal').textContent = parseFloat(e.target.value).toFixed(1); };
+document.getElementById('spinSlider').oninput = e => { document.getElementById('spinVal').textContent = parseFloat(e.target.value).toFixed(2); };
+document.getElementById('toggleBtn').onclick = () => {
+  running = !running;
+  document.getElementById('toggleBtn').textContent = running ? 'Pause' : 'Resume';
+};
+document.getElementById('resetBtn').onclick = resetTwins;
+
+resetTwins();
+setInterval(stepAndRender, 25);
+</script>
+</body>
+</html>

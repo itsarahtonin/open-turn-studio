@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act MXXII (1,022) — Spectral Clustering vs. k-Means Studio</title>
+<style>
+  :root {
+    --bg: #0c1018;
+    --panel: #151d2c;
+    --border: #2a3750;
+    --ink: #eef4ff;
+    --muted: #93a4c3;
+    --a: #f5b84c;
+    --b: #48d6ce;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at top, #182338 0%, var(--bg) 72%);
+    color: var(--ink);
+    padding: 20px;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 1.5rem; color: var(--a); }
+  .sub { color: var(--muted); font-size: 0.9rem; margin-bottom: 16px; }
+  .grid { display: grid; grid-template-columns: minmax(340px, 560px) 1fr; gap: 18px; align-items: start; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+  }
+  canvas {
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: 10px;
+    background: #090d15;
+    border: 1px solid #303f5c;
+    display: block;
+  }
+  .controls { display: grid; gap: 12px; }
+  label { display: flex; justify-content: space-between; font-size: 0.86rem; color: var(--muted); margin-bottom: 4px; }
+  label strong { color: var(--ink); }
+  input[type="range"] { width: 100%; accent-color: var(--a); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  button, select {
+    background: #1d273c;
+    color: var(--ink);
+    border: 1px solid #384a6e;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 0.86rem;
+    cursor: pointer;
+  }
+  button.active { background: var(--a); color: #111622; font-weight: 700; border-color: var(--a); }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 12px; }
+  .stat { background: #0e1421; border: 1px solid #24314a; border-radius: 10px; padding: 10px; }
+  .stat .k { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .stat .v { font-size: 1.05rem; font-weight: 700; color: var(--b); margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .note { margin-top: 12px; font-size: 0.84rem; color: var(--muted); line-height: 1.48; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act MXXII (1,022) — Spectral Clustering vs. Euclidean k-Means Studio</h1>
+  <div class="sub">Fiedler eigenvector of the Symmetric Normalized Laplacian L<sub>sym</sub> = I &minus; D<sup>&minus;1/2</sup>WD<sup>&minus;1/2</sup> untangles non-convex manifolds!</div>
+
+  <div class="grid">
+    <div class="card">
+      <canvas id="plotCanvas" width="560" height="560"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="controls">
+        <div class="row">
+          <select id="shapeSel">
+            <option value="rings" selected>Concentric Rings</option>
+            <option value="moons">Interlocking Two Moons</option>
+            <option value="spirals">Twin Archimedian Spirals</option>
+            <option value="blobs">Anisotropic Gaussians</option>
+          </select>
+          <button id="spectralBtn" class="active">Spectral (Fiedler)</button>
+          <button id="kmeansBtn">Euclidean k-Means</button>
+          <button id="regenBtn">Resample</button>
+        </div>
+        <div>
+          <label><span>k-NN Graph Degree k</span><strong id="knnVal">8</strong></label>
+          <input id="knnSlider" type="range" min="4" max="16" step="1" value="8" />
+        </div>
+        <div>
+          <label><span>Gaussian Affinity &sigma;</span><strong id="sigVal">0.35</strong></label>
+          <input id="sigSlider" type="range" min="0.12" max="0.90" step="0.03" value="0.35" />
+        </div>
+        <div class="row">
+          <label style="gap:8px;align-items:center;cursor:pointer;">
+            <input id="edgesChk" type="checkbox" checked />
+            <span>Show k-NN Affinity Graph Edges</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><div class="k">Spectral Fiedler Accuracy</div><div class="v" id="spAcc">100.0%</div></div>
+        <div class="stat"><div class="k">Euclidean k-Means Accuracy</div><div class="v" id="kmAcc">50.0%</div></div>
+        <div class="stat"><div class="k">Fiedler Gap &lambda;<sub>2</sub></div><div class="v" id="lam2Val">0.000</div></div>
+        <div class="stat"><div class="k">Active Graph Edges</div><div class="v" id="edgeStat">0</div></div>
+      </div>
+
+      <div class="note">
+        <strong>Why Spectral wins:</strong> k-Means partitions points using straight-line Voronoi half-spaces, so it slices straight across nested rings or spiral arms. Spectral Clustering builds a local k-NN manifold graph and takes the sign of the 2nd-smallest eigenvector (the <em>Fiedler vector</em>), following curved connectivity instead of straight Euclidean chords!
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById("plotCanvas");
+const ctx = canvas.getContext("2d");
+const shapeSel = document.getElementById("shapeSel");
+const knnSlider = document.getElementById("knnSlider");
+const sigSlider = document.getElementById("sigSlider");
+const edgesChk = document.getElementById("edgesChk");
+
+let mode = "spectral";
+let pts = [];
+let yTrue = [];
+let spPred = [];
+let kmPred = [];
+let edges = [];
+let lam2 = 0;
+
+function randn() {
+  let u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+function genData(kind) {
+  pts = [];
+  yTrue = [];
+  const half = 60;
+  if (kind === "rings") {
+    for (let i = 0; i < half; i++) {
+      const th = (i / half) * Math.PI * 2 + randn() * 0.04;
+      const r = 0.85 + randn() * 0.06;
+      pts.push([r * Math.cos(th), r * Math.sin(th)]);
+      yTrue.push(0);
+    }
+    for (let i = 0; i < half; i++) {
+      const th = (i / half) * Math.PI * 2 + randn() * 0.04;
+      const r = 2.05 + randn() * 0.07;
+      pts.push([r * Math.cos(th), r * Math.sin(th)]);
+      yTrue.push(1);
+    }
+  } else if (kind === "moons") {
+    for (let i = 0; i < half; i++) {
+      const a = (i / (half - 1)) * Math.PI;
+      pts.push([Math.cos(a) * 1.4 - 0.5 + randn() * 0.08, Math.sin(a) * 1.4 - 0.2 + randn() * 0.08]);
+      yTrue.push(0);
+    }
+    for (let i = 0; i < half; i++) {
+      const a = (i / (half - 1)) * Math.PI;
+      pts.push([0.9 - Math.cos(a) * 1.4 + randn() * 0.08, 0.35 - Math.sin(a) * 1.4 + randn() * 0.08]);
+      yTrue.push(1);
+    }
+  } else if (kind === "spirals") {
+    for (let i = 0; i < half; i++) {
+      const t = 0.4 + (i / half) * 2.55 * Math.PI;
+      const r = 0.25 * t;
+      pts.push([r * Math.cos(t) + randn() * 0.06, r * Math.sin(t) + randn() * 0.06]);
+      yTrue.push(0);
+    }
+    for (let i = 0; i < half; i++) {
+      const t = 0.4 + (i / half) * 2.55 * Math.PI;
+      const r = 0.25 * t;
+      pts.push([-r * Math.cos(t) + randn() * 0.06, -r * Math.sin(t) + randn() * 0.06]);
+      yTrue.push(1);
+    }
+  } else {
+    for (let i = 0; i < half; i++) {
+      pts.push([-1.1 + randn() * 0.35, randn() * 0.9]);
+      yTrue.push(0);
+    }
+    for (let i = 0; i < half; i++) {
+      pts.push([1.1 + randn() * 0.35, randn() * 0.9]);
+      yTrue.push(1);
+    }
+  }
+}
+
+function acc(yt, yp) {
+  let m = 0;
+  for (let i = 0; i < yt.length; i++) if (yt[i] === yp[i]) m++;
+  const r = m / yt.length;
+  return Math.max(r, 1 - r);
+}
+
+function runKMeans() {
+  const n = pts.length;
+  let bestIn = Infinity, bestL = new Array(n).fill(0);
+  for (let r = 0; r < 10; r++) {
+    const i0 = Math.floor(Math.random() * n);
+    let i1 = Math.floor(Math.random() * n);
+    if (i1 === i0) i1 = (i0 + 1) % n;
+    let c0 = pts[i0].slice(), c1 = pts[i1].slice();
+    let lab = new Array(n).fill(0);
+    for (let it = 0; it < 25; it++) {
+      let s0x = 0, s0y = 0, k0 = 0, s1x = 0, s1y = 0, k1 = 0;
+      for (let i = 0; i < n; i++) {
+        const d0 = (pts[i][0] - c0[0]) ** 2 + (pts[i][1] - c0[1]) ** 2;
+        const d1 = (pts[i][0] - c1[0]) ** 2 + (pts[i][1] - c1[1]) ** 2;
+        if (d0 <= d1) { lab[i] = 0; s0x += pts[i][0]; s0y += pts[i][1]; k0++; }
+        else { lab[i] = 1; s1x += pts[i][0]; s1y += pts[i][1]; k1++; }
+      }
+      if (k0 > 0) c0 = [s0x / k0, s0y / k0];
+      if (k1 > 0) c1 = [s1x / k1, s1y / k1];
+    }
+    let inert = 0;
+    for (let i = 0; i < n; i++) {
+      const c = lab[i] === 0 ? c0 : c1;
+      inert += (pts[i][0] - c[0]) ** 2 + (pts[i][1] - c[1]) ** 2;
+    }
+    if (inert < bestIn) { bestIn = inert; bestL = lab; }
+  }
+  return bestL;
+}
+
+function runSpectral(kNN, sigma) {
+  const n = pts.length;
+  const W = Array.from({ length: n }, () => new Float64Array(n));
+  const twoSig2 = 2 * sigma * sigma;
+  for (let i = 0; i < n; i++) {
+    const dists = [];
+    for (let j = 0; j < n; j++) {
+      if (i === j) continue;
+      const d2 = (pts[i][0] - pts[j][0]) ** 2 + (pts[i][1] - pts[j][1]) ** 2;
+      dists.push([d2, j]);
+    }
+    dists.sort((a, b) => a[0] - b[0]);
+    for (let t = 0; t < kNN; t++) {
+      const [d2, j] = dists[t];
+      const w = Math.exp(-d2 / twoSig2);
+      if (w > W[i][j]) { W[i][j] = w; W[j][i] = w; }
+    }
+  }
+  edges = [];
+  const deg = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      deg[i] += W[i][j];
+      if (j > i && W[i][j] > 0) edges.push([i, j]);
+    }
+  }
+  // Power iteration on M = 0.5*(I + D^{-1/2} W D^{-1/2}) deflated orthogonal to v0 = sqrt(deg)
+  const v0 = new Float64Array(n);
+  let n0 = 0;
+  for (let i = 0; i < n; i++) { v0[i] = Math.sqrt(Math.max(deg[i], 1e-12)); n0 += v0[i] * v0[i]; }
+  n0 = Math.sqrt(n0);
+  for (let i = 0; i < n; i++) v0[i] /= n0;
+
+  let v = new Float64Array(n);
+  for (let i = 0; i < n; i++) v[i] = Math.sin(i * 1.7 + 0.3);
+  function orthoNorm(vec) {
+    let dot = 0;
+    for (let i = 0; i < n; i++) dot += vec[i] * v0[i];
+    let norm = 0;
+    for (let i = 0; i < n; i++) { vec[i] -= dot * v0[i]; norm += vec[i] * vec[i]; }
+    norm = Math.sqrt(Math.max(norm, 1e-15));
+    for (let i = 0; i < n; i++) vec[i] /= norm;
+  }
+  orthoNorm(v);
+
+  const invSq = new Float64Array(n);
+  for (let i = 0; i < n; i++) invSq[i] = 1 / Math.sqrt(Math.max(deg[i], 1e-12));
+
+  let rayleigh = 0;
+  for (let it = 0; it < 180; it++) {
+    const nxt = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      let s = 0;
+      for (let j = 0; j < n; j++) if (W[i][j] > 0) s += W[i][j] * invSq[j] * v[j];
+      nxt[i] = 0.5 * (v[i] + invSq[i] * s);
+    }
+    rayleigh = 0;
+    for (let i = 0; i < n; i++) rayleigh += v[i] * nxt[i];
+    v = nxt;
+    orthoNorm(v);
+  }
+  lam2 = Math.max(0, 2 * (1 - rayleigh));
+  const pred = new Array(n);
+  for (let i = 0; i < n; i++) pred[i] = v[i] * invSq[i] >= 0 ? 1 : 0;
+  return pred;
+}
+
+function solveAndDraw() {
+  const k = Number(knnSlider.value);
+  const sig = Number(sigSlider.value);
+  document.getElementById("knnVal").textContent = String(k);
+  document.getElementById("sigVal").textContent = sig.toFixed(2);
+  spPred = runSpectral(k, sig);
+  kmPred = runKMeans();
+  document.getElementById("spAcc").textContent = (100 * acc(yTrue, spPred)).toFixed(1) + "%";
+  document.getElementById("kmAcc").textContent = (100 * acc(yTrue, kmPred)).toFixed(1) + "%";
+  document.getElementById("lam2Val").textContent = lam2.toFixed(4);
+  document.getElementById("edgeStat").textContent = String(edges.length);
+  render();
+}
+
+function render() {
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  let maxAbs = 2.6;
+  for (const [x, y] of pts) maxAbs = Math.max(maxAbs, Math.abs(x) + 0.3, Math.abs(y) + 0.3);
+  const toPx = (x, y) => [w / 2 + (x / maxAbs) * (w * 0.45), h / 2 - (y / maxAbs) * (h * 0.45)];
+
+  if (edgesChk.checked) {
+    ctx.strokeStyle = "rgba(147, 164, 195, 0.22)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (const [i, j] of edges) {
+      const [x1, y1] = toPx(pts[i][0], pts[i][1]);
+      const [x2, y2] = toPx(pts[j][0], pts[j][1]);
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+    }
+    ctx.stroke();
+  }
+
+  const pred = mode === "spectral" ? spPred : kmPred;
+  for (let i = 0; i < pts.length; i++) {
+    const [px, py] = toPx(pts[i][0], pts[i][1]);
+    ctx.fillStyle = pred[i] === 0 ? "#f5b84c" : "#48d6ce";
+    ctx.beginPath();
+    ctx.arc(px, py, 5.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#090d15";
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+  }
+}
+
+document.getElementById("spectralBtn").addEventListener("click", (e) => {
+  mode = "spectral";
+  e.target.classList.add("active");
+  document.getElementById("kmeansBtn").classList.remove("active");
+  render();
+});
+document.getElementById("kmeansBtn").addEventListener("click", (e) => {
+  mode = "kmeans";
+  e.target.classList.add("active");
+  document.getElementById("spectralBtn").classList.remove("active");
+  render();
+});
+document.getElementById("regenBtn").addEventListener("click", () => { genData(shapeSel.value); solveAndDraw(); });
+shapeSel.addEventListener("change", () => { genData(shapeSel.value); solveAndDraw(); });
+knnSlider.addEventListener("input", solveAndDraw);
+sigSlider.addEventListener("input", solveAndDraw);
+edgesChk.addEventListener("change", render);
+
+genData("rings");
+solveAndDraw();
+</script>
+</body>
+</html>

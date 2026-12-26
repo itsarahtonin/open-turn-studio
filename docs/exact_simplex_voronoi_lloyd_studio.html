@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,128 — Exact Half-Plane Clipped Voronoi &amp; Lloyd CVT Studio</title>
+<style>
+  :root { --bg:#070b14; --panel:#101729; --line:#213152; --ink:#eef2ff; --muted:#93a5c9; --cyan:#38bdf8; --emerald:#34d399; --amber:#fbbf24; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); padding:18px; display:flex; justify-content:center; }
+  .wrap { width:min(1060px,100%); display:flex; flex-direction:column; gap:14px; }
+  header { background:linear-gradient(135deg,#131e38,#0b1121); border:1px solid var(--line); border-radius:14px; padding:16px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+  h1 { margin:0; font-size:1.22rem; }
+  .sub { color:var(--muted); font-size:0.86rem; margin-top:4px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px; display:flex; flex-direction:column; gap:12px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  button { background:#182646; color:var(--ink); border:1px solid #324a78; border-radius:8px; padding:7px 12px; font-size:0.8rem; font-weight:600; cursor:pointer; }
+  button:hover { background:#233864; }
+  button.primary { background:#0284c7; border-color:#38bdf8; }
+  button.good { background:#059669; border-color:#34d399; }
+  canvas { width:100%; height:460px; background:#050811; border:1px solid #1e2c4d; border-radius:10px; display:block; cursor:crosshair; }
+  .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+  .kpi { background:#090f1e; border:1px solid #1e2d4d; border-radius:9px; padding:9px 11px; }
+  .kpi .k { font-size:0.7rem; color:var(--muted); text-transform:uppercase; }
+  .kpi .v { font-size:1.02rem; font-weight:700; margin-top:3px; color:var(--cyan); font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,128 — Exact Half-Plane Clipped Voronoi &amp; Lloyd CVT Studio</h1>
+      <div class="sub">Click canvas to add sites &mdash; exact Sutherland-Hodgman bisector clipping + monotonic Lloyd Centroidal Voronoi relaxation!</div>
+    </div>
+    <div class="row">
+      <button id="btnStep" class="primary">Lloyd Step</button>
+      <button id="btnAuto" class="good">Auto-Relax</button>
+      <button id="btnClust">Clustered Seed</button>
+      <button id="btnRand">Random 36</button>
+    </div>
+  </header>
+
+  <div class="card">
+    <div class="kpis">
+      <div class="kpi"><div class="k">Voronoi Sites N</div><div class="v" id="kN">36</div></div>
+      <div class="kpi"><div class="k">Lloyd Iterations</div><div class="v" id="kIt">0</div></div>
+      <div class="kpi"><div class="k">Exact Area Sum</div><div class="v" id="kArea" style="color:var(--emerald)">1.000000</div></div>
+      <div class="kpi"><div class="k">Mean Centroid Drift</div><div class="v" id="kDrift" style="color:var(--amber)">0.0000</div></div>
+    </div>
+    <canvas id="cv" width="960" height="460"></canvas>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+let sites = [], iters = 0, autoId = null;
+
+function clipHP(poly, a, b, c) {
+  const out = [];
+  const n = poly.length;
+  for (let i = 0; i < n; i++) {
+    const p1 = poly[i], p2 = poly[(i + 1) % n];
+    const v1 = a * p1[0] + b * p1[1] - c, v2 = a * p2[0] + b * p2[1] - c;
+    const in1 = v1 <= 1e-10, in2 = v2 <= 1e-10;
+    if (in1 && in2) out.push(p2);
+    else if (in1 && !in2) { const t = v1 / (v1 - v2); out.push([p1[0] + t * (p2[0] - p1[0]), p1[1] + t * (p2[1] - p1[1])]); }
+    else if (!in1 && in2) { const t = v1 / (v1 - v2); out.push([p1[0] + t * (p2[0] - p1[0]), p1[1] + t * (p2[1] - p1[1])]); out.push(p2); }
+  }
+  return out;
+}
+
+function areaCentroid(poly) {
+  let a2 = 0, cx = 0, cy = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const [x0, y0] = poly[i], [x1, y1] = poly[(i + 1) % poly.length];
+    const cr = x0 * y1 - x1 * y0;
+    a2 += cr; cx += (x0 + x1) * cr; cy += (y0 + y1) * cr;
+  }
+  const area = 0.5 * a2;
+  return Math.abs(area) < 1e-12 ? { area: 0, cx: 0.5, cy: 0.5 } : { area, cx: cx / (6 * area), cy: cy / (6 * area) };
+}
+
+function computeCells() {
+  const box = [[0, 0], [1, 0], [1, 1], [0, 1]];
+  return sites.map((p, i) => {
+    let poly = box;
+    for (let j = 0; j < sites.length; j++) {
+      if (i === j) continue;
+      const q = sites[j];
+      poly = clipHP(poly, q[0] - p[0], q[1] - p[1], 0.5 * (q[0] * q[0] + q[1] * q[1] - p[0] * p[0] - p[1] * p[1]));
+      if (poly.length < 3) break;
+    }
+    return poly;
+  });
+}
+
+function render() {
+  const W = cv.width, H = cv.height;
+  ctx.fillStyle = '#050811'; ctx.fillRect(0, 0, W, H);
+  const cells = computeCells();
+  let sumA = 0, sumD = 0;
+
+  cells.forEach((poly, i) => {
+    if (poly.length < 3) return;
+    const ac = areaCentroid(poly);
+    sumA += ac.area;
+    sumD += Math.hypot(ac.cx - sites[i][0], ac.cy - sites[i][1]);
+
+    const hue = (i * 137.5) % 360;
+    ctx.fillStyle = `hsla(${hue}, 62%, 38%, 0.28)`;
+    ctx.strokeStyle = `hsla(${hue}, 78%, 62%, 0.85)`;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    poly.forEach(([x, y], k) => k ? ctx.lineTo(x * W, y * H) : ctx.moveTo(x * W, y * H));
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+
+    // Centroid vector
+    ctx.strokeStyle = 'rgba(251,191,36,0.55)'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(sites[i][0] * W, sites[i][1] * H); ctx.lineTo(ac.cx * W, ac.cy * H); ctx.stroke();
+
+    // Site dot
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath(); ctx.arc(sites[i][0] * W, sites[i][1] * H, 3.6, 0, Math.PI * 2); ctx.fill();
+  });
+
+  document.getElementById('kN').textContent = String(sites.length);
+  document.getElementById('kIt').textContent = String(iters);
+  document.getElementById('kArea').textContent = sumA.toFixed(6);
+  document.getElementById('kDrift').textContent = (sumD / Math.max(1, sites.length)).toFixed(4);
+}
+
+function lloydStep() {
+  const cells = computeCells();
+  sites = cells.map((poly, i) => {
+    const ac = areaCentroid(poly);
+    return ac.area > 1e-9 ? [ac.cx, ac.cy] : sites[i];
+  });
+  iters++;
+  render();
+}
+
+function seedRandom(clustered) {
+  stopAuto();
+  sites = []; iters = 0;
+  for (let i = 0; i < 36; i++) {
+    if (clustered) sites.push([0.32 + Math.random() * 0.36, 0.25 + Math.random() * 0.50]);
+    else sites.push([0.04 + Math.random() * 0.92, 0.04 + Math.random() * 0.92]);
+  }
+  render();
+}
+
+function stopAuto() { if (autoId) { clearInterval(autoId); autoId = null; document.getElementById('btnAuto').textContent = 'Auto-Relax'; } }
+
+cv.onclick = e => {
+  const r = cv.getBoundingClientRect();
+  sites.push([(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]);
+  render();
+};
+document.getElementById('btnStep').onclick = lloydStep;
+document.getElementById('btnAuto').onclick = e => {
+  if (autoId) stopAuto();
+  else { autoId = setInterval(lloydStep, 140); e.target.textContent = 'Stop Relax'; }
+};
+document.getElementById('btnClust').onclick = () => seedRandom(true);
+document.getElementById('btnRand').onclick = () => seedRandom(false);
+seedRandom(true);
+</script>
+</body>
+</html>

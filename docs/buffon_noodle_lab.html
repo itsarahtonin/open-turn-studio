@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Act CCXXXI — Buffon's Noodle &amp; Barbier's Theorem Floorboard Lab</title>
+<style>
+  :root {
+    --bg: #080d1a; --panel: #11182c; --border: #243356;
+    --text: #e6eefc; --muted: #8fa3c6; --accent: #38bdf8;
+    --gold: #fbbf24; --green: #34d399; --coral: #fb7185;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f4f7fb; --panel: #ffffff; --border: #d5dfee;
+      --text: #0f172a; --muted: #475569; --accent: #0284c7;
+      --gold: #d97706; --green: #059669; --coral: #e11d48;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 10px 12px; max-width: 920px; margin: 0 auto;
+    content-visibility: auto;
+  }
+  .hdr { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  h1 { font-size: 15px; font-weight: 700; }
+  .sub { font-size: 11.5px; color: var(--muted); }
+  .grid { display: grid; grid-template-columns: 1.45fr 1fr; gap: 10px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 5px;
+  }
+  .ct { font-size: 11.5px; font-weight: 600; color: var(--muted); display: flex; justify-content: space-between; }
+  canvas { width: 100%; height: 245px; display: block; border-radius: 6px; }
+  .controls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    margin-top: 8px; padding: 7px 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  }
+  button {
+    background: transparent; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 9px; font-size: 11.5px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  button.go { background: var(--green); color: #052e16; border-color: var(--green); font-weight: 700; }
+  .stats {
+    display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .stats b { color: var(--text); font-variant-numeric: tabular-nums; }
+  @media (max-width: 680px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="hdr">
+  <h1>Act CCXXXI — Buffon's Noodle &amp; Barbier's Shape-Invariant &pi; Floorboard</h1>
+  <div class="sub"><em>E[crossings] = 2L / (&pi;D)</em> regardless of noodle shape &middot; Barbier's Circle (<em>L = &pi;D</em>) ALWAYS crosses 2 seams!</div>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <div class="ct">
+      <span>Parallel Floorboards (Gold = Crosses Seam, Cyan = Safe)</span>
+      <span id="shapeBadge">Straight Needle (L = D)</span>
+    </div>
+    <canvas id="floorCv" width="500" height="245"></canvas>
+  </div>
+  <div class="card">
+    <div class="ct">
+      <span>Live &pi; Convergence vs. 3.14159</span>
+      <span id="piBadge">&pi; &approx; —</span>
+    </div>
+    <canvas id="plotCv" width="330" height="245"></canvas>
+  </div>
+</div>
+
+<div class="controls">
+  <button id="sStraight" class="active">Straight (L=1)</button>
+  <button id="sL">90&deg; L-Noodle (L=1)</button>
+  <button id="sZig">Zigzag (L=1)</button>
+  <button id="sBarbier">Barbier Circle (L=&pi;)</button>
+  <button id="btnDrop500" class="go">+500 Drops</button>
+  <button id="btnAuto" class="active">Auto-Drop</button>
+  <button id="btnClear">Clear</button>
+</div>
+
+<div class="stats">
+  <span>Drops: <b id="stDrops">0</b></span>
+  <span>Total Crossings: <b id="stCross">0</b></span>
+  <span>Mean Crossings: <b id="stMean">0.000</b></span>
+  <span>Estimated &pi;: <b id="stPi" style="color:var(--gold)">—</b> (Error: <b id="stErr">—</b>)</span>
+</div>
+
+<script>
+(() => {
+  const floorCv = document.getElementById('floorCv');
+  const fCtx = floorCv.getContext('2d');
+  const plotCv = document.getElementById('plotCv');
+  const pCtx = plotCv.getContext('2d');
+
+  const W = floorCv.width, H = floorCv.height;
+  const D = 60; // Floorboard seam spacing in px
+
+  let shape = 'straight'; // 'straight' | 'l' | 'zig' | 'barbier'
+  let autoDrop = true;
+  let visible = true;
+  let drops = 0, totalCross = 0;
+  let recent = []; // last 120 noodles drawn
+  let piHistory = []; // [{n, pi}]
+
+  const SHAPES = {
+    straight: { label: 'Straight Needle (L = 1.0 D)', L: 1.0, pts: [[-0.5, 0], [0.5, 0]] },
+    l:        { label: '90\u00B0 L-Noodle (L = 1.0 D)', L: 1.0, pts: [[-0.25, -0.25], [0.25, -0.25], [0.25, 0.25]] },
+    zig:      { label: '4-Leg Zigzag (L = 1.0 D)', L: 1.0, pts: [[-0.25, -0.10], [-0.125, 0.1165], [0.0, -0.10], [0.125, 0.1165], [0.25, -0.10]] },
+    barbier:  { label: 'Barbier Unit-Diameter Circle (L = \u03C0 D)', L: Math.PI, pts: null },
+  };
+
+  function segCross(y0, y1) {
+    const lo = Math.min(y0, y1), hi = Math.max(y0, y1);
+    return Math.floor(hi / D) - Math.floor(lo / D);
+  }
+
+  function dropOne() {
+    const cx = 36 + Math.random() * (W - 72);
+    const cy = 22 + Math.random() * (H - 44);
+    const ang = Math.random() * Math.PI * 2;
+    let c = 0;
+    let poly = null;
+    if (shape === 'barbier') {
+      // Circle of diameter D (radius D/2) ALWAYS crosses exactly 2 horizontal seams!
+      c = 2;
+    } else {
+      const base = SHAPES[shape].pts;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      poly = base.map(([lx, ly]) => [cx + (lx * ca - ly * sa) * D, cy + (lx * sa + ly * ca) * D]);
+      for (let i = 0; i < poly.length - 1; i++) c += segCross(poly[i][1], poly[i + 1][1]);
+    }
+    drops++;
+    totalCross += c;
+    recent.push({ cx, cy, poly, cross: c });
+    if (recent.length > 130) recent.shift();
+    if (drops % 10 === 0 || drops < 40) {
+      if (totalCross > 0) {
+        const piEst = (2 * SHAPES[shape].L * drops) / totalCross;
+        piHistory.push(piEst);
+        if (piHistory.length > 180) piHistory.shift();
+      }
+    }
+  }
+
+  function drawAll() {
+    const dark = !window.matchMedia('(prefers-color-scheme: light)').matches;
+    fCtx.fillStyle = dark ? '#080e1c' : '#fef3c7';
+    fCtx.fillRect(0, 0, W, H);
+
+    // Parallel floorboard seams every D pixels
+    fCtx.strokeStyle = dark ? 'rgba(148,163,184,0.34)' : 'rgba(120,53,15,0.28)';
+    fCtx.lineWidth = 1.4;
+    for (let y = D; y < H; y += D) {
+      fCtx.beginPath(); fCtx.moveTo(0, y); fCtx.lineTo(W, y); fCtx.stroke();
+    }
+
+    // Recent dropped noodles
+    for (let i = 0; i < recent.length; i++) {
+      const it = recent[i];
+      const alpha = 0.25 + 0.72 * ((i + 1) / recent.length);
+      fCtx.strokeStyle = it.cross > 0
+        ? `rgba(251, 191, 36, ${alpha.toFixed(2)})`
+        : `rgba(56, 189, 248, ${alpha.toFixed(2)})`;
+      fCtx.lineWidth = i === recent.length - 1 ? 2.4 : 1.5;
+      if (shape === 'barbier') {
+        fCtx.beginPath(); fCtx.arc(it.cx, it.cy, D * 0.5, 0, Math.PI * 2); fCtx.stroke();
+      } else if (it.poly) {
+        fCtx.beginPath();
+        fCtx.moveTo(it.poly[0][0], it.poly[0][1]);
+        for (let k = 1; k < it.poly.length; k++) fCtx.lineTo(it.poly[k][0], it.poly[k][1]);
+        fCtx.stroke();
+      }
+    }
+
+    // Right convergence plot
+    const PW = plotCv.width, PH = plotCv.height;
+    pCtx.fillStyle = dark ? '#060b16' : '#f1f5f9';
+    pCtx.fillRect(0, 0, PW, PH);
+    const padL = 34, padR = 10, padT = 18, padB = 22;
+    const pw = PW - padL - padR, ph = PH - padT - padB;
+    const yMin = 2.6, yMax = 3.7;
+    const toY = (v) => padT + ph * (1 - (Math.max(yMin, Math.min(yMax, v)) - yMin) / (yMax - yMin));
+
+    // Exact pi reference line
+    const yPi = toY(Math.PI);
+    pCtx.strokeStyle = '#34d399'; pCtx.lineWidth = 1.4; pCtx.setLineDash([4, 3]);
+    pCtx.beginPath(); pCtx.moveTo(padL, yPi); pCtx.lineTo(padL + pw, yPi); pCtx.stroke();
+    pCtx.setLineDash([]);
+
+    // History sparkline
+    if (piHistory.length > 1) {
+      pCtx.strokeStyle = '#fbbf24'; pCtx.lineWidth = 2.0;
+      pCtx.beginPath();
+      for (let i = 0; i < piHistory.length; i++) {
+        const x = padL + (i / (piHistory.length - 1)) * pw;
+        const y = toY(piHistory[i]);
+        if (i === 0) pCtx.moveTo(x, y); else pCtx.lineTo(x, y);
+      }
+      pCtx.stroke();
+    }
+
+    pCtx.fillStyle = dark ? '#93a4c8' : '#475569';
+    pCtx.font = '600 10px ui-monospace, monospace';
+    pCtx.fillText('3.7', 6, padT + 4);
+    pCtx.fillStyle = '#34d399';
+    pCtx.fillText('\u03C0', 14, yPi + 3);
+    pCtx.fillStyle = dark ? '#93a4c8' : '#475569';
+    pCtx.fillText('2.6', 6, padT + ph + 3);
+
+    // Telemetry
+    const mean = drops ? totalCross / drops : 0;
+    const piEst = totalCross > 0 ? (2 * SHAPES[shape].L * drops) / totalCross : 0;
+    document.getElementById('shapeBadge').textContent = SHAPES[shape].label;
+    document.getElementById('stDrops').textContent = drops.toLocaleString();
+    document.getElementById('stCross').textContent = totalCross.toLocaleString();
+    document.getElementById('stMean').textContent = mean.toFixed(4);
+    document.getElementById('stPi').textContent = piEst ? piEst.toFixed(5) : '\u2014';
+    document.getElementById('piBadge').textContent = piEst ? `\u03C0 \u2248 ${piEst.toFixed(4)}` : '\u03C0 \u2248 \u2014';
+    document.getElementById('stErr').textContent = piEst ? (((piEst - Math.PI) / Math.PI) * 100).toFixed(2) + '%' : '\u2014';
+  }
+
+  function resetAll() {
+    drops = 0; totalCross = 0; recent = []; piHistory = [];
+    for (let i = 0; i < 40; i++) dropOne();
+    drawAll();
+  }
+
+  function setShape(s) {
+    shape = s;
+    ['sStraight', 'sL', 'sZig', 'sBarbier'].forEach((id) => {
+      document.getElementById(id).classList.toggle('active', id.toLowerCase().slice(1) === s);
+    });
+    resetAll();
+  }
+  document.getElementById('sStraight').onclick = () => setShape('straight');
+  document.getElementById('sL').onclick = () => setShape('l');
+  document.getElementById('sZig').onclick = () => setShape('zig');
+  document.getElementById('sBarbier').onclick = () => setShape('barbier');
+  document.getElementById('btnDrop500').onclick = () => { for (let i = 0; i < 500; i++) dropOne(); drawAll(); };
+  document.getElementById('btnAuto').onclick = (e) => {
+    autoDrop = !autoDrop;
+    e.target.classList.toggle('active', autoDrop);
+  };
+  document.getElementById('btnClear').onclick = resetAll;
+
+  const io = new IntersectionObserver((entries) => {
+    visible = entries[0].isIntersecting;
+  }, { threshold: 0.05 });
+  io.observe(floorCv);
+
+  resetAll();
+  function tick() {
+    if (visible && autoDrop && drops < 25000) {
+      for (let i = 0; i < 6; i++) dropOne();
+      drawAll();
+    }
+    requestAnimationFrame(tick);
+  }
+  tick();
+})();
+</script>
+</body>
+</html>

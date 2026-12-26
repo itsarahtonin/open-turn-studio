@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,410 - Interactive 2D RANSAC Robust Line &amp; Circle Fitting vs. OLS Studio</title>
+<style>
+  :root { --bg:#080c17; --panel:#10192c; --ink:#ecf3ff; --muted:#91a7cc; --ransac:#34d399; --ols:#f43f5e; --gold:#f59e0b; --sky:#38bdf8; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:radial-gradient(circle at top,#14233f,#060a13 74%); color:var(--ink); min-height:100vh; padding:18px; }
+  .wrap { max-width:1140px; margin:0 auto; }
+  header { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:1px solid #223456; padding-bottom:12px; margin-bottom:14px; flex-wrap:wrap; gap:10px; }
+  h1 { font-size:1.34rem; color:var(--ransac); }
+  .sub { font-size:.85rem; color:var(--muted); margin-top:4px; }
+  .grid { display:grid; grid-template-columns:1fr 320px; gap:14px; }
+  @media (max-width:880px){ .grid{ grid-template-columns:1fr; } }
+  .card { background:rgba(16,25,44,.93); border:1px solid #233659; border-radius:12px; padding:14px; box-shadow:0 12px 30px rgba(0,0,0,.45); }
+  canvas { width:100%; height:auto; display:block; border-radius:8px; background:#050914; border:1px solid #1d2f52; cursor:crosshair; }
+  .ctrl { display:flex; flex-direction:column; gap:11px; }
+  label { display:flex; justify-content:space-between; font-size:.82rem; color:var(--muted); margin-bottom:4px; }
+  label strong { color:var(--ink); }
+  input[type=range] { width:100%; accent-color:var(--ransac); }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  button { background:#182642; color:var(--ink); border:1px solid #2c446e; border-radius:8px; padding:8px 10px; font-size:.8rem; font-weight:600; cursor:pointer; }
+  button:hover { border-color:var(--ransac); }
+  button.active { background:linear-gradient(135deg,#059669,#0284c7); border-color:#34d399; }
+  .metrics { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .m { background:#0b1324; border:1px solid #1d2f52; border-radius:8px; padding:8px 10px; }
+  .m .k { font-size:.69rem; color:var(--muted); text-transform:uppercase; }
+  .m .v { font-size:.96rem; font-weight:700; color:var(--ransac); margin-top:2px; font-variant-numeric:tabular-nums; }
+  .m .v.ols { color:var(--ols); }
+  .note { font-size:.77rem; color:var(--muted); line-height:1.46; background:#0b1324; border-left:3px solid var(--gold); padding:9px 10px; border-radius:6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,410: 2D RANSAC Robust Line &amp; Circle Fitting vs. Least Squares Studio</h1>
+      <div class="sub">Click anywhere to drop extra adversarial outlier points: watch crimson Least Squares buckle while emerald RANSAC locks onto the true consensus manifold.</div>
+    </div>
+    <div style="font-size:.8rem;color:var(--gold);font-weight:700;">Emerald = RANSAC | Crimson = OLS</div>
+  </header>
+  <div class="grid">
+    <div class="card">
+      <canvas id="cv" width="760" height="480"></canvas>
+    </div>
+    <div class="card ctrl">
+      <div class="btns">
+        <button id="lineBtn" class="active">Mode: Line</button>
+        <button id="circBtn">Mode: Circle</button>
+      </div>
+      <div>
+        <label><span>Outlier Fraction</span><strong id="oVal">40%</strong></label>
+        <input id="oSl" type="range" min="0" max="65" step="5" value="40">
+      </div>
+      <div>
+        <label><span>Inlier Threshold (px)</span><strong id="tVal">16 px</strong></label>
+        <input id="tSl" type="range" min="6" max="36" step="2" value="16">
+      </div>
+      <div>
+        <label><span>RANSAC Trials</span><strong id="kVal">160</strong></label>
+        <input id="kSl" type="range" min="20" max="320" step="20" value="160">
+      </div>
+      <div class="btns">
+        <button id="regenBtn">New Cloud</button>
+        <button id="refitBtn">Re-Run RANSAC</button>
+      </div>
+      <div class="metrics">
+        <div class="m"><div class="k">Consensus Inliers</div><div id="mIn" class="v">0 / 0</div></div>
+        <div class="m"><div class="k">RANSAC Error</div><div id="mRan" class="v">0.0</div></div>
+        <div class="m"><div class="k">OLS Error</div><div id="mOls" class="v ols">0.0</div></div>
+        <div class="m"><div class="k">Advantage</div><div id="mAdv" class="v" style="color:var(--gold)">1.0x</div></div>
+      </div>
+      <div class="note">
+        <strong>Breakdown Point:</strong> Ordinary Least Squares has a <code>0%</code> breakdown point (one far outlier pulls it away). RANSAC samples minimal 2-point lines or 3-point circles to survive even <code>60%+</code> gross corruption!
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+const oSl = document.getElementById('oSl'), tSl = document.getElementById('tSl'), kSl = document.getElementById('kSl');
+let mode = 'line', pts = [], trueModel = null;
+
+function randn() {
+  let u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+function generateCloud() {
+  const outPct = parseInt(oSl.value, 10) / 100;
+  const total = 150;
+  const nOut = Math.round(total * outPct);
+  const nIn = total - nOut;
+  pts = [];
+  if (mode === 'line') {
+    const m = -0.35 + Math.random() * 0.7;
+    const b = H * 0.5 - m * (W * 0.5) + (Math.random() - 0.5) * 60;
+    trueModel = { m, b };
+    for (let i = 0; i < nIn; i++) {
+      const x = 60 + Math.random() * (W - 120);
+      const y = m * x + b + randn() * 5.5;
+      pts.push({ x, y, trueIn: true });
+    }
+    for (let i = 0; i < nOut; i++) {
+      const x = 40 + Math.random() * (W - 80);
+      const y = (i % 2 === 0 ? 40 + Math.random() * 170 : H - 40 - Math.random() * 170);
+      pts.push({ x, y, trueIn: false });
+    }
+  } else {
+    const cx = W * 0.5 + (Math.random() - 0.5) * 90;
+    const cy = H * 0.5 + (Math.random() - 0.5) * 70;
+    const r = 115 + Math.random() * 45;
+    trueModel = { cx, cy, r };
+    for (let i = 0; i < nIn; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const rr = r + randn() * 4.5;
+      pts.push({ x: cx + rr * Math.cos(a), y: cy + rr * Math.sin(a), trueIn: true });
+    }
+    for (let i = 0; i < nOut; i++) {
+      pts.push({ x: 35 + Math.random() * (W - 70), y: 35 + Math.random() * (H - 70), trueIn: false });
+    }
+  }
+  runFit();
+}
+
+function fitLineOLS(arr) {
+  let sx = 0, sy = 0, sxx = 0, sxy = 0, n = arr.length;
+  for (const p of arr) { sx += p.x; sy += p.y; sxx += p.x * p.x; sxy += p.x * p.y; }
+  const den = Math.max(1e-9, n * sxx - sx * sx);
+  const m = (n * sxy - sx * sy) / den;
+  const b = (sy - m * sx) / n;
+  return { m, b };
+}
+
+function circle3(p1, p2, p3) {
+  const d = 2 * (p1.x * (p2.y - p3.y) + p2.x * (p3.y - p1.y) + p3.x * (p1.y - p2.y));
+  if (Math.abs(d) < 1e-6) return null;
+  const a2 = p1.x * p1.x + p1.y * p1.y, b2 = p2.x * p2.x + p2.y * p2.y, c2 = p3.x * p3.x + p3.y * p3.y;
+  const cx = (a2 * (p2.y - p3.y) + b2 * (p3.y - p1.y) + c2 * (p1.y - p2.y)) / d;
+  const cy = (a2 * (p3.x - p2.x) + b2 * (p1.x - p3.x) + c2 * (p2.x - p1.x)) / d;
+  const r = Math.hypot(cx - p1.x, cy - p1.y);
+  return { cx, cy, r };
+}
+
+function fitCircleKasa(arr) {
+  let sX = 0, sY = 0, sXX = 0, sYY = 0, sXY = 0, sXXX = 0, sYYY = 0, sXYY = 0, sXXY = 0;
+  const n = arr.length;
+  for (const p of arr) {
+    const x = p.x, y = p.y, xx = x * x, yy = y * y;
+    sX += x; sY += y; sXX += xx; sYY += yy; sXY += x * y;
+    sXXX += xx * x; sYYY += yy * y; sXYY += x * yy; sXXY += xx * y;
+  }
+  const C = n * sXX - sX * sX, D = n * sXY - sX * sY, E = n * sXXX + n * sXYY - (sXX + sYY) * sX;
+  const G = n * sYY - sY * sY, H2 = n * sXXY + n * sYYY - (sXX + sYY) * sY;
+  const den = 2 * (C * G - D * D);
+  if (Math.abs(den) < 1e-9) return { cx: W / 2, cy: H / 2, r: 100 };
+  const cx = (E * G - D * H2) / den, cy = (C * H2 - D * E) / den;
+  let rSum = 0;
+  for (const p of arr) rSum += Math.hypot(p.x - cx, p.y - cy);
+  return { cx, cy, r: rSum / Math.max(1, n) };
+}
+
+function runFit() {
+  const thresh = parseFloat(tSl.value), trials = parseInt(kSl.value, 10);
+  document.getElementById('oVal').textContent = oSl.value + '%';
+  document.getElementById('tVal').textContent = tSl.value + ' px';
+  document.getElementById('kVal').textContent = kSl.value;
+
+  ctx.fillStyle = '#050914';
+  ctx.fillRect(0, 0, W, H);
+  let bestInliers = [], ranModel = null, olsModel = null, ranErr = 0, olsErr = 0;
+
+  if (mode === 'line') {
+    olsModel = fitLineOLS(pts);
+    for (let t = 0; t < trials; t++) {
+      const i = Math.floor(Math.random() * pts.length), j = Math.floor(Math.random() * pts.length);
+      if (i === j) continue;
+      const dx = pts[j].x - pts[i].x, dy = pts[j].y - pts[i].y, norm = Math.hypot(dx, dy);
+      if (norm < 1) continue;
+      const a = -dy / norm, b = dx / norm, c = -(a * pts[i].x + b * pts[i].y);
+      const inl = pts.filter((p) => Math.abs(a * p.x + b * p.y + c) <= thresh);
+      if (inl.length > bestInliers.length) bestInliers = inl;
+    }
+    ranModel = bestInliers.length >= 2 ? fitLineOLS(bestInliers) : olsModel;
+    // Measure average vertical error vs true line across canvas
+    let eR = 0, eO = 0;
+    for (let x = 60; x <= W - 60; x += 20) {
+      const yt = trueModel.m * x + trueModel.b;
+      eR += Math.abs((ranModel.m * x + ranModel.b) - yt);
+      eO += Math.abs((olsModel.m * x + olsModel.b) - yt);
+    }
+    ranErr = eR / 33; olsErr = eO / 33;
+
+    // Draw true (dashed gold), OLS (crimson), RANSAC (emerald)
+    ctx.setLineDash([6, 5]); ctx.strokeStyle = 'rgba(245,158,11,0.55)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(0, trueModel.b); ctx.lineTo(W, trueModel.m * W + trueModel.b); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = '#f43f5e'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(0, olsModel.b); ctx.lineTo(W, olsModel.m * W + olsModel.b); ctx.stroke();
+    ctx.strokeStyle = '#34d399'; ctx.lineWidth = 3.2;
+    ctx.beginPath(); ctx.moveTo(0, ranModel.b); ctx.lineTo(W, ranModel.m * W + ranModel.b); ctx.stroke();
+  } else {
+    olsModel = fitCircleKasa(pts);
+    for (let t = 0; t < trials; t++) {
+      const i = Math.floor(Math.random() * pts.length), j = Math.floor(Math.random() * pts.length), k = Math.floor(Math.random() * pts.length);
+      if (i === j || j === k || i === k) continue;
+      const c = circle3(pts[i], pts[j], pts[k]);
+      if (!c || c.r < 25 || c.r > 400) continue;
+      const inl = pts.filter((p) => Math.abs(Math.hypot(p.x - c.cx, p.y - c.cy) - c.r) <= thresh);
+      if (inl.length > bestInliers.length) bestInliers = inl;
+    }
+    ranModel = bestInliers.length >= 3 ? fitCircleKasa(bestInliers) : olsModel;
+    ranErr = Math.hypot(ranModel.cx - trueModel.cx, ranModel.cy - trueModel.cy) + Math.abs(ranModel.r - trueModel.r);
+    olsErr = Math.hypot(olsModel.cx - trueModel.cx, olsModel.cy - trueModel.cy) + Math.abs(olsModel.r - trueModel.r);
+
+    ctx.setLineDash([6, 5]); ctx.strokeStyle = 'rgba(245,158,11,0.55)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(trueModel.cx, trueModel.cy, trueModel.r, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = '#f43f5e'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(olsModel.cx, olsModel.cy, Math.max(1, olsModel.r), 0, Math.PI * 2); ctx.stroke();
+    ctx.strokeStyle = '#34d399'; ctx.lineWidth = 3.2;
+    ctx.beginPath(); ctx.arc(ranModel.cx, ranModel.cy, Math.max(1, ranModel.r), 0, Math.PI * 2); ctx.stroke();
+  }
+
+  const inSet = new Set(bestInliers);
+  for (const p of pts) {
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, inSet.has(p) ? 4.4 : 3.4, 0, Math.PI * 2);
+    ctx.fillStyle = inSet.has(p) ? '#34d399' : 'rgba(244,63,94,0.62)';
+    ctx.fill();
+  }
+
+  document.getElementById('mIn').textContent = bestInliers.length + ' / ' + pts.length;
+  document.getElementById('mRan').textContent = ranErr.toFixed(1) + ' px';
+  document.getElementById('mOls').textContent = olsErr.toFixed(1) + ' px';
+  document.getElementById('mAdv').textContent = (olsErr / Math.max(0.1, ranErr)).toFixed(1) + 'x';
+}
+
+cv.addEventListener('click', (ev) => {
+  const rect = cv.getBoundingClientRect();
+  pts.push({ x: (ev.clientX - rect.left) * (W / rect.width), y: (ev.clientY - rect.top) * (H / rect.height), trueIn: false });
+  runFit();
+});
+document.getElementById('lineBtn').addEventListener('click', (e) => {
+  mode = 'line'; e.target.classList.add('active'); document.getElementById('circBtn').classList.remove('active'); generateCloud();
+});
+document.getElementById('circBtn').addEventListener('click', (e) => {
+  mode = 'circle'; e.target.classList.add('active'); document.getElementById('lineBtn').classList.remove('active'); generateCloud();
+});
+oSl.addEventListener('input', generateCloud);
+tSl.addEventListener('input', runFit);
+kSl.addEventListener('input', runFit);
+document.getElementById('regenBtn').addEventListener('click', generateCloud);
+document.getElementById('refitBtn').addEventListener('click', runFit);
+
+generateCloud();
+</script>
+</body>
+</html>

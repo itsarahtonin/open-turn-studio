@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 837 — Marching Squares Iso-Contours &amp; Metaball Field Studio</title>
+<style>
+  :root { --bg:#050811; --panel:#0f172a; --ink:#e2e8f0; --muted:#94a3b8; --cyan:#38bdf8; --gold:#fbbf24; --pink:#f472b6; --green:#34d399; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; padding:18px; }
+  h1 { margin:0 0 4px; font-size:1.3rem; color:var(--cyan); }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .grid { display:grid; grid-template-columns:1fr 305px; gap:14px; max-width:1120px; }
+  .card { background:var(--panel); border:1px solid #1e293b; border-radius:12px; padding:14px; }
+  canvas { display:block; width:100%; border-radius:8px; background:#04070f; border:1px solid #1e293b; cursor:crosshair; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:9px 0; font-size:0.82rem; }
+  input[type=range] { width:138px; accent-color:var(--cyan); }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:10px 0; }
+  button { background:#1e293b; color:var(--ink); border:1px solid #334155; border-radius:8px; padding:8px; font-size:0.8rem; font-weight:700; cursor:pointer; }
+  button.active { background:#0284c7; border-color:#38bdf8; color:#fff; }
+  .stats { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }
+  .stat { background:#080e1c; border:1px solid #1e293b; border-radius:8px; padding:8px; }
+  .stat .k { color:var(--muted); font-size:0.68rem; text-transform:uppercase; }
+  .stat .v { font-size:0.96rem; font-weight:800; margin-top:2px; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<h1>Act DCCCXXXVII (837) — Exact Marching Squares &amp; Metaball Iso-Contour Studio</h1>
+<div class="sub">Move your cursor over the canvas to add a live gravity metaball! Exact 16-case Marching Squares extracts linearly interpolated iso-contours from <code>f(x, y) = Σ rᵢ² / ‖p − cᵢ‖²</code> at 60 fps.</div>
+
+<div class="grid">
+  <div class="card"><canvas id="cv" width="760" height="500"></canvas></div>
+  <div class="card">
+    <div class="row"><span>Grid Resolution</span><input id="res" type="range" min="18" max="68" step="2" value="44"><span id="resV">44×29</span></div>
+    <div class="row"><span>Iso Threshold τ</span><input id="iso" type="range" min="0.5" max="2.4" step="0.05" value="1.05"><span id="isoV">1.05</span></div>
+    <div class="row"><span>Contour Rings</span><input id="rings" type="range" min="1" max="5" step="1" value="3"><span id="ringsV">3</span></div>
+    <div class="btns">
+      <button id="tInterp" class="active">Linear Interp: ON</button>
+      <button id="tGrid">Show Cell Grid</button>
+      <button id="btnPause">Pause / Play</button>
+      <button id="btnAdd">+ Add Metaball</button>
+    </div>
+    <div class="stats">
+      <div class="stat"><div class="k">Active Metaballs</div><div class="v" id="stBalls">7</div></div>
+      <div class="stat"><div class="k">Contour Segments</div><div class="v" id="stSegs" style="color:var(--cyan)">—</div></div>
+      <div class="stat"><div class="k">Ambiguous Saddles</div><div class="v" id="stSad" style="color:var(--gold)">—</div></div>
+      <div class="stat"><div class="k">Frame Compute</div><div class="v" id="stMs" style="color:var(--green)">—</div></div>
+    </div>
+    <div style="margin-top:12px;font-size:0.76rem;color:var(--muted);line-height:1.45">
+      Toggle <b>Linear Interp OFF</b> to compare raw blocky midpoint Marching Squares against smooth linearly interpolated sub-pixel iso-contours, and watch saddle cases (<code>0101 / 1010</code>) disambiguate via center-value decider!
+    </div>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+
+// Edge table: edges 0=top(TL-TR), 1=right(TR-BR), 2=bottom(BR-BL), 3=left(BL-TL)
+// Bit mask: TL=8, TR=4, BR=2, BL=1
+const TABLE = [
+  [], [[3,2]], [[2,1]], [[3,1]],
+  [[0,1]], [[0,3],[1,2]], [[0,2]], [[0,3]],
+  [[0,3]], [[0,2]], [[0,1],[3,2]], [[0,1]],
+  [[3,1]], [[2,1]], [[3,2]], []
+];
+
+let balls = [
+  {x:220,y:210,vx:1.4,vy:1.1,r:62},{x:380,y:260,vx:-1.2,vy:1.3,r:68},
+  {x:540,y:220,vx:1.1,vy:-1.5,r:56},{x:300,y:340,vx:1.6,vy:-0.9,r:52},
+  {x:470,y:160,vx:-1.5,vy:-1.0,r:58},{x:610,y:340,vx:-1.1,vy:1.4,r:50},
+  {x:160,y:320,vx:1.3,vy:-1.2,r:48}
+];
+let mouse = {x:-999, y:-999, active:false};
+let useInterp = true, showGrid = false, paused = false;
+
+function fieldVal(x, y) {
+  let s = 0;
+  for (const b of balls) {
+    const dx = x - b.x, dy = y - b.y;
+    s += (b.r * b.r) / (dx*dx + dy*dy + 64);
+  }
+  if (mouse.active) {
+    const dx = x - mouse.x, dy = y - mouse.y;
+    s += (58 * 58) / (dx*dx + dy*dy + 64);
+  }
+  return s;
+}
+
+function edgePt(edge, x0, y0, cw, ch, vTL, vTR, vBR, vBL, tau) {
+  const interp = (a, b) => useInterp ? Math.max(0, Math.min(1, (tau - a) / (b - a + 1e-12))) : 0.5;
+  if (edge === 0) return [x0 + cw * interp(vTL, vTR), y0];
+  if (edge === 1) return [x0 + cw, y0 + ch * interp(vTR, vBR)];
+  if (edge === 2) return [x0 + cw * (1 - interp(vBR, vBL)), y0 + ch];
+  return [x0, y0 + ch * (1 - interp(vBL, vTL))];
+}
+
+function tick() {
+  const t0 = performance.now();
+  if (!paused) {
+    for (const b of balls) {
+      b.x += b.vx; b.y += b.vy;
+      if (b.x < 65 || b.x > W - 65) b.vx *= -1;
+      if (b.y < 65 || b.y > H - 65) b.vy *= -1;
+    }
+  }
+
+  const nx = +document.getElementById('res').value;
+  const ny = Math.round(nx * (H / W));
+  const tau0 = +document.getElementById('iso').value;
+  const nRings = +document.getElementById('rings').value;
+  document.getElementById('resV').textContent = `${nx}×${ny}`;
+  document.getElementById('isoV').textContent = tau0.toFixed(2);
+  document.getElementById('ringsV').textContent = String(nRings);
+
+  const cw = W / nx, ch = H / ny;
+  const vals = new Float32Array((nx+1)*(ny+1));
+  for (let r = 0; r <= ny; r++) {
+    const y = r * ch;
+    for (let c = 0; c <= nx; c++) vals[r*(nx+1)+c] = fieldVal(c*cw, y);
+  }
+
+  ctx.clearRect(0, 0, W, H);
+
+  if (showGrid) {
+    ctx.strokeStyle = 'rgba(51,65,85,0.35)'; ctx.lineWidth = 0.8;
+    for (let c = 0; c <= nx; c++) { ctx.beginPath(); ctx.moveTo(c*cw, 0); ctx.lineTo(c*cw, H); ctx.stroke(); }
+    for (let r = 0; r <= ny; r++) { ctx.beginPath(); ctx.moveTo(0, r*ch); ctx.lineTo(W, r*ch); ctx.stroke(); }
+  }
+
+  const ringCols = ['#38bdf8', '#34d399', '#fbbf24', '#f472b6', '#a78bfa'];
+  let segs = 0, saddles = 0;
+  for (let k = 0; k < nRings; k++) {
+    const tau = tau0 * (0.62 + 0.38 * k);
+    ctx.strokeStyle = ringCols[k % ringCols.length];
+    ctx.lineWidth = k === 1 || nRings === 1 ? 2.6 : 1.7;
+    ctx.beginPath();
+    for (let r = 0; r < ny; r++) {
+      for (let c = 0; c < nx; c++) {
+        const vTL = vals[r*(nx+1)+c], vTR = vals[r*(nx+1)+c+1];
+        const vBL = vals[(r+1)*(nx+1)+c], vBR = vals[(r+1)*(nx+1)+c+1];
+        const idx = (vTL >= tau ? 8 : 0) | (vTR >= tau ? 4 : 0) | (vBR >= tau ? 2 : 0) | (vBL >= tau ? 1 : 0);
+        if (idx === 0 || idx === 15) continue;
+        let pairs = TABLE[idx];
+        // Asymptotic decider for ambiguous saddle cases 5 (0101) and 10 (1010)
+        if (idx === 5 || idx === 10) {
+          saddles++;
+          const mid = 0.25 * (vTL + vTR + vBR + vBL);
+          if ((idx === 5 && mid < tau) || (idx === 10 && mid >= tau)) pairs = [[0,1],[3,2]];
+          else pairs = [[0,3],[1,2]];
+        }
+        for (const [e1, e2] of pairs) {
+          const [x1, y1] = edgePt(e1, c*cw, r*ch, cw, ch, vTL, vTR, vBR, vBL, tau);
+          const [x2, y2] = edgePt(e2, c*cw, r*ch, cw, ch, vTL, vTR, vBR, vBL, tau);
+          ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+          segs++;
+        }
+      }
+    }
+    ctx.stroke();
+  }
+
+  for (const b of balls) {
+    ctx.fillStyle = 'rgba(251,191,36,0.55)';
+    ctx.beginPath(); ctx.arc(b.x, b.y, 3.5, 0, Math.PI*2); ctx.fill();
+  }
+
+  document.getElementById('stBalls').textContent = String(balls.length + (mouse.active ? 1 : 0));
+  document.getElementById('stSegs').textContent = String(segs);
+  document.getElementById('stSad').textContent = String(saddles);
+  document.getElementById('stMs').textContent = (performance.now() - t0).toFixed(1) + ' ms';
+  requestAnimationFrame(tick);
+}
+
+cv.addEventListener('pointermove', e => {
+  const r = cv.getBoundingClientRect();
+  mouse.x = (e.clientX - r.left)*(W/r.width); mouse.y = (e.clientY - r.top)*(H/r.height); mouse.active = true;
+});
+cv.addEventListener('pointerleave', () => { mouse.active = false; });
+
+document.getElementById('tInterp').onclick = e => { useInterp = !useInterp; e.target.className = useInterp ? 'active' : ''; e.target.textContent = `Linear Interp: ${useInterp ? 'ON' : 'OFF'}`; };
+document.getElementById('tGrid').onclick = e => { showGrid = !showGrid; e.target.className = showGrid ? 'active' : ''; };
+document.getElementById('btnPause').onclick = () => { paused = !paused; };
+document.getElementById('btnAdd').onclick = () => {
+  if (balls.length < 16) balls.push({x:120+Math.random()*520, y:100+Math.random()*300, vx:(Math.random()-0.5)*3, vy:(Math.random()-0.5)*3, r:45+Math.random()*25});
+};
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

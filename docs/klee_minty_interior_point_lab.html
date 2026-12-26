@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 835 — Interior-Point Central Path vs. Simplex Studio</title>
+<style>
+  :root { --bg:#060a14; --panel:#0f172a; --ink:#e2e8f0; --muted:#94a3b8; --cyan:#38bdf8; --gold:#fbbf24; --green:#34d399; --rose:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; padding:18px; }
+  h1 { margin:0 0 4px; font-size:1.3rem; color:var(--cyan); }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .grid { display:grid; grid-template-columns:1fr 315px; gap:14px; max-width:1120px; }
+  .card { background:var(--panel); border:1px solid #1e293b; border-radius:12px; padding:14px; }
+  canvas { display:block; width:100%; border-radius:8px; background:#050810; border:1px solid #1e293b; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:8px 0; font-size:0.82rem; }
+  input[type=range] { width:145px; accent-color:var(--cyan); }
+  .btns { display:grid; grid-template-columns:1fr; gap:7px; margin:8px 0; }
+  button { background:#1e293b; color:var(--ink); border:1px solid #334155; border-radius:8px; padding:8px; font-size:0.8rem; font-weight:700; cursor:pointer; }
+  button.active { background:#0284c7; border-color:#38bdf8; color:#fff; }
+  .stats { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }
+  .stat { background:#080e1c; border:1px solid #1e293b; border-radius:8px; padding:8px; }
+  .stat .k { color:var(--muted); font-size:0.68rem; text-transform:uppercase; }
+  .stat .v { font-size:0.95rem; font-weight:800; margin-top:2px; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<h1>Act DCCCXXXV (835) — Interior-Point Central Path vs. Simplex Vertex Walk</h1>
+<div class="sub">Rotate the objective vector <code>c</code>! Watch the <b>emerald logarithmic-barrier Central Path</b> curve smoothly from the analytic center straight to the optimal corner while <b>rose Simplex</b> marches step-by-step around the exterior facets.</div>
+
+<div class="grid">
+  <div class="card"><canvas id="cv" width="740" height="500"></canvas></div>
+  <div class="card">
+    <div style="font-size:0.74rem;color:var(--muted);text-transform:uppercase;margin-bottom:4px">Polytope Geometry</div>
+    <div class="btns">
+      <button id="pOct" class="active">1. 8-Facet Convex Polytope</button>
+      <button id="pKM">2. Skewed Klee–Minty 2D Trap</button>
+      <button id="pHex">3. Asymmetric Jewel Hexagon</button>
+    </div>
+    <div class="row"><span>Objective Angle θ</span><input id="ang" type="range" min="0" max="360" step="2" value="42"><span id="angV">42°</span></div>
+    <div class="row"><span>Barrier Scale log₁₀(μ)</span><input id="mu" type="range" min="-3.5" max="1.2" step="0.05" value="-0.6"><span id="muV">0.25</span></div>
+
+    <div class="stats">
+      <div class="stat"><div class="k">Optimal Vertex</div><div class="v" id="stOpt" style="color:var(--gold)">—</div></div>
+      <div class="stat"><div class="k">Optimal cᵀx*</div><div class="v" id="stVal" style="color:var(--green)">—</div></div>
+      <div class="stat"><div class="k">Barrier Pt x(μ)</div><div class="v" id="stBar" style="color:var(--cyan)">—</div></div>
+      <div class="stat"><div class="k">Simplex Hops</div><div class="v" id="stHop" style="color:var(--rose)">—</div></div>
+    </div>
+
+    <div style="margin-top:12px;font-size:0.77rem;color:var(--muted);line-height:1.45">
+      Contours show the smooth logarithmic barrier potential <code>φ_μ(x) = cᵀx − μ Σ ln(bᵢ − aᵢᵀx)</code>. As <code>μ → 0</code>, the minimizer <code>x(μ)</code> glides effortlessly into the exact LP optimum!
+    </div>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+
+const POLYTOPES = {
+  oct: [
+    [-1, 0, 0], [0, -1, 0], [1, 0, 5.2], [0, 1, 4.6],
+    [1, 1, 7.6], [2, 1, 11.4], [1, 2, 10.6], [-1, 1.5, 5.6]
+  ],
+  km: [
+    [-1, 0, 0], [0, -1, 0], [1, 0, 4.4], [0.45, 1, 5.0]
+  ],
+  hex: [
+    [-1, 0, 0], [0, -1, 0], [1, -0.35, 4.8], [1, 0.85, 7.8], [0.25, 1, 5.2], [-0.5, 1, 3.8]
+  ]
+};
+
+let shape = 'oct';
+
+function polyVertices(H) {
+  const pts = [];
+  for (let i = 0; i < H.length; i++) for (let j = i+1; j < H.length; j++) {
+    const [a1, b1, c1] = H[i], [a2, b2, c2] = H[j];
+    const det = a1*b2 - a2*b1;
+    if (Math.abs(det) < 1e-9) continue;
+    const x = (c1*b2 - c2*b1)/det, y = (a1*c2 - a2*c1)/det;
+    if (H.every(([a, b, c]) => a*x + b*y <= c + 1e-7)) {
+      if (!pts.some(p => Math.hypot(p[0]-x, p[1]-y) < 1e-5)) pts.push([x, y]);
+    }
+  }
+  const cx = pts.reduce((s, p) => s + p[0], 0)/pts.length, cy = pts.reduce((s, p) => s + p[1], 0)/pts.length;
+  pts.sort((p, q) => Math.atan2(p[1]-cy, p[0]-cx) - Math.atan2(q[1]-cy, q[0]-cx));
+  return pts;
+}
+
+function barrierMin(H, cx, cy, mu, x0, y0) {
+  // Damped 2D Newton's method minimizing cx*x + cy*y - mu * sum ln(b_i - a_i^T x)
+  let x = x0, y = y0;
+  for (let it = 0; it < 35; it++) {
+    let gx = cx, gy = cy, hxx = 0, hxy = 0, hyy = 0;
+    for (const [a, b, rhs] of H) {
+      const s = rhs - a*x - b*y;
+      const is = 1 / s, is2 = is*is;
+      gx += mu * a * is; gy += mu * b * is;
+      hxx += mu * a*a * is2; hxy += mu * a*b * is2; hyy += mu * b*b * is2;
+    }
+    const det = hxx*hyy - hxy*hxy;
+    if (det < 1e-18) break;
+    const dx = -(hyy*gx - hxy*gy)/det, dy = -(-hxy*gx + hxx*gy)/det;
+    let alpha = 1.0;
+    while (alpha > 1e-6 && !H.every(([a, b, rhs]) => rhs - a*(x+alpha*dx) - b*(y+alpha*dy) > 1e-9)) alpha *= 0.5;
+    x += alpha*dx; y += alpha*dy;
+    if (Math.hypot(alpha*dx, alpha*dy) < 1e-9) break;
+  }
+  return [x, y];
+}
+
+function render() {
+  const H = POLYTOPES[shape];
+  const verts = polyVertices(H);
+  const deg = +document.getElementById('ang').value;
+  const muCur = Math.pow(10, +document.getElementById('mu').value);
+  document.getElementById('angV').textContent = deg + '°';
+  document.getElementById('muV').textContent = muCur < 0.01 ? muCur.toExponential(1) : muCur.toFixed(2);
+
+  // Minimization direction c = (-cos, -sin) so arrow points toward maximizing +cos,+sin -> minimizing c^T x
+  const th = deg * Math.PI / 180;
+  const cx = -Math.cos(th), cy = -Math.sin(th);
+
+  // Center of polygon for strictly feasible start
+  const mx = verts.reduce((s, p) => s + p[0], 0)/verts.length;
+  const my = verts.reduce((s, p) => s + p[1], 0)/verts.length;
+
+  // Trace full Central Path from analytic center (mu = 100) down to mu = 1e-4
+  const path = [];
+  let px = mx, py = my;
+  for (let k = 0; k <= 40; k++) {
+    const m = Math.pow(10, 1.8 - 5.8*(k/40));
+    [px, py] = barrierMin(H, cx, cy, m, px, py);
+    path.push([px, py, m]);
+  }
+  const barPt = barrierMin(H, cx, cy, muCur, mx, my);
+
+  // Simplex perimeter walk starting from vertex closest to (0,0)
+  let curV = 0;
+  for (let i = 1; i < verts.length; i++) if (Math.hypot(...verts[i]) < Math.hypot(...verts[curV])) curV = i;
+  const simpPath = [verts[curV]];
+  const obj = p => cx*p[0] + cy*p[1];
+  for (let guard = 0; guard < verts.length; guard++) {
+    const n1 = (curV + 1) % verts.length, n2 = (curV + verts.length - 1) % verts.length;
+    const nxt = obj(verts[n1]) < obj(verts[n2]) ? n1 : n2;
+    if (obj(verts[nxt]) < obj(verts[curV]) - 1e-8) { curV = nxt; simpPath.push(verts[curV]); }
+    else break;
+  }
+  const optV = verts[curV];
+
+  // Viewport transform
+  const W = cv.width, HH = cv.height;
+  ctx.clearRect(0, 0, W, HH);
+  const scale = 72, ox = 115, oy = HH - 70;
+  const tx = x => ox + x*scale, ty = y => oy - y*scale;
+
+  // Feasible polygon fill
+  ctx.fillStyle = 'rgba(56,189,248,0.10)'; ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.2;
+  ctx.beginPath(); verts.forEach((p, i) => i ? ctx.lineTo(tx(p[0]), ty(p[1])) : ctx.moveTo(tx(p[0]), ty(p[1]))); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+
+  // Objective direction arrow at center
+  ctx.strokeStyle = 'rgba(251,191,36,0.65)'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(tx(mx), ty(my)); ctx.lineTo(tx(mx - 1.1*cx), ty(my - 1.1*cy)); ctx.stroke();
+
+  // Simplex perimeter path (dashed rose)
+  ctx.strokeStyle = '#fb7185'; ctx.lineWidth = 3.2; ctx.setLineDash([7, 5]);
+  ctx.beginPath(); simpPath.forEach((p, i) => i ? ctx.lineTo(tx(p[0]), ty(p[1])) : ctx.moveTo(tx(p[0]), ty(p[1]))); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Central path (emerald glow)
+  ctx.strokeStyle = '#34d399'; ctx.lineWidth = 3.2;
+  ctx.beginPath(); path.forEach((p, i) => i ? ctx.lineTo(tx(p[0]), ty(p[1])) : ctx.moveTo(tx(p[0]), ty(p[1]))); ctx.stroke();
+
+  // Analytic center, current x(mu), optimal vertex
+  ctx.fillStyle = '#94a3b8'; ctx.beginPath(); ctx.arc(tx(path[0][0]), ty(path[0][1]), 5.5, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#38bdf8'; ctx.beginPath(); ctx.arc(tx(barPt[0]), ty(barPt[1]), 7.5, 0, Math.PI*2); ctx.fill();
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = '#fbbf24'; ctx.beginPath(); ctx.arc(tx(optV[0]), ty(optV[1]), 8, 0, Math.PI*2); ctx.fill();
+
+  document.getElementById('stOpt').textContent = `(${optV[0].toFixed(2)}, ${optV[1].toFixed(2)})`;
+  document.getElementById('stVal').textContent = obj(optV).toFixed(3);
+  document.getElementById('stBar').textContent = `(${barPt[0].toFixed(2)}, ${barPt[1].toFixed(2)})`;
+  document.getElementById('stHop').textContent = `${simpPath.length - 1} pivots`;
+}
+
+function setShape(s) {
+  shape = s;
+  document.getElementById('pOct').className = s==='oct' ? 'active' : '';
+  document.getElementById('pKM').className = s==='km' ? 'active' : '';
+  document.getElementById('pHex').className = s==='hex' ? 'active' : '';
+  render();
+}
+document.getElementById('pOct').onclick = () => setShape('oct');
+document.getElementById('pKM').onclick = () => setShape('km');
+document.getElementById('pHex').onclick = () => setShape('hex');
+document.getElementById('ang').oninput = render;
+document.getElementById('mu').oninput = render;
+render();
+</script>
+</body>
+</html>

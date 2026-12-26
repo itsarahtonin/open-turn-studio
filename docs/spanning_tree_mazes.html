@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wilson's Loop-Erased Uniform Spanning Tree Maze Lab</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #63b3ed;
+    --gold: #f6ad55;
+    --good: #34d399;
+    --canvas-bg: #080b10;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #2563eb;
+      --gold: #d97706;
+      --good: #059669;
+      --canvas-bg: #0d121c;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--gold); }
+  button.active {
+    background: color-mix(in srgb, var(--gold) 20%, transparent);
+    border-color: var(--gold);
+    color: var(--gold);
+  }
+  canvas {
+    width: 100%;
+    height: 280px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+  }
+  .footer {
+    margin-top: 7px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">Spanning-Tree Maze Lab: Wilson's Loop-Erased Walk vs. DFS &amp; Prim</div>
+      <div class="sub">Watch Wilson's golden random walk erase its own loops live to sample EVERY spanning tree with exact equal probability!</div>
+    </div>
+    <div class="btns">
+      <button id="btnWilson" class="active">Wilson (Uniform!)</button>
+      <button id="btnDFS">DFS (Long Snakes)</button>
+      <button id="btnPrim">Prim (Bushy)</button>
+      <button id="btnSpeed">Speed: Normal</button>
+      <button id="btnRestart">Regenerate</button>
+    </div>
+  </div>
+
+  <canvas id="cv" width="756" height="280" aria-label="Animated spanning-tree maze generator"></canvas>
+
+  <div class="footer">
+    <span id="desc">Wilson's Algorithm: unbiased uniform distribution (~29% dead ends) · DFS biases long corridors (~10% dead ends) · Prim biases bushy hubs (~36%)</span>
+    <span class="badge" id="stats">Carved: 1 / 468 · Dead Ends: 0% · Loops Erased: 0</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const btnWilson = document.getElementById('btnWilson');
+  const btnDFS = document.getElementById('btnDFS');
+  const btnPrim = document.getElementById('btnPrim');
+  const btnSpeed = document.getElementById('btnSpeed');
+  const btnRestart = document.getElementById('btnRestart');
+  const stats = document.getElementById('stats');
+
+  const COLS = 34, ROWS = 13, N = COLS * ROWS;
+  const CS = 20;
+  const OX = Math.floor((cv.width - COLS * CS) * 0.5);
+  const OY = Math.floor((cv.height - ROWS * CS) * 0.5);
+
+  const DIRS = [
+    [0, -1, 1, 4], // N: bit 1, opp S bit 4
+    [1, 0, 2, 8],  // E: bit 2, opp W bit 8
+    [0, 1, 4, 1],  // S: bit 4, opp N bit 1
+    [-1, 0, 8, 2]  // W: bit 8, opp E bit 2
+  ];
+
+  let algo = 'wilson'; // 'wilson' | 'dfs' | 'prim'
+  let speed = 2; // steps per frame
+  let inTree = new Uint8Array(N);
+  let walls = new Uint8Array(N); // bitmask of OPEN passages (1=N, 2=E, 4=S, 8=W)
+  let carved = 0;
+  let loopsErased = 0;
+  let done = false;
+  let visible = true;
+
+  // Wilson state
+  let walk = [];
+  let walkSet = new Map(); // cellIdx -> index in walk
+  let flashErased = [];
+
+  // DFS & Prim state
+  let dfsStack = [];
+  let primFrontier = [];
+
+  function idx(x, y) { return y * COLS + x; }
+
+  function neighbors(u) {
+    const x = u % COLS, y = (u / COLS) | 0;
+    const out = [];
+    for (let d = 0; d < 4; d++) {
+      const nx = x + DIRS[d][0], ny = y + DIRS[d][1];
+      if (nx >= 0 && nx < COLS && ny >= 0 && ny < ROWS) out.push([idx(nx, ny), d]);
+    }
+    return out;
+  }
+
+  function link(u, v, d) {
+    walls[u] |= DIRS[d][2];
+    walls[v] |= DIRS[d][3];
+  }
+
+  function pickUnvisited() {
+    for (let k = 0; k < 20; k++) {
+      const u = (Math.random() * N) | 0;
+      if (!inTree[u]) return u;
+    }
+    for (let u = 0; u < N; u++) if (!inTree[u]) return u;
+    return -1;
+  }
+
+  function startAlgo(name) {
+    algo = name;
+    btnWilson.classList.toggle('active', name === 'wilson');
+    btnDFS.classList.toggle('active', name === 'dfs');
+    btnPrim.classList.toggle('active', name === 'prim');
+
+    inTree.fill(0);
+    walls.fill(0);
+    carved = 1;
+    loopsErased = 0;
+    done = false;
+    walk = [];
+    walkSet.clear();
+    flashErased = [];
+    dfsStack = [];
+    primFrontier = [];
+
+    const root = idx(COLS >> 1, ROWS >> 1);
+    inTree[root] = 1;
+
+    if (algo === 'wilson') {
+      const s = pickUnvisited();
+      walk = [s];
+      walkSet.set(s, 0);
+    } else if (algo === 'dfs') {
+      dfsStack = [root];
+    } else {
+      for (const [v, d] of neighbors(root)) primFrontier.push([root, v, d]);
+    }
+    render();
+  }
+
+  function stepOnce() {
+    if (done) return;
+    if (algo === 'wilson') {
+      if (!walk.length) {
+        const s = pickUnvisited();
+        if (s === -1) { done = true; return; }
+        walk = [s];
+        walkSet.clear();
+        walkSet.set(s, 0);
+        return;
+      }
+      const cur = walk[walk.length - 1];
+      const nbs = neighbors(cur);
+      const [nxt, d] = nbs[(Math.random() * nbs.length) | 0];
+
+      if (inTree[nxt]) {
+        // Carve entire loop-erased walk into the tree!
+        walk.push(nxt);
+        for (let i = 0; i < walk.length - 1; i++) {
+          const a = walk[i], b = walk[i + 1];
+          const nb = neighbors(a).find(p => p[0] === b);
+          if (nb) link(a, b, nb[1]);
+          if (!inTree[a]) { inTree[a] = 1; carved++; }
+        }
+        walk = [];
+        walkSet.clear();
+        if (carved >= N) done = true;
+      } else if (walkSet.has(nxt)) {
+        // LOOP DETECTED! Erase everything after nxt!
+        const cut = walkSet.get(nxt);
+        flashErased = walk.slice(cut + 1);
+        for (let i = cut + 1; i < walk.length; i++) walkSet.delete(walk[i]);
+        walk.length = cut + 1;
+        loopsErased++;
+      } else {
+        walkSet.set(nxt, walk.length);
+        walk.push(nxt);
+      }
+    } else if (algo === 'dfs') {
+      while (dfsStack.length) {
+        const cur = dfsStack[dfsStack.length - 1];
+        const unvis = neighbors(cur).filter(([v]) => !inTree[v]);
+        if (unvis.length) {
+          const [nxt, d] = unvis[(Math.random() * unvis.length) | 0];
+          link(cur, nxt, d);
+          inTree[nxt] = 1;
+          carved++;
+          dfsStack.push(nxt);
+          if (carved >= N) done = true;
+          return;
+        } else {
+          dfsStack.pop();
+        }
+      }
+      done = true;
+    } else {
+      while (primFrontier.length) {
+        const k = (Math.random() * primFrontier.length) | 0;
+        const [u, v, d] = primFrontier[k];
+        primFrontier[k] = primFrontier[primFrontier.length - 1];
+        primFrontier.pop();
+        if (!inTree[v]) {
+          link(u, v, d);
+          inTree[v] = 1;
+          carved++;
+          for (const [w, wd] of neighbors(v)) if (!inTree[w]) primFrontier.push([v, w, wd]);
+          if (carved >= N) done = true;
+          return;
+        }
+      }
+      done = true;
+    }
+  }
+
+  function render() {
+    ctx.fillStyle = '#080b10';
+    ctx.fillRect(0, 0, cv.width, cv.height);
+
+    // Subtle unvisited cells
+    for (let y = 0; y < ROWS; y++) {
+      for (let x = 0; x < COLS; x++) {
+        const u = idx(x, y);
+        const rx = OX + x * CS, ry = OY + y * CS;
+        if (inTree[u]) {
+          ctx.fillStyle = done ? '#112922' : '#0f222c';
+          ctx.fillRect(rx, ry, CS, CS);
+        }
+      }
+    }
+
+    // Erased loop ghost flash (coral)
+    if (flashErased.length) {
+      ctx.fillStyle = 'rgba(248, 113, 113, 0.35)';
+      for (const u of flashErased) {
+        const x = u % COLS, y = (u / COLS) | 0;
+        ctx.fillRect(OX + x * CS + 3, OY + y * CS + 3, CS - 6, CS - 6);
+      }
+      flashErased = [];
+    }
+
+    // Active carved passages (glowing corridors!)
+    ctx.strokeStyle = done ? '#34d399' : '#38bdf8';
+    ctx.lineWidth = CS * 0.56;
+    ctx.lineCap = 'square';
+    ctx.beginPath();
+    for (let y = 0; y < ROWS; y++) {
+      for (let x = 0; x < COLS; x++) {
+        const u = idx(x, y);
+        if (!inTree[u]) continue;
+        const cx = OX + x * CS + CS * 0.5, cy = OY + y * CS + CS * 0.5;
+        if (walls[u] & 2) { ctx.moveTo(cx, cy); ctx.lineTo(cx + CS, cy); }
+        if (walls[u] & 4) { ctx.moveTo(cx, cy); ctx.lineTo(cx, cy + CS); }
+      }
+    }
+    ctx.stroke();
+
+    // Active Wilson random walk in glowing gold!
+    if (algo === 'wilson' && walk.length > 0) {
+      ctx.strokeStyle = '#f6ad55';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (let i = 0; i < walk.length; i++) {
+        const u = walk[i], x = u % COLS, y = (u / COLS) | 0;
+        const cx = OX + x * CS + CS * 0.5, cy = OY + y * CS + CS * 0.5;
+        if (i === 0) ctx.moveTo(cx, cy); else ctx.lineTo(cx, cy);
+      }
+      ctx.stroke();
+      const head = walk[walk.length - 1];
+      const hx = OX + (head % COLS) * CS + CS * 0.5;
+      const hy = OY + ((head / COLS) | 0) * CS + CS * 0.5;
+      ctx.fillStyle = '#fff7dc';
+      ctx.beginPath(); ctx.arc(hx, hy, 4.5, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Active DFS head or Prim frontier dots
+    if (algo === 'dfs' && dfsStack.length) {
+      const h = dfsStack[dfsStack.length - 1];
+      ctx.fillStyle = '#f6ad55';
+      ctx.beginPath();
+      ctx.arc(OX + (h % COLS) * CS + CS * 0.5, OY + ((h / COLS) | 0) * CS + CS * 0.5, 5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (algo === 'prim' && primFrontier.length) {
+      ctx.fillStyle = 'rgba(246, 173, 85, 0.7)';
+      for (const [, v] of primFrontier) {
+        if (!inTree[v]) {
+          ctx.fillRect(OX + (v % COLS) * CS + 6, OY + ((v / COLS) | 0) * CS + 6, CS - 12, CS - 12);
+        }
+      }
+    }
+
+    // Count dead ends (degree === 1)
+    let deadEnds = 0;
+    for (let u = 0; u < N; u++) {
+      if (!inTree[u]) continue;
+      let w = walls[u], deg = 0;
+      while (w) { w &= w - 1; deg++; }
+      if (deg === 1) deadEnds++;
+    }
+    const deadPct = carved > 1 ? (deadEnds / carved * 100).toFixed(1) : '0.0';
+    const extra = algo === 'wilson' ? ` · Loops Erased: ${loopsErased}` : '';
+    stats.textContent = `Carved: ${carved} / ${N} · Dead Ends: ${deadPct}%${extra}${done ? ' · Spanning Tree Complete!' : ''}`;
+  }
+
+  btnWilson.addEventListener('click', () => startAlgo('wilson'));
+  btnDFS.addEventListener('click', () => startAlgo('dfs'));
+  btnPrim.addEventListener('click', () => startAlgo('prim'));
+  btnRestart.addEventListener('click', () => startAlgo(algo));
+  btnSpeed.addEventListener('click', () => {
+    speed = speed === 2 ? 10 : (speed === 10 ? 1 : 2);
+    btnSpeed.textContent = `Speed: ${speed === 1 ? 'Slow' : (speed === 2 ? 'Normal' : 'Turbo')}`;
+  });
+
+  function loop() {
+    if (visible && !done) {
+      for (let k = 0; k < speed; k++) stepOnce();
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; }).observe(cv);
+  }
+
+  startAlgo('wilson');
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

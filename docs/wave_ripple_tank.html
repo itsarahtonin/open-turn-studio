@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CCCLXXVI — 2D Wave-Equation Ripple Tank &amp; Interference Lab</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --panel: #0e1628;
+    --border: #1e2d4a;
+    --text: #e6eefc;
+    --muted: #8ea4cc;
+    --cyan: #38bdf8;
+    --gold: #f59e0b;
+    --coral: #fb7185;
+    --emerald: #34d399;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at 20% 0%, #101d38 0%, var(--bg) 65%);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    padding: 18px;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+    gap: 10px; margin-bottom: 14px;
+  }
+  h1 { margin: 0; font-size: 1.35rem; letter-spacing: 0.02em; }
+  .badge {
+    font-size: 0.78rem; color: var(--cyan); background: rgba(56,189,248,0.12);
+    border: 1px solid rgba(56,189,248,0.35); padding: 3px 9px; border-radius: 999px;
+  }
+  .sub { color: var(--muted); font-size: 0.88rem; margin-top: 3px; }
+  .grid {
+    display: grid; grid-template-columns: 1fr 290px; gap: 14px; align-items: start;
+  }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px; box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+  }
+  .tank-row {
+    display: flex; gap: 8px; align-items: stretch;
+  }
+  canvas#tank {
+    width: 100%; height: auto; aspect-ratio: 220 / 150;
+    display: block; border-radius: 8px; border: 1px solid #243659;
+    cursor: crosshair; image-rendering: auto; background: #04070e;
+  }
+  canvas#screen {
+    width: 92px; min-width: 92px; height: auto; border-radius: 8px;
+    border: 1px solid #243659; background: #050912;
+  }
+  .controls { display: flex; flex-direction: column; gap: 10px; }
+  .sec-title {
+    font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.08em;
+    color: var(--muted); margin-bottom: 4px;
+  }
+  .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button {
+    background: #15223d; color: var(--text); border: 1px solid #283c63;
+    border-radius: 7px; padding: 7px 8px; font-size: 0.8rem; cursor: pointer;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  button:hover { background: #1d2f54; border-color: var(--cyan); }
+  button.active {
+    background: rgba(56,189,248,0.2); border-color: var(--cyan); color: #fff;
+    font-weight: 600;
+  }
+  .slider-row {
+    display: flex; flex-direction: column; gap: 3px; font-size: 0.8rem;
+  }
+  .slider-head { display: flex; justify-content: space-between; color: var(--muted); }
+  .slider-head span:last-child { color: var(--text); font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: var(--cyan); }
+  .stats {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 4px;
+  }
+  .stat {
+    background: #0a1020; border: 1px solid #1a2947; border-radius: 7px; padding: 6px 8px;
+  }
+  .stat .k { font-size: 0.7rem; color: var(--muted); }
+  .stat .v { font-size: 0.92rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .note {
+    font-size: 0.78rem; color: var(--muted); line-height: 1.45;
+    border-top: 1px solid var(--border); padding-top: 8px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>2D Wave-Equation Ripple Tank &amp; Interference Lab</h1>
+      <div class="sub">Live FDTD PDE solver (<em>u<sub>tt</sub> = c<sup>2</sup>&nabla;<sup>2</sup>u</em>) with 1st-order Mur absorbing walls &amp; far-field detector screen</div>
+    </div>
+    <span class="badge">Act CCCLXXVI (376)</span>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <div class="tank-row">
+        <canvas id="tank" width="220" height="150"></canvas>
+        <canvas id="screen" width="92" height="300" title="Far-Right Detector Intensity |u|^2"></canvas>
+      </div>
+      <div style="display:flex; justify-content:space-between; margin-top:8px; font-size:0.78rem; color:var(--muted);">
+        <span id="hint">Click or drag on tank to drop ripples (or switch tool to paint walls).</span>
+        <span>Right strip: Time-averaged intensity &langle;u&sup2;&rangle; at x = R</span>
+      </div>
+    </div>
+
+    <div class="card controls">
+      <div>
+        <div class="sec-title">Optical &amp; Acoustic Presets</div>
+        <div class="btn-grid">
+          <button id="p-double" class="active">Double Slit</button>
+          <button id="p-twin">Twin Sources</button>
+          <button id="p-dish">Parabolic Dish</button>
+          <button id="p-ellipse">Whispering Ellipse</button>
+          <button id="p-lens">Refractive Lens</button>
+          <button id="p-open">Open Pond</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="sec-title">Interactive Brush</div>
+        <div class="btn-grid">
+          <button id="t-drop" class="active">Drop Ripples</button>
+          <button id="t-wall">Draw Wall</button>
+          <button id="t-erase">Erase Wall</button>
+          <button id="t-clear">Clear Waves</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="sec-title">View Mode</div>
+        <div class="btn-grid">
+          <button id="v-amp" class="active">Amplitude u(x,y)</button>
+          <button id="v-int">Intensity &langle;u&sup2;&rangle;</button>
+        </div>
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>Drive Frequency &omega;</span><span id="lbl-freq">0.34 rad/step</span></div>
+        <input id="sl-freq" type="range" min="0.14" max="0.56" step="0.01" value="0.34" />
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>Slit Separation d</span><span id="lbl-sep">26 px</span></div>
+        <input id="sl-sep" type="range" min="10" max="54" step="2" value="26" />
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>Lens Index n = c₀/c</span><span id="lbl-idx">1.75</span></div>
+        <input id="sl-idx" type="range" min="1.15" max="2.40" step="0.05" value="1.75" />
+      </div>
+
+      <div class="btn-grid">
+        <button id="btn-pause">Pause</button>
+        <button id="btn-pulse">Fire Single Pulse</button>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><div class="k">Wavelength &lambda;</div><div class="v" id="st-lam">--</div></div>
+        <div class="stat"><div class="k">Detector Peak</div><div class="v" id="st-peak">--</div></div>
+        <div class="stat"><div class="k">Wave Energy</div><div class="v" id="st-eng">--</div></div>
+        <div class="stat"><div class="k">PDE Step</div><div class="v" id="st-step">0</div></div>
+      </div>
+
+      <div class="note" id="desc">
+        <strong>Young's Double Slit:</strong> A plane wave hits two narrow apertures. Constructive fringes emerge at sin(&theta;) = m&lambda;/d — slide <em>&omega;</em> or <em>d</em> to watch the interference lobes fan out live on the detector strip.
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const W = 220, H = 150, N = W * H;
+  const tankCanvas = document.getElementById('tank');
+  const tctx = tankCanvas.getContext('2d');
+  const screenCanvas = document.getElementById('screen');
+  const sctx = screenCanvas.getContext('2d');
+  const imgData = tctx.createImageData(W, H);
+  const pixels = imgData.data;
+
+  // FDTD state: u_prev, u_curr, u_next
+  let uPrev = new Float32Array(N);
+  let uCurr = new Float32Array(N);
+  let uNext = new Float32Array(N);
+  let wall = new Uint8Array(N);      // 1 = perfect reflector
+  let c2 = new Float32Array(N);      // local (c*dt/dx)^2, <= 0.25 for 2D CFL stability
+  let avgI = new Float32Array(N);    // exponentially smoothed u^2
+  let detI = new Float32Array(H);    // detector intensity at x = W - 8
+
+  const C0 = 0.46; // Courant number <= 1/sqrt(2) ~ 0.707; 0.46 is super crisp & low-dispersion
+  let preset = 'double';
+  let tool = 'drop';
+  let viewMode = 'amp';
+  let omega = 0.34;
+  let slitSep = 26;
+  let lensIndex = 1.75;
+  let paused = false;
+  let stepCount = 0;
+  let pulseFrames = 0;
+  let pointerDown = false;
+
+  const PRESET_DESC = {
+    double: "<strong>Young's Double Slit:</strong> A plane wave hits two narrow apertures. Constructive fringes satisfy sin(&theta;) = m&lambda;/d — watch the interference lobes shift live on the right detector strip.",
+    twin: "<strong>Twin Coherent Sources:</strong> Two in-phase oscillators radiate circular waves, carving crisp hyperbolic nodal lines of permanent destructive cancellation.",
+    dish: "<strong>Parabolic Acoustic Mirror:</strong> Incoming flat wavefronts bounce off y&sup2; = 4fx and collapse simultaneously onto the glowing focal point.",
+    ellipse: "<strong>Whispering Gallery Ellipse:</strong> Pulses fired at the left focus F₁ reflect off every point of the elliptical wall with identical total path length, refocusing sharply at F₂.",
+    lens: "<strong>Biconvex Refractive Lens:</strong> Wave speed drops to c₀/n inside the glass meniscus (cyan tint). The center lags behind the rims, curving flat waves into a real focal spot.",
+    open: "<strong>Open Pond:</strong> Unobstructed ripple tank with Mur absorbing borders. Click or drag to create ripples or switch to Draw Wall to build your own resonator."
+  };
+
+  function idx(x, y) { return y * W + x; }
+
+  function clearWaves() {
+    uPrev.fill(0); uCurr.fill(0); uNext.fill(0);
+    avgI.fill(0); detI.fill(0);
+    stepCount = 0;
+  }
+
+  function buildPreset(name) {
+    preset = name;
+    wall.fill(0);
+    c2.fill(C0 * C0);
+    clearWaves();
+    const cy = H * 0.5;
+
+    if (name === 'double') {
+      const bx = 68;
+      const halfGap = slitSep * 0.5;
+      const slitW = 4.5;
+      for (let y = 0; y < H; y++) {
+        const d1 = Math.abs(y - (cy - halfGap));
+        const d2 = Math.abs(y - (cy + halfGap));
+        if (d1 > slitW && d2 > slitW) {
+          wall[idx(bx, y)] = 1;
+          wall[idx(bx + 1, y)] = 1;
+          wall[idx(bx + 2, y)] = 1;
+        }
+      }
+    } else if (name === 'dish') {
+      // Parabolic mirror facing left: x = xV - (y - cy)^2 / (4 * f)
+      const xV = 192, f = 36;
+      for (let y = 12; y < H - 12; y++) {
+        const dy = y - cy;
+        const x = Math.round(xV - (dy * dy) / (4 * f));
+        if (x >= 25 && x < W - 4) {
+          for (let dx = 0; dx <= 3; dx++) {
+            if (x + dx < W) wall[idx(x + dx, y)] = 1;
+          }
+        }
+      }
+    } else if (name === 'ellipse') {
+      const cx = W * 0.5, rx = 92, ry = 62;
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const v = ((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2;
+          if (v >= 0.96 && v <= 1.07) wall[idx(x, y)] = 1;
+        }
+      }
+      pulseFrames = 14;
+    } else if (name === 'lens') {
+      // Biconvex lens centered at x = 86
+      const lx = 86, R = 95, halfT = 16;
+      const cSlow = C0 / lensIndex;
+      const c2Slow = cSlow * cSlow;
+      for (let y = 14; y < H - 14; y++) {
+        const dy = y - cy;
+        const sag = R - Math.sqrt(Math.max(0, R * R - dy * dy));
+        const thick = halfT - sag;
+        if (thick > 0) {
+          const x0 = Math.max(8, Math.floor(lx - thick));
+          const x1 = Math.min(W - 8, Math.ceil(lx + thick));
+          for (let x = x0; x <= x1; x++) c2[idx(x, y)] = c2Slow;
+        }
+      }
+    } else if (name === 'open') {
+      dropGaussian(W * 0.5, H * 0.5, 4.5, 2.2);
+    }
+
+    document.getElementById('desc').innerHTML = PRESET_DESC[name];
+    ['double','twin','dish','ellipse','lens','open'].forEach(k => {
+      document.getElementById('p-' + k).classList.toggle('active', k === name);
+    });
+  }
+
+  function dropGaussian(cx, cy, sigma, amp) {
+    const r = Math.ceil(sigma * 3);
+    const x0 = Math.max(2, Math.floor(cx - r));
+    const x1 = Math.min(W - 3, Math.ceil(cx + r));
+    const y0 = Math.max(2, Math.floor(cy - r));
+    const y1 = Math.min(H - 3, Math.ceil(cy + r));
+    const inv2s2 = 1 / (2 * sigma * sigma);
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const k = idx(x, y);
+        if (wall[k]) continue;
+        const d2 = (x - cx) ** 2 + (y - cy) ** 2;
+        const val = amp * Math.exp(-d2 * inv2s2);
+        uCurr[k] += val;
+        uPrev[k] += val;
+      }
+    }
+  }
+
+  function applySources() {
+    const t = stepCount;
+    const cy = Math.floor(H * 0.5);
+    const s = Math.sin(omega * t);
+
+    if (preset === 'double' || preset === 'dish' || preset === 'lens') {
+      // Soft tapered plane-wave line emitter at x = 14
+      const sx = 14;
+      for (let y = 6; y < H - 6; y++) {
+        const edge = Math.min(1, Math.min(y - 6, H - 7 - y) / 14);
+        const k = idx(sx, y);
+        if (!wall[k]) {
+          if (pulseFrames > 0) {
+            const env = Math.sin((Math.PI * pulseFrames) / 18);
+            uCurr[k] = 1.6 * env * edge;
+          } else {
+            uCurr[k] = 1.15 * s * edge;
+          }
+        }
+      }
+    } else if (preset === 'twin') {
+      const halfGap = Math.round(slitSep * 0.5);
+      const y1 = Math.max(8, cy - halfGap);
+      const y2 = Math.min(H - 9, cy + halfGap);
+      const sx = 52;
+      const amp = pulseFrames > 0 ? 2.8 * Math.sin((Math.PI * pulseFrames) / 18) : 2.3 * s;
+      for (const sy of [y1, y2]) {
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const k = idx(sx + dx, sy + dy);
+            if (!wall[k]) uCurr[k] = amp;
+          }
+        }
+      }
+    } else if (preset === 'ellipse') {
+      // Left focus F1: c = sqrt(rx^2 - ry^2) = sqrt(92^2 - 62^2) ~ 67.97
+      const fx = Math.round(W * 0.5 - Math.sqrt(92 * 92 - 62 * 62));
+      if (pulseFrames > 0 || (t % 95 === 0)) {
+        if (pulseFrames === 0) pulseFrames = 14;
+        const env = Math.sin((Math.PI * pulseFrames) / 14);
+        dropGaussian(fx, cy, 2.2, 0.55 * env);
+      }
+    }
+    if (pulseFrames > 0) pulseFrames--;
+  }
+
+  function stepPDE() {
+    applySources();
+    // Interior update: standard 5-point Laplacian + slight physical damping
+    for (let y = 1; y < H - 1; y++) {
+      const row = y * W;
+      for (let x = 1; x < W - 1; x++) {
+        const k = row + x;
+        if (wall[k]) {
+          uNext[k] = 0;
+          continue;
+        }
+        const lap = uCurr[k - 1] + uCurr[k + 1] + uCurr[k - W] + uCurr[k + W] - 4 * uCurr[k];
+        const val = (2 * uCurr[k] - uPrev[k] + c2[k] * lap) * 0.9992;
+        uNext[k] = val;
+        avgI[k] = avgI[k] * 0.965 + (val * val) * 0.035;
+      }
+    }
+
+    // 1st-order Mur absorbing boundary conditions on all 4 edges
+    const mu = (C0 - 1) / (C0 + 1);
+    for (let x = 1; x < W - 1; x++) {
+      // Top (y=0) & Bottom (y=H-1)
+      uNext[x] = uCurr[W + x] + mu * (uNext[W + x] - uCurr[x]);
+      const b0 = (H - 1) * W + x, b1 = (H - 2) * W + x;
+      uNext[b0] = uCurr[b1] + mu * (uNext[b1] - uCurr[b0]);
+    }
+    for (let y = 0; y < H; y++) {
+      const l0 = y * W, l1 = l0 + 1;
+      uNext[l0] = uCurr[l1] + mu * (uNext[l1] - uCurr[l0]);
+      const r0 = y * W + (W - 1), r1 = r0 - 1;
+      uNext[r0] = uCurr[r1] + mu * (uNext[r1] - uCurr[r0]);
+    }
+
+    // Rotate buffers
+    const tmp = uPrev;
+    uPrev = uCurr;
+    uCurr = uNext;
+    uNext = tmp;
+
+    // Sample far-field detector strip at x = W - 9
+    const detX = W - 9;
+    for (let y = 0; y < H; y++) {
+      const v = uCurr[idx(detX, y)];
+      detI[y] = detI[y] * 0.96 + v * v * 0.04;
+    }
+    stepCount++;
+  }
+
+  function render() {
+    const c2Base = C0 * C0;
+    let energy = 0;
+    for (let i = 0; i < N; i++) {
+      const p = i * 4;
+      if (wall[i]) {
+        pixels[p] = 148; pixels[p + 1] = 163; pixels[p + 2] = 184; pixels[p + 3] = 255;
+        continue;
+      }
+      const isLens = c2[i] < c2Base - 1e-4;
+      const u = uCurr[i];
+      energy += u * u;
+
+      let r = 5, g = 10, b = 22;
+      if (viewMode === 'amp') {
+        const a = Math.tanh(u * 1.45);
+        if (a >= 0) {
+          r = 6 + a * 75;
+          g = 14 + a * 205;
+          b = 28 + a * 227;
+        } else {
+          const m = -a;
+          r = 12 + m * 235;
+          g = 12 + m * 82;
+          b = 26 + m * 105;
+        }
+      } else {
+        const iv = Math.tanh(Math.sqrt(avgI[i]) * 2.6);
+        r = 6 + Math.pow(iv, 0.75) * 245;
+        g = 8 + Math.pow(iv, 1.35) * 205;
+        b = 18 + Math.pow(iv, 2.2) * 140;
+      }
+      if (isLens) {
+        r = r * 0.8 + 12;
+        g = g * 0.8 + 42;
+        b = Math.min(255, b * 0.82 + 64);
+      }
+      pixels[p] = r; pixels[p + 1] = g; pixels[p + 2] = b; pixels[p + 3] = 255;
+    }
+    tctx.putImageData(imgData, 0, 0);
+
+    // Annotate special focal markers on tank canvas
+    if (preset === 'ellipse') {
+      const cF = Math.sqrt(92 * 92 - 62 * 62);
+      tctx.fillStyle = '#f59e0b';
+      tctx.fillRect(Math.round(W * 0.5 - cF) - 1, Math.round(H * 0.5) - 1, 3, 3);
+      tctx.fillStyle = '#34d399';
+      tctx.fillRect(Math.round(W * 0.5 + cF) - 1, Math.round(H * 0.5) - 1, 3, 3);
+    } else if (preset === 'dish') {
+      tctx.fillStyle = '#f59e0b';
+      tctx.fillRect(192 - 36 - 1, Math.round(H * 0.5) - 1, 3, 3);
+    }
+
+    // Draw detector intensity strip
+    const sw = screenCanvas.width, sh = screenCanvas.height;
+    sctx.fillStyle = '#050912';
+    sctx.fillRect(0, 0, sw, sh);
+    let maxD = 1e-6;
+    for (let y = 0; y < H; y++) if (detI[y] > maxD) maxD = detI[y];
+    const scaleY = sh / H;
+
+    // Glow band on left edge + profile bars
+    for (let y = 0; y < H; y++) {
+      const norm = Math.min(1, detI[y] / Math.max(maxD, 0.04));
+      const py = y * scaleY;
+      const bright = Math.round(norm * 255);
+      sctx.fillStyle = `rgb(${Math.round(bright * 0.98)}, ${Math.round(bright * 0.72)}, ${Math.round(bright * 0.25)})`;
+      sctx.fillRect(0, py, 14, scaleY + 0.6);
+
+      const barW = norm * (sw - 22);
+      sctx.fillStyle = `rgba(56, 189, 248, ${0.28 + 0.72 * norm})`;
+      sctx.fillRect(18, py, barW, scaleY + 0.4);
+    }
+
+    // Telemetry
+    const lam = (2 * Math.PI * C0) / omega;
+    document.getElementById('st-lam').textContent = lam.toFixed(1) + ' px';
+    document.getElementById('st-peak').textContent = maxD.toFixed(3);
+    document.getElementById('st-eng').textContent = energy.toFixed(1);
+    document.getElementById('st-step').textContent = String(stepCount);
+  }
+
+  function handlePointer(e) {
+    const rect = tankCanvas.getBoundingClientRect();
+    const x = ((e.clientX - rect.left) / rect.width) * W;
+    const y = ((e.clientY - rect.top) / rect.height) * H;
+    if (tool === 'drop') {
+      dropGaussian(x, y, 3.0, 2.2);
+    } else {
+      const val = tool === 'wall' ? 1 : 0;
+      for (let dy = -2; dy <= 2; dy++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const xi = Math.round(x + dx), yi = Math.round(y + dy);
+          if (xi > 2 && xi < W - 3 && yi > 2 && yi < H - 3) {
+            wall[idx(xi, yi)] = val;
+            if (val) { uCurr[idx(xi, yi)] = 0; uPrev[idx(xi, yi)] = 0; }
+          }
+        }
+      }
+    }
+  }
+
+  tankCanvas.addEventListener('pointerdown', (e) => { pointerDown = true; handlePointer(e); });
+  tankCanvas.addEventListener('pointermove', (e) => { if (pointerDown) handlePointer(e); });
+  window.addEventListener('pointerup', () => { pointerDown = false; });
+
+  // Bind UI controls
+  ['double','twin','dish','ellipse','lens','open'].forEach(k => {
+    document.getElementById('p-' + k).addEventListener('click', () => buildPreset(k));
+  });
+  function setTool(t) {
+    tool = t;
+    ['drop','wall','erase'].forEach(k => {
+      document.getElementById('t-' + k).classList.toggle('active', k === t);
+    });
+    document.getElementById('hint').textContent =
+      t === 'drop' ? 'Click or drag on tank to drop ripples.' :
+      t === 'wall' ? 'Click and drag to paint reflective barriers.' :
+      'Click and drag to erase barriers.';
+  }
+  document.getElementById('t-drop').addEventListener('click', () => setTool('drop'));
+  document.getElementById('t-wall').addEventListener('click', () => setTool('wall'));
+  document.getElementById('t-erase').addEventListener('click', () => setTool('erase'));
+  document.getElementById('t-clear').addEventListener('click', clearWaves);
+
+  document.getElementById('v-amp').addEventListener('click', () => {
+    viewMode = 'amp';
+    document.getElementById('v-amp').classList.add('active');
+    document.getElementById('v-int').classList.remove('active');
+  });
+  document.getElementById('v-int').addEventListener('click', () => {
+    viewMode = 'int';
+    document.getElementById('v-int').classList.add('active');
+    document.getElementById('v-amp').classList.remove('active');
+  });
+
+  document.getElementById('sl-freq').addEventListener('input', (e) => {
+    omega = parseFloat(e.target.value);
+    document.getElementById('lbl-freq').textContent = omega.toFixed(2) + ' rad/step';
+    avgI.fill(0); detI.fill(0);
+  });
+  document.getElementById('sl-sep').addEventListener('input', (e) => {
+    slitSep = parseInt(e.target.value, 10);
+    document.getElementById('lbl-sep').textContent = slitSep + ' px';
+    if (preset === 'double' || preset === 'twin') buildPreset(preset);
+  });
+  document.getElementById('sl-idx').addEventListener('input', (e) => {
+    lensIndex = parseFloat(e.target.value);
+    document.getElementById('lbl-idx').textContent = lensIndex.toFixed(2);
+    if (preset === 'lens') buildPreset('lens');
+  });
+  document.getElementById('btn-pause').addEventListener('click', (e) => {
+    paused = !paused;
+    e.target.textContent = paused ? 'Resume' : 'Pause';
+  });
+  document.getElementById('btn-pulse').addEventListener('click', () => {
+    clearWaves();
+    pulseFrames = 16;
+  });
+
+  buildPreset('double');
+  // Pre-warm 60 steps so Double Slit fringes are alive immediately on open
+  for (let i = 0; i < 60; i++) stepPDE();
+
+  function tick() {
+    if (!paused) {
+      stepPDE();
+      stepPDE();
+    }
+    render();
+    requestAnimationFrame(tick);
+  }
+  tick();
+})();
+</script>
+</body>
+</html>

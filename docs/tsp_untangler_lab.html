@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TSP 2-Opt Uncrosser Observatory</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #63b3ed;
+    --good: #34d399;
+    --bad: #f87171;
+    --gold: #f6ad55;
+    --canvas-bg: #090c12;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #2563eb;
+      --good: #059669;
+      --bad: #dc2626;
+      --gold: #d97706;
+      --canvas-bg: #0f1420;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.active {
+    background: color-mix(in srgb, var(--good) 20%, transparent);
+    border-color: var(--good);
+    color: var(--good);
+  }
+  canvas {
+    width: 100%;
+    height: 274px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    cursor: crosshair;
+    touch-action: none;
+  }
+  .footer {
+    margin-top: 7px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">Euclidean TSP — Live 2-Opt Edge Uncrosser</div>
+      <div class="sub">Click empty space to add a city · drag any city · watch coral edge crossings snap open into a clean tour</div>
+    </div>
+    <div class="btns">
+      <button id="btn2Opt" class="primary">Animate 2-Opt</button>
+      <button id="btnStep">Step +1 Swap</button>
+      <button id="btnInit">Init: Random</button>
+      <button id="btnMap">New Map</button>
+      <button id="btnLayout">Layout: Scatter</button>
+    </div>
+  </div>
+
+  <canvas id="cv" width="756" height="274" aria-label="Interactive Traveling Salesman 2-Opt visualizer"></canvas>
+
+  <div class="footer">
+    <span>By the triangle inequality, any two crossing Euclidean tour edges can ALWAYS be swapped to strictly shorten the loop!</span>
+    <span class="badge" id="stats">Cities: 34 · Length: 0 · Swaps: 0</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const btn2Opt = document.getElementById('btn2Opt');
+  const btnStep = document.getElementById('btnStep');
+  const btnInit = document.getElementById('btnInit');
+  const btnMap = document.getElementById('btnMap');
+  const btnLayout = document.getElementById('btnLayout');
+  const stats = document.getElementById('stats');
+
+  const W = cv.width, H = cv.height;
+  const LAYOUTS = ['Scatter', 'Clusters', 'Twin Rings'];
+  const INITS = ['Random', 'Nearest-Neighbor', 'MST DFS'];
+  let layoutIdx = 0;
+  let initIdx = 0;
+
+  let cities = [];
+  let tour = [];
+  let swaps = 0;
+  let animating = false;
+  let highlight = null; // { i, j } next swap pair
+  let dragCity = -1;
+  let visible = true;
+  let tickCnt = 0;
+
+  function dist(a, b) {
+    return Math.hypot(cities[a].x - cities[b].x, cities[a].y - cities[b].y);
+  }
+
+  function tourLength() {
+    let s = 0;
+    for (let i = 0; i < tour.length; i++) s += dist(tour[i], tour[(i + 1) % tour.length]);
+    return s;
+  }
+
+  function generateCities() {
+    cities = [];
+    const pad = 28;
+    if (layoutIdx === 0) {
+      for (let i = 0; i < 34; i++) {
+        cities.push({ x: pad + Math.random() * (W - 2 * pad), y: pad + Math.random() * (H - 2 * pad) });
+      }
+    } else if (layoutIdx === 1) {
+      const centers = [[165, 86], [590, 88], [380, 140], [185, 206], [575, 204]];
+      for (const [cx, cy] of centers) {
+        for (let k = 0; k < 7; k++) {
+          const a = Math.random() * Math.PI * 2;
+          const r = 12 + Math.random() * 44;
+          cities.push({
+            x: Math.max(pad, Math.min(W - pad, cx + Math.cos(a) * r)),
+            y: Math.max(pad, Math.min(H - pad, cy + Math.sin(a) * r))
+          });
+        }
+      }
+    } else {
+      for (let k = 0; k < 18; k++) {
+        const a = (k / 18) * Math.PI * 2 + 0.08;
+        cities.push({ x: W * 0.5 + Math.cos(a) * 240, y: H * 0.5 + Math.sin(a) * 102 });
+      }
+      for (let k = 0; k < 14; k++) {
+        const a = (k / 14) * Math.PI * 2;
+        cities.push({ x: W * 0.5 + Math.cos(a) * 120, y: H * 0.5 + Math.sin(a) * 52 });
+      }
+    }
+    buildInitialTour();
+  }
+
+  function buildInitialTour() {
+    const n = cities.length;
+    swaps = 0;
+    highlight = null;
+    if (initIdx === 0) {
+      tour = Array.from({ length: n }, (_, i) => i);
+      for (let i = n - 1; i > 0; i--) {
+        const j = (Math.random() * (i + 1)) | 0;
+        [tour[i], tour[j]] = [tour[j], tour[i]];
+      }
+    } else if (initIdx === 1) {
+      const seen = new Uint8Array(n);
+      tour = [0]; seen[0] = 1;
+      for (let k = 1; k < n; k++) {
+        const cur = tour[tour.length - 1];
+        let best = -1, bestD = Infinity;
+        for (let v = 0; v < n; v++) {
+          if (!seen[v]) {
+            const d = dist(cur, v);
+            if (d < bestD) { bestD = d; best = v; }
+          }
+        }
+        seen[best] = 1;
+        tour.push(best);
+      }
+    } else {
+      // Prim MST DFS
+      const inT = new Uint8Array(n);
+      const adj = Array.from({ length: n }, () => []);
+      inT[0] = 1;
+      for (let e = 0; e < n - 1; e++) {
+        let bestD = Infinity, bu = 0, bv = 0;
+        for (let u = 0; u < n; u++) {
+          if (!inT[u]) continue;
+          for (let v = 0; v < n; v++) {
+            if (!inT[v]) {
+              const d = dist(u, v);
+              if (d < bestD) { bestD = d; bu = u; bv = v; }
+            }
+          }
+        }
+        inT[bv] = 1;
+        adj[bu].push(bv);
+        adj[bv].push(bu);
+      }
+      tour = [];
+      const seen = new Uint8Array(n);
+      const dfs = (u) => {
+        seen[u] = 1; tour.push(u);
+        for (const v of adj[u]) if (!seen[v]) dfs(v);
+      };
+      dfs(0);
+    }
+    highlight = findBest2Opt();
+    render();
+  }
+
+  function findBest2Opt() {
+    const n = tour.length;
+    let bestGain = 1e-6;
+    let bestPair = null;
+    for (let i = 0; i < n - 1; i++) {
+      const a = tour[i], b = tour[i + 1];
+      for (let j = i + 2; j < n; j++) {
+        if (i === 0 && j === n - 1) continue;
+        const c = tour[j], d = tour[(j + 1) % n];
+        const gain = (dist(a, b) + dist(c, d)) - (dist(a, c) + dist(b, d));
+        if (gain > bestGain) {
+          bestGain = gain;
+          bestPair = { i, j, gain };
+        }
+      }
+    }
+    return bestPair;
+  }
+
+  function apply2OptStep() {
+    const pair = highlight || findBest2Opt();
+    if (!pair) {
+      animating = false;
+      btn2Opt.textContent = '2-Opt Complete ✓';
+      btn2Opt.classList.add('active');
+      highlight = null;
+      render();
+      return false;
+    }
+    // Reverse tour[i+1 .. j]
+    let l = pair.i + 1, r = pair.j;
+    while (l < r) {
+      const tmp = tour[l]; tour[l] = tour[r]; tour[r] = tmp;
+      l++; r--;
+    }
+    swaps++;
+    highlight = findBest2Opt();
+    if (!highlight) {
+      animating = false;
+      btn2Opt.textContent = '2-Opt Complete ✓';
+      btn2Opt.classList.add('active');
+    }
+    render();
+    return true;
+  }
+
+  function render() {
+    ctx.fillStyle = '#090c12';
+    ctx.fillRect(0, 0, W, H);
+
+    const n = tour.length;
+    const done = !highlight;
+
+    // Tour edges
+    for (let k = 0; k < n; k++) {
+      const u = tour[k], v = tour[(k + 1) % n];
+      const isBad = highlight && (k === highlight.i || k === highlight.j);
+      ctx.strokeStyle = isBad ? '#f87171' : (done ? '#34d399' : '#63b3ed');
+      ctx.lineWidth = isBad ? 2.8 : 1.7;
+      ctx.beginPath();
+      ctx.moveTo(cities[u].x, cities[u].y);
+      ctx.lineTo(cities[v].x, cities[v].y);
+      ctx.stroke();
+    }
+
+    // Preview proposed replacement edges in dashed emerald!
+    if (highlight) {
+      const a = tour[highlight.i], b = tour[highlight.i + 1];
+      const c = tour[highlight.j], d = tour[(highlight.j + 1) % n];
+      ctx.save();
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      ctx.moveTo(cities[a].x, cities[a].y); ctx.lineTo(cities[c].x, cities[c].y);
+      ctx.moveTo(cities[b].x, cities[b].y); ctx.lineTo(cities[d].x, cities[d].y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // City dots
+    for (let i = 0; i < cities.length; i++) {
+      ctx.fillStyle = '#f6ad55';
+      ctx.beginPath();
+      ctx.arc(cities[i].x, cities[i].y, 4.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#090c12';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+
+    const len = tourLength();
+    stats.textContent = `Cities: ${n} · Tour Length: ${len.toFixed(0)} px · 2-Opt Swaps: ${swaps}${done ? ' · Zero Crossings!' : ''}`;
+  }
+
+  function pos(e) {
+    const r = cv.getBoundingClientRect();
+    return {
+      x: Math.max(12, Math.min(W - 12, (e.clientX - r.left) * (W / r.width))),
+      y: Math.max(12, Math.min(H - 12, (e.clientY - r.top) * (H / r.height)))
+    };
+  }
+
+  cv.addEventListener('pointerdown', (e) => {
+    const p = pos(e);
+    for (let i = 0; i < cities.length; i++) {
+      if (Math.hypot(p.x - cities[i].x, p.y - cities[i].y) < 12) {
+        dragCity = i;
+        cv.setPointerCapture(e.pointerId);
+        return;
+      }
+    }
+    if (cities.length < 70) {
+      cities.push({ x: p.x, y: p.y });
+      tour.push(cities.length - 1);
+      highlight = findBest2Opt();
+      btn2Opt.textContent = 'Animate 2-Opt';
+      btn2Opt.classList.remove('active');
+      render();
+    }
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (dragCity === -1) return;
+    const p = pos(e);
+    cities[dragCity].x = p.x;
+    cities[dragCity].y = p.y;
+    highlight = findBest2Opt();
+    btn2Opt.textContent = 'Animate 2-Opt';
+    btn2Opt.classList.remove('active');
+    render();
+  });
+  window.addEventListener('pointerup', () => { dragCity = -1; });
+
+  btn2Opt.addEventListener('click', () => {
+    if (!highlight) { buildInitialTour(); }
+    animating = !animating;
+    btn2Opt.textContent = animating ? 'Pause 2-Opt' : 'Animate 2-Opt';
+    btn2Opt.classList.remove('active');
+  });
+  btnStep.addEventListener('click', () => { animating = false; apply2OptStep(); });
+  btnInit.addEventListener('click', () => {
+    animating = false;
+    initIdx = (initIdx + 1) % INITS.length;
+    btnInit.textContent = `Init: ${INITS[initIdx]}`;
+    btn2Opt.textContent = 'Animate 2-Opt';
+    btn2Opt.classList.remove('active');
+    buildInitialTour();
+  });
+  btnMap.addEventListener('click', () => {
+    animating = false;
+    btn2Opt.textContent = 'Animate 2-Opt';
+    btn2Opt.classList.remove('active');
+    generateCities();
+  });
+  btnLayout.addEventListener('click', () => {
+    animating = false;
+    layoutIdx = (layoutIdx + 1) % LAYOUTS.length;
+    btnLayout.textContent = `Layout: ${LAYOUTS[layoutIdx]}`;
+    btn2Opt.textContent = 'Animate 2-Opt';
+    btn2Opt.classList.remove('active');
+    generateCities();
+  });
+
+  function loop() {
+    if (visible && animating) {
+      tickCnt++;
+      if (tickCnt % 7 === 0) apply2OptStep();
+    }
+    requestAnimationFrame(loop);
+  }
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; }).observe(cv);
+  }
+
+  generateCities();
+  animating = true;
+  btn2Opt.textContent = 'Pause 2-Opt';
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

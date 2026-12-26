@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,139 — 2D CT Radon Sinogram &amp; Ram-Lak Filtered Back-Projection Studio</title>
+<style>
+  :root { --bg:#070b14; --panel:#101729; --line:#213152; --ink:#eef2ff; --muted:#93a5c9; --cyan:#38bdf8; --emerald:#34d399; --amber:#fbbf24; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); padding:18px; display:flex; justify-content:center; }
+  .wrap { width:min(1100px,100%); display:flex; flex-direction:column; gap:14px; }
+  header { background:linear-gradient(135deg,#131e38,#0b1121); border:1px solid var(--line); border-radius:14px; padding:16px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+  h1 { margin:0; font-size:1.22rem; }
+  .sub { color:var(--muted); font-size:0.86rem; margin-top:4px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:15px; display:flex; flex-direction:column; gap:12px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  button { background:#182646; color:var(--ink); border:1px solid #324a78; border-radius:8px; padding:7px 12px; font-size:0.8rem; font-weight:600; cursor:pointer; }
+  button:hover { background:#233864; }
+  button.active { background:#0284c7; border-color:#38bdf8; }
+  .tri { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
+  @media (max-width:760px) { .tri { grid-template-columns:1fr; } }
+  .pane { background:#080d1a; border:1px solid #1e2d4d; border-radius:11px; padding:10px; text-align:center; }
+  .pane .lbl { font-size:0.78rem; color:var(--muted); font-weight:700; margin-bottom:7px; }
+  .pane canvas { width:100%; max-width:290px; aspect-ratio:1/1; image-rendering:pixelated; border-radius:7px; border:1px solid #24355a; }
+  .kpis { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; }
+  .kpi { background:#090f1e; border:1px solid #1e2d4d; border-radius:9px; padding:9px 11px; }
+  .kpi .k { font-size:0.7rem; color:var(--muted); text-transform:uppercase; }
+  .kpi .v { font-size:1.05rem; font-weight:700; margin-top:3px; color:var(--emerald); font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,139 — 2D CT Radon Sinogram &amp; Ram-Lak Filtered Back-Projection Studio</h1>
+      <div class="sub">Real-time X-ray Radon projection + Fourier Slice Ram-Lak ramp deconvolution &mdash; compare unfiltered 1/<i>r</i> blur vs exact FBP!</div>
+    </div>
+    <div class="row">
+      <button id="bSL" class="active">Shepp-Logan</button>
+      <button id="bRing">Dual Ring</button>
+      <button id="bFilt" class="active">Ram-Lak Filter: ON</button>
+    </div>
+  </header>
+
+  <div class="card">
+    <div class="row">
+      <span style="font-size:0.85rem;font-weight:700;">Projection Angles: <b id="lblAng" style="color:var(--cyan)">48</b></span>
+      <input id="slAng" type="range" min="4" max="72" step="2" value="48" style="flex:1;min-width:200px;accent-color:#38bdf8;" />
+    </div>
+    <div class="kpis">
+      <div class="kpi"><div class="k">Pearson Correlation r</div><div class="v" id="kCorr">0.000</div></div>
+      <div class="kpi"><div class="k">Reconstruction PSNR</div><div class="v" id="kPsnr" style="color:var(--cyan)">0.0 dB</div></div>
+      <div class="kpi"><div class="k">Filter Mode</div><div class="v" id="kMode" style="color:var(--amber)">Ram-Lak FFT</div></div>
+    </div>
+    <div class="tri">
+      <div class="pane"><div class="lbl">Ground-Truth Phantom (48&times;48)</div><canvas id="cPh" width="48" height="48"></canvas></div>
+      <div class="pane"><div class="lbl">X-Ray Radon Sinogram R(&theta;, t)</div><canvas id="cSi" width="48" height="48"></canvas></div>
+      <div class="pane"><div class="lbl">CT Back-Projection Reconstruction</div><canvas id="cRe" width="48" height="48"></canvas></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const N = 48;
+let phantomMode = 'sl', useFilter = true;
+
+function buildPhantom(mode) {
+  const img = new Float64Array(N * N);
+  for (let r = 0; r < N; r++) {
+    const y = -1 + (2 * r) / (N - 1);
+    for (let c = 0; c < N; c++) {
+      const x = -1 + (2 * c) / (N - 1);
+      let v = 0;
+      if (mode === 'sl') {
+        if ((x / 0.69) ** 2 + (y / 0.92) ** 2 <= 1) v += 1.0;
+        if ((x / 0.66) ** 2 + ((y + 0.02) / 0.87) ** 2 <= 1) v -= 0.78;
+        const xr1 = (x - 0.22) * 0.95 - y * 0.31, yr1 = (x - 0.22) * 0.31 + y * 0.95;
+        if ((xr1 / 0.11) ** 2 + (yr1 / 0.31) ** 2 <= 1) v -= 0.18;
+        const xr2 = (x + 0.22) * 0.95 + y * 0.31, yr2 = -(x + 0.22) * 0.31 + y * 0.95;
+        if ((xr2 / 0.16) ** 2 + (yr2 / 0.41) ** 2 <= 1) v -= 0.18;
+        if ((x / 0.21) ** 2 + ((y - 0.35) / 0.25) ** 2 <= 1) v += 0.24;
+        if ((x / 0.08) ** 2 + ((y - 0.08) / 0.08) ** 2 <= 1) v += 0.35;
+      } else {
+        const rad = Math.hypot(x, y);
+        if (rad < 0.78 && rad > 0.56) v += 0.9;
+        if (Math.hypot(x - 0.24, y + 0.12) < 0.18) v += 0.85;
+        if (Math.hypot(x + 0.25, y - 0.18) < 0.14) v += 0.65;
+      }
+      img[r * N + c] = Math.max(0, Math.min(1, v));
+    }
+  }
+  return img;
+}
+
+// Spatial Ram-Lak ramp filter kernel h[k] = 1/4 (k=0), -1/(pi^2 k^2) (odd k), 0 (even k!=0)
+function filterProj(row) {
+  const out = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    let s = 0.25 * row[i];
+    for (let j = 0; j < N; j++) {
+      const d = Math.abs(i - j);
+      if (d > 0 && (d & 1) === 1) s -= row[j] / (Math.PI * Math.PI * d * d);
+    }
+    out[i] = s;
+  }
+  return out;
+}
+
+function paint(canvas, arr, w, h, warm) {
+  canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext('2d'), im = ctx.createImageData(w, h);
+  let mx = 1e-9;
+  for (let i = 0; i < arr.length; i++) if (arr[i] > mx) mx = arr[i];
+  for (let i = 0; i < w * h; i++) {
+    const t = Math.max(0, Math.min(1, arr[i] / mx));
+    if (warm) {
+      im.data[i * 4] = Math.round(t * 255);
+      im.data[i * 4 + 1] = Math.round(Math.pow(t, 1.3) * 195);
+      im.data[i * 4 + 2] = Math.round(Math.pow(t, 2.2) * 90 + (1 - t) * 20);
+    } else {
+      const g = Math.round(t * 250);
+      im.data[i * 4] = g; im.data[i * 4 + 1] = g; im.data[i * 4 + 2] = Math.min(255, g + 14);
+    }
+    im.data[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(im, 0, 0);
+}
+
+function render() {
+  const nAng = parseInt(document.getElementById('slAng').value, 10);
+  document.getElementById('lblAng').textContent = String(nAng);
+  document.getElementById('kMode').textContent = useFilter ? 'Ram-Lak Filtered' : 'Unfiltered (1/r Blur)';
+
+  const ph = buildPhantom(phantomMode);
+  const half = (N - 1) / 2;
+  const sino = new Float64Array(nAng * N);
+  const rec = new Float64Array(N * N);
+
+  for (let a = 0; a < nAng; a++) {
+    const th = (Math.PI * a) / nAng, ct = Math.cos(th), st = Math.sin(th);
+    const row = new Float64Array(N);
+    for (let u = 0; u < N; u++) {
+      const tu = u - half;
+      let sum = 0;
+      for (let v = 0; v < N; v++) {
+        const sv = v - half;
+        const x = tu * ct - sv * st + half, y = tu * st + sv * ct + half;
+        const x0 = Math.floor(x), y0 = Math.floor(y);
+        if (x0 >= 0 && x0 < N - 1 && y0 >= 0 && y0 < N - 1) {
+          const wx = x - x0, wy = y - y0;
+          sum += (1 - wx) * (1 - wy) * ph[y0 * N + x0] + wx * (1 - wy) * ph[y0 * N + x0 + 1]
+               + (1 - wx) * wy * ph[(y0 + 1) * N + x0] + wx * wy * ph[(y0 + 1) * N + x0 + 1];
+        }
+      }
+      row[u] = sum;
+      sino[a * N + u] = sum;
+    }
+    const useRow = useFilter ? filterProj(row) : row;
+    for (let r = 0; r < N; r++) {
+      const y = r - half;
+      for (let c = 0; c < N; c++) {
+        const x = c - half;
+        const t = x * ct + y * st + half;
+        const t0 = Math.floor(t);
+        if (t0 >= 0 && t0 < N - 1) {
+          const w = t - t0;
+          rec[r * N + c] += ((1 - w) * useRow[t0] + w * useRow[t0 + 1]) * (Math.PI / nAng);
+        }
+      }
+    }
+  }
+
+  // Optimal scale + correlation/PSNR
+  let dot = 0, nn = 0, mP = 0, mR = 0;
+  for (let i = 0; i < N * N; i++) {
+    const rv = Math.max(0, rec[i]); rec[i] = rv;
+    dot += rv * ph[i]; nn += rv * rv; mP += ph[i]; mR += rv;
+  }
+  const sc = dot / (nn + 1e-12);
+  mP /= N * N; mR /= N * N;
+  let num = 0, d1 = 0, d2 = 0, mse = 0;
+  for (let i = 0; i < N * N; i++) {
+    const a = ph[i] - mP, b = rec[i] - mR;
+    num += a * b; d1 += a * a; d2 += b * b;
+    mse += (sc * rec[i] - ph[i]) ** 2;
+  }
+  const corr = num / Math.sqrt(d1 * d2 + 1e-15);
+  const psnr = 20 * Math.log10(1 / Math.sqrt(mse / (N * N) + 1e-12));
+  document.getElementById('kCorr').textContent = corr.toFixed(4);
+  document.getElementById('kPsnr').textContent = psnr.toFixed(2) + ' dB';
+
+  paint(document.getElementById('cPh'), ph, N, N, false);
+  paint(document.getElementById('cSi'), sino, N, nAng, true);
+  paint(document.getElementById('cRe'), rec, N, N, false);
+}
+
+document.getElementById('bSL').onclick = () => { phantomMode = 'sl'; document.getElementById('bSL').classList.add('active'); document.getElementById('bRing').classList.remove('active'); render(); };
+document.getElementById('bRing').onclick = () => { phantomMode = 'ring'; document.getElementById('bRing').classList.add('active'); document.getElementById('bSL').classList.remove('active'); render(); };
+document.getElementById('bFilt').onclick = e => { useFilter = !useFilter; e.target.classList.toggle('active', useFilter); e.target.textContent = 'Ram-Lak Filter: ' + (useFilter ? 'ON' : 'OFF'); render(); };
+document.getElementById('slAng').oninput = render;
+render();
+</script>
+</body>
+</html>

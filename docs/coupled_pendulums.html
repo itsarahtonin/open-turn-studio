@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Coupled Pendulums &amp; Normal-Mode Energy Beats</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #63b3ed;
+    --gold: #f6ad55;
+    --p1: #38bdf8;
+    --p2: #f472b6;
+    --canvas-bg: #090c12;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #2563eb;
+      --gold: #d97706;
+      --p1: #0284c7;
+      --p2: #db2777;
+      --canvas-bg: #101520;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active {
+    background: color-mix(in srgb, var(--gold) 20%, transparent);
+    border-color: var(--gold);
+    color: var(--gold);
+  }
+  .stage {
+    display: grid;
+    grid-template-columns: 1.15fr 1fr;
+    gap: 8px;
+  }
+  @media (max-width: 580px) { .stage { grid-template-columns: 1fr; } }
+  canvas {
+    width: 100%;
+    height: 242px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+  }
+  #cvSim { cursor: grab; touch-action: none; }
+  #cvSim:active { cursor: grabbing; }
+  .controls {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 8px;
+    align-items: center;
+  }
+  .ctrl { font-size: 11px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; }
+  .ctrl-top { display: flex; justify-content: space-between; color: var(--text); font-weight: 600; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .footer {
+    margin-top: 7px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">Coupled Pendulums &amp; Normal-Mode Energy Beats</div>
+      <div class="sub">Drag either bob or pick a mode · weak coupling swaps 100% of energy back &amp; forth at ω_beat = (ω₂ − ω₁)/2</div>
+    </div>
+    <div class="btns">
+      <button id="btnBeat" class="active">Beat Transfer</button>
+      <button id="btnSym">In-Phase (ω₁)</button>
+      <button id="btnAnti">Anti-Phase (ω₂)</button>
+      <button id="btnPause">Pause</button>
+    </div>
+  </div>
+
+  <div class="stage">
+    <canvas id="cvSim" width="400" height="242" aria-label="Animated spring-coupled pendulums"></canvas>
+    <canvas id="cvScope" width="348" height="242" aria-label="Dual pendulum waveform oscilloscope"></canvas>
+  </div>
+
+  <div class="controls">
+    <div class="ctrl">
+      <div class="ctrl-top"><span>Spring Coupling (k)</span><span id="vk">1.40</span></div>
+      <input id="slk" type="range" min="0.25" max="6.0" step="0.05" value="1.40">
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-top"><span>Energy Split (Left Blue / Right Pink)</span><span id="vE">100% / 0%</span></div>
+      <div style="height:8px;border-radius:99px;overflow:hidden;background:#1e2638;display:flex;">
+        <div id="barL" style="background:#38bdf8;width:50%;"></div>
+        <div id="barS" style="background:#f6ad55;width:0%;"></div>
+        <div id="barR" style="background:#f472b6;width:50%;"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span>Beat Transfer = exact 50/50 sum of Symmetric (in-phase) + Antisymmetric (anti-phase) normal modes!</span>
+    <span class="badge" id="stats">ω₁ = 3.16 · ω₂ = 3.58 · Beat Period: 15.1 s</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cvS = document.getElementById('cvSim');
+  const ctxS = cvS.getContext('2d');
+  const cvO = document.getElementById('cvScope');
+  const ctxO = cvO.getContext('2d');
+  const btnBeat = document.getElementById('btnBeat');
+  const btnSym = document.getElementById('btnSym');
+  const btnAnti = document.getElementById('btnAnti');
+  const btnPause = document.getElementById('btnPause');
+  const slk = document.getElementById('slk');
+  const vk = document.getElementById('vk');
+  const vE = document.getElementById('vE');
+  const barL = document.getElementById('barL');
+  const barS = document.getElementById('barS');
+  const barR = document.getElementById('barR');
+  const stats = document.getElementById('stats');
+
+  const gOverL = 10.0; // omega1 = sqrt(10) ~ 3.162 rad/s
+  let kCouple = 1.40;
+  let th1 = 0.44, w1 = 0;
+  let th2 = 0.0, w2 = 0;
+  let hist1 = [], hist2 = [];
+  let paused = false;
+  let dragBob = 0; // 0 = none, 1 = left, 2 = right
+  let visible = true;
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  const PIV_Y = 34, L_PX = 160;
+  const PIV1_X = 128, PIV2_X = 272;
+
+  function setPreset(mode) {
+    hist1 = []; hist2 = [];
+    btnBeat.classList.toggle('active', mode === 'beat');
+    btnSym.classList.toggle('active', mode === 'sym');
+    btnAnti.classList.toggle('active', mode === 'anti');
+    if (mode === 'beat') { th1 = 0.46; w1 = 0; th2 = 0.0; w2 = 0; }
+    else if (mode === 'sym') { th1 = 0.38; w1 = 0; th2 = 0.38; w2 = 0; }
+    else { th1 = 0.38; w1 = 0; th2 = -0.38; w2 = 0; }
+  }
+
+  function stepRK4(dt) {
+    const deriv = (a1, v1, a2, v2) => [
+      v1,
+      -gOverL * Math.sin(a1) - kCouple * (a1 - a2),
+      v2,
+      -gOverL * Math.sin(a2) - kCouple * (a2 - a1)
+    ];
+    const k1 = deriv(th1, w1, th2, w2);
+    const k2 = deriv(th1 + 0.5 * dt * k1[0], w1 + 0.5 * dt * k1[1], th2 + 0.5 * dt * k1[2], w2 + 0.5 * dt * k1[3]);
+    const k3 = deriv(th1 + 0.5 * dt * k2[0], w1 + 0.5 * dt * k2[1], th2 + 0.5 * dt * k2[2], w2 + 0.5 * dt * k2[3]);
+    const k4 = deriv(th1 + dt * k3[0], w1 + dt * k3[1], th2 + dt * k3[2], w2 + dt * k3[3]);
+    th1 += (dt / 6) * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]);
+    w1 += (dt / 6) * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1]);
+    th2 += (dt / 6) * (k1[2] + 2 * k2[2] + 2 * k3[2] + k4[2]);
+    w2 += (dt / 6) * (k1[3] + 2 * k2[3] + 2 * k3[3] + k4[3]);
+  }
+
+  function bobPos(pivX, th) {
+    return { x: pivX + Math.sin(th) * L_PX, y: PIV_Y + Math.cos(th) * L_PX };
+  }
+
+  function drawSpring(x1, y1, x2, y2, coils, amp) {
+    const dx = x2 - x1, dy = y2 - y1;
+    const dist = Math.hypot(dx, dy) || 1;
+    const ux = dx / dist, uy = dy / dist;
+    const nx = -uy, ny = ux;
+    ctxS.beginPath();
+    ctxS.moveTo(x1, y1);
+    const lead = 12;
+    ctxS.lineTo(x1 + ux * lead, y1 + uy * lead);
+    const body = Math.max(8, dist - 2 * lead);
+    for (let i = 1; i <= coils * 2; i++) {
+      const f = i / (coils * 2);
+      const side = (i % 2 === 1 ? 1 : -1) * amp;
+      const px = x1 + ux * (lead + f * body) + nx * side;
+      const py = y1 + uy * (lead + f * body) + ny * side;
+      ctxS.lineTo(px, py);
+    }
+    ctxS.lineTo(x2, y2);
+    ctxS.stroke();
+  }
+
+  function render() {
+    const W = cvS.width, H = cvS.height;
+    ctxS.fillStyle = '#090c12';
+    ctxS.fillRect(0, 0, W, H);
+
+    // Top support beam
+    ctxS.strokeStyle = '#334155';
+    ctxS.lineWidth = 4;
+    ctxS.beginPath();
+    ctxS.moveTo(46, PIV_Y); ctxS.lineTo(W - 46, PIV_Y);
+    ctxS.stroke();
+
+    const b1 = bobPos(PIV1_X, th1);
+    const b2 = bobPos(PIV2_X, th2);
+
+    // Spring attachment at 62% down rods
+    const s1x = PIV1_X + (b1.x - PIV1_X) * 0.62;
+    const s1y = PIV_Y + (b1.y - PIV_Y) * 0.62;
+    const s2x = PIV2_X + (b2.x - PIV2_X) * 0.62;
+    const s2y = PIV_Y + (b2.y - PIV_Y) * 0.62;
+    const stretch = Math.abs(th1 - th2);
+    ctxS.strokeStyle = stretch > 0.35 ? '#fbbf24' : '#f6ad55';
+    ctxS.lineWidth = 2.0;
+    drawSpring(s1x, s1y, s2x, s2y, 9, 7);
+
+    // Pendulum rods & bobs
+    const drawPend = (px, bob, col, label) => {
+      ctxS.strokeStyle = '#94a3b8';
+      ctxS.lineWidth = 2.2;
+      ctxS.beginPath();
+      ctxS.moveTo(px, PIV_Y); ctxS.lineTo(bob.x, bob.y);
+      ctxS.stroke();
+
+      ctxS.fillStyle = '#cbd5e1';
+      ctxS.beginPath();
+      ctxS.arc(px, PIV_Y, 4, 0, Math.PI * 2);
+      ctxS.fill();
+
+      ctxS.fillStyle = col;
+      ctxS.beginPath();
+      ctxS.arc(bob.x, bob.y, 14, 0, Math.PI * 2);
+      ctxS.fill();
+      ctxS.strokeStyle = '#fff';
+      ctxS.lineWidth = 1.5;
+      ctxS.stroke();
+
+      ctxS.fillStyle = '#090c12';
+      ctxS.font = 'bold 11px system-ui, sans-serif';
+      ctxS.textAlign = 'center';
+      ctxS.textBaseline = 'middle';
+      ctxS.fillText(label, bob.x, bob.y + 0.5);
+    };
+
+    drawPend(PIV1_X, b1, '#38bdf8', '1');
+    drawPend(PIV2_X, b2, '#f472b6', '2');
+
+    // Oscilloscope right pane
+    const OW = cvO.width, OH = cvO.height;
+    ctxO.fillStyle = '#090c12';
+    ctxO.fillRect(0, 0, OW, OH);
+
+    const drawTrace = (arr, yMid, col, title) => {
+      ctxO.strokeStyle = '#1e293b';
+      ctxO.lineWidth = 1;
+      ctxO.beginPath();
+      ctxO.moveTo(12, yMid); ctxO.lineTo(OW - 12, yMid);
+      ctxO.stroke();
+
+      ctxO.fillStyle = col;
+      ctxO.font = 'bold 10.5px system-ui, sans-serif';
+      ctxO.textAlign = 'left';
+      ctxO.fillText(title, 14, yMid - 42);
+
+      if (arr.length < 2) return;
+      ctxO.strokeStyle = col;
+      ctxO.lineWidth = 2.0;
+      ctxO.beginPath();
+      for (let i = 0; i < arr.length; i++) {
+        const x = 12 + (i / 280) * (OW - 24);
+        const y = yMid - arr[i] * 78;
+        if (i === 0) ctxO.moveTo(x, y); else ctxO.lineTo(x, y);
+      }
+      ctxO.stroke();
+    };
+
+    drawTrace(hist1, 68, '#38bdf8', 'Bob 1 Angle θ₁(t)');
+    drawTrace(hist2, 182, '#f472b6', 'Bob 2 Angle θ₂(t)');
+
+    // Energy calculation
+    const e1 = 0.5 * w1 * w1 + gOverL * (1 - Math.cos(th1));
+    const e2 = 0.5 * w2 * w2 + gOverL * (1 - Math.cos(th2));
+    const eS = 0.5 * kCouple * (th1 - th2) * (th1 - th2);
+    const eTot = Math.max(1e-6, e1 + e2 + eS);
+    const p1 = (e1 / eTot) * 100;
+    const pS = (eS / eTot) * 100;
+    const p2 = (e2 / eTot) * 100;
+    barL.style.width = `${p1.toFixed(1)}%`;
+    barS.style.width = `${pS.toFixed(1)}%`;
+    barR.style.width = `${p2.toFixed(1)}%`;
+    vE.textContent = `${Math.round(p1)}% / ${Math.round(p2)}%`;
+
+    const om1 = Math.sqrt(gOverL);
+    const om2 = Math.sqrt(gOverL + 2 * kCouple);
+    const tBeat = (2 * Math.PI) / Math.max(0.01, om2 - om1);
+    stats.textContent = `ω₁ = ${om1.toFixed(2)} · ω₂ = ${om2.toFixed(2)} · Full Swap Period: ${tBeat.toFixed(1)} s`;
+  }
+
+  function simCoords(e) {
+    const r = cvS.getBoundingClientRect();
+    return {
+      x: (e.clientX - r.left) * (cvS.width / r.width),
+      y: (e.clientY - r.top) * (cvS.height / r.height)
+    };
+  }
+
+  cvS.addEventListener('pointerdown', (e) => {
+    const p = simCoords(e);
+    const b1 = bobPos(PIV1_X, th1), b2 = bobPos(PIV2_X, th2);
+    if (Math.hypot(p.x - b1.x, p.y - b1.y) < 28) dragBob = 1;
+    else if (Math.hypot(p.x - b2.x, p.y - b2.y) < 28) dragBob = 2;
+    if (dragBob) {
+      w1 = 0; w2 = 0;
+      cvS.setPointerCapture(e.pointerId);
+    }
+  });
+  cvS.addEventListener('pointermove', (e) => {
+    if (!dragBob) return;
+    const p = simCoords(e);
+    const pivX = dragBob === 1 ? PIV1_X : PIV2_X;
+    const ang = Math.max(-0.85, Math.min(0.85, Math.atan2(p.x - pivX, Math.max(20, p.y - PIV_Y))));
+    if (dragBob === 1) th1 = ang; else th2 = ang;
+    render();
+  });
+  window.addEventListener('pointerup', () => { dragBob = 0; });
+
+  btnBeat.addEventListener('click', () => setPreset('beat'));
+  btnSym.addEventListener('click', () => setPreset('sym'));
+  btnAnti.addEventListener('click', () => setPreset('anti'));
+  btnPause.addEventListener('click', () => {
+    paused = !paused;
+    btnPause.textContent = paused ? 'Resume' : 'Pause';
+    btnPause.classList.toggle('active', paused);
+  });
+  slk.addEventListener('input', () => {
+    kCouple = parseFloat(slk.value);
+    vk.textContent = kCouple.toFixed(2);
+  });
+
+  function loop() {
+    if (visible && !paused && !dragBob && !reducedMotion) {
+      for (let s = 0; s < 4; s++) stepRK4(0.008);
+      hist1.push(th1);
+      hist2.push(th2);
+      if (hist1.length > 280) { hist1.shift(); hist2.shift(); }
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; }).observe(cvS);
+  }
+
+  setPreset('beat');
+  for (let i = 0; i < 40; i++) {
+    stepRK4(0.016);
+    hist1.push(th1); hist2.push(th2);
+  }
+  render();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

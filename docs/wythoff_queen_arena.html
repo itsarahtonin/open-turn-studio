@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Act CLXXXIX — Wythoff's Golden Queen Arena</title>
+<style>
+  :root {
+    --bg: #0c1020; --panel: #141a30; --border: #273257;
+    --text: #e7eeff; --muted: #93a3c7; --accent: #38bdf8;
+    --gold: #fbbf24; --green: #34d399; --coral: #fb7185;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f4f6fb; --panel: #ffffff; --border: #d5dfee;
+      --text: #0f172a; --muted: #475569; --accent: #0284c7;
+      --gold: #d97706; --green: #059669; --coral: #e11d48;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 10px 12px; max-width: 900px; margin: 0 auto;
+    content-visibility: auto;
+  }
+  .hdr { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  h1 { font-size: 15px; font-weight: 700; }
+  .sub { font-size: 11.5px; color: var(--muted); }
+  .layout { display: grid; grid-template-columns: 345px 1fr; gap: 10px; align-items: start; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 9px;
+  }
+  canvas { width: 325px; height: 325px; display: block; border-radius: 6px; cursor: pointer; margin: 0 auto; }
+  .side { display: flex; flex-direction: column; gap: 8px; }
+  .status-box {
+    padding: 8px 10px; border-radius: 8px;
+    background: rgba(56,189,248,0.10); border: 1px solid var(--border);
+    font-size: 12.5px; line-height: 1.45;
+  }
+  .status-box b { color: var(--gold); }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  button {
+    background: transparent; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 5px 10px; font-size: 11.5px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  .log {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px; color: var(--muted);
+    max-height: 120px; overflow-y: auto; line-height: 1.5;
+    padding: 6px 8px; border-radius: 6px; background: rgba(0,0,0,0.18);
+  }
+  .legend { font-size: 11px; color: var(--muted); line-height: 1.45; }
+  @media (max-width: 680px) { .layout { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="hdr">
+  <h1>Act CLXXXIX — Wythoff's Golden Queen Arena</h1>
+  <div class="sub">Slide Queen Left, Down, or Diag-Down-Left to (0,0) &middot; Cold P-squares lie on <em>y = &phi;x</em> &amp; <em>y = x/&phi;</em></div>
+</div>
+
+<div class="layout">
+  <div class="card">
+    <canvas id="cv" width="360" height="360"></canvas>
+  </div>
+  <div class="card side">
+    <div class="status-box" id="statusBox">Loading...</div>
+    <div class="btn-row">
+      <button id="btnNew">New Winning Start</button>
+      <button id="btnCold">Start on Cold (9,15)</button>
+      <button id="btnHint">Hint Move</button>
+    </div>
+    <div class="btn-row">
+      <button id="btnXray" class="active">Golden &phi; X-Ray</button>
+      <button id="btnSG">Sprague–Grundy Map</button>
+    </div>
+    <div class="legend">
+      <b>Rules:</b> Click any highlighted square directly Left, Down, or Diagonally Down-Left from the Queen <b>&#9813;</b>. Landing on <b>(0, 0)</b> wins immediately!
+      <br><b>Golden Secret:</b> Every losing P-square satisfies <code>(&lfloor;k&phi;&rfloor;, &lfloor;k&phi;&sup2;&rfloor;)</code>: (0,0), (1,2), (3,5), (4,7), (6,10), (8,13), (9,15)...
+    </div>
+    <div class="log" id="moveLog"></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const SIZE = 18;
+  const PAD = 22;
+  const CELL = (cv.width - PAD * 1.4) / SIZE;
+  const PHI = (1 + Math.sqrt(5)) / 2;
+
+  // Precompute exact Sprague-Grundy nimbers G[x][y]
+  const G = Array.from({ length: SIZE }, () => new Int32Array(SIZE));
+  for (let x = 0; x < SIZE; x++) {
+    for (let y = 0; y < SIZE; y++) {
+      if (x === 0 && y === 0) continue;
+      const seen = new Uint8Array(64);
+      for (let i = 0; i < x; i++) seen[G[i][y]] = 1;
+      for (let j = 0; j < y; j++) seen[G[x][j]] = 1;
+      for (let d = 1; d <= Math.min(x, y); d++) seen[G[x - d][y - d]] = 1;
+      let m = 0;
+      while (seen[m]) m++;
+      G[x][y] = m;
+    }
+  }
+
+  let qx = 14, qy = 11;
+  let turn = 'human'; // 'human' | 'ai' | 'over'
+  let showXray = true;
+  let showSG = false;
+  let hintCell = null;
+  let hoverCell = null;
+  let history = [];
+  let aiTimer = null;
+
+  function isLegal(tx, ty) {
+    if (tx < 0 || ty < 0 || tx >= SIZE || ty >= SIZE) return false;
+    if (tx === qx && ty === qy) return false;
+    if (ty === qy && tx < qx) return true;
+    if (tx === qx && ty < qy) return true;
+    const dx = qx - tx, dy = qy - ty;
+    return dx > 0 && dx === dy;
+  }
+
+  function findWinningMove(x, y) {
+    for (let nx = 0; nx < x; nx++) if (G[nx][y] === 0) return [nx, y];
+    for (let ny = 0; ny < y; ny++) if (G[x][ny] === 0) return [x, ny];
+    for (let d = 1; d <= Math.min(x, y); d++) if (G[x - d][y - d] === 0) return [x - d, y - d];
+    return null;
+  }
+
+  function addLog(msg) {
+    history.unshift(msg);
+    document.getElementById('moveLog').innerHTML = history.slice(0, 14).join('<br>');
+  }
+
+  function setStatus(html) {
+    document.getElementById('statusBox').innerHTML = html;
+  }
+
+  function startGame(sx, sy) {
+    if (aiTimer) clearTimeout(aiTimer);
+    qx = sx; qy = sy;
+    turn = 'human';
+    hintCell = null;
+    history = [];
+    const cold = G[qx][qy] === 0;
+    addLog(`Start at (${qx}, ${qy}) — G=${G[qx][qy]} (${cold ? 'COLD P-pos' : 'WINNING N-pos'})`);
+    setStatus(
+      `Queen at <b>(${qx}, ${qy})</b> &middot; Nimber <code>G=${G[qx][qy]}</code><br>` +
+      (cold
+        ? `Cold P-position! Every move hands the AI a winning reply—try to trap a slip (or click New Winning Start).`
+        : `Your turn! There is a unique golden winning move to a Cold P-square.`)
+    );
+    draw();
+  }
+
+  function randomWinningStart() {
+    let sx, sy;
+    do {
+      sx = 9 + Math.floor(Math.random() * 9);
+      sy = 8 + Math.floor(Math.random() * 10);
+    } while (G[sx][sy] === 0 || (sx === sy && sx < 5));
+    startGame(sx, sy);
+  }
+
+  function aiReply() {
+    if (turn !== 'ai') return;
+    let move = findWinningMove(qx, qy);
+    let optimal = true;
+    if (!move) {
+      optimal = false;
+      // Stall gracefully from a cold square
+      const cands = [];
+      if (qx > 0) cands.push([qx - 1, qy]);
+      if (qy > 0) cands.push([qx, qy - 1]);
+      if (qx > 0 && qy > 0) cands.push([qx - 1, qy - 1]);
+      move = cands[Math.floor(Math.random() * cands.length)];
+    }
+    qx = move[0]; qy = move[1];
+    addLog(`AI -> (${qx}, ${qy}) ${optimal ? '[GOLDEN P-LOCK]' : '[forced off P]'}`);
+    if (qx === 0 && qy === 0) {
+      turn = 'over';
+      setStatus(`<b>AI reached (0, 0) and wins!</b> Notice how it locked onto the golden Beatty rays.`);
+    } else {
+      turn = 'human';
+      const cold = G[qx][qy] === 0;
+      setStatus(
+        `AI moved to <b>(${qx}, ${qy})</b> &middot; Nimber <code>G=${G[qx][qy]}</code><br>` +
+        (cold ? `AI trapped you on a Cold P-square! Any move leaves a winning reply.` : `Your turn — strike a golden P-square!`)
+      );
+    }
+    draw();
+  }
+
+  function cellCenter(x, y) {
+    return [PAD + (x + 0.5) * CELL, cv.height - PAD - (y + 0.5) * CELL];
+  }
+
+  function draw() {
+    const dark = !window.matchMedia('(prefers-color-scheme: light)').matches;
+    ctx.fillStyle = dark ? '#090e1c' : '#f1f5f9';
+    ctx.fillRect(0, 0, cv.width, cv.height);
+
+    // Draw board cells
+    for (let x = 0; x < SIZE; x++) {
+      for (let y = 0; y < SIZE; y++) {
+        const px = PAD + x * CELL;
+        const py = cv.height - PAD - (y + 1) * CELL;
+        const g = G[x][y];
+        const legal = turn === 'human' && isLegal(x, y);
+
+        if (showSG) {
+          const hue = (g * 29 + 195) % 360;
+          ctx.fillStyle = g === 0
+            ? (dark ? '#78350f' : '#fde68a')
+            : `hsla(${hue}, 65%, ${dark ? 30 : 75}%, 0.75)`;
+        } else {
+          const parity = (x + y) % 2 === 0;
+          ctx.fillStyle = parity
+            ? (dark ? '#131c35' : '#e2e8f0')
+            : (dark ? '#182342' : '#f8fafc');
+        }
+        ctx.fillRect(px, py, CELL - 0.6, CELL - 0.6);
+
+        if (showXray && g === 0) {
+          ctx.fillStyle = dark ? 'rgba(251,191,36,0.32)' : 'rgba(217,119,6,0.28)';
+          ctx.fillRect(px, py, CELL - 0.6, CELL - 0.6);
+          ctx.strokeStyle = dark ? '#fbbf24' : '#d97706';
+          ctx.lineWidth = 1.1;
+          ctx.strokeRect(px + 0.8, py + 0.8, CELL - 2.2, CELL - 2.2);
+        }
+
+        if (legal) {
+          ctx.fillStyle = (hoverCell && hoverCell[0] === x && hoverCell[1] === y)
+            ? 'rgba(56,189,248,0.55)'
+            : 'rgba(56,189,248,0.22)';
+          ctx.fillRect(px + 1, py + 1, CELL - 2.6, CELL - 2.6);
+        }
+
+        if (hintCell && hintCell[0] === x && hintCell[1] === y) {
+          ctx.strokeStyle = '#34d399';
+          ctx.lineWidth = 2.4;
+          ctx.strokeRect(px + 1.5, py + 1.5, CELL - 3.6, CELL - 3.6);
+        }
+
+        if (showSG) {
+          ctx.fillStyle = g === 0 ? (dark ? '#fef08a' : '#78350f') : (dark ? '#e2e8f0' : '#0f172a');
+          ctx.font = '600 9px ui-monospace, monospace';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(g), px + CELL * 0.5, py + CELL * 0.52);
+        }
+      }
+    }
+
+    // Golden-ratio rays y = phi * x and y = x / phi
+    if (showXray) {
+      const [ox, oy] = cellCenter(0, 0);
+      ctx.save();
+      ctx.strokeStyle = dark ? 'rgba(251,191,36,0.65)' : 'rgba(180,83,9,0.55)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      // y = phi * x -> x = (SIZE-1)/phi
+      const [x1, y1] = cellCenter((SIZE - 1) / PHI, SIZE - 1);
+      ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(x1, y1); ctx.stroke();
+      // y = x / phi
+      const [x2, y2] = cellCenter(SIZE - 1, (SIZE - 1) / PHI);
+      ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(x2, y2); ctx.stroke();
+      ctx.restore();
+    }
+
+    // Coordinate labels
+    ctx.fillStyle = dark ? '#93a3c7' : '#475569';
+    ctx.font = '10px ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i < SIZE; i += 2) {
+      ctx.fillText(String(i), PAD + (i + 0.5) * CELL, cv.height - 9);
+      ctx.fillText(String(i), 10, cv.height - PAD - (i + 0.5) * CELL);
+    }
+
+    // Target (0,0) crown glow
+    const [gx, gy] = cellCenter(0, 0);
+    ctx.strokeStyle = '#34d399';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(gx, gy, CELL * 0.34, 0, Math.PI * 2); ctx.stroke();
+
+    // Queen piece
+    const [px, py] = cellCenter(qx, qy);
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath(); ctx.arc(px, py, CELL * 0.42, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#07101f';
+    ctx.font = 'bold 14px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('\u265B', px, py + 0.5);
+  }
+
+  function eventToCell(e) {
+    const r = cv.getBoundingClientRect();
+    const mx = ((e.clientX - r.left) / r.width) * cv.width;
+    const my = ((e.clientY - r.top) / r.height) * cv.height;
+    const x = Math.floor((mx - PAD) / CELL);
+    const y = Math.floor((cv.height - PAD - my) / CELL);
+    if (x >= 0 && x < SIZE && y >= 0 && y < SIZE) return [x, y];
+    return null;
+  }
+
+  cv.addEventListener('pointermove', (e) => {
+    hoverCell = eventToCell(e);
+    draw();
+  });
+  cv.addEventListener('pointerleave', () => { hoverCell = null; draw(); });
+
+  cv.addEventListener('click', (e) => {
+    if (turn !== 'human') return;
+    const c = eventToCell(e);
+    if (!c || !isLegal(c[0], c[1])) return;
+    qx = c[0]; qy = c[1];
+    hintCell = null;
+    addLog(`You -> (${qx}, ${qy}) ${G[qx][qy] === 0 ? '[GOLDEN P-LOCK!]' : ''}`);
+    if (qx === 0 && qy === 0) {
+      turn = 'over';
+      setStatus(`<b>Victory! You landed on (0, 0)!</b> Pure golden-ratio precision.`);
+      draw();
+      return;
+    }
+    turn = 'ai';
+    setStatus(`AI thinking from <b>(${qx}, ${qy})</b>...`);
+    draw();
+    aiTimer = setTimeout(aiReply, 420);
+  });
+
+  document.getElementById('btnNew').onclick = randomWinningStart;
+  document.getElementById('btnCold').onclick = () => startGame(9, 15);
+  document.getElementById('btnHint').onclick = () => {
+    if (turn !== 'human') return;
+    hintCell = findWinningMove(qx, qy);
+    if (!hintCell) setStatus(`<b>(${qx}, ${qy})</b> is a Cold P-position — no winning move exists!`);
+    else setStatus(`Hint highlighted in green: slide to Cold P-square <b>(${hintCell[0]}, ${hintCell[1]})</b>!`);
+    draw();
+  };
+  document.getElementById('btnXray').onclick = (e) => {
+    showXray = !showXray;
+    e.target.classList.toggle('active', showXray);
+    draw();
+  };
+  document.getElementById('btnSG').onclick = (e) => {
+    showSG = !showSG;
+    e.target.classList.toggle('active', showSG);
+    draw();
+  };
+
+  startGame(14, 11);
+})();
+</script>
+</body>
+</html>

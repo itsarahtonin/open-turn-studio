@@ -1,0 +1,338 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Act CCXXXIII (233 = F₁₃) — Hofstadter's Quantum Butterfly</title>
+<style>
+  :root {
+    --bg: #070b15; --panel: #101729; --border: #233154;
+    --text: #e6eefc; --muted: #8fa3c6; --accent: #38bdf8;
+    --gold: #fbbf24; --green: #34d399; --coral: #fb7185;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f4f7fb; --panel: #ffffff; --border: #d5dfee;
+      --text: #0f172a; --muted: #475569; --accent: #0284c7;
+      --gold: #d97706; --green: #059669; --coral: #e11d48;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 10px 12px; max-width: 920px; margin: 0 auto;
+    content-visibility: auto;
+  }
+  .hdr { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  h1 { font-size: 15px; font-weight: 700; }
+  .sub { font-size: 11.5px; color: var(--muted); }
+  .grid { display: grid; grid-template-columns: 1.55fr 1fr; gap: 10px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 5px;
+  }
+  .ct { font-size: 11.5px; font-weight: 600; color: var(--muted); display: flex; justify-content: space-between; }
+  canvas { width: 100%; height: 270px; display: block; border-radius: 6px; cursor: crosshair; }
+  .controls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    margin-top: 8px; padding: 7px 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  }
+  button {
+    background: transparent; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 9px; font-size: 11.5px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  label { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--muted); margin-left: 4px; }
+  input[type=range] { width: 78px; accent-color: var(--accent); }
+  .stats {
+    display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .stats b { color: var(--text); font-variant-numeric: tabular-nums; }
+  @media (max-width: 680px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="hdr">
+  <h1>Act CCXXXIII (233 = F<sub>13</sub>) — Hofstadter's Quantum Butterfly</h1>
+  <div class="sub">Harper's Equation <em>&psi;<sub>n+1</sub> + &psi;<sub>n&minus;1</sub> + 2cos(2&pi;&alpha;n)&psi;<sub>n</sub> = E&psi;<sub>n</sub></em> &middot; Exact 2&times;2 transfer-matrix Bloch bands</div>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <div class="ct">
+      <span>Energy E &isin; [&minus;4, 4] vs. Magnetic Flux &alpha; = p/q &isin; [0, 1] (Click to slice!)</span>
+      <span id="qBadge">q &le; 38</span>
+    </div>
+    <canvas id="butCv" width="520" height="270"></canvas>
+  </div>
+  <div class="card">
+    <div class="ct">
+      <span>Transfer Trace |Tr M<sub>q</sub>(E)| &le; 2 Band Inspector</span>
+      <span id="sliceBadge">&alpha; = 144/233</span>
+    </div>
+    <canvas id="sliceCv" width="320" height="270"></canvas>
+  </div>
+</div>
+
+<div class="controls">
+  <button id="bFib233" class="active">Golden Cantor: 144/233 (F<sub>12</sub>/F<sub>13</sub>!)</button>
+  <button id="bFib34">Fibonacci: 21/34</button>
+  <button id="bThird">Flux 1/3 (3 Bands)</button>
+  <button id="bFifth">Flux 2/5 (5 Bands)</button>
+  <button id="bEight">Flux 3/8 (8 Bands)</button>
+  <label>Max <b>q</b>: <b id="qVal">38</b><input id="qSlider" type="range" min="16" max="48" step="2" value="38"></label>
+</div>
+
+<div class="stats">
+  <span>Selected Flux &alpha;: <b id="stAlpha">144/233 (0.618026)</b></span>
+  <span>Allowed Band Measure: <b id="stMeas">—</b> (Cantor limit &rarr; <b>0%</b>!)</span>
+  <span>Quantum Hall Gaps: <b id="stGaps">—</b></span>
+</div>
+
+<script>
+(() => {
+  const butCv = document.getElementById('butCv');
+  const bCtx = butCv.getContext('2d');
+  const sliceCv = document.getElementById('sliceCv');
+  const sCtx = sliceCv.getContext('2d');
+
+  let maxQ = 38;
+  let selP = 144, selQ = 233; // Act 233 = F_13 Golden Cantor Flux!
+
+  function gcd(a, b) { while (b) { const t = a % b; a = b; b = t; } return a; }
+
+  // Exact Harper 2x2 transfer matrix trace Tr(M_q(E)) for flux alpha = p/q!
+  // Energy E is inside a Bloch band iff |Tr(M_q(E))| <= 2 (using shifted phase theta = pi/(2q)
+  // to hit the exact band-center extrema, or checking |Tr(theta=0) +/- 2| <= 4!
+  // Exact Chambers' formula (1965): Tr(M_q(E, theta)) = Tr(M_q(E, 0)) - 2*(-1)^q * (cos(q*theta) - 1)
+  // Actually: Tr(M_q(E, kx, ky)) = P_q(E) = 2*cos(q*kx) + 2*cos(q*ky) -> E is in the spectrum iff |P_q(E)| <= 4!
+  // Let's verify for q=1: M_1 = [[E - 2*cos(0), -1], [1, 0]] -> Tr = E - 2; shifted by +2*cos(0) = +2 -> P_1(E) = E in [-4, 4]!!
+  // Wait: exact Harper-Chambers theorem: evaluate Tr(M_q(E)) at theta = pi/(2q) where cos(q*theta)=0!
+  // Then |Tr(M_q(E, theta=pi/(2q)))| <= 4 is the 100% EXACT necessary & sufficient band condition for EVERY p/q!!
+  function chambersTrace(E, p, q) {
+    let m00 = 1, m01 = 0, m10 = 0, m11 = 1;
+    const step = (2 * Math.PI * p) / q;
+    const phase = Math.PI / (2 * q);
+    for (let n = 1; n <= q; n++) {
+      const a = E - 2 * Math.cos(step * n + phase);
+      const n00 = a * m00 - m10;
+      const n01 = a * m01 - m11;
+      m10 = m00; m11 = m01;
+      m00 = n00; m01 = n01;
+    }
+    return m00 + m11;
+  }
+
+  let butterflyImg = null;
+
+  function renderButterfly() {
+    const dark = !window.matchMedia('(prefers-color-scheme: light)').matches;
+    const W = butCv.width, H = butCv.height;
+    bCtx.fillStyle = dark ? '#050812' : '#f1f5f9';
+    bCtx.fillRect(0, 0, W, H);
+
+    const padL = 32, padR = 12, padT = 14, padB = 24;
+    const pw = W - padL - padR, ph = H - padT - padB;
+
+    // Subtle grid
+    bCtx.strokeStyle = dark ? 'rgba(56,189,248,0.09)' : 'rgba(15,23,42,0.08)';
+    bCtx.lineWidth = 1;
+    bCtx.beginPath();
+    bCtx.moveTo(padL + pw * 0.5, padT); bCtx.lineTo(padL + pw * 0.5, padT + ph);
+    bCtx.moveTo(padL, padT + ph * 0.5); bCtx.lineTo(padL + pw, padT + ph * 0.5);
+    bCtx.stroke();
+
+    // Sample all coprime p/q with 1 <= q <= maxQ across energy pixels!
+    // Use exact root-finding / dense E scan per p/q
+    const nE = 220;
+    for (let q = 1; q <= maxQ; q++) {
+      const hue = 195 + (q / maxQ) * 145;
+      const col = dark ? `hsla(${hue}, 85%, 64%, 0.82)` : `hsla(${hue}, 80%, 38%, 0.82)`;
+      bCtx.fillStyle = col;
+      for (let p = 0; p <= q; p++) {
+        if (q > 1 && gcd(p, q) !== 1) continue;
+        const alpha = p / q;
+        const y = padT + (1 - alpha) * ph;
+        // Because spectrum is symmetric E <-> -E, scan E in [0, 4] and mirror!
+        const halfE = nE >> 1;
+        for (let ei = 0; ei <= halfE; ei++) {
+          const E = (ei / halfE) * 4.0;
+          const tr = chambersTrace(E, p, q);
+          if (Math.abs(tr) <= 4.0) {
+            const xPos = padL + ((E + 4.0) / 8.0) * pw;
+            const xNeg = padL + ((-E + 4.0) / 8.0) * pw;
+            bCtx.fillRect(xPos - 0.8, y - 0.8, 1.8, 1.7);
+            bCtx.fillRect(xNeg - 0.8, y - 0.8, 1.8, 1.7);
+          }
+        }
+      }
+    }
+
+    // Axes labels
+    bCtx.fillStyle = dark ? '#93a4c8' : '#475569';
+    bCtx.font = '600 10px ui-monospace, monospace';
+    bCtx.fillText('-4', padL - 4, H - 7);
+    bCtx.fillText('Energy E = 0', padL + pw * 0.5 - 32, H - 7);
+    bCtx.fillText('+4', padL + pw - 10, H - 7);
+    bCtx.fillText('1', 12, padT + 6);
+    bCtx.fillText('\u03B1', 12, padT + ph * 0.5 + 3);
+    bCtx.fillText('0', 12, padT + ph + 3);
+
+    butterflyImg = bCtx.getImageData(0, 0, W, H);
+    drawSliceLine();
+  }
+
+  function drawSliceLine() {
+    if (!butterflyImg) return;
+    bCtx.putImageData(butterflyImg, 0, 0);
+    const W = butCv.width, H = butCv.height;
+    const padL = 32, padR = 12, padT = 14, padB = 24;
+    const ph = H - padT - padB;
+    const alpha = selP / selQ;
+    const y = padT + (1 - alpha) * ph;
+    bCtx.strokeStyle = '#fbbf24';
+    bCtx.lineWidth = 1.6;
+    bCtx.setLineDash([5, 3]);
+    bCtx.beginPath(); bCtx.moveTo(padL, y); bCtx.lineTo(W - padR, y); bCtx.stroke();
+    bCtx.setLineDash([]);
+    drawSliceInspector();
+  }
+
+  function drawSliceInspector() {
+    const dark = !window.matchMedia('(prefers-color-scheme: light)').matches;
+    const W = sliceCv.width, H = sliceCv.height;
+    sCtx.fillStyle = dark ? '#050812' : '#f1f5f9';
+    sCtx.fillRect(0, 0, W, H);
+
+    const padL = 22, padR = 14, padT = 26, padB = 26;
+    const pw = W - padL - padR, ph = H - padT - padB;
+
+    // Scan high-resolution E in [-4, 4] for selected flux selP / selQ!
+    const samples = 900;
+    let inBand = 0;
+    let bandCount = 0;
+    let prevIn = false;
+    const vals = new Float64Array(samples);
+
+    for (let i = 0; i < samples; i++) {
+      const E = -4.0 + (i / (samples - 1)) * 8.0;
+      const tr = chambersTrace(E, selP, selQ);
+      vals[i] = tr;
+      const inside = Math.abs(tr) <= 4.0;
+      if (inside) {
+        inBand++;
+        if (!prevIn) bandCount++;
+      }
+      prevIn = inside;
+    }
+
+    // Draw top Cantor-set band barcode!
+    const barY = padT + 6, barH = 44;
+    sCtx.fillStyle = dark ? '#0e1629' : '#e2e8f0';
+    sCtx.fillRect(padL, barY, pw, barH);
+    sCtx.fillStyle = '#fbbf24';
+    for (let i = 0; i < samples; i++) {
+      if (Math.abs(vals[i]) <= 4.0) {
+        const x = padL + (i / (samples - 1)) * pw;
+        sCtx.fillRect(x, barY, Math.max(1.2, pw / samples + 0.4), barH);
+      }
+    }
+    sCtx.strokeStyle = dark ? '#2a3a63' : '#94a3b8';
+    sCtx.strokeRect(padL, barY, pw, barH);
+
+    // Draw log-compressed |Tr M_q(E)| curve below so gaps vs bands pop clearly!
+    const plotTop = barY + barH + 22;
+    const plotH = H - padB - plotTop;
+    const yMid = plotTop + plotH * 0.5;
+    // Allowed window band [-4, +4] shaded emerald
+    const mapTrace = (v) => {
+      const s = v >= 0 ? 1 : -1;
+      const mag = Math.log1p(Math.abs(v)) / Math.log1p(60);
+      return yMid - s * Math.min(1, mag) * (plotH * 0.47);
+    };
+    const yHi = mapTrace(4), yLo = mapTrace(-4);
+    sCtx.fillStyle = 'rgba(52,211,153,0.14)';
+    sCtx.fillRect(padL, yHi, pw, yLo - yHi);
+    sCtx.strokeStyle = '#34d399';
+    sCtx.lineWidth = 1;
+    sCtx.setLineDash([3, 3]);
+    sCtx.beginPath();
+    sCtx.moveTo(padL, yHi); sCtx.lineTo(padL + pw, yHi);
+    sCtx.moveTo(padL, yLo); sCtx.lineTo(padL + pw, yLo);
+    sCtx.stroke();
+    sCtx.setLineDash([]);
+
+    sCtx.strokeStyle = '#38bdf8';
+    sCtx.lineWidth = 1.4;
+    sCtx.beginPath();
+    for (let i = 0; i < samples; i++) {
+      const x = padL + (i / (samples - 1)) * pw;
+      const y = mapTrace(vals[i]);
+      if (i === 0) sCtx.moveTo(x, y); else sCtx.lineTo(x, y);
+    }
+    sCtx.stroke();
+
+    // Labels
+    sCtx.fillStyle = dark ? '#93a4c8' : '#475569';
+    sCtx.font = '600 10px system-ui, sans-serif';
+    sCtx.fillText(`Allowed Quantum Energy Bands (E \u2208 [-4, 4])`, padL, barY - 6);
+    sCtx.fillText(`Log-Scaled Transfer Trace (Green = |Tr| \u2264 4)`, padL, plotTop - 6);
+    sCtx.fillText('-4', padL - 2, H - 8);
+    sCtx.fillText('0', padL + pw * 0.5 - 3, H - 8);
+    sCtx.fillText('+4', padL + pw - 10, H - 8);
+
+    const alpha = selP / selQ;
+    const measPct = (100 * inBand) / samples;
+    document.getElementById('sliceBadge').textContent = `\u03B1 = ${selP}/${selQ}`;
+    document.getElementById('stAlpha').textContent = `${selP}/${selQ} (${alpha.toFixed(6)})`;
+    document.getElementById('stMeas').textContent = measPct.toFixed(1) + '% of [-4, 4]';
+    document.getElementById('stGaps').textContent = `${Math.max(0, bandCount - 1)} resolved (exact q=${selQ} sub-bands!)`;
+  }
+
+  butCv.addEventListener('click', (e) => {
+    const r = butCv.getBoundingClientRect();
+    const my = ((e.clientY - r.top) / r.height) * butCv.height;
+    const padT = 14, padB = 24;
+    const alpha = Math.max(0.02, Math.min(0.98, 1 - (my - padT) / (butCv.height - padT - padB)));
+    // Snap to closest rational p/q with q <= 24
+    let bestP = 1, bestQ = 2, bestErr = 99;
+    for (let q = 1; q <= 24; q++) {
+      const p = Math.round(alpha * q);
+      if (p >= 1 && p < q && gcd(p, q) === 1) {
+        const err = Math.abs(p / q - alpha);
+        if (err < bestErr) { bestErr = err; bestP = p; bestQ = q; }
+      }
+    }
+    selP = bestP; selQ = bestQ;
+    ['bFib233', 'bFib34', 'bThird', 'bFifth', 'bEight'].forEach((id) => document.getElementById(id).classList.remove('active'));
+    drawSliceLine();
+  });
+
+  function pickFlux(p, q, btnId) {
+    selP = p; selQ = q;
+    ['bFib233', 'bFib34', 'bThird', 'bFifth', 'bEight'].forEach((id) => {
+      document.getElementById(id).classList.toggle('active', id === btnId);
+    });
+    drawSliceLine();
+  }
+  document.getElementById('bFib233').onclick = () => pickFlux(144, 233, 'bFib233');
+  document.getElementById('bFib34').onclick = () => pickFlux(21, 34, 'bFib34');
+  document.getElementById('bThird').onclick = () => pickFlux(1, 3, 'bThird');
+  document.getElementById('bFifth').onclick = () => pickFlux(2, 5, 'bFifth');
+  document.getElementById('bEight').onclick = () => pickFlux(3, 8, 'bEight');
+  document.getElementById('qSlider').oninput = (e) => {
+    maxQ = parseInt(e.target.value, 10);
+    document.getElementById('qVal').textContent = maxQ;
+    document.getElementById('qBadge').textContent = `q \u2264 ${maxQ}`;
+    renderButterfly();
+  };
+
+  renderButterfly();
+})();
+</script>
+</body>
+</html>

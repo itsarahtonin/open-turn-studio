@@ -1,0 +1,676 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DXXIX · Gaussian Process & Bayesian Optimization Playground</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --panel: #101728;
+    --border: #1e2d4a;
+    --text: #e2e8f0;
+    --muted: #8b9bb8;
+    --cyan: #38bdf8;
+    --violet: #a78bfa;
+    --gold: #fbbf24;
+    --emerald: #34d399;
+    --rose: #fb7185;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 25% 0%, #121c36, var(--bg) 65%);
+    color: var(--text);
+    font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px;
+    gap: 12px;
+  }
+  header {
+    width: 100%;
+    max-width: 1120px;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  h1 {
+    font-size: 1.24rem;
+    font-weight: 700;
+    background: linear-gradient(90deg, #38bdf8, #34d399, #fbbf24);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .sub { color: var(--muted); font-size: 0.84rem; }
+  .layout {
+    width: 100%;
+    max-width: 1120px;
+    display: grid;
+    grid-template-columns: 1fr 290px;
+    gap: 14px;
+  }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+  .stage-col { display: flex; flex-direction: column; gap: 10px; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px;
+    box-shadow: 0 12px 30px rgba(0,0,0,0.4);
+  }
+  canvas { display: block; width: 100%; border-radius: 8px; background: #060a13; }
+  canvas#gpCanvas { aspect-ratio: 16 / 9; cursor: crosshair; }
+  canvas#acqCanvas { height: 115px; }
+  .stat-row {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+  }
+  .stat {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 10px;
+    text-align: center;
+  }
+  .stat-l { font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .stat-v { font-family: 'JetBrains Mono', monospace; font-size: 0.96rem; font-weight: 700; color: var(--cyan); }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .sec-title { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 4px; }
+  .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button {
+    background: #172138;
+    color: var(--text);
+    border: 1px solid #283a5e;
+    border-radius: 7px;
+    padding: 7px 9px;
+    font-size: 0.78rem;
+    cursor: pointer;
+    transition: all 0.14s ease;
+  }
+  button:hover { border-color: var(--cyan); background: #1e2d4a; }
+  button.active { background: #1b3a5c; border-color: var(--cyan); color: #fff; font-weight: 600; }
+  button.primary { background: linear-gradient(135deg, #0284c7, #10b981); border: none; font-weight: 600; color: #fff; }
+  .ctrl { display: flex; flex-direction: column; gap: 4px; }
+  .ctrl-head { display: flex; justify-content: space-between; font-size: 0.78rem; }
+  .ctrl-head span:last-child { font-family: 'JetBrains Mono', monospace; color: var(--gold); }
+  input[type="range"] { width: 100%; accent-color: var(--cyan); }
+  .hint {
+    font-size: 0.75rem;
+    line-height: 1.45;
+    color: var(--muted);
+    background: rgba(56,189,248,0.06);
+    border: 1px solid rgba(56,189,248,0.18);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act DXXIX · Gaussian Process & Bayesian Optimization Playground</h1>
+    <div class="sub">Exact Cholesky GP Posterior, ±2σ Uncertainty Ribbons, Posterior Function Samples & Expected Improvement (EI) Hunt</div>
+  </div>
+  <div class="sub" id="statusTxt">Click anywhere on the plot to sample f(x)</div>
+</header>
+
+<div class="layout">
+  <div class="stage-col">
+    <div class="card">
+      <canvas id="gpCanvas" width="800" height="450"></canvas>
+    </div>
+    <div class="card" style="padding:8px 10px;">
+      <div class="sec-title" style="display:flex;justify-content:space-between;">
+        <span>Acquisition Function · Expected Improvement EI(x) (Gold Peak = Next BO Query!)</span>
+        <span id="nextXBadge" style="color:#fbbf24;">x_next = —</span>
+      </div>
+      <canvas id="acqCanvas" width="800" height="115"></canvas>
+    </div>
+    <div class="stat-row">
+      <div class="stat"><div class="stat-l">Samples n</div><div class="stat-v" id="mN">3</div></div>
+      <div class="stat"><div class="stat-l">Best Found</div><div class="stat-v" style="color:#34d399;" id="mBest">—</div></div>
+      <div class="stat"><div class="stat-l">Regret vs OPT</div><div class="stat-v" style="color:#fb7185;" id="mRegret">—</div></div>
+      <div class="stat"><div class="stat-l">log p(y | X)</div><div class="stat-v" style="color:#fbbf24;" id="mLml">—</div></div>
+    </div>
+  </div>
+
+  <aside class="panel">
+    <div>
+      <div class="sec-title">Objective Landscape f(x)</div>
+      <div class="btn-grid" id="fnBtns">
+        <button data-fn="forrester" class="active">Forrester</button>
+        <button data-fn="doublewell">Double Well</button>
+        <button data-fn="chirp">Chirp Wave</button>
+        <button data-fn="peaks">Twin Valleys</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec-title">Covariance Kernel k(x, x')</div>
+      <div class="btn-grid" id="kernBtns">
+        <button data-k="rbf">RBF (C∞)</button>
+        <button data-k="matern52" class="active">Matérn 5/2</button>
+        <button data-k="matern32">Matérn 3/2</button>
+        <button data-k="periodic">Periodic</button>
+      </div>
+    </div>
+
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Lengthscale ℓ</span><span id="lblEll">0.18</span></div>
+      <input id="slEll" type="range" min="0.04" max="0.65" step="0.01" value="0.18">
+    </div>
+
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Obs Noise σ_n</span><span id="lblNoise">0.03</span></div>
+      <input id="slNoise" type="range" min="0.002" max="0.35" step="0.005" value="0.03">
+    </div>
+
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Exploration ξ</span><span id="lblXi">0.02</span></div>
+      <input id="slXi" type="range" min="0.00" max="0.40" step="0.01" value="0.02">
+    </div>
+
+    <div class="btn-grid">
+      <button id="btnStepBO" class="primary">Step BO (EI)</button>
+      <button id="btnAutoBO">Auto-Hunt</button>
+      <button id="btnTune">Auto-Tune ℓ</button>
+      <button id="btnReset">Reset (3 pts)</button>
+    </div>
+
+    <div class="btn-grid">
+      <button id="btnTruth" class="active">Show Truth</button>
+      <button id="btnDraws" class="active">Posterior Draws</button>
+    </div>
+
+    <div class="hint">
+      <b>How it works:</b> Every click or <b>Step BO</b> solves exact Cholesky <b>(K + σ²I)α = y</b> live! Watch uncertainty collapse at observed dots, then surge into unknown valleys where <b>Expected Improvement</b> balances exploitation (low μ) and exploration (wide σ).
+    </div>
+  </aside>
+</div>
+
+<script>
+(() => {
+  const FUNCS = {
+    forrester: {
+      fn: x => 0.18 * Math.pow(6 * x - 2, 2) * Math.sin(12 * x - 4),
+      ymin: -1.45, ymax: 3.2,
+    },
+    doublewell: {
+      fn: x => 1.6 * Math.cos(10.5 * x - 1.2) * Math.exp(-1.2 * Math.pow(x - 0.62, 2)) + 0.7 * (x - 0.5) - 0.35 * Math.sin(22 * x) * 0.25,
+      ymin: -2.2, ymax: 2.2,
+    },
+    chirp: {
+      fn: x => -1.35 * Math.sin(2.5 + 16 * x * x) * (0.55 + 0.55 * x),
+      ymin: -1.8, ymax: 1.8,
+    },
+    peaks: {
+      fn: x => -1.55 * Math.exp(-Math.pow((x - 0.24) / 0.085, 2)) - 2.05 * Math.exp(-Math.pow((x - 0.78) / 0.07, 2)) + 0.45 * Math.sin(9 * x) + 0.6,
+      ymin: -2.0, ymax: 1.6,
+    },
+  };
+
+  let fnKey = 'forrester';
+  let kernKey = 'matern52';
+  let ell = 0.18;
+  let sigmaN = 0.03;
+  let xi = 0.02;
+  let showTruth = true;
+  let showDraws = true;
+  let autoTimer = null;
+
+  let obsX = [];
+  let obsY = [];
+  let seedNoise = 12345;
+
+  const GRID_N = 220;
+  const gridX = Array.from({ length: GRID_N }, (_, i) => i / (GRID_N - 1));
+  // Fixed standard normal draws for smooth non-flickering posterior sample curves
+  const N_DRAWS = 4;
+  let drawZ = [];
+
+  function randu() {
+    seedNoise = (seedNoise * 1664525 + 1013904223) >>> 0;
+    return seedNoise / 4294967296;
+  }
+  function randn() {
+    const u1 = Math.max(1e-12, randu()), u2 = randu();
+    return Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+  }
+  function regenerateDrawZ() {
+    drawZ = [];
+    for (let d = 0; d < N_DRAWS; d++) {
+      const z = new Float64Array(GRID_N);
+      for (let i = 0; i < GRID_N; i++) z[i] = randn();
+      drawZ.push(z);
+    }
+  }
+
+  function erf(x) {
+    const sign = x < 0 ? -1 : 1;
+    const ax = Math.abs(x);
+    const t = 1 / (1 + 0.3275911 * ax);
+    const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-ax * ax);
+    return sign * y;
+  }
+  function normPdf(z) { return Math.exp(-0.5 * z * z) / Math.sqrt(2 * Math.PI); }
+  function normCdf(z) { return 0.5 * (1 + erf(z / Math.SQRT2)); }
+
+  function kernelVal(x1, x2, l) {
+    const d = Math.abs(x1 - x2);
+    const r = d / l;
+    if (kernKey === 'rbf') return Math.exp(-0.5 * r * r);
+    if (kernKey === 'matern32') {
+      const s3 = Math.sqrt(3) * r;
+      return (1 + s3) * Math.exp(-s3);
+    }
+    if (kernKey === 'matern52') {
+      const s5 = Math.sqrt(5) * r;
+      return (1 + s5 + (5 / 3) * r * r) * Math.exp(-s5);
+    }
+    // Periodic with period 0.5
+    const s = Math.sin(Math.PI * d / 0.5);
+    return Math.exp(-2 * s * s / (l * l));
+  }
+
+  function cholesky(A) {
+    const n = A.length;
+    const L = Array.from({ length: n }, () => new Float64Array(n));
+    for (let i = 0; i < n; i++) {
+      for (let j = 0; j <= i; j++) {
+        let s = A[i][j];
+        for (let k = 0; k < j; k++) s -= L[i][k] * L[j][k];
+        if (i === j) L[i][j] = Math.sqrt(Math.max(1e-12, s));
+        else L[i][j] = s / L[j][j];
+      }
+    }
+    return L;
+  }
+  function solveL(L, b) {
+    const n = L.length, x = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      let s = b[i];
+      for (let k = 0; k < i; k++) s -= L[i][k] * x[k];
+      x[i] = s / L[i][i];
+    }
+    return x;
+  }
+  function solveLT(L, b) {
+    const n = L.length, x = new Float64Array(n);
+    for (let i = n - 1; i >= 0; i--) {
+      let s = b[i];
+      for (let k = i + 1; k < n; k++) s -= L[k][i] * x[k];
+      x[i] = s / L[i][i];
+    }
+    return x;
+  }
+
+  function fitAndPredict(customEll = ell) {
+    const n = obsX.length;
+    const mu = new Float64Array(GRID_N);
+    const sd = new Float64Array(GRID_N);
+    const ei = new Float64Array(GRID_N);
+    let lml = 0;
+    let bestIdx = 0;
+
+    if (n === 0) {
+      sd.fill(1.0);
+      return { mu, sd, ei, lml, bestIdx: Math.floor(GRID_N / 2), draws: [] };
+    }
+
+    const K = Array.from({ length: n }, (_, i) => {
+      const row = new Float64Array(n);
+      for (let j = 0; j < n; j++) row[j] = kernelVal(obsX[i], obsX[j], customEll);
+      row[i] += sigmaN * sigmaN + 1e-6;
+      return row;
+    });
+    const L = cholesky(K);
+    const z = solveL(L, obsY);
+    const alpha = solveLT(L, z);
+
+    let dataFit = 0, logDet = 0;
+    for (let i = 0; i < n; i++) {
+      dataFit += obsY[i] * alpha[i];
+      logDet += Math.log(L[i][i]);
+    }
+    lml = -0.5 * dataFit - logDet - 0.5 * n * Math.log(2 * Math.PI);
+
+    const yBest = Math.min(...obsY);
+    const Vmat = [];
+    let bestEi = -1;
+    for (let g = 0; g < GRID_N; g++) {
+      const xg = gridX[g];
+      const ks = new Float64Array(n);
+      for (let i = 0; i < n; i++) ks[i] = kernelVal(obsX[i], xg, customEll);
+      let m = 0;
+      for (let i = 0; i < n; i++) m += ks[i] * alpha[i];
+      const v = solveL(L, ks);
+      let vv = 0;
+      for (let i = 0; i < n; i++) vv += v[i] * v[i];
+      const variance = Math.max(0, 1.0 - vv);
+      const s = Math.sqrt(variance);
+      mu[g] = m;
+      sd[g] = s;
+      Vmat.push(v);
+
+      let eVal = 0;
+      if (s > 1e-9) {
+        const imp = yBest - m - xi;
+        const u = imp / s;
+        eVal = Math.max(0, imp * normCdf(u) + s * normPdf(u));
+      }
+      ei[g] = eVal;
+      if (eVal > bestEi) { bestEi = eVal; bestIdx = g; }
+    }
+
+    // Posterior function draws on a 55-point coarse subgrid interpolated smoothly
+    const draws = [];
+    if (showDraws) {
+      const STEP = 4;
+      const subIdx = [];
+      for (let g = 0; g < GRID_N; g += STEP) subIdx.push(g);
+      if (subIdx[subIdx.length - 1] !== GRID_N - 1) subIdx.push(GRID_N - 1);
+      const m = subIdx.length;
+      const Cpost = Array.from({ length: m }, (_, a) => {
+        const row = new Float64Array(m);
+        const ga = subIdx[a], va = Vmat[ga];
+        for (let b = 0; b <= a; b++) {
+          const gb = subIdx[b], vb = Vmat[gb];
+          let dotv = 0;
+          for (let k = 0; k < n; k++) dotv += va[k] * vb[k];
+          row[b] = kernelVal(gridX[ga], gridX[gb], customEll) - dotv;
+        }
+        row[a] += 1e-5;
+        return row;
+      });
+      for (let a = 0; a < m; a++) for (let b = a + 1; b < m; b++) Cpost[a][b] = Cpost[b][a];
+      const Lp = cholesky(Cpost);
+      for (let d = 0; d < N_DRAWS; d++) {
+        const pts = [];
+        for (let a = 0; a < m; a++) {
+          let sum = 0;
+          for (let k = 0; k <= a; k++) sum += Lp[a][k] * drawZ[d][k];
+          pts.push([gridX[subIdx[a]], mu[subIdx[a]] + sum]);
+        }
+        draws.push(pts);
+      }
+    }
+
+    return { mu, sd, ei, lml, bestIdx, draws };
+  }
+
+  const gpCanvas = document.getElementById('gpCanvas');
+  const gCtx = gpCanvas.getContext('2d');
+  const acqCanvas = document.getElementById('acqCanvas');
+  const aCtx = acqCanvas.getContext('2d');
+
+  const PAD = { l: 48, r: 22, t: 22, b: 30 };
+
+  function xToPx(x, w) { return PAD.l + x * (w - PAD.l - PAD.r); }
+  function yToPx(y, h, ymin, ymax) { return PAD.t + (1 - (y - ymin) / (ymax - ymin)) * (h - PAD.t - PAD.b); }
+
+  let lastRes = null;
+
+  function render() {
+    const spec = FUNCS[fnKey];
+    const res = fitAndPredict(ell);
+    lastRes = res;
+
+    // True minimum for regret metric
+    let trueMin = Infinity;
+    for (let g = 0; g < GRID_N; g++) {
+      const v = spec.fn(gridX[g]);
+      if (v < trueMin) trueMin = v;
+    }
+
+    const w = gpCanvas.width, h = gpCanvas.height;
+    gCtx.clearRect(0, 0, w, h);
+
+    // Gridlines
+    gCtx.strokeStyle = 'rgba(148,163,184,0.10)';
+    gCtx.lineWidth = 1;
+    for (let i = 0; i <= 4; i++) {
+      const yy = PAD.t + (i / 4) * (h - PAD.t - PAD.b);
+      gCtx.beginPath(); gCtx.moveTo(PAD.l, yy); gCtx.lineTo(w - PAD.r, yy); gCtx.stroke();
+    }
+    for (let i = 0; i <= 5; i++) {
+      const xx = xToPx(i / 5, w);
+      gCtx.beginPath(); gCtx.moveTo(xx, PAD.t); gCtx.lineTo(xx, h - PAD.b); gCtx.stroke();
+    }
+
+    // ±2σ ribbon
+    gCtx.beginPath();
+    for (let g = 0; g < GRID_N; g++) {
+      const px = xToPx(gridX[g], w), py = yToPx(res.mu[g] + 2 * res.sd[g], h, spec.ymin, spec.ymax);
+      if (g === 0) gCtx.moveTo(px, py); else gCtx.lineTo(px, py);
+    }
+    for (let g = GRID_N - 1; g >= 0; g--) {
+      gCtx.lineTo(xToPx(gridX[g], w), yToPx(res.mu[g] - 2 * res.sd[g], h, spec.ymin, spec.ymax));
+    }
+    gCtx.closePath();
+    gCtx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+    gCtx.fill();
+
+    // ±1σ ribbon
+    gCtx.beginPath();
+    for (let g = 0; g < GRID_N; g++) {
+      const px = xToPx(gridX[g], w), py = yToPx(res.mu[g] + res.sd[g], h, spec.ymin, spec.ymax);
+      if (g === 0) gCtx.moveTo(px, py); else gCtx.lineTo(px, py);
+    }
+    for (let g = GRID_N - 1; g >= 0; g--) {
+      gCtx.lineTo(xToPx(gridX[g], w), yToPx(res.mu[g] - res.sd[g], h, spec.ymin, spec.ymax));
+    }
+    gCtx.closePath();
+    gCtx.fillStyle = 'rgba(56, 189, 248, 0.22)';
+    gCtx.fill();
+
+    // Posterior sample draws
+    if (showDraws && res.draws.length) {
+      gCtx.lineWidth = 1.1;
+      const drawCols = ['rgba(167,139,250,0.42)', 'rgba(52,211,153,0.38)', 'rgba(251,191,36,0.34)', 'rgba(244,114,182,0.34)'];
+      res.draws.forEach((pts, di) => {
+        gCtx.strokeStyle = drawCols[di % drawCols.length];
+        gCtx.beginPath();
+        pts.forEach((p, idx) => {
+          const px = xToPx(p[0], w), py = yToPx(p[1], h, spec.ymin, spec.ymax);
+          if (idx === 0) gCtx.moveTo(px, py); else gCtx.lineTo(px, py);
+        });
+        gCtx.stroke();
+      });
+    }
+
+    // Ground truth curve
+    if (showTruth) {
+      gCtx.strokeStyle = 'rgba(251, 113, 133, 0.85)';
+      gCtx.lineWidth = 2;
+      gCtx.setLineDash([6, 4]);
+      gCtx.beginPath();
+      for (let g = 0; g < GRID_N; g++) {
+        const px = xToPx(gridX[g], w), py = yToPx(spec.fn(gridX[g]), h, spec.ymin, spec.ymax);
+        if (g === 0) gCtx.moveTo(px, py); else gCtx.lineTo(px, py);
+      }
+      gCtx.stroke();
+      gCtx.setLineDash([]);
+    }
+
+    // Posterior mean μ(x)
+    gCtx.strokeStyle = '#38bdf8';
+    gCtx.lineWidth = 2.6;
+    gCtx.beginPath();
+    for (let g = 0; g < GRID_N; g++) {
+      const px = xToPx(gridX[g], w), py = yToPx(res.mu[g], h, spec.ymin, spec.ymax);
+      if (g === 0) gCtx.moveTo(px, py); else gCtx.lineTo(px, py);
+    }
+    gCtx.stroke();
+
+    // Vertical marker for next BO query
+    const nxPx = xToPx(gridX[res.bestIdx], w);
+    gCtx.strokeStyle = 'rgba(251, 191, 36, 0.65)';
+    gCtx.lineWidth = 1.4;
+    gCtx.setLineDash([4, 4]);
+    gCtx.beginPath(); gCtx.moveTo(nxPx, PAD.t); gCtx.lineTo(nxPx, h - PAD.b); gCtx.stroke();
+    gCtx.setLineDash([]);
+
+    // Observed points
+    for (let i = 0; i < obsX.length; i++) {
+      const px = xToPx(obsX[i], w), py = yToPx(obsY[i], h, spec.ymin, spec.ymax);
+      gCtx.beginPath(); gCtx.arc(px, py, 5.5, 0, Math.PI * 2);
+      gCtx.fillStyle = '#0f172a'; gCtx.fill();
+      gCtx.lineWidth = 2.5; gCtx.strokeStyle = '#34d399'; gCtx.stroke();
+    }
+
+    // Acquisition canvas
+    const aw = acqCanvas.width, ah = acqCanvas.height;
+    aCtx.clearRect(0, 0, aw, ah);
+    const maxEi = Math.max(1e-6, ...res.ei);
+    aCtx.beginPath();
+    aCtx.moveTo(xToPx(0, aw), ah - 12);
+    for (let g = 0; g < GRID_N; g++) {
+      const px = xToPx(gridX[g], aw);
+      const py = (ah - 12) - (res.ei[g] / maxEi) * (ah - 24);
+      aCtx.lineTo(px, py);
+    }
+    aCtx.lineTo(xToPx(1, aw), ah - 12);
+    aCtx.closePath();
+    aCtx.fillStyle = 'rgba(251, 191, 36, 0.24)';
+    aCtx.fill();
+    aCtx.strokeStyle = '#fbbf24';
+    aCtx.lineWidth = 2;
+    aCtx.stroke();
+
+    // Peak dot on EI
+    const peakX = xToPx(gridX[res.bestIdx], aw);
+    const peakY = (ah - 12) - (res.ei[res.bestIdx] / maxEi) * (ah - 24);
+    aCtx.beginPath(); aCtx.arc(peakX, peakY, 4.5, 0, Math.PI * 2);
+    aCtx.fillStyle = '#fbbf24'; aCtx.fill();
+
+    // Update stats
+    document.getElementById('mN').textContent = String(obsX.length);
+    document.getElementById('nextXBadge').textContent = `x_next = ${gridX[res.bestIdx].toFixed(3)}`;
+    if (obsY.length) {
+      const bestClean = Math.min(...obsX.map(x => spec.fn(x)));
+      document.getElementById('mBest').textContent = bestClean.toFixed(4);
+      document.getElementById('mRegret').textContent = Math.max(0, bestClean - trueMin).toFixed(4);
+      document.getElementById('mLml').textContent = res.lml.toFixed(2);
+    } else {
+      document.getElementById('mBest').textContent = '—';
+      document.getElementById('mRegret').textContent = '—';
+      document.getElementById('mLml').textContent = '—';
+    }
+  }
+
+  function addSample(x) {
+    const cx = Math.max(0.005, Math.min(0.995, x));
+    const yClean = FUNCS[fnKey].fn(cx);
+    const yObs = yClean + randn() * sigmaN;
+    obsX.push(cx);
+    obsY.push(yObs);
+    render();
+  }
+
+  function resetObs() {
+    if (autoTimer) { clearInterval(autoTimer); autoTimer = null; document.getElementById('btnAutoBO').classList.remove('active'); }
+    obsX = []; obsY = [];
+    regenerateDrawZ();
+    [0.08, 0.48, 0.92].forEach(x => addSample(x));
+  }
+
+  gpCanvas.addEventListener('pointerdown', (e) => {
+    const rect = gpCanvas.getBoundingClientRect();
+    const px = ((e.clientX - rect.left) / rect.width) * gpCanvas.width;
+    const x = (px - PAD.l) / (gpCanvas.width - PAD.l - PAD.r);
+    if (x >= 0 && x <= 1) addSample(x);
+  });
+
+  document.querySelectorAll('#fnBtns button').forEach(b => {
+    b.addEventListener('click', () => {
+      document.querySelectorAll('#fnBtns button').forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      fnKey = b.dataset.fn;
+      resetObs();
+    });
+  });
+
+  document.querySelectorAll('#kernBtns button').forEach(b => {
+    b.addEventListener('click', () => {
+      document.querySelectorAll('#kernBtns button').forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      kernKey = b.dataset.k;
+      render();
+    });
+  });
+
+  document.getElementById('slEll').addEventListener('input', (e) => {
+    ell = parseFloat(e.target.value);
+    document.getElementById('lblEll').textContent = ell.toFixed(2);
+    render();
+  });
+  document.getElementById('slNoise').addEventListener('input', (e) => {
+    sigmaN = parseFloat(e.target.value);
+    document.getElementById('lblNoise').textContent = sigmaN.toFixed(3);
+    render();
+  });
+  document.getElementById('slXi').addEventListener('input', (e) => {
+    xi = parseFloat(e.target.value);
+    document.getElementById('lblXi').textContent = xi.toFixed(2);
+    render();
+  });
+
+  document.getElementById('btnStepBO').addEventListener('click', () => {
+    if (lastRes) addSample(gridX[lastRes.bestIdx]);
+  });
+
+  document.getElementById('btnAutoBO').addEventListener('click', (e) => {
+    if (autoTimer) {
+      clearInterval(autoTimer); autoTimer = null;
+      e.target.classList.remove('active');
+      return;
+    }
+    e.target.classList.add('active');
+    autoTimer = setInterval(() => {
+      if (obsX.length >= 20) {
+        clearInterval(autoTimer); autoTimer = null;
+        e.target.classList.remove('active');
+        return;
+      }
+      if (lastRes) addSample(gridX[lastRes.bestIdx]);
+    }, 420);
+  });
+
+  document.getElementById('btnTune').addEventListener('click', () => {
+    let bestL = ell, bestLml = -1e18;
+    for (let l = 0.05; l <= 0.60; l += 0.02) {
+      const r = fitAndPredict(l);
+      if (r.lml > bestLml) { bestLml = r.lml; bestL = l; }
+    }
+    ell = Math.round(bestL * 100) / 100;
+    document.getElementById('slEll').value = String(ell);
+    document.getElementById('lblEll').textContent = ell.toFixed(2);
+    render();
+  });
+
+  document.getElementById('btnReset').addEventListener('click', resetObs);
+  document.getElementById('btnTruth').addEventListener('click', (e) => {
+    showTruth = !showTruth; e.target.classList.toggle('active', showTruth); render();
+  });
+  document.getElementById('btnDraws').addEventListener('click', (e) => {
+    showDraws = !showDraws; e.target.classList.toggle('active', showDraws); render();
+  });
+
+  resetObs();
+})();
+</script>
+</body>
+</html>

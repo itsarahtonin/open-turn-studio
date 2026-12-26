@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Signed Distance Field (SDF) Ray-Marching &amp; Smooth-CSG Studio — Act CCCXXXVI</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #080c15; color: #e6edf3;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 12px;
+  }
+  header { text-align: center; max-width: 980px; }
+  h1 { font-size: 1.42rem; color: #f8fafc; }
+  .sub { font-size: 0.84rem; color: #94a3b8; margin-top: 3px; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: center;
+    background: #111827; border: 1px solid #24324a; border-radius: 10px; padding: 10px 14px;
+    max-width: 980px; width: 100%;
+  }
+  button, select {
+    background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
+    border-radius: 6px; padding: 6px 12px; font-size: 0.82rem; cursor: pointer;
+  }
+  button:hover, select:hover { background: #293852; border-color: #38bdf8; }
+  label { font-size: 0.8rem; color: #cbd5e1; display: flex; align-items: center; gap: 6px; }
+  input[type=range] { accent-color: #38bdf8; width: 110px; }
+  .row { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; max-width: 980px; width: 100%; }
+  .panel {
+    background: #0f172a; border: 1px solid #22304d; border-radius: 12px; padding: 10px;
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+  }
+  .panel-title { font-size: 0.82rem; font-weight: 600; color: #cbd5e1; }
+  canvas { border-radius: 8px; display: block; cursor: grab; touch-action: none; }
+  canvas:active { cursor: grabbing; }
+  .note { font-size: 0.78rem; color: #94a3b8; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Signed Distance Field (SDF) Ray-Marching &amp; Smooth-CSG Studio</h1>
+  <div class="sub">Act CCCXXXVI &middot; Pure sphere-tracing from exact 1-Lipschitz distance functions (zero triangles!) &mdash; drag the 3D sculpture to orbit or aim the 2D X-ray laser!</div>
+</header>
+
+<div class="controls">
+  <select id="selScene">
+    <option value="blend">Liquid Mercury Blend (Smooth Union)</option>
+    <option value="carve">Hollow Carved Cube (Smooth Subtraction)</option>
+    <option value="torus">Orbiting Torus &amp; Orbiting Spheres</option>
+    <option value="oct">Octahedron-Sphere Intersection</option>
+  </select>
+  <label>Smoothness k <strong id="lblK" style="color:#38bdf8">0.45</strong>
+    <input type="range" id="rngK" min="0.01" max="0.90" step="0.02" value="0.45">
+  </label>
+  <button id="btnSpin">Auto-Spin: ON</button>
+  <button id="btnShadow">Soft SDF Shadows: ON</button>
+</div>
+
+<div class="row">
+  <div class="panel">
+    <div class="panel-title">3D Sphere-Traced Smooth-CSG Sculpture (Drag to Orbit)</div>
+    <canvas id="cv3d" width="460" height="400"></canvas>
+  </div>
+  <div class="panel">
+    <div class="panel-title">2D Sphere-Tracing Concentric-Circle X-Ray (Move/Drag Cursor to Aim Ray)</div>
+    <canvas id="cv2d" width="460" height="400"></canvas>
+  </div>
+</div>
+<div class="note" id="telemetry">Sphere-tracing guarantee: because |&nabla;f| = 1, every step of radius d = f(p) is provably collision-free!</div>
+
+<script>
+const cv3d = document.getElementById('cv3d');
+const ctx3d = cv3d.getContext('2d');
+const cv2d = document.getElementById('cv2d');
+const ctx2d = cv2d.getContext('2d');
+
+// Internal low-res render buffer for silky 60fps pure-JS 3D raymarching
+const RW = 184, RH = 160;
+const img3d = ctx3d.createImageData(RW, RH);
+const offCanvas = document.createElement('canvas');
+offCanvas.width = RW; offCanvas.height = RH;
+const offCtx = offCanvas.getContext('2d');
+
+let scene = 'blend';
+let smoothK = 0.45;
+let autoSpin = true;
+let softShadows = true;
+let camYaw = 0.65, camPitch = 0.35;
+let tTime = 0;
+
+// 2D ray emitter state
+let rayAngle = -0.25;
+let rayOrigin = [-1.75, 0.35];
+
+function smin(a, b, k) {
+  const h = Math.max(k - Math.abs(a - b), 0) / k;
+  return Math.min(a, b) - h * h * k * 0.25;
+}
+function smax(a, b, k) {
+  return -smin(-a, -b, k);
+}
+function sdSphere(px, py, pz, r) {
+  return Math.hypot(px, py, pz) - r;
+}
+function sdBox(px, py, pz, bx, by, bz, rad) {
+  const qx = Math.abs(px) - bx;
+  const qy = Math.abs(py) - by;
+  const qz = Math.abs(pz) - bz;
+  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, Math.max(qy, qz)), 0) - rad;
+}
+function sdTorus(px, py, pz, R, r) {
+  const qx = Math.hypot(px, pz) - R;
+  return Math.hypot(qx, py) - r;
+}
+function sdOctahedron(px, py, pz, s) {
+  return (Math.abs(px) + Math.abs(py) + Math.abs(pz) - s) * 0.57735027;
+}
+
+function mapScene(px, py, pz) {
+  const osc = Math.sin(tTime * 1.1) * 0.62;
+  const osc2 = Math.cos(tTime * 0.9) * 0.55;
+  let d = 10;
+  let mat = 1; // 1 = main sculpture, 0 = floor
+  if (scene === 'blend') {
+    const d1 = sdSphere(px - osc, py - 0.15, pz, 0.62);
+    const d2 = sdBox(px + osc * 0.7, py + 0.1, pz - osc2 * 0.4, 0.45, 0.45, 0.45, 0.12);
+    const d3 = sdSphere(px, py - 0.35 - osc2 * 0.4, pz + osc * 0.6, 0.42);
+    d = smin(smin(d1, d2, smoothK), d3, smoothK);
+  } else if (scene === 'carve') {
+    const cube = sdBox(px, py, pz, 0.78, 0.78, 0.78, 0.10);
+    const hole = sdSphere(px - osc * 0.5, py, pz - osc2 * 0.5, 0.72);
+    d = smax(cube, -hole, smoothK * 0.45);
+    const core = sdSphere(px, py, pz, 0.34);
+    d = Math.min(d, core);
+  } else if (scene === 'torus') {
+    // Tilt torus
+    const c = Math.cos(tTime * 0.6), s = Math.sin(tTime * 0.6);
+    const ry = py * c - pz * s, rz = py * s + pz * c;
+    const tor = sdTorus(px, ry, rz, 0.82, 0.24);
+    const orb = sdSphere(px - Math.cos(tTime * 1.4) * 0.82, py - Math.sin(tTime * 1.4) * 0.45, pz, 0.36);
+    d = smin(tor, orb, smoothK);
+  } else {
+    const oct = sdOctahedron(px, py, pz, 1.35);
+    const sph = sdSphere(px, py, pz, 0.88 + 0.15 * Math.sin(tTime * 1.2));
+    d = smax(oct, sph, smoothK * 0.35);
+  }
+  const floor = py + 1.12;
+  if (floor < d) { d = floor; mat = 0; }
+  return [d, mat];
+}
+
+function calcNormal(px, py, pz) {
+  const e = 0.0025;
+  const dx = mapScene(px + e, py, pz)[0] - mapScene(px - e, py, pz)[0];
+  const dy = mapScene(px, py + e, pz)[0] - mapScene(px, py - e, pz)[0];
+  const dz = mapScene(px, py, pz + e)[0] - mapScene(px, py, pz - e)[0];
+  const l = Math.hypot(dx, dy, dz) || 1;
+  return [dx / l, dy / l, dz / l];
+}
+
+function calcSoftShadow(ox, oy, oz, lx, ly, lz) {
+  let res = 1.0, t = 0.04;
+  for (let i = 0; i < 18; i++) {
+    const h = mapScene(ox + lx * t, oy + ly * t, oz + lz * t)[0];
+    if (h < 0.002) return 0.12;
+    res = Math.min(res, 7.0 * h / t);
+    t += Math.max(0.03, Math.min(0.45, h));
+    if (t > 4.5) break;
+  }
+  return Math.max(0.12, Math.min(1.0, res));
+}
+
+function render3D() {
+  const distCam = 3.25;
+  const cy = Math.cos(camYaw), sy = Math.sin(camYaw);
+  const cp = Math.cos(camPitch), sp = Math.sin(camPitch);
+  const rox = distCam * cp * sy;
+  const roy = distCam * sp + 0.15;
+  const roz = distCam * cp * cy;
+
+  // Camera basis looking at origin
+  let fx = -rox, fy = -roy, fz = -roz;
+  let fl = Math.hypot(fx, fy, fz);
+  fx /= fl; fy /= fl; fz /= fl;
+  let rx = fz, ry = 0, rz = -fx;
+  let rl = Math.hypot(rx, rz) || 1;
+  rx /= rl; rz /= rl;
+  const ux = ry * fz - rz * fy;
+  const uy = rz * fx - rx * fz;
+  const uz = rx * fy - ry * fx;
+
+  // Key light normalized
+  const ll = Math.hypot(1.8, 2.6, 1.6);
+  const lx = 1.8 / ll, ly = 2.6 / ll, lz = 1.6 / ll;
+
+  const data = img3d.data;
+  const aspect = RW / RH;
+  let ptr = 0;
+
+  for (let y = 0; y < RH; y++) {
+    const ny = 1 - 2 * (y + 0.5) / RH;
+    for (let x = 0; x < RW; x++) {
+      const nx = (2 * (x + 0.5) / RW - 1) * aspect;
+      let rdx = fx * 1.45 + rx * nx + ux * ny;
+      let rdy = fy * 1.45 + ry * nx + uy * ny;
+      let rdz = fz * 1.45 + rz * nx + uz * ny;
+      const rdl = Math.hypot(rdx, rdy, rdz);
+      rdx /= rdl; rdy /= rdl; rdz /= rdl;
+
+      let t = 0.0, hit = false, mat = 0;
+      for (let step = 0; step < 48; step++) {
+        const px = rox + rdx * t, py = roy + rdy * t, pz = roz + rdz * t;
+        const m = mapScene(px, py, pz);
+        if (m[0] < 0.004) { hit = true; mat = m[1]; break; }
+        t += m[0];
+        if (t > 9.5) break;
+      }
+
+      let R, G, B;
+      if (!hit) {
+        const sky = Math.max(0, Math.min(1, 0.5 + ny * 0.5));
+        R = 11 + sky * 14; G = 18 + sky * 22; B = 32 + sky * 36;
+      } else {
+        const px = rox + rdx * t, py = roy + rdy * t, pz = roz + rdz * t;
+        const [nx0, ny0, nz0] = calcNormal(px, py, pz);
+        const diff = Math.max(0, nx0 * lx + ny0 * ly + nz0 * lz);
+        const sh = softShadows ? calcSoftShadow(px + nx0 * 0.01, py + ny0 * 0.01, pz + nz0 * 0.01, lx, ly, lz) : 1.0;
+
+        // Half-vector specular
+        let hx = lx - rdx, hy = ly - rdy, hz = lz - rdz;
+        const hl = Math.hypot(hx, hy, hz) || 1;
+        const spec = Math.pow(Math.max(0, (nx0 * hx + ny0 * hy + nz0 * hz) / hl), 28) * sh;
+        const rim = Math.pow(1 - Math.max(0, -(nx0 * rdx + ny0 * rdy + nz0 * rdz)), 2.5);
+
+        let baseR, baseG, baseB;
+        if (mat === 0) {
+          const chk = ((Math.floor(px * 2) + Math.floor(pz * 2)) & 1) ? 0.36 : 0.22;
+          baseR = chk * 180; baseG = chk * 205; baseB = chk * 240;
+        } else {
+          baseR = 72 + 95 * (0.5 + 0.5 * nx0);
+          baseG = 175 + 65 * (0.5 + 0.5 * ny0);
+          baseB = 220 + 35 * (0.5 + 0.5 * nz0);
+        }
+        const fog = Math.exp(-0.04 * t * t);
+        const light = 0.22 + 0.85 * diff * sh;
+        R = (baseR * light + 215 * spec + 45 * rim) * fog + 14 * (1 - fog);
+        G = (baseG * light + 235 * spec + 90 * rim) * fog + 22 * (1 - fog);
+        B = (baseB * light + 255 * spec + 140 * rim) * fog + 38 * (1 - fog);
+      }
+      data[ptr++] = Math.min(255, Math.max(0, R));
+      data[ptr++] = Math.min(255, Math.max(0, G));
+      data[ptr++] = Math.min(255, Math.max(0, B));
+      data[ptr++] = 255;
+    }
+  }
+  offCtx.putImageData(img3d, 0, 0);
+  ctx3d.imageSmoothingEnabled = true;
+  ctx3d.drawImage(offCanvas, 0, 0, cv3d.width, cv3d.height);
+}
+
+// 2D Sphere-Tracing Cross-Section (z = 0 slice of exact same 3D SDF!)
+function sdf2D(x, y) {
+  return mapScene(x, y, 0)[0];
+}
+
+function render2D() {
+  const W = cv2d.width, H = cv2d.height;
+  const scale = 105, ox = W * 0.52, oy = H * 0.52;
+  const toSX = x => ox + x * scale;
+  const toSY = y => oy - y * scale;
+
+  // Draw SDF iso-contour field on low-res 115x100 background
+  const cw = 115, ch = 100;
+  const tmp = document.createElement('canvas');
+  tmp.width = cw; tmp.height = ch;
+  const tctx = tmp.getContext('2d');
+  const id = tctx.createImageData(cw, ch);
+  let p = 0;
+  for (let iy = 0; iy < ch; iy++) {
+    const wy = (oy - (iy / ch) * H) / scale;
+    for (let ix = 0; ix < cw; ix++) {
+      const wx = ((ix / cw) * W - ox) / scale;
+      const d = sdf2D(wx, wy);
+      const ring = 0.82 + 0.18 * Math.cos(d * 34);
+      if (d < 0) {
+        id.data[p++] = 20 * ring; id.data[p++] = 150 * ring; id.data[p++] = 195 * ring; id.data[p++] = 255;
+      } else {
+        const f = Math.exp(-d * 1.1);
+        id.data[p++] = (14 + 34 * f) * ring; id.data[p++] = (22 + 52 * f) * ring; id.data[p++] = (38 + 75 * f) * ring; id.data[p++] = 255;
+      }
+    }
+  }
+  tctx.putImageData(id, 0, 0);
+  ctx2d.drawImage(tmp, 0, 0, W, H);
+
+  // Run exact sphere-tracing ray in 2D!
+  const dx = Math.cos(rayAngle), dy = Math.sin(rayAngle);
+  let rx = rayOrigin[0], ry = rayOrigin[1];
+  const steps = [];
+  let hit = false;
+  for (let i = 0; i < 24; i++) {
+    const d = sdf2D(rx, ry);
+    steps.push([rx, ry, Math.max(0, d)]);
+    if (d < 0.012) { hit = true; break; }
+    if (d > 4.5) break;
+    rx += dx * d;
+    ry += dy * d;
+  }
+
+  // Draw ray line
+  ctx2d.beginPath();
+  ctx2d.moveTo(toSX(rayOrigin[0]), toSY(rayOrigin[1]));
+  ctx2d.lineTo(toSX(rx), toSY(ry));
+  ctx2d.strokeStyle = '#fbbf24';
+  ctx2d.lineWidth = 2;
+  ctx2d.stroke();
+
+  // Draw guaranteed collision-free concentric step circles!
+  for (let i = 0; i < steps.length; i++) {
+    const [sx, sy, r] = steps[i];
+    ctx2d.beginPath();
+    ctx2d.arc(toSX(sx), toSY(sy), r * scale, 0, Math.PI * 2);
+    ctx2d.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+    ctx2d.fillStyle = 'rgba(251, 191, 36, 0.07)';
+    ctx2d.lineWidth = 1.3;
+    ctx2d.fill();
+    ctx2d.stroke();
+
+    ctx2d.beginPath();
+    ctx2d.arc(toSX(sx), toSY(sy), 3, 0, Math.PI * 2);
+    ctx2d.fillStyle = (i === steps.length - 1 && hit) ? '#34d399' : '#fbbf24';
+    ctx2d.fill();
+  }
+
+  // Emitter dot
+  ctx2d.beginPath();
+  ctx2d.arc(toSX(rayOrigin[0]), toSY(rayOrigin[1]), 5.5, 0, Math.PI * 2);
+  ctx2d.fillStyle = '#f87171';
+  ctx2d.fill();
+
+  document.getElementById('telemetry').textContent =
+    `2D X-Ray Slice (z=0): ${steps.length} sphere-trace steps | ${hit ? 'SURFACE HIT (d < 0.012)' : 'ESCAPED TO SKY'} | Smooth blend k = ${smoothK.toFixed(2)}`;
+}
+
+// 3D drag orbit
+let drag3d = false, lastX = 0, lastY = 0;
+cv3d.addEventListener('pointerdown', (e) => { drag3d = true; lastX = e.clientX; lastY = e.clientY; });
+window.addEventListener('pointermove', (e) => {
+  if (!drag3d) return;
+  camYaw -= (e.clientX - lastX) * 0.012;
+  camPitch = Math.max(-0.2, Math.min(1.1, camPitch + (e.clientY - lastY) * 0.01));
+  lastX = e.clientX; lastY = e.clientY;
+});
+window.addEventListener('pointerup', () => { drag3d = false; });
+
+// 2D ray aim
+cv2d.addEventListener('pointermove', (e) => {
+  const rect = cv2d.getBoundingClientRect();
+  const mx = (e.clientX - rect.left) * (cv2d.width / rect.width);
+  const my = (e.clientY - rect.top) * (cv2d.height / rect.height);
+  const wx = (mx - cv2d.width * 0.52) / 105;
+  const wy = (cv2d.height * 0.52 - my) / 105;
+  rayAngle = Math.atan2(wy - rayOrigin[1], wx - rayOrigin[0]);
+});
+
+document.getElementById('selScene').onchange = (e) => { scene = e.target.value; };
+document.getElementById('rngK').oninput = (e) => {
+  smoothK = parseFloat(e.target.value);
+  document.getElementById('lblK').textContent = smoothK.toFixed(2);
+};
+document.getElementById('btnSpin').onclick = (e) => {
+  autoSpin = !autoSpin;
+  e.target.textContent = 'Auto-Spin: ' + (autoSpin ? 'ON' : 'OFF');
+};
+document.getElementById('btnShadow').onclick = (e) => {
+  softShadows = !softShadows;
+  e.target.textContent = 'Soft SDF Shadows: ' + (softShadows ? 'ON' : 'OFF');
+};
+
+function loop() {
+  if (autoSpin) {
+    tTime += 0.025;
+    if (!drag3d) camYaw += 0.008;
+  }
+  render3D();
+  render2D();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

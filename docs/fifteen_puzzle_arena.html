@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>15-Puzzle Parity Trap &amp; Optimal IDA* Solver</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #38bdf8;
+    --gold: #f6ad55;
+    --good: #34d399;
+    --bad: #f87171;
+    --board: #090d14;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #0284c7;
+      --gold: #d97706;
+      --good: #059669;
+      --bad: #dc2626;
+      --board: #e2e8f0;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 5px 9px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.warn { border-color: var(--bad); color: var(--bad); }
+  .main {
+    display: grid;
+    grid-template-columns: 248px 1fr;
+    gap: 14px;
+    align-items: center;
+  }
+  @media (max-width: 560px) { .main { grid-template-columns: 1fr; justify-items: center; } }
+  .grid {
+    width: 248px;
+    height: 248px;
+    background: var(--board);
+    border: 2px solid var(--border);
+    border-radius: 11px;
+    padding: 6px;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    grid-template-rows: repeat(4, 1fr);
+    gap: 6px;
+  }
+  .tile {
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 20px;
+    font-weight: 800;
+    cursor: pointer;
+    user-select: none;
+    background: #1d2638;
+    color: #e6ebf5;
+    border: 1.5px solid #334155;
+    transition: transform 0.08s ease, background 0.15s;
+  }
+  .tile.home {
+    background: #12332a;
+    border-color: #34d399;
+    color: #a7f3d0;
+  }
+  .tile.loyd {
+    background: #3f151b;
+    border-color: #f87171;
+    color: #fecaca;
+  }
+  .tile.blank {
+    background: transparent;
+    border: 1px dashed rgba(148, 163, 184, 0.22);
+    cursor: default;
+  }
+  .info {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .card {
+    background: color-mix(in srgb, var(--border) 28%, transparent);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 9px 11px;
+    line-height: 1.48;
+  }
+  .pill {
+    display: inline-block;
+    padding: 2px 9px;
+    border-radius: 99px;
+    font-weight: 700;
+    font-size: 11.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .pill.ok { background: rgba(52, 211, 153, 0.2); color: var(--good); }
+  .pill.no { background: rgba(248, 113, 113, 0.22); color: var(--bad); }
+  .footer {
+    margin-top: 8px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">15-Puzzle, Sam Loyd's Parity Wall &amp; Optimal IDA* Solver</div>
+      <div class="sub">Click any tile adjacent to the blank to slide · test the exact A₁₅ parity invariant or watch IDA* solve it optimally!</div>
+    </div>
+    <div class="btns">
+      <button id="btnScram">Scramble (24)</button>
+      <button id="btnSolve" class="primary">Solve Optimally (IDA*)</button>
+      <button id="btnLoyd" class="warn">Sam Loyd 14↔15 Trap</button>
+      <button id="btnGoal">Solved</button>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="grid" id="grid" aria-label="4 by 4 sliding 15-puzzle board"></div>
+    <div class="info">
+      <div class="card">
+        <div style="margin-bottom:5px;display:flex;justify-content:space-between;align-items:center;">
+          <b>Alternating-Group A₁₅ Parity Check</b>
+          <span class="pill ok" id="parityPill">SOLVABLE (Even Coset)</span>
+        </div>
+        <div id="parityDetail" style="color:var(--muted);font-size:11.5px;">
+          Inversions = 0 · Blank Row (from bottom) = 1 · Sum = 1 (Odd → Solvable!)
+        </div>
+      </div>
+      <div class="card">
+        <div style="margin-bottom:4px;"><b>Heuristic &amp; Solver Telemetry</b></div>
+        <div id="heurDetail" style="color:var(--muted);font-size:11.5px;">
+          Manhattan Lower Bound = 0 · Linear Conflict Bonus = +0 · Moves Taken = 0
+        </div>
+        <div id="solveMsg" style="margin-top:5px;color:var(--accent);font-weight:600;font-size:11.5px;">
+          Click Scramble (24), then hit Solve Optimally (IDA*)!
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <span>Every slide preserves (inversions + blankRowFromBottom) mod 2 — splitting 16! states into two disconnected halves of 10.46 trillion!</span>
+    <span id="movesBadge">Moves: 0</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const gridEl = document.getElementById('grid');
+  const btnScram = document.getElementById('btnScram');
+  const btnSolve = document.getElementById('btnSolve');
+  const btnLoyd = document.getElementById('btnLoyd');
+  const btnGoal = document.getElementById('btnGoal');
+  const parityPill = document.getElementById('parityPill');
+  const parityDetail = document.getElementById('parityDetail');
+  const heurDetail = document.getElementById('heurDetail');
+  const solveMsg = document.getElementById('solveMsg');
+  const movesBadge = document.getElementById('movesBadge');
+
+  const GOAL = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0];
+  const NBS = Array.from({ length: 16 }, (_, i) => {
+    const r = (i / 4) | 0, c = i % 4, out = [];
+    if (r > 0) out.push(i - 4);
+    if (r < 3) out.push(i + 4);
+    if (c > 0) out.push(i - 1);
+    if (c < 3) out.push(i + 1);
+    return out;
+  });
+
+  let board = GOAL.slice();
+  let moves = 0;
+  let animTimer = null;
+
+  function stopAnim() {
+    if (animTimer) { clearInterval(animTimer); animTimer = null; }
+  }
+
+  function countInversions(b) {
+    let inv = 0;
+    for (let i = 0; i < 16; i++) {
+      if (!b[i]) continue;
+      for (let j = i + 1; j < 16; j++) if (b[j] && b[i] > b[j]) inv++;
+    }
+    return inv;
+  }
+
+  function isSolvable(b) {
+    const inv = countInversions(b);
+    const blankRowBottom = 4 - ((b.indexOf(0) / 4) | 0);
+    return ((inv + blankRowBottom) % 2) === 1;
+  }
+
+  function manhattan(b) {
+    let s = 0;
+    for (let i = 0; i < 16; i++) {
+      const v = b[i];
+      if (!v) continue;
+      const r = (i / 4) | 0, c = i % 4;
+      const gr = ((v - 1) / 4) | 0, gc = (v - 1) % 4;
+      s += Math.abs(r - gr) + Math.abs(c - gc);
+    }
+    return s;
+  }
+
+  function linearConflict(b) {
+    let bonus = 0;
+    for (let r = 0; r < 4; r++) {
+      const goals = [];
+      for (let c = 0; c < 4; c++) {
+        const t = b[r * 4 + c];
+        if (t && (((t - 1) / 4) | 0) === r) goals.push((t - 1) % 4);
+      }
+      for (let i = 0; i < goals.length; i++) {
+        for (let j = i + 1; j < goals.length; j++) if (goals[i] > goals[j]) { bonus += 2; break; }
+      }
+    }
+    for (let c = 0; c < 4; c++) {
+      const goals = [];
+      for (let r = 0; r < 4; r++) {
+        const t = b[r * 4 + c];
+        if (t && ((t - 1) % 4) === c) goals.push(((t - 1) / 4) | 0);
+      }
+      for (let i = 0; i < goals.length; i++) {
+        for (let j = i + 1; j < goals.length; j++) if (goals[i] > goals[j]) { bonus += 2; break; }
+      }
+    }
+    return bonus;
+  }
+
+  function solveIDA(start, maxNodes = 250000) {
+    const b = start.slice();
+    const blank = b.indexOf(0);
+    let bound = manhattan(b) + linearConflict(b);
+    let nodes = 0;
+    const revPath = [];
+
+    function dfs(g, bp, prev) {
+      nodes++;
+      if (nodes > maxNodes) return -2;
+      const h = manhattan(b) + linearConflict(b);
+      const f = g + h;
+      if (f > bound) return f;
+      if (h === 0) return -1;
+      let minNxt = 1e9;
+      const nbs = NBS[bp];
+      for (let i = 0; i < nbs.length; i++) {
+        const nx = nbs[i];
+        if (nx === prev) continue;
+        b[bp] = b[nx]; b[nx] = 0;
+        const r = dfs(g + 1, nx, bp);
+        b[nx] = b[bp]; b[bp] = 0;
+        if (r === -1) { revPath.push(nx); return -1; }
+        if (r === -2) return -2;
+        if (r < minNxt) minNxt = r;
+      }
+      return minNxt;
+    }
+
+    while (true) {
+      const r = dfs(0, blank, -1);
+      if (r === -1) return { path: revPath.reverse(), nodes, ok: true };
+      if (r === -2) return { path: [], nodes, ok: false };
+      bound = r;
+    }
+  }
+
+  function render() {
+    const solvable = isSolvable(board);
+    const inv = countInversions(board);
+    const bRow = 4 - ((board.indexOf(0) / 4) | 0);
+    const man = manhattan(board);
+    const lc = linearConflict(board);
+    const isLoyd = (board[13] === 15 && board[14] === 14 && inv === 1 && board[15] === 0);
+
+    gridEl.innerHTML = '';
+    for (let i = 0; i < 16; i++) {
+      const v = board[i];
+      const div = document.createElement('div');
+      div.className = 'tile';
+      if (v === 0) {
+        div.classList.add('blank');
+      } else {
+        div.textContent = String(v);
+        if (isLoyd && (v === 14 || v === 15)) div.classList.add('loyd');
+        else if (v === i + 1) div.classList.add('home');
+        div.addEventListener('click', () => trySlide(i));
+      }
+      gridEl.appendChild(div);
+    }
+
+    parityPill.className = 'pill ' + (solvable ? 'ok' : 'no');
+    parityPill.textContent = solvable ? 'SOLVABLE (A₁₅ Coset)' : 'IMPOSSIBLE (Odd Coset!)';
+    parityDetail.textContent = `Inversions = ${inv} · Blank Row (from bottom) = ${bRow} · Sum = ${inv + bRow} (${(inv + bRow) % 2 === 1 ? 'Odd → Reachable!' : 'Even → Mathematically Unreachable!'})`;
+    heurDetail.textContent = `Manhattan Lower Bound = ${man} · Linear Conflict = +${lc} · Total h = ${man + lc}`;
+    movesBadge.textContent = `Moves: ${moves}`;
+    btnSolve.disabled = !solvable || man === 0;
+  }
+
+  function trySlide(idx) {
+    stopAnim();
+    const blank = board.indexOf(0);
+    if (NBS[blank].includes(idx)) {
+      board[blank] = board[idx];
+      board[idx] = 0;
+      moves++;
+      if (manhattan(board) === 0) solveMsg.textContent = `Solved in ${moves} moves!`;
+      render();
+    }
+  }
+
+  function doScramble(steps = 26) {
+    stopAnim();
+    board = GOAL.slice();
+    let blank = 15, prev = -1;
+    for (let k = 0; k < steps; k++) {
+      const opts = NBS[blank].filter(n => n !== prev);
+      const nx = opts[(Math.random() * opts.length) | 0];
+      board[blank] = board[nx]; board[nx] = 0;
+      prev = blank; blank = nx;
+    }
+    moves = 0;
+    solveMsg.textContent = `Scrambled (${steps} random slides). Click tiles or hit Solve Optimally (IDA*)!`;
+    render();
+  }
+
+  btnScram.addEventListener('click', () => doScramble(26));
+  btnGoal.addEventListener('click', () => {
+    stopAnim(); board = GOAL.slice(); moves = 0;
+    solveMsg.textContent = 'Reset to solved state.';
+    render();
+  });
+  btnLoyd.addEventListener('click', () => {
+    stopAnim();
+    board = GOAL.slice();
+    board[13] = 15; board[14] = 14;
+    moves = 0;
+    solveMsg.textContent = "Sam Loyd's 1878 Trap: swapping 14 & 15 flips inversion parity to 1 — NO slide sequence can ever solve it!";
+    render();
+  });
+  btnSolve.addEventListener('click', () => {
+    stopAnim();
+    if (!isSolvable(board)) return;
+    const t0 = performance.now();
+    const res = solveIDA(board, 350000);
+    const ms = (performance.now() - t0).toFixed(1);
+    if (!res.ok) {
+      solveMsg.textContent = `Scramble is very deep (>350k nodes) — try a fresh Scramble (24)!`;
+      return;
+    }
+    solveMsg.textContent = `IDA* found exact optimal ${res.path.length}-move solution (${res.nodes.toLocaleString()} nodes, ${ms} ms) — animating!`;
+    const queue = res.path.slice();
+    animTimer = setInterval(() => {
+      if (!queue.length) {
+        stopAnim();
+        solveMsg.textContent = `Solved optimally in ${res.path.length} moves!`;
+        render();
+        return;
+      }
+      const nx = queue.shift();
+      const blank = board.indexOf(0);
+      board[blank] = board[nx]; board[nx] = 0;
+      moves++;
+      render();
+    }, 170);
+  });
+
+  doScramble(24);
+})();
+</script>
+</body>
+</html>

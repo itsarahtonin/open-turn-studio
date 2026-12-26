@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,420 - Interactive K-Means++ Voronoi Partition &amp; Lloyd Convergence Studio</title>
+<style>
+  :root { --bg:#080c17; --panel:#10192c; --ink:#ecf3ff; --muted:#91a7cc; --sky:#38bdf8; --gold:#f59e0b; --mint:#34d399; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:radial-gradient(circle at top,#14233f,#060a13 74%); color:var(--ink); min-height:100vh; padding:18px; }
+  .wrap { max-width:1120px; margin:0 auto; }
+  header { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:1px solid #223456; padding-bottom:12px; margin-bottom:14px; flex-wrap:wrap; gap:10px; }
+  h1 { font-size:1.32rem; color:var(--sky); }
+  .sub { font-size:.85rem; color:var(--muted); margin-top:4px; }
+  .grid { display:grid; grid-template-columns:1fr 315px; gap:14px; }
+  @media (max-width:880px){ .grid{ grid-template-columns:1fr; } }
+  .card { background:rgba(16,25,44,.93); border:1px solid #233659; border-radius:12px; padding:14px; box-shadow:0 12px 30px rgba(0,0,0,.45); }
+  canvas { width:100%; height:auto; display:block; border-radius:8px; background:#050914; border:1px solid #1d2f52; cursor:crosshair; }
+  .ctrl { display:flex; flex-direction:column; gap:11px; }
+  label { display:flex; justify-content:space-between; font-size:.82rem; color:var(--muted); margin-bottom:4px; }
+  label strong { color:var(--ink); }
+  input[type=range] { width:100%; accent-color:var(--sky); }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  button { background:#182642; color:var(--ink); border:1px solid #2c446e; border-radius:8px; padding:8px 10px; font-size:.8rem; font-weight:600; cursor:pointer; }
+  button:hover { border-color:var(--sky); }
+  button.primary { background:linear-gradient(135deg,#0284c7,#2563eb); border-color:#7dd3fc; }
+  .metrics { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .m { background:#0b1324; border:1px solid #1d2f52; border-radius:8px; padding:8px 10px; }
+  .m .k { font-size:.69rem; color:var(--muted); text-transform:uppercase; }
+  .m .v { font-size:.96rem; font-weight:700; color:var(--gold); margin-top:2px; font-variant-numeric:tabular-nums; }
+  .note { font-size:.77rem; color:var(--muted); line-height:1.46; background:#0b1324; border-left:3px solid var(--sky); padding:9px 10px; border-radius:6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,420: K-Means++ Voronoi Partition &amp; Step-by-Step Lloyd Studio</h1>
+      <div class="sub">Compare Arthur-Vassilvitskii D^2 seeding against naive random seeds: step through Lloyd iterations and watch live Voronoi cells snap onto every cluster.</div>
+    </div>
+    <div style="font-size:.8rem;color:var(--mint);font-weight:700;">Click canvas to drop extra data points</div>
+  </header>
+  <div class="grid">
+    <div class="card">
+      <canvas id="cv" width="700" height="470"></canvas>
+    </div>
+    <div class="card ctrl">
+      <div>
+        <label><span>Cluster Count (K)</span><strong id="kVal">6</strong></label>
+        <input id="kSl" type="range" min="2" max="9" step="1" value="6">
+      </div>
+      <div class="btns">
+        <button id="ppBtn" class="primary">Seed: K-Means++</button>
+        <button id="rndBtn">Seed: Random</button>
+        <button id="stepBtn">1 Lloyd Step</button>
+        <button id="convBtn">Converge All</button>
+        <button id="newBtn">New Point Cloud</button>
+        <button id="vorBtn">Voronoi Fill: ON</button>
+      </div>
+      <div class="metrics">
+        <div class="m"><div class="k">Lloyd Iteration</div><div id="mIt" class="v" style="color:var(--sky)">0</div></div>
+        <div class="m"><div class="k">Status</div><div id="mStat" class="v" style="color:var(--mint)">READY</div></div>
+        <div class="m"><div class="k">Current SSE</div><div id="mSse" class="v">0</div></div>
+        <div class="m"><div class="k">Initial SSE</div><div id="mInit" class="v">0</div></div>
+      </div>
+      <div class="note">
+        <strong>Why D^2 Works:</strong> K-Means++ picks each new centroid with probability proportional to squared distance <code>D(x)^2</code> from existing centroids, guaranteeing <code>O(log K)</code> expected optimality in a single pass!
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+const PAL = ['#38bdf8','#f59e0b','#34d399','#f43f5e','#a78bfa','#fb923c','#2dd4bf','#e879f9','#facc15'];
+const kSl = document.getElementById('kSl'), kVal = document.getElementById('kVal');
+let pts = [], centers = [], labels = [], iter = 0, initSse = 0, converged = false, showVor = true;
+
+function randn() {
+  let u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+function makeCloud() {
+  const K = parseInt(kSl.value, 10);
+  pts = [];
+  for (let c = 0; c < K; c++) {
+    const a = (c / K) * Math.PI * 2 + Math.random() * 0.3;
+    const rad = 115 + Math.random() * 55;
+    const cx = W * 0.5 + Math.cos(a) * rad * 1.25;
+    const cy = H * 0.5 + Math.sin(a) * rad * 0.85;
+    for (let i = 0; i < 42; i++) {
+      pts.push({
+        x: Math.max(18, Math.min(W - 18, cx + randn() * 24)),
+        y: Math.max(18, Math.min(H - 18, cy + randn() * 22))
+      });
+    }
+  }
+  seedPP();
+}
+
+function assignLabels() {
+  let sse = 0, changed = false;
+  for (let i = 0; i < pts.length; i++) {
+    let bestC = 0, bestD = 1e18;
+    for (let c = 0; c < centers.length; c++) {
+      const dx = pts[i].x - centers[c].x, dy = pts[i].y - centers[c].y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestD) { bestD = d2; bestC = c; }
+    }
+    if (labels[i] !== bestC) { labels[i] = bestC; changed = true; }
+    sse += bestD;
+  }
+  return { sse, changed };
+}
+
+function seedPP() {
+  const K = parseInt(kSl.value, 10);
+  centers = [];
+  const p0 = pts[Math.floor(Math.random() * pts.length)];
+  centers.push({ x: p0.x, y: p0.y });
+  for (let c = 1; c < K; c++) {
+    const d2s = pts.map((p) => {
+      let m = 1e18;
+      for (const ct of centers) m = Math.min(m, (p.x - ct.x) ** 2 + (p.y - ct.y) ** 2);
+      return m;
+    });
+    const tot = d2s.reduce((a, b) => a + b, 0);
+    let r = Math.random() * tot, pick = pts.length - 1;
+    for (let i = 0; i < d2s.length; i++) { r -= d2s[i]; if (r <= 0) { pick = i; break; } }
+    centers.push({ x: pts[pick].x, y: pts[pick].y });
+  }
+  labels = new Array(pts.length).fill(-1);
+  iter = 0; converged = false;
+  initSse = assignLabels().sse;
+  render();
+}
+
+function seedRandom() {
+  const K = parseInt(kSl.value, 10);
+  centers = [];
+  for (let c = 0; c < K; c++) {
+    const p = pts[Math.floor(Math.random() * pts.length)];
+    centers.push({ x: p.x, y: p.y });
+  }
+  labels = new Array(pts.length).fill(-1);
+  iter = 0; converged = false;
+  initSse = assignLabels().sse;
+  render();
+}
+
+function lloydStep() {
+  if (converged) return;
+  const K = centers.length;
+  const sx = new Float64Array(K), sy = new Float64Array(K), cnt = new Int32Array(K);
+  for (let i = 0; i < pts.length; i++) {
+    const c = labels[i];
+    sx[c] += pts[i].x; sy[c] += pts[i].y; cnt[c]++;
+  }
+  for (let c = 0; c < K; c++) {
+    if (cnt[c] > 0) { centers[c].x = sx[c] / cnt[c]; centers[c].y = sy[c] / cnt[c]; }
+  }
+  const res = assignLabels();
+  iter++;
+  if (!res.changed) converged = true;
+  render(res.sse);
+}
+
+function render(sseOpt) {
+  const sse = sseOpt !== undefined ? sseOpt : assignLabels().sse;
+  ctx.fillStyle = '#050914';
+  ctx.fillRect(0, 0, W, H);
+
+  if (showVor) {
+    const step = 6;
+    for (let y = 0; y < H; y += step) {
+      for (let x = 0; x < W; x += step) {
+        let bestC = 0, bestD = 1e18;
+        for (let c = 0; c < centers.length; c++) {
+          const dx = x - centers[c].x, dy = y - centers[c].y;
+          const d = dx * dx + dy * dy;
+          if (d < bestD) { bestD = d; bestC = c; }
+        }
+        ctx.fillStyle = PAL[bestC % PAL.length] + '1d';
+        ctx.fillRect(x, y, step, step);
+      }
+    }
+  }
+
+  for (let i = 0; i < pts.length; i++) {
+    ctx.beginPath();
+    ctx.arc(pts[i].x, pts[i].y, 3.6, 0, Math.PI * 2);
+    ctx.fillStyle = PAL[labels[i] % PAL.length];
+    ctx.fill();
+  }
+  for (let c = 0; c < centers.length; c++) {
+    ctx.beginPath();
+    ctx.arc(centers[c].x, centers[c].y, 9, 0, Math.PI * 2);
+    ctx.fillStyle = PAL[c % PAL.length];
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+  }
+
+  document.getElementById('mIt').textContent = String(iter);
+  document.getElementById('mStat').textContent = converged ? 'CONVERGED' : 'RUNNING';
+  document.getElementById('mSse').textContent = Math.round(sse / 1000) + 'k';
+  document.getElementById('mInit').textContent = Math.round(initSse / 1000) + 'k';
+}
+
+cv.addEventListener('click', (ev) => {
+  const rect = cv.getBoundingClientRect();
+  pts.push({ x: (ev.clientX - rect.left) * (W / rect.width), y: (ev.clientY - rect.top) * (H / rect.height) });
+  labels.push(0); converged = false; assignLabels(); render();
+});
+kSl.addEventListener('input', () => { kVal.textContent = kSl.value; makeCloud(); });
+document.getElementById('ppBtn').addEventListener('click', seedPP);
+document.getElementById('rndBtn').addEventListener('click', seedRandom);
+document.getElementById('stepBtn').addEventListener('click', lloydStep);
+document.getElementById('convBtn').addEventListener('click', () => { for (let i = 0; i < 40 && !converged; i++) lloydStep(); });
+document.getElementById('newBtn').addEventListener('click', makeCloud);
+document.getElementById('vorBtn').addEventListener('click', (e) => {
+  showVor = !showVor; e.target.textContent = 'Voronoi Fill: ' + (showVor ? 'ON' : 'OFF'); render();
+});
+
+makeCloud();
+</script>
+</body>
+</html>

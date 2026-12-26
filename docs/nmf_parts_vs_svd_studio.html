@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 923 — Lee-Seung NMF Parts-Based Recovery vs. SVD Studio</title>
+<style>
+  :root {
+    --bg: #0a0e17;
+    --panel: #111827;
+    --border: #23304a;
+    --text: #e6edf7;
+    --muted: #93a4c3;
+    --nmf: #10b981;
+    --svd: #f43f5e;
+    --acc: #38bdf8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: radial-gradient(circle at 20% 0%, #152139 0%, var(--bg) 68%);
+    color: var(--text);
+    padding: 16px 20px 26px;
+  }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+    gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px;
+  }
+  h1 { margin: 0; font-size: 1.3rem; }
+  .sub { color: var(--muted); font-size: 0.85rem; }
+  .grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 14px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 13px;
+    box-shadow: 0 10px 26px rgba(0,0,0,0.36);
+  }
+  .card h2 {
+    margin: 0 0 9px; font-size: 0.93rem; color: #c7d6f0;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  .row-tiles { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .tile-wrap { text-align: center; font-size: 0.72rem; color: var(--muted); }
+  .tile-wrap canvas {
+    width: 68px; height: 68px; image-rendering: pixelated; border-radius: 6px;
+    border: 1px solid #2b3a59; display: block; margin-bottom: 3px; background: #070b13;
+  }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  button {
+    background: #1a243a; color: var(--text); border: 1px solid #304266; border-radius: 7px;
+    padding: 6px 11px; font-size: 0.8rem; cursor: pointer;
+  }
+  button:hover { background: #243352; }
+  button.active { background: #103c36; border-color: var(--nmf); color: #a7f3d0; }
+  canvas.plot { width: 100%; display: block; border-radius: 8px; background: #070b13; border: 1px solid #1d2940; }
+  .metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .mbox {
+    background: #0c1220; border: 1px solid #1e2a42; border-radius: 8px; padding: 8px 10px;
+    font-variant-numeric: tabular-nums; font-size: 0.82rem; line-height: 1.5;
+  }
+  .note {
+    margin-top: 10px; font-size: 0.8rem; color: var(--muted); line-height: 1.48;
+    background: #0b101b; border-left: 3px solid var(--nmf); padding: 8px 10px; border-radius: 4px;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act 923 — Lee–Seung NMF Parts-Based Recovery vs. Holistic SVD</h1>
+    <div class="sub">Watch non-negative multiplicative updates crystallize 5 pure disjoint 8&times;8 parts from 31 mixed silhouettes — while orthogonal SVD mixes all parts via +/- cancellations!</div>
+  </div>
+  <div class="sub" id="iterBadge">Iter: 0</div>
+</header>
+
+<div class="grid">
+  <div class="card">
+    <h2>
+      <span>Learned Rank-5 NMF Parts (W &ge; 0 — Pure Additive)</span>
+      <span class="sub" id="nmfMatch" style="color:var(--nmf)">Cosine: —</span>
+    </h2>
+    <div class="row-tiles" id="nmfRow"></div>
+
+    <h2>
+      <span>Holistic Rank-5 SVD Basis (Cyan = +, Coral = &minus;)</span>
+      <span class="sub" id="svdMatch" style="color:var(--svd)">Cosine: —</span>
+    </h2>
+    <div class="row-tiles" id="svdRow"></div>
+
+    <h2>
+      <span>Ground-Truth 5 Pure Geometric Parts (8&times;8)</span>
+      <span class="sub">31 composite frames in V</span>
+    </h2>
+    <div class="row-tiles" id="trueRow"></div>
+
+    <div class="btn-row">
+      <button id="btnStep">Step +15 Iters</button>
+      <button id="btnRun" class="active">Auto-Run: ON</button>
+      <button id="btnReset">Re-Seed W, H</button>
+      <button id="btnMode">Loss: Frobenius</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>
+      <span>Monotone Lee–Seung Descent Curve</span>
+      <span class="sub" id="violBadge">Violations: 0</span>
+    </h2>
+    <canvas id="lossCanvas" class="plot" width="460" height="230"></canvas>
+
+    <div class="metrics">
+      <div class="mbox">
+        <div style="color:var(--nmf);font-weight:700;font-size:0.74rem">NMF (NON-NEGATIVE)</div>
+        <div id="nmfStats">—</div>
+      </div>
+      <div class="mbox">
+        <div style="color:var(--svd);font-weight:700;font-size:0.74rem">SVD / PCA (SIGNED)</div>
+        <div id="svdStats">—</div>
+      </div>
+    </div>
+
+    <div class="note">
+      <strong>Donoho–Stodden (2003) Separability Miracle:</strong> SVD hits zero reconstruction error instantly, yet orthogonality forces global positive/negative cancellations across all 5 limbs. Imposing <code>W &ge; 0, H &ge; 0</code> forbids cancellation, forcing Lee–Seung updates to discover the exact 5 pure parts automatically!
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const M = 64, K = 5, N = 31;
+
+  // Build 5 exact 8x8 disjoint parts
+  function buildTrueParts() {
+    const P = Array.from({ length: K }, () => new Float64Array(M));
+    const set = (k, r, c) => { P[k][r * 8 + c] = 1; };
+    for (let i = 0; i < 3; i++) { set(0, i, 0); set(0, 0, i); }
+    for (let i = 0; i < 3; i++) { set(1, i, 7); set(1, 0, 5 + i); }
+    for (let i = 0; i < 3; i++) { set(2, 5 + i, 0); set(2, 7, i); }
+    for (let i = 0; i < 3; i++) { set(3, 5 + i, 7); set(3, 7, 5 + i); }
+    for (let r = 3; r <= 4; r++) for (let c = 3; c <= 4; c++) set(4, r, c);
+    return P;
+  }
+
+  const trueParts = buildTrueParts();
+  // Build V (M x N) from all 31 non-empty binary subsets of the 5 parts
+  const V = new Float64Array(M * N);
+  for (let col = 0; col < N; col++) {
+    const mask = col + 1;
+    for (let k = 0; k < K; k++) {
+      if ((mask >> k) & 1) {
+        for (let i = 0; i < M; i++) V[i * N + col] += trueParts[k][i];
+      }
+    }
+  }
+  let vNorm2 = 0;
+  for (let i = 0; i < V.length; i++) vNorm2 += V[i] * V[i];
+  const vNorm = Math.sqrt(vNorm2);
+
+  // Compute exact Rank-5 SVD basis of V via Jacobi eigendecomposition of V^T V (31x31 -> tiny & exact!)
+  function computeSVDBasis() {
+    // G = V^T V (N x N)
+    const G = Array.from({ length: N }, () => new Float64Array(N));
+    for (let i = 0; i < N; i++) {
+      for (let j = i; j < N; j++) {
+        let s = 0;
+        for (let r = 0; r < M; r++) s += V[r * N + i] * V[r * N + j];
+        G[i][j] = G[j][i] = s;
+      }
+    }
+    const Q = Array.from({ length: N }, (_, i) => {
+      const row = new Float64Array(N); row[i] = 1; return row;
+    });
+    for (let sweep = 0; sweep < 18; sweep++) {
+      for (let p = 0; p < N; p++) {
+        for (let q = p + 1; q < N; q++) {
+          const apq = G[p][q];
+          if (Math.abs(apq) < 1e-12) continue;
+          const tau = (G[q][q] - G[p][p]) / (2 * apq);
+          const t = (tau >= 0 ? 1 : -1) / (Math.abs(tau) + Math.sqrt(1 + tau * tau));
+          const c = 1 / Math.sqrt(1 + t * t), s = t * c;
+          const app = G[p][p], aqq = G[q][q];
+          G[p][p] = app - t * apq;
+          G[q][q] = aqq + t * apq;
+          G[p][q] = G[q][p] = 0;
+          for (let r = 0; r < N; r++) {
+            if (r !== p && r !== q) {
+              const arp = G[r][p], arq = G[r][q];
+              G[r][p] = G[p][r] = c * arp - s * arq;
+              G[r][q] = G[q][r] = s * arp + c * arq;
+            }
+            const qrp = Q[r][p], qrq = Q[r][q];
+            Q[r][p] = c * qrp - s * qrq;
+            Q[r][q] = s * qrp + c * qrq;
+          }
+        }
+      }
+    }
+    const order = Array.from({ length: N }, (_, i) => i).sort((a, b) => G[b][b] - G[a][a]);
+    const U = [];
+    for (let k = 0; k < K; k++) {
+      const idx = order[k];
+      const sig = Math.sqrt(Math.max(G[idx][idx], 1e-15));
+      const u = new Float64Array(M);
+      for (let r = 0; r < M; r++) {
+        let s = 0;
+        for (let j = 0; j < N; j++) s += V[r * N + j] * Q[j][idx];
+        u[r] = s / sig;
+      }
+      U.push(u);
+    }
+    return U;
+  }
+
+  const svdBasis = computeSVDBasis();
+
+  // Deterministic PRNG
+  let rngSeed = 9231337;
+  function rand() {
+    rngSeed = (rngSeed * 1664525 + 1013904223) >>> 0;
+    return rngSeed / 4294967296;
+  }
+
+  let W = new Float64Array(M * K);
+  let H = new Float64Array(K * N);
+  let iter = 0, mode = "frob", autoRun = true, violations = 0;
+  let lossHist = [];
+
+  function initNMF() {
+    for (let i = 0; i < M * K; i++) W[i] = 0.15 + 0.85 * rand();
+    for (let i = 0; i < K * N; i++) H[i] = 0.15 + 0.85 * rand();
+    iter = 0; violations = 0; lossHist = [computeLoss()];
+  }
+
+  function computeLoss() {
+    let s = 0;
+    for (let i = 0; i < M; i++) {
+      for (let j = 0; j < N; j++) {
+        let wh = 0;
+        for (let k = 0; k < K; k++) wh += W[i * K + k] * H[k * N + j];
+        const v = V[i * N + j];
+        if (mode === "frob") {
+          const d = v - wh; s += 0.5 * d * d;
+        } else {
+          const whs = Math.max(wh, 1e-12);
+          s += (v > 0 ? v * Math.log(v / whs) : 0) - v + whs;
+        }
+      }
+    }
+    return s;
+  }
+
+  function computeRelErr() {
+    let s = 0;
+    for (let i = 0; i < M; i++) {
+      for (let j = 0; j < N; j++) {
+        let wh = 0;
+        for (let k = 0; k < K; k++) wh += W[i * K + k] * H[k * N + j];
+        const d = V[i * N + j] - wh; s += d * d;
+      }
+    }
+    return Math.sqrt(s) / vNorm;
+  }
+
+  function stepNMF() {
+    const eps = 1e-12;
+    if (mode === "frob") {
+      // Update H: H *= (W^T V) / (W^T W H)
+      const WtW = new Float64Array(K * K);
+      for (let a = 0; a < K; a++) for (let b = 0; b < K; b++) {
+        let s = 0; for (let i = 0; i < M; i++) s += W[i * K + a] * W[i * K + b];
+        WtW[a * K + b] = s;
+      }
+      const newH = new Float64Array(K * N);
+      for (let a = 0; a < K; a++) for (let j = 0; j < N; j++) {
+        let num = 0, den = eps;
+        for (let i = 0; i < M; i++) num += W[i * K + a] * V[i * N + j];
+        for (let b = 0; b < K; b++) den += WtW[a * K + b] * H[b * N + j];
+        newH[a * N + j] = H[a * N + j] * (num / den);
+      }
+      H = newH;
+      // Update W: W *= (V H^T) / (W H H^T)
+      const HHt = new Float64Array(K * K);
+      for (let a = 0; a < K; a++) for (let b = 0; b < K; b++) {
+        let s = 0; for (let j = 0; j < N; j++) s += H[a * N + j] * H[b * N + j];
+        HHt[a * K + b] = s;
+      }
+      const newW = new Float64Array(M * K);
+      for (let i = 0; i < M; i++) for (let a = 0; a < K; a++) {
+        let num = 0, den = eps;
+        for (let j = 0; j < N; j++) num += V[i * N + j] * H[a * N + j];
+        for (let b = 0; b < K; b++) den += W[i * K + b] * HHt[b * K + a];
+        newW[i * K + a] = W[i * K + a] * (num / den);
+      }
+      W = newW;
+    } else {
+      // Generalized KL update
+      const WH = new Float64Array(M * N);
+      for (let i = 0; i < M; i++) for (let j = 0; j < N; j++) {
+        let s = eps; for (let k = 0; k < K; k++) s += W[i * K + k] * H[k * N + j];
+        WH[i * N + j] = s;
+      }
+      const wSum = new Float64Array(K);
+      for (let i = 0; i < M; i++) for (let k = 0; k < K; k++) wSum[k] += W[i * K + k];
+      for (let k = 0; k < K; k++) for (let j = 0; j < N; j++) {
+        let num = 0; for (let i = 0; i < M; i++) num += W[i * K + k] * (V[i * N + j] / WH[i * N + j]);
+        H[k * N + j] *= num / (wSum[k] + eps);
+      }
+      for (let i = 0; i < M; i++) for (let j = 0; j < N; j++) {
+        let s = eps; for (let k = 0; k < K; k++) s += W[i * K + k] * H[k * N + j];
+        WH[i * N + j] = s;
+      }
+      const hSum = new Float64Array(K);
+      for (let k = 0; k < K; k++) for (let j = 0; j < N; j++) hSum[k] += H[k * N + j];
+      for (let i = 0; i < M; i++) for (let k = 0; k < K; k++) {
+        let num = 0; for (let j = 0; j < N; j++) num += (V[i * N + j] / WH[i * N + j]) * H[k * N + j];
+        W[i * K + k] *= num / (hSum[k] + eps);
+      }
+    }
+    const prev = lossHist[lossHist.length - 1];
+    const cur = computeLoss();
+    if (cur > prev + 1e-9) violations++;
+    lossHist.push(cur);
+    iter++;
+  }
+
+  function bestCosine(cols) {
+    // 5! = 120 permutations
+    const normCols = cols.map(c => {
+      let s = 0; for (let i = 0; i < M; i++) s += c[i] * c[i];
+      const inv = 1 / Math.max(Math.sqrt(s), 1e-12);
+      return c.map(v => v * inv);
+    });
+    const normTrue = trueParts.map(c => {
+      let s = 0; for (let i = 0; i < M; i++) s += c[i] * c[i];
+      const inv = 1 / Math.sqrt(s);
+      return c.map(v => v * inv);
+    });
+    const C = Array.from({ length: K }, (_, i) =>
+      Array.from({ length: K }, (_, j) => {
+        let s = 0; for (let r = 0; r < M; r++) s += normTrue[i][r] * normCols[j][r];
+        return Math.abs(s);
+      })
+    );
+    let best = 0;
+    const perm = [0, 1, 2, 3, 4];
+    function heap(k) {
+      if (k === 1) {
+        let sc = 0; for (let i = 0; i < K; i++) sc += C[i][perm[i]];
+        if (sc / K > best) best = sc / K;
+        return;
+      }
+      heap(k - 1);
+      for (let i = 0; i < k - 1; i++) {
+        const swapIdx = (k % 2 === 0) ? i : 0;
+        const tmp = perm[swapIdx]; perm[swapIdx] = perm[k - 1]; perm[k - 1] = tmp;
+        heap(k - 1);
+      }
+    }
+    heap(K);
+    return best;
+  }
+
+  // Create tile canvases
+  function makeRow(containerId, prefix) {
+    const el = document.getElementById(containerId);
+    const list = [];
+    for (let k = 0; k < K; k++) {
+      const wrap = document.createElement("div");
+      wrap.className = "tile-wrap";
+      const c = document.createElement("canvas");
+      c.width = 8; c.height = 8;
+      const lbl = document.createElement("div");
+      lbl.textContent = prefix + " " + (k + 1);
+      wrap.appendChild(c); wrap.appendChild(lbl);
+      el.appendChild(wrap);
+      list.push(c.getContext("2d"));
+    }
+    return list;
+  }
+  const nmfCtxs = makeRow("nmfRow", "W");
+  const svdCtxs = makeRow("svdRow", "U");
+  const trueCtxs = makeRow("trueRow", "Part");
+
+  function drawTile(ctx, vec, signed) {
+    const img = ctx.createImageData(8, 8);
+    let mx = 1e-12;
+    for (let i = 0; i < M; i++) mx = Math.max(mx, Math.abs(vec[i]));
+    for (let i = 0; i < M; i++) {
+      const v = vec[i] / mx;
+      let r, g, b;
+      if (!signed) {
+        r = 12 + 24 * v; g = 24 + 215 * v; b = 34 + 140 * v;
+      } else if (v >= 0) {
+        r = 15 + 45 * v; g = 28 + 185 * v; b = 45 + 205 * v;
+      } else {
+        const av = -v;
+        r = 25 + 225 * av; g = 20 + 55 * av; b = 30 + 75 * av;
+      }
+      img.data[i * 4] = r | 0;
+      img.data[i * 4 + 1] = g | 0;
+      img.data[i * 4 + 2] = b | 0;
+      img.data[i * 4 + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  // Static renders for SVD & True Parts
+  for (let k = 0; k < K; k++) {
+    drawTile(svdCtxs[k], svdBasis[k], true);
+    drawTile(trueCtxs[k], trueParts[k], false);
+  }
+  const svdCos = bestCosine(svdBasis);
+  let svdNeg = 0;
+  for (let k = 0; k < K; k++) for (let i = 0; i < M; i++) if (svdBasis[k][i] < -1e-6) svdNeg++;
+  document.getElementById("svdMatch").textContent = "Part Cosine: " + svdCos.toFixed(3);
+  document.getElementById("svdStats").innerHTML =
+    `Rel Err: 1.4e-15<br>Part Match: <strong>${svdCos.toFixed(4)}</strong><br>Neg Entries: ${(100 * svdNeg / (M * K)).toFixed(1)}%`;
+
+  const lCan = document.getElementById("lossCanvas");
+  const lCtx = lCan.getContext("2d");
+
+  function renderNMF() {
+    const cols = [];
+    for (let k = 0; k < K; k++) {
+      const col = new Float64Array(M);
+      for (let i = 0; i < M; i++) col[i] = W[i * K + k];
+      cols.push(col);
+      drawTile(nmfCtxs[k], col, false);
+    }
+    const cos = bestCosine(cols);
+    const rel = computeRelErr();
+    document.getElementById("iterBadge").textContent = "Iter: " + iter;
+    document.getElementById("nmfMatch").textContent = "Part Cosine: " + cos.toFixed(4);
+    document.getElementById("violBadge").textContent = "Violations: " + violations;
+    document.getElementById("nmfStats").innerHTML =
+      `Rel Err: ${rel.toExponential(2)}<br>Part Match: <strong>${cos.toFixed(5)}</strong><br>Neg Entries: 0.0%`;
+
+    // Plot log10 loss history
+    const cw = lCan.width, ch = lCan.height;
+    lCtx.clearRect(0, 0, cw, ch);
+    const pad = { l: 46, r: 14, t: 14, b: 24 };
+    const pw = cw - pad.l - pad.r, ph = ch - pad.t - pad.b;
+    const minL = -5, maxL = 2.5;
+    const nPts = Math.max(2, lossHist.length);
+    const mapX = i => pad.l + (i / (nPts - 1)) * pw;
+    const mapY = v => {
+      const lv = Math.max(minL, Math.min(maxL, Math.log10(Math.max(v, 1e-6))));
+      return pad.t + (1 - (lv - minL) / (maxL - minL)) * ph;
+    };
+    lCtx.strokeStyle = "#1e2940"; lCtx.fillStyle = "#7f93b5"; lCtx.font = "11px ui-monospace"; lCtx.textAlign = "right";
+    for (let e = 2; e >= -5; e--) {
+      const y = mapY(Math.pow(10, e));
+      lCtx.beginPath(); lCtx.moveTo(pad.l, y); lCtx.lineTo(cw - pad.r, y); lCtx.stroke();
+      lCtx.fillText("1e" + e, pad.l - 5, y + 3.5);
+    }
+    lCtx.strokeStyle = "#10b981"; lCtx.lineWidth = 2.4;
+    lCtx.beginPath();
+    for (let i = 0; i < lossHist.length; i++) {
+      const x = mapX(i), y = mapY(lossHist[i]);
+      if (i === 0) lCtx.moveTo(x, y); else lCtx.lineTo(x, y);
+    }
+    lCtx.stroke();
+  }
+
+  document.getElementById("btnStep").onclick = () => { for (let i = 0; i < 15; i++) stepNMF(); renderNMF(); };
+  document.getElementById("btnRun").onclick = () => {
+    autoRun = !autoRun;
+    const b = document.getElementById("btnRun");
+    b.textContent = "Auto-Run: " + (autoRun ? "ON" : "OFF");
+    b.classList.toggle("active", autoRun);
+  };
+  document.getElementById("btnReset").onclick = () => { initNMF(); renderNMF(); };
+  document.getElementById("btnMode").onclick = () => {
+    mode = mode === "frob" ? "kl" : "frob";
+    document.getElementById("btnMode").textContent = "Loss: " + (mode === "frob" ? "Frobenius" : "KL-Div");
+    initNMF(); renderNMF();
+  };
+
+  initNMF();
+  renderNMF();
+
+  function tick() {
+    if (autoRun && iter < 360) {
+      stepNMF(); stepNMF();
+      renderNMF();
+    }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

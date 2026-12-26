@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Distribution-Free Conformal Prediction Lab — Act CCCXXXIX</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #090e18; color: #e6edf3;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 12px;
+  }
+  header { text-align: center; max-width: 980px; }
+  h1 { font-size: 1.4rem; color: #f8fafc; }
+  .sub { font-size: 0.84rem; color: #94a3b8; margin-top: 3px; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: center;
+    background: #111827; border: 1px solid #24324a; border-radius: 10px; padding: 10px 14px;
+    max-width: 980px; width: 100%;
+  }
+  label { font-size: 0.8rem; color: #cbd5e1; display: flex; align-items: center; gap: 6px; }
+  input[type=range] { accent-color: #34d399; width: 130px; }
+  button, select {
+    background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
+    border-radius: 6px; padding: 6px 12px; font-size: 0.82rem; cursor: pointer;
+  }
+  button:hover, select:hover { background: #293852; border-color: #38bdf8; }
+  button.primary { background: #059669; border-color: #10b981; color: #fff; font-weight: 600; }
+  .stats {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+    max-width: 980px; width: 100%;
+  }
+  .card {
+    background: #111827; border: 1px solid #1f2937; border-radius: 8px;
+    padding: 8px 12px; text-align: center;
+  }
+  .card .k { font-size: 0.72rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.04em; }
+  .card .v { font-size: 0.98rem; font-weight: 700; margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .card .s { font-size: 0.74rem; color: #94a3b8; margin-top: 2px; }
+  canvas {
+    background: #0d1322; border: 1px solid #23314d; border-radius: 10px;
+    max-width: 980px; width: 100%; display: block;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Distribution-Free Split Conformal Prediction Lab</h1>
+  <div class="sub">Act CCCXXXIX &middot; Watch Naive Gaussian intervals break on heavy-tailed heteroscedastic noise while Locally-Adaptive Conformal Prediction guarantees exact 1&minus;&alpha; coverage!</div>
+</header>
+
+<div class="controls">
+  <label>Target Coverage 1&minus;&alpha; = <strong id="lblCov" style="color:#34d399">90%</strong>
+    <input type="range" id="rngCov" min="50" max="98" step="2" value="90">
+  </label>
+  <select id="selNoise">
+    <option value="heavy">Heteroscedastic + Student-t3 Outliers</option>
+    <option value="skew">Exponential Right-Skewed Spikes</option>
+    <option value="bimodal">Bimodal Forked Noise</option>
+  </select>
+  <button id="btnResample" class="primary">Resample Fresh Calibration + Test</button>
+  <button id="btnMode">View: Locally-Adaptive CP</button>
+</div>
+
+<div class="stats">
+  <div class="card">
+    <div class="k" style="color:#f87171">Naive Gaussian Plug-in</div>
+    <div class="v" style="color:#f87171" id="stGauss">-</div>
+    <div class="s" id="stGaussSub">-</div>
+  </div>
+  <div class="card">
+    <div class="k" style="color:#fbbf24">Standard Split Conformal</div>
+    <div class="v" style="color:#fbbf24" id="stSplit">-</div>
+    <div class="s" id="stSplitSub">-</div>
+  </div>
+  <div class="card">
+    <div class="k" style="color:#34d399">Locally-Adaptive Conformal</div>
+    <div class="v" style="color:#34d399" id="stLocal">-</div>
+    <div class="s" id="stLocalSub">-</div>
+  </div>
+</div>
+
+<canvas id="cv" width="980" height="470"></canvas>
+
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+
+let targetCov = 0.90;
+let noiseMode = 'heavy';
+let activeBand = 'local'; // 'local', 'split', 'gauss', 'all'
+const BAND_ORDER = ['local', 'split', 'gauss', 'all'];
+const BAND_LABELS = {
+  local: 'View: Locally-Adaptive CP',
+  split: 'View: Standard Split CP',
+  gauss: 'View: Naive Gaussian Plug-in',
+  all:   'View: All 3 Overlaid'
+};
+
+let fCoefs = [], sCoefs = [];
+let calPts = [], testPts = [];
+let gaussHalf = 1, qSplit = 1, qLocal = 1;
+
+function randNorm() {
+  let u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+function trueMean(x) { return Math.sin(2.5 * x) + 0.35 * x * x; }
+function trueScale(x) { return 0.16 + 1.35 * Math.pow(x / 2, 2); }
+
+function sampleNoise() {
+  if (noiseMode === 'heavy') {
+    if (Math.random() < 0.82) return randNorm() * 0.45;
+    const z = randNorm();
+    const c2 = (randNorm()**2 + randNorm()**2 + randNorm()**2) / 3;
+    return 1.8 * z / Math.sqrt(Math.max(c2, 1e-5));
+  } else if (noiseMode === 'skew') {
+    return (-Math.log(1 - Math.random()) - 1.0) * 0.95;
+  } else {
+    const sign = Math.random() < 0.5 ? -1 : 1;
+    return sign * 0.95 + randNorm() * 0.28;
+  }
+}
+
+function genPts(n) {
+  const arr = [];
+  for (let i = 0; i < n; i++) {
+    const x = -2 + 4 * Math.random();
+    const y = trueMean(x) + trueScale(x) * sampleNoise();
+    arr.push([x, y]);
+  }
+  return arr;
+}
+
+function fitPoly(pts, deg, lam) {
+  const m = deg + 1;
+  const A = Array.from({ length: m }, (_, i) => Array.from({ length: m }, (_, j) => i === j ? lam : 0));
+  const b = new Array(m).fill(0);
+  for (const [x, y] of pts) {
+    const pw = [1];
+    for (let k = 1; k <= deg; k++) pw.push(pw[k - 1] * x);
+    for (let i = 0; i < m; i++) {
+      b[i] += pw[i] * y;
+      for (let j = 0; j < m; j++) A[i][j] += pw[i] * pw[j];
+    }
+  }
+  const M = A.map((r, i) => r.concat([b[i]]));
+  for (let col = 0; col < m; col++) {
+    let piv = col;
+    for (let r = col + 1; r < m; r++) if (Math.abs(M[r][col]) > Math.abs(M[piv][col])) piv = r;
+    [M[col], M[piv]] = [M[piv], M[col]];
+    const d = M[col][col];
+    for (let j = col; j <= m; j++) M[col][j] /= d;
+    for (let r = 0; r < m; r++) if (r !== col) {
+      const f = M[r][col];
+      for (let j = col; j <= m; j++) M[r][j] -= f * M[col][j];
+    }
+  }
+  return M.map(r => r[m]);
+}
+
+function evalPoly(c, x) {
+  let acc = 0;
+  for (let i = c.length - 1; i >= 0; i--) acc = acc * x + c[i];
+  return acc;
+}
+
+function sigmaHat(x) { return Math.max(0.08, Math.exp(evalPoly(sCoefs, x))); }
+
+// Rational inverse normal approximation for targetCov -> z-score
+function normInv(p) {
+  // Abramowitz-Stegun 26.2.23 for p in (0.5, 1)
+  const q = 1 - p;
+  const t = Math.sqrt(-2 * Math.log(Math.max(q, 1e-12)));
+  return t - (2.515517 + 0.802853 * t + 0.010328 * t * t) /
+             (1 + 1.432788 * t + 0.189269 * t * t + 0.001308 * t * t * t);
+}
+
+function conformalQuantile(scores, alpha) {
+  const s = scores.slice().sort((a, b) => a - b);
+  const k = Math.min(s.length, Math.max(1, Math.ceil((1 - alpha) * (s.length + 1))));
+  return s[k - 1];
+}
+
+let trainMad = 0.5;
+
+function resampleAll() {
+  const tr = genPts(260);
+  calPts = genPts(300);
+  testPts = genPts(450);
+
+  fCoefs = fitPoly(tr, 5, 1e-2);
+  const absRes = tr.map(([x, y]) => Math.abs(y - evalPoly(fCoefs, x)));
+  sCoefs = fitPoly(tr.map(([x], i) => [x, Math.log(absRes[i] + 0.08)]), 2, 0.1);
+
+  const sortedTr = absRes.slice().sort((a, b) => a - b);
+  trainMad = sortedTr[Math.floor(sortedTr.length / 2)] * 1.4826;
+  recalibrate();
+}
+
+function recalibrate() {
+  const alpha = 1 - targetCov;
+  const z = normInv(1 - alpha / 2);
+  gaussHalf = z * trainMad;
+
+  const calAbs = calPts.map(([x, y]) => Math.abs(y - evalPoly(fCoefs, x)));
+  const calNorm = calPts.map(([x], i) => calAbs[i] / sigmaHat(x));
+  qSplit = conformalQuantile(calAbs, alpha);
+  qLocal = conformalQuantile(calNorm, alpha);
+  draw();
+}
+
+function evalBand(mode) {
+  let hits = 0, wSum = 0, cH = 0, cN = 0, eH = 0, eN = 0;
+  for (const [x, y] of testPts) {
+    const yh = evalPoly(fCoefs, x);
+    const hw = mode === 'gauss' ? gaussHalf : (mode === 'split' ? qSplit : qLocal * sigmaHat(x));
+    const ok = Math.abs(y - yh) <= hw ? 1 : 0;
+    hits += ok; wSum += 2 * hw;
+    if (Math.abs(x) < 0.8) { cH += ok; cN++; }
+    else if (Math.abs(x) > 1.4) { eH += ok; eN++; }
+  }
+  return {
+    cov: 100 * hits / testPts.length,
+    width: wSum / testPts.length,
+    center: 100 * cH / Math.max(1, cN),
+    edge: 100 * eH / Math.max(1, eN)
+  };
+}
+
+function draw() {
+  const sg = evalBand('gauss');
+  const ss = evalBand('split');
+  const sl = evalBand('local');
+
+  document.getElementById('stGauss').textContent = `${sg.cov.toFixed(1)}% cov | width ${sg.width.toFixed(2)}`;
+  document.getElementById('stGaussSub').textContent = `Center ${sg.center.toFixed(0)}% · Edge ${sg.edge.toFixed(0)}%`;
+  document.getElementById('stSplit').textContent = `${ss.cov.toFixed(1)}% cov | width ${ss.width.toFixed(2)}`;
+  document.getElementById('stSplitSub').textContent = `Center ${ss.center.toFixed(0)}% · Edge ${ss.edge.toFixed(0)}%`;
+  document.getElementById('stLocal').textContent = `${sl.cov.toFixed(1)}% cov | width ${sl.width.toFixed(2)}`;
+  document.getElementById('stLocalSub').textContent = `Center ${sl.center.toFixed(0)}% · Edge ${sl.edge.toFixed(0)}%`;
+
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  const px0 = 54, px1 = W - 26, py0 = 24, py1 = H - 34;
+  const pw = px1 - px0, ph = py1 - py0;
+  const yMin = -4.2, yMax = 5.2;
+  const toX = x => px0 + ((x + 2) / 4) * pw;
+  const toY = y => py1 - ((y - yMin) / (yMax - yMin)) * ph;
+
+  // Grid
+  ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 1;
+  ctx.fillStyle = '#64748b'; ctx.font = '11px monospace';
+  for (let gx = -2; gx <= 2; gx += 0.5) {
+    const sx = toX(gx);
+    ctx.beginPath(); ctx.moveTo(sx, py0); ctx.lineTo(sx, py1); ctx.stroke();
+    ctx.fillText(gx.toFixed(1), sx - 10, py1 + 16);
+  }
+  for (let gy = -4; gy <= 5; gy += 1) {
+    const sy = toY(gy);
+    ctx.beginPath(); ctx.moveTo(px0, sy); ctx.lineTo(px1, sy); ctx.stroke();
+    ctx.fillText(gy.toFixed(0), 20, sy + 4);
+  }
+
+  ctx.save();
+  ctx.beginPath(); ctx.rect(px0, py0, pw, ph); ctx.clip();
+
+  function drawRibbon(hwFn, fillCol, strokeCol, dashed) {
+    const M = 180;
+    ctx.beginPath();
+    for (let i = 0; i <= M; i++) {
+      const x = -2 + 4 * i / M;
+      const sy = toY(evalPoly(fCoefs, x) + hwFn(x));
+      if (i === 0) ctx.moveTo(toX(x), sy); else ctx.lineTo(toX(x), sy);
+    }
+    for (let i = M; i >= 0; i--) {
+      const x = -2 + 4 * i / M;
+      ctx.lineTo(toX(x), toY(evalPoly(fCoefs, x) - hwFn(x)));
+    }
+    ctx.closePath();
+    ctx.fillStyle = fillCol;
+    ctx.fill();
+
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = 2;
+    if (dashed) ctx.setLineDash([6, 4]);
+    for (const sgn of [1, -1]) {
+      ctx.beginPath();
+      for (let i = 0; i <= M; i++) {
+        const x = -2 + 4 * i / M;
+        const sy = toY(evalPoly(fCoefs, x) + sgn * hwFn(x));
+        if (i === 0) ctx.moveTo(toX(x), sy); else ctx.lineTo(toX(x), sy);
+      }
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  if (activeBand === 'gauss' || activeBand === 'all') {
+    drawRibbon(() => gaussHalf, 'rgba(248,113,113,0.12)', '#f87171', true);
+  }
+  if (activeBand === 'split' || activeBand === 'all') {
+    drawRibbon(() => qSplit, 'rgba(251,191,36,0.12)', '#fbbf24', activeBand === 'all');
+  }
+  if (activeBand === 'local' || activeBand === 'all') {
+    drawRibbon(x => qLocal * sigmaHat(x), 'rgba(52,211,153,0.18)', '#34d399', false);
+  }
+
+  // Fitted regression curve
+  ctx.beginPath();
+  ctx.strokeStyle = '#e2e8f0';
+  ctx.lineWidth = 2;
+  for (let i = 0; i <= 180; i++) {
+    const x = -2 + 4 * i / 180;
+    const sy = toY(evalPoly(fCoefs, x));
+    if (i === 0) ctx.moveTo(toX(x), sy); else ctx.lineTo(toX(x), sy);
+  }
+  ctx.stroke();
+
+  // Test scatter points (emerald = covered by active band, bright coral = missed!)
+  const checkMode = activeBand === 'all' ? 'local' : activeBand;
+  for (const [x, y] of testPts) {
+    const yh = evalPoly(fCoefs, x);
+    const hw = checkMode === 'gauss' ? gaussHalf : (checkMode === 'split' ? qSplit : qLocal * sigmaHat(x));
+    const inside = Math.abs(y - yh) <= hw;
+    ctx.fillStyle = inside ? 'rgba(56, 189, 248, 0.72)' : '#fb7185';
+    ctx.beginPath();
+    ctx.arc(toX(x), toY(y), inside ? 2.6 : 3.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+document.getElementById('rngCov').oninput = (e) => {
+  targetCov = parseInt(e.target.value, 10) / 100;
+  document.getElementById('lblCov').textContent = Math.round(targetCov * 100) + '%';
+  recalibrate();
+};
+document.getElementById('selNoise').onchange = (e) => { noiseMode = e.target.value; resampleAll(); };
+document.getElementById('btnResample').onclick = resampleAll;
+document.getElementById('btnMode').onclick = (e) => {
+  const idx = (BAND_ORDER.indexOf(activeBand) + 1) % BAND_ORDER.length;
+  activeBand = BAND_ORDER[idx];
+  e.target.textContent = BAND_LABELS[activeBand];
+  draw();
+};
+
+resampleAll();
+</script>
+</body>
+</html>

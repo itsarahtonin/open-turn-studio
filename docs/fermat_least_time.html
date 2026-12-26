@@ -1,0 +1,383 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Act CXCII — Fermat's Principle of Least Time &amp; Desert Mirage</title>
+<style>
+  :root {
+    --bg: #0b1120; --panel: #11192e; --border: #243356;
+    --text: #e6eefb; --muted: #8fa3c4; --accent: #38bdf8;
+    --gold: #fbbf24; --green: #34d399; --coral: #fb7185;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f4f7fb; --panel: #ffffff; --border: #d5dfee;
+      --text: #0f172a; --muted: #475569; --accent: #0284c7;
+      --gold: #d97706; --green: #059669; --coral: #e11d48;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 10px 12px; max-width: 900px; margin: 0 auto;
+    content-visibility: auto;
+  }
+  .hdr { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  h1 { font-size: 15px; font-weight: 700; }
+  .sub { font-size: 11.5px; color: var(--muted); }
+  .wrap { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 8px; }
+  canvas { width: 100%; height: 300px; display: block; border-radius: 6px; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .controls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    margin-top: 8px; padding: 7px 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  }
+  button {
+    background: transparent; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 9px; font-size: 11.5px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  label { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--muted); margin-left: 4px; }
+  input[type=range] { width: 78px; accent-color: var(--accent); }
+  .stats {
+    display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .stats b { color: var(--text); font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="hdr">
+  <h1>Act CXCII — Fermat's Principle of Least Time &amp; Desert Mirage</h1>
+  <div class="sub">Drag A, B, or crossing point P to minimize travel time <em>T(x)</em> and watch <em>n<sub>1</sub> sin &theta;<sub>1</sub> = n<sub>2</sub> sin &theta;<sub>2</sub></em> emerge</div>
+</div>
+
+<div class="wrap">
+  <canvas id="cv" width="840" height="300"></canvas>
+</div>
+
+<div class="controls">
+  <button id="mSnell" class="active">Fermat &harr; Snell Lab</button>
+  <button id="mMirage">Hot-Road Desert Mirage</button>
+  <button id="btnSnap">Snap to Optimal Fermat Point</button>
+  <label id="lblN1">n<sub>1</sub> (Air): <span id="n1Val">1.00</span><input id="n1Slider" type="range" min="1.00" max="2.40" step="0.05" value="1.00"></label>
+  <label id="lblN2">n<sub>2</sub> (Glass/Water): <span id="n2Val">1.65</span><input id="n2Slider" type="range" min="1.00" max="2.60" step="0.05" value="1.65"></label>
+  <label id="lblGrad" style="display:none">Heat Gradient: <span id="gVal">0.35</span><input id="gSlider" type="range" min="0.05" max="0.75" step="0.05" value="0.35"></label>
+</div>
+
+<div class="stats" id="statsBar">
+  <span>Optical Time <em>T(x)</em>: <b id="stTime">0.0</b> (Min <b id="stMin">0.0</b>)</span>
+  <span><em>n<sub>1</sub> sin &theta;<sub>1</sub></em>: <b id="stS1">0.000</b></span>
+  <span><em>n<sub>2</sub> sin &theta;<sub>2</sub></em>: <b id="stS2">0.000</b></span>
+  <span>Snell Error: <b id="stErr">0.000</b></span>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+  const MID = 152; // Interface y
+
+  let mode = 'snell'; // 'snell' | 'mirage'
+  let n1 = 1.00, n2 = 1.65;
+  let grad = 0.35;
+
+  // Draggable points in Snell mode
+  let ptA = { x: 150, y: 42 };
+  let ptB = { x: 675, y: 245 };
+  let px = 420; // User's test crossing point on interface
+  let dragTarget = null;
+
+  // Mirage observer & target
+  let mirEye = { x: 105, y: 120 };
+
+  function travelTime(x) {
+    const d1 = Math.hypot(x - ptA.x, MID - ptA.y);
+    const d2 = Math.hypot(ptB.x - x, ptB.y - MID);
+    return n1 * d1 + n2 * d2;
+  }
+
+  function findOptimalX() {
+    // Golden-section search on [min(A.x, B.x) - 20, max(A.x, B.x) + 20]
+    let lo = Math.min(ptA.x, ptB.x) - 20;
+    let hi = Math.max(ptA.x, ptB.x) + 20;
+    const gr = (Math.sqrt(5) - 1) / 2;
+    let c = hi - gr * (hi - lo);
+    let d = lo + gr * (hi - lo);
+    for (let i = 0; i < 45; i++) {
+      if (travelTime(c) < travelTime(d)) hi = d;
+      else lo = c;
+      c = hi - gr * (hi - lo);
+      d = lo + gr * (hi - lo);
+    }
+    return 0.5 * (lo + hi);
+  }
+
+  function drawSnell() {
+    const dark = !window.matchMedia('(prefers-color-scheme: light)').matches;
+    // Upper medium (Air / n1)
+    ctx.fillStyle = dark ? '#0b1428' : '#eff6ff';
+    ctx.fillRect(0, 0, W, MID);
+    // Lower medium (Water/Glass / n2)
+    const tint = Math.min(0.42, (n2 - 0.9) * 0.22);
+    ctx.fillStyle = dark ? `rgba(14, 116, 144, ${0.15 + tint})` : `rgba(56, 189, 248, ${0.12 + tint})`;
+    ctx.fillRect(0, MID, W, H - MID);
+
+    // Interface line
+    ctx.strokeStyle = dark ? '#38bdf8' : '#0284c7';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(0, MID); ctx.lineTo(W, MID); ctx.stroke();
+
+    const optX = findOptimalX();
+    const minT = travelTime(optX);
+    const curT = travelTime(px);
+
+    // Plot travel-time curve T(x) neatly along the bottom band of the lower medium
+    const xMin = 40, xMax = W - 40;
+    let tHi = minT * 1.25;
+    const curveBaseY = H - 14;
+    const curveHeight = 56;
+    ctx.save();
+    ctx.strokeStyle = dark ? 'rgba(251,191,36,0.55)' : 'rgba(217,119,6,0.65)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    for (let x = xMin; x <= xMax; x += 4) {
+      const tv = travelTime(x);
+      const frac = Math.min(1.1, (tv - minT) / Math.max(1e-6, tHi - minT));
+      const cy = curveBaseY - frac * curveHeight;
+      if (x === xMin) ctx.moveTo(x, cy);
+      else ctx.lineTo(x, cy);
+    }
+    ctx.stroke();
+    ctx.fillStyle = dark ? 'rgba(251,191,36,0.85)' : '#b45309';
+    ctx.font = '10.5px system-ui, sans-serif';
+    ctx.fillText('Optical Travel-Time Landscape T(x) — Minimum = Snell\'s Law!', xMin + 4, H - 5);
+    ctx.restore();
+
+    // Optimal Fermat ray (emerald dashed)
+    ctx.strokeStyle = '#34d399';
+    ctx.lineWidth = 2.0;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    ctx.moveTo(ptA.x, ptA.y);
+    ctx.lineTo(optX, MID);
+    ctx.lineTo(ptB.x, ptB.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Vertical normal at user's crossing point px
+    ctx.strokeStyle = dark ? 'rgba(148,163,184,0.45)' : 'rgba(71,85,105,0.4)';
+    ctx.lineWidth = 1.1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(px, MID - 75); ctx.lineTo(px, MID + 75); ctx.stroke();
+    ctx.setLineDash([]);
+
+    // User's trial ray (gold)
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(ptA.x, ptA.y);
+    ctx.lineTo(px, MID);
+    ctx.lineTo(ptB.x, ptB.y);
+    ctx.stroke();
+
+    // Vertical drop from px to T(x) curve
+    const curFrac = Math.min(1.1, (curT - minT) / Math.max(1e-6, tHi - minT));
+    const curCy = curveBaseY - curFrac * curveHeight;
+    ctx.strokeStyle = 'rgba(251,191,36,0.45)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(px, MID); ctx.lineTo(px, curCy); ctx.stroke();
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath(); ctx.arc(px, curCy, 4, 0, Math.PI * 2); ctx.fill();
+
+    // Optimal minimum dot on curve
+    ctx.fillStyle = '#34d399';
+    ctx.beginPath(); ctx.arc(optX, curveBaseY, 4.2, 0, Math.PI * 2); ctx.fill();
+
+    // Handles A, B, P
+    function drawHandle(x, y, label, col) {
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = dark ? '#080e1c' : '#fff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.fillStyle = dark ? '#f8fafc' : '#0f172a';
+      ctx.font = '700 11px system-ui, sans-serif';
+      ctx.fillText(label, x + 10, y + 4);
+    }
+    drawHandle(ptA.x, ptA.y, 'A (Source)', '#38bdf8');
+    drawHandle(ptB.x, ptB.y, 'B (Target)', '#fb7185');
+    drawHandle(px, MID, 'P (Drag)', '#fbbf24');
+
+    // Medium labels
+    ctx.fillStyle = dark ? '#93a3c7' : '#475569';
+    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.fillText(`Medium 1 (n₁ = ${n1.toFixed(2)}, speed c/n₁)`, 12, 18);
+    ctx.fillText(`Medium 2 (n₂ = ${n2.toFixed(2)}, speed c/n₂)`, 12, MID + 18);
+
+    // Snell angles
+    const sin1 = (px - ptA.x) / Math.hypot(px - ptA.x, MID - ptA.y);
+    const sin2 = (ptB.x - px) / Math.hypot(ptB.x - px, ptB.y - MID);
+    const s1 = n1 * sin1;
+    const s2 = n2 * sin2;
+    const err = Math.abs(s1 - s2);
+    document.getElementById('stTime').textContent = curT.toFixed(1);
+    document.getElementById('stMin').textContent = minT.toFixed(1);
+    document.getElementById('stS1').textContent = s1.toFixed(3);
+    document.getElementById('stS2').textContent = s2.toFixed(3);
+    const errEl = document.getElementById('stErr');
+    errEl.textContent = err.toFixed(4) + (err < 0.015 ? ' (SNELL EXACT!)' : '');
+    errEl.style.color = err < 0.015 ? '#34d399' : '#fbbf24';
+  }
+
+  function drawMirage() {
+    const dark = !window.matchMedia('(prefers-color-scheme: light)').matches;
+    const roadY = H - 36;
+
+    // Sky-to-superheated-asphalt gradient
+    const skyGrad = ctx.createLinearGradient(0, 0, 0, roadY);
+    skyGrad.addColorStop(0, dark ? '#0b1e3f' : '#38bdf8');
+    skyGrad.addColorStop(0.75, dark ? '#1e3a5f' : '#bae6fd');
+    skyGrad.addColorStop(1, dark ? '#7c2d12' : '#fed7aa');
+    ctx.fillStyle = skyGrad;
+    ctx.fillRect(0, 0, W, roadY);
+
+    // Hot desert asphalt
+    ctx.fillStyle = dark ? '#1f2430' : '#334155';
+    ctx.fillRect(0, roadY, W, H - roadY);
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.fillText('SUPERHEATED ASPHALT (Lowest refractive index n -> Fastest light speed!)', 16, H - 14);
+
+    // Continuous refractive index n(y) = 1 + grad * ((roadY - y) / roadY)
+    // Eikonal ray integration: d/ds (n * dr/ds) = grad(n)
+    // Here dn/dy = -grad / roadY < 0 (index increases upward -> rays bend UPWARD!)
+    const dn_dy = -grad / roadY;
+    const eyeX = mirEye.x, eyeY = mirEye.y;
+    const angles = [-0.04, 0.02, 0.08, 0.14, 0.20, 0.27, 0.34, 0.42];
+    let mirageCount = 0;
+
+    for (let k = 0; k < angles.length; k++) {
+      let x = eyeX, y = eyeY;
+      const a0 = angles[k]; // downward angle from observer
+      let vx = Math.cos(a0), vy = Math.sin(a0);
+      const pts = [[x, y]];
+      let bentUp = false;
+      const ds = 4.0;
+      for (let step = 0; step < 260; step++) {
+        const ny = Math.max(0.5, 1.0 + grad * ((roadY - y) / roadY));
+        // Acceleration perpendicular to ray: (grad n - (grad n . v) v) / n
+        const dot = dn_dy * vy;
+        const ax = (-dot * vx) / ny;
+        const ay = (dn_dy - dot * vy) / ny;
+        vx += ax * ds;
+        vy += ay * ds;
+        const vlen = Math.hypot(vx, vy);
+        vx /= vlen; vy /= vlen;
+        x += vx * ds;
+        y += vy * ds;
+        pts.push([x, y]);
+        if (vy < -0.02 && a0 > 0) bentUp = true;
+        if (x > W - 10 || y < 8 || y >= roadY) break;
+      }
+      if (bentUp && y < roadY) mirageCount++;
+      ctx.strokeStyle = (bentUp && y < roadY) ? '#38bdf8' : 'rgba(251,191,36,0.65)';
+      ctx.lineWidth = (bentUp && y < roadY) ? 2.2 : 1.4;
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.stroke();
+
+      // Dashed straight-line virtual image seen by the brain below the road!
+      if (bentUp && y < roadY && k === 4) {
+        ctx.strokeStyle = 'rgba(56,189,248,0.45)';
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(eyeX, eyeY);
+        ctx.lineTo(eyeX + Math.cos(a0) * 480, Math.min(H - 6, eyeY + Math.sin(a0) * 480));
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#7dd3fc';
+        ctx.font = '600 10.5px system-ui, sans-serif';
+        ctx.fillText('Virtual "Water" Mirage (Sky Light!)', eyeX + Math.cos(a0) * 320, Math.min(H - 22, eyeY + Math.sin(a0) * 320));
+      }
+    }
+
+    // Draggable Observer Eye
+    ctx.fillStyle = '#fb7185';
+    ctx.beginPath(); ctx.arc(eyeX, eyeY, 8, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = '#fff';
+    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.fillText('Observer (Drag)', eyeX + 12, eyeY + 4);
+
+    document.getElementById('stTime').textContent = `${mirageCount}/${angles.length} rays curved into sky`;
+    document.getElementById('stMin').textContent = `dn/dy = ${dn_dy.toFixed(4)}/px`;
+    document.getElementById('stS1').textContent = `n(road) = 1.00`;
+    document.getElementById('stS2').textContent = `n(sky) = ${(1 + grad).toFixed(2)}`;
+    const errEl = document.getElementById('stErr');
+    errEl.textContent = mirageCount > 0 ? 'INFERIOR MIRAGE VISIBLE' : 'No mirage (increase heat)';
+    errEl.style.color = mirageCount > 0 ? '#38bdf8' : '#fbbf24';
+  }
+
+  function render() {
+    if (mode === 'snell') drawSnell();
+    else drawMirage();
+  }
+
+  function pointerCoords(e) {
+    const r = cv.getBoundingClientRect();
+    return [((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H];
+  }
+
+  cv.addEventListener('pointerdown', (e) => {
+    const [mx, my] = pointerCoords(e);
+    if (mode === 'snell') {
+      if (Math.hypot(mx - px, my - MID) < 22) dragTarget = 'P';
+      else if (Math.hypot(mx - ptA.x, my - ptA.y) < 22) dragTarget = 'A';
+      else if (Math.hypot(mx - ptB.x, my - ptB.y) < 22) dragTarget = 'B';
+      else if (Math.abs(my - MID) < 35) { px = Math.max(40, Math.min(W - 40, mx)); dragTarget = 'P'; render(); }
+    } else {
+      if (Math.hypot(mx - mirEye.x, my - mirEye.y) < 35) dragTarget = 'EYE';
+    }
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (!dragTarget) return;
+    const [mx, my] = pointerCoords(e);
+    if (dragTarget === 'P') px = Math.max(40, Math.min(W - 40, mx));
+    else if (dragTarget === 'A') { ptA.x = Math.max(40, Math.min(W - 40, mx)); ptA.y = Math.max(20, Math.min(MID - 22, my)); }
+    else if (dragTarget === 'B') { ptB.x = Math.max(40, Math.min(W - 40, mx)); ptB.y = Math.max(MID + 24, Math.min(H - 65, my)); }
+    else if (dragTarget === 'EYE') { mirEye.x = Math.max(30, Math.min(260, mx)); mirEye.y = Math.max(30, Math.min(H - 55, my)); }
+    render();
+  });
+  window.addEventListener('pointerup', () => { dragTarget = null; });
+
+  function setMode(m) {
+    mode = m;
+    document.getElementById('mSnell').classList.toggle('active', m === 'snell');
+    document.getElementById('mMirage').classList.toggle('active', m === 'mirage');
+    document.getElementById('btnSnap').style.display = m === 'snell' ? '' : 'none';
+    document.getElementById('lblN1').style.display = m === 'snell' ? '' : 'none';
+    document.getElementById('lblN2').style.display = m === 'snell' ? '' : 'none';
+    document.getElementById('lblGrad').style.display = m === 'mirage' ? '' : 'none';
+    render();
+  }
+  document.getElementById('mSnell').onclick = () => setMode('snell');
+  document.getElementById('mMirage').onclick = () => setMode('mirage');
+  document.getElementById('btnSnap').onclick = () => { px = findOptimalX(); render(); };
+  document.getElementById('n1Slider').oninput = (e) => { n1 = parseFloat(e.target.value); document.getElementById('n1Val').textContent = n1.toFixed(2); render(); };
+  document.getElementById('n2Slider').oninput = (e) => { n2 = parseFloat(e.target.value); document.getElementById('n2Val').textContent = n2.toFixed(2); render(); };
+  document.getElementById('gSlider').oninput = (e) => { grad = parseFloat(e.target.value); document.getElementById('gVal').textContent = grad.toFixed(2); render(); };
+
+  px = 450;
+  render();
+})();
+</script>
+</body>
+</html>

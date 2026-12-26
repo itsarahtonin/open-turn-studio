@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DCVIII (608) — 2D Ising Ferromagnet: Metropolis vs. Wolff Cluster Lab</title>
+<style>
+  :root {
+    --bg: #0a0d13;
+    --panel: #131823;
+    --border: #252f42;
+    --gold: #f5bf5b;
+    --cyan: #5cc8ff;
+    --ok: #52d1a0;
+    --rose: #ff6b7a;
+    --text: #e6edf7;
+    --muted: #8a95aa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at 25% 12%, #172030 0%, var(--bg) 72%);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px 14px 28px;
+  }
+  header {
+    width: 100%;
+    max-width: 1140px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  h1 { margin: 0; font-size: 1.22rem; color: var(--cyan); }
+  .sub { color: var(--muted); font-size: 0.85rem; }
+  .layout {
+    width: 100%;
+    max-width: 1140px;
+    display: grid;
+    grid-template-columns: minmax(320px, 590px) 1fr;
+    gap: 15px;
+    align-items: start;
+  }
+  @media (max-width: 920px) { .layout { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 14px;
+    box-shadow: 0 18px 40px rgba(0,0,0,0.45);
+  }
+  canvas#spin {
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    max-width: 560px;
+    border-radius: 10px;
+    background: #080b12;
+    image-rendering: pixelated;
+    cursor: crosshair;
+    display: block;
+  }
+  canvas#chart {
+    width: 100%;
+    height: 135px;
+    border-radius: 8px;
+    background: #090d15;
+    border: 1px solid #202838;
+    display: block;
+  }
+  .sec { margin-bottom: 13px; }
+  .sec-title {
+    font-size: 0.76rem;
+    text-transform: uppercase;
+    letter-spacing: 0.09em;
+    color: var(--gold);
+    margin-bottom: 6px;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 7px; }
+  button {
+    background: #1d2536;
+    color: var(--text);
+    border: 1px solid #313d56;
+    border-radius: 8px;
+    padding: 6px 10px;
+    font-size: 0.81rem;
+    cursor: pointer;
+  }
+  button:hover { background: #273248; border-color: var(--cyan); }
+  button.active {
+    background: rgba(92,200,255,0.18);
+    border-color: var(--cyan);
+    color: var(--cyan);
+    font-weight: 600;
+  }
+  .ctrl { margin-bottom: 9px; }
+  .ctrl label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 0.81rem;
+    color: var(--muted);
+    margin-bottom: 2px;
+  }
+  .ctrl label span { color: var(--text); font-family: ui-monospace, monospace; }
+  input[type="range"] { width: 100%; accent-color: var(--cyan); }
+  .hud {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 9px;
+    font-family: ui-monospace, monospace;
+    font-size: 0.8rem;
+    color: var(--muted);
+  }
+  .hud b { color: var(--text); }
+  .note { font-size: 0.8rem; color: var(--muted); line-height: 1.45; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DCVIII (608) · 2D Ising Ferromagnet: Metropolis vs. Wolff Cluster Lab</h1>
+  <div class="sub">96×96 periodic spin lattice · Onsager exact critical temperature T_c = 2 / ln(1 + √2) ≈ 2.2692 · Drag to paint ↑ domains</div>
+</header>
+
+<div class="layout">
+  <div class="card">
+    <canvas id="spin" width="96" height="96"></canvas>
+    <div class="hud">
+      <div>Algorithm: <b id="hudAlg" style="color:var(--cyan)">Wolff Cluster</b></div>
+      <div>|M|: <b id="hudM" style="color:var(--gold)">0.000</b></div>
+      <div>E/N: <b id="hudE">-1.41</b></div>
+      <div>Last Cluster: <b id="hudClust">0</b></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="sec">
+      <div class="sec-title">Monte Carlo Sampler</div>
+      <div class="row" id="algBtns">
+        <button data-a="wolff" class="active">Wolff Cluster (No Slowing!)</button>
+        <button data-a="metropolis">Single-Spin Metropolis</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">Temperature &amp; Phase Regimes</div>
+      <div class="ctrl">
+        <label>Temperature T (T_c = 2.2692) <span id="valT">2.27</span></label>
+        <input id="slT" type="range" min="1.20" max="4.00" step="0.01" value="2.27">
+      </div>
+      <div class="row">
+        <button id="btnOrdered">Cold T=1.70 (Ferromagnet)</button>
+        <button id="btnCritical">Exact T_c=2.269 (Fractal!)</button>
+        <button id="btnHot">Hot T=3.40 (Paramagnet)</button>
+      </div>
+      <div class="row" style="margin-top:7px">
+        <button id="btnRand">Randomize Hot</button>
+        <button id="btnAlign">Align All ↑</button>
+        <button id="btnPause">Pause</button>
+      </div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">Live Magnetization |M|(t) &amp; Onsager Exact Curve</div>
+      <canvas id="chart" width="420" height="135"></canvas>
+    </div>
+
+    <div class="note">
+      <b>Critical Slowing Down vs. Wolff (1989):</b> Right at Onsager's exact phase transition <b>T_c = 2.2692</b>,
+      single-spin <b>Metropolis</b> gets trapped nudging boundaries one atom at a time (dynamical exponent z ≈ 2.17).
+      Switch to <b>Wolff Cluster</b> and watch Fortuin–Kasteleyn bond percolation (p_add = 1 − e⁻²ᴶ/ᵀ) flip entire
+      fractal domains cleanly in one step (z ≈ 0.25) with exact detailed balance!
+    </div>
+  </div>
+</div>
+
+<script>
+const L = 96, N = L * L;
+const TC = 2.0 / Math.log(1.0 + Math.SQRT2);
+const canvas = document.getElementById('spin');
+const ctx = canvas.getContext('2d');
+const chartC = document.getElementById('chart');
+const cctx = chartC.getContext('2d');
+
+const spins = new Int8Array(N);
+const visited = new Uint8Array(N);
+const stack = new Int32Array(N);
+const flash = new Float32Array(N);
+
+let temp = 2.27;
+let algo = 'wolff';
+let paused = false;
+let lastClusterSize = 0;
+const mHist = [];
+
+function initSpins(mode) {
+  for (let i = 0; i < N; i++) {
+    spins[i] = mode === 'align' ? 1 : (Math.random() < 0.5 ? 1 : -1);
+    flash[i] = 0;
+  }
+  mHist.length = 0;
+}
+
+function stepMetropolis(sweeps) {
+  const beta = 1.0 / temp;
+  const exp4 = Math.exp(-4.0 * beta);
+  const exp8 = Math.exp(-8.0 * beta);
+  const steps = sweeps * N;
+  for (let k = 0; k < steps; k++) {
+    const idx = (Math.random() * N) | 0;
+    const x = idx % L, y = (idx / L) | 0;
+    const s = spins[idx];
+    const nb =
+      spins[y * L + ((x + 1) % L)] +
+      spins[y * L + ((x + L - 1) % L)] +
+      spins[((y + 1) % L) * L + x] +
+      spins[((y + L - 1) % L) * L + x];
+    const dE = 2 * s * nb;
+    if (dE <= 0 || Math.random() < (dE === 4 ? exp4 : exp8)) {
+      spins[idx] = -s;
+    }
+  }
+  lastClusterSize = 1;
+}
+
+function stepWolff(nClusters) {
+  const pAdd = 1.0 - Math.exp(-2.0 / temp);
+  for (let c = 0; c < nClusters; c++) {
+    const seed = (Math.random() * N) | 0;
+    const oldSpin = spins[seed];
+    let top = 0;
+    stack[top++] = seed;
+    visited[seed] = 1;
+    let count = 0;
+    const members = [];
+
+    while (top > 0) {
+      const idx = stack[--top];
+      spins[idx] = -oldSpin;
+      members.push(idx);
+      count++;
+      const x = idx % L, y = (idx / L) | 0;
+      const nbs = [
+        y * L + ((x + 1) % L),
+        y * L + ((x + L - 1) % L),
+        ((y + 1) % L) * L + x,
+        ((y + L - 1) % L) * L + x
+      ];
+      for (let i = 0; i < 4; i++) {
+        const nb = nbs[i];
+        if (!visited[nb] && spins[nb] === oldSpin && Math.random() < pAdd) {
+          visited[nb] = 1;
+          stack[top++] = nb;
+        }
+      }
+    }
+    for (let i = 0; i < members.length; i++) {
+      visited[members[i]] = 0;
+      flash[members[i]] = 1.0;
+    }
+    lastClusterSize = count;
+  }
+}
+
+function measure() {
+  let sumS = 0, sumE = 0;
+  for (let y = 0; y < L; y++) {
+    const row = y * L;
+    const rowD = ((y + 1) % L) * L;
+    for (let x = 0; x < L; x++) {
+      const s = spins[row + x];
+      sumS += s;
+      sumE -= s * (spins[row + ((x + 1) % L)] + spins[rowD + x]);
+    }
+  }
+  const absM = Math.abs(sumS) / N;
+  const ePerSpin = sumE / N;
+  mHist.push(absM);
+  if (mHist.length > 260) mHist.shift();
+  return { absM, ePerSpin };
+}
+
+function onsagerM(T) {
+  if (T >= TC) return 0.0;
+  const sh = Math.sinh(2.0 / T);
+  return Math.pow(Math.max(0, 1.0 - 1.0 / Math.pow(sh, 4)), 0.125);
+}
+
+const img = ctx.createImageData(L, L);
+function renderLattice() {
+  const d = img.data;
+  for (let i = 0; i < N; i++) {
+    const p = i * 4;
+    const fl = flash[i];
+    if (fl > 0.01) flash[i] *= 0.82;
+    if (spins[i] > 0) {
+      // Spin UP: warm amber-gold
+      d[p] = Math.min(255, Math.floor(235 + 20 * fl));
+      d[p + 1] = Math.min(255, Math.floor(178 + 75 * fl));
+      d[p + 2] = Math.min(255, Math.floor(82 + 160 * fl));
+    } else {
+      // Spin DOWN: deep midnight indigo-teal
+      d[p] = Math.min(255, Math.floor(18 + 90 * fl));
+      d[p + 1] = Math.min(255, Math.floor(34 + 140 * fl));
+      d[p + 2] = Math.min(255, Math.floor(66 + 150 * fl));
+    }
+    d[p + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+function renderChart() {
+  const cw = chartC.width, ch = chartC.height;
+  cctx.fillStyle = '#090d15'; cctx.fillRect(0, 0, cw, ch);
+  // Onsager exact equilibrium magnetization dashed reference line!
+  const mExact = onsagerM(temp);
+  const yEx = ch - 10 - mExact * (ch - 26);
+  cctx.strokeStyle = 'rgba(82, 209, 160, 0.7)';
+  cctx.lineWidth = 1.5;
+  cctx.setLineDash([5, 4]);
+  cctx.beginPath(); cctx.moveTo(8, yEx); cctx.lineTo(cw - 8, yEx); cctx.stroke();
+  cctx.setLineDash([]);
+
+  if (mHist.length > 1) {
+    cctx.strokeStyle = '#f5bf5b'; cctx.lineWidth = 2;
+    cctx.beginPath();
+    for (let i = 0; i < mHist.length; i++) {
+      const x = 8 + (i / Math.max(1, mHist.length - 1)) * (cw - 16);
+      const y = ch - 10 - mHist[i] * (ch - 26);
+      if (i === 0) cctx.moveTo(x, y); else cctx.lineTo(x, y);
+    }
+    cctx.stroke();
+  }
+  cctx.font = '10px ui-monospace, monospace';
+  cctx.fillStyle = '#f5bf5b'; cctx.fillText('Live |M|(t)', 10, 14);
+  cctx.fillStyle = '#52d1a0'; cctx.fillText(`Onsager Exact M*(T=${temp.toFixed(2)}) = ${mExact.toFixed(3)}`, 110, 14);
+}
+
+let painting = false;
+function paintDomain(e) {
+  const r = canvas.getBoundingClientRect();
+  const cx = Math.floor(((e.clientX - r.left) / r.width) * L);
+  const cy = Math.floor(((e.clientY - r.top) / r.height) * L);
+  const val = e.shiftKey ? -1 : 1;
+  for (let dy = -6; dy <= 6; dy++) {
+    for (let dx = -6; dx <= 6; dx++) {
+      if (dx * dx + dy * dy <= 36) {
+        const x = (cx + dx + L) % L, y = (cy + dy + L) % L;
+        spins[y * L + x] = val;
+      }
+    }
+  }
+}
+canvas.addEventListener('pointerdown', (e) => { painting = true; paintDomain(e); });
+canvas.addEventListener('pointermove', (e) => { if (painting) paintDomain(e); });
+window.addEventListener('pointerup', () => { painting = false; });
+
+function setTemp(t) {
+  temp = t;
+  document.getElementById('slT').value = t.toFixed(2);
+  document.getElementById('valT').textContent = t.toFixed(2);
+}
+
+document.querySelectorAll('#algBtns button').forEach(b => {
+  b.onclick = () => {
+    algo = b.dataset.a;
+    document.querySelectorAll('#algBtns button').forEach(x => x.classList.toggle('active', x === b));
+    document.getElementById('hudAlg').textContent = algo === 'wolff' ? 'Wolff Cluster' : 'Metropolis';
+  };
+});
+document.getElementById('slT').oninput = (e) => setTemp(+e.target.value);
+document.getElementById('btnOrdered').onclick = () => setTemp(1.70);
+document.getElementById('btnCritical').onclick = () => setTemp(2.27);
+document.getElementById('btnHot').onclick = () => setTemp(3.40);
+document.getElementById('btnRand').onclick = () => initSpins('rand');
+document.getElementById('btnAlign').onclick = () => initSpins('align');
+document.getElementById('btnPause').onclick = (e) => {
+  paused = !paused; e.target.textContent = paused ? 'Resume' : 'Pause'; e.target.classList.toggle('active', paused);
+};
+
+function loop() {
+  if (!paused) {
+    if (algo === 'wolff') stepWolff(3);
+    else stepMetropolis(2);
+  }
+  const { absM, ePerSpin } = measure();
+  renderLattice();
+  renderChart();
+  document.getElementById('hudM').textContent = absM.toFixed(3);
+  document.getElementById('hudE').textContent = ePerSpin.toFixed(3);
+  document.getElementById('hudClust').textContent = lastClusterSize + ' spins';
+  requestAnimationFrame(loop);
+}
+
+initSpins('rand');
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

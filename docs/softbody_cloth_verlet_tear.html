@@ -1,0 +1,567 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DXXXI · Verlet Silk Cloth & Fracture Mechanics Lab</title>
+<style>
+  :root {
+    --bg: #080a12;
+    --panel: #111626;
+    --border: #222d4a;
+    --text: #e2e8f0;
+    --muted: #8b9bb8;
+    --cyan: #38bdf8;
+    --rose: #fb7185;
+    --gold: #fbbf24;
+    --emerald: #34d399;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 25% 0%, #151c36, var(--bg) 65%);
+    color: var(--text);
+    font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px;
+    gap: 12px;
+  }
+  header {
+    width: 100%;
+    max-width: 1120px;
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  h1 {
+    font-size: 1.24rem;
+    font-weight: 700;
+    background: linear-gradient(90deg, #38bdf8, #fb7185, #fbbf24);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+  .sub { color: var(--muted); font-size: 0.84rem; }
+  .layout {
+    width: 100%;
+    max-width: 1120px;
+    display: grid;
+    grid-template-columns: 1fr 270px;
+    gap: 14px;
+  }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+  .stage-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.45);
+  }
+  canvas#cloth {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 10;
+    display: block;
+    border-radius: 10px;
+    background: radial-gradient(circle at 50% 25%, #111930, #06080f 80%);
+    cursor: crosshair;
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 8px;
+    background: #0b1020;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 10px;
+    text-align: center;
+  }
+  .st-l { font-size: 0.67rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .st-v { font-family: 'JetBrains Mono', monospace; font-size: 0.94rem; font-weight: 700; color: var(--cyan); }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .sec-title { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 4px; }
+  .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button {
+    background: #172038;
+    color: var(--text);
+    border: 1px solid #28385c;
+    border-radius: 8px;
+    padding: 7px 9px;
+    font-size: 0.78rem;
+    cursor: pointer;
+    transition: all 0.14s ease;
+  }
+  button:hover { border-color: var(--cyan); background: #1e2a4a; }
+  button.active { background: #1d395c; border-color: var(--cyan); color: #fff; font-weight: 600; }
+  button.danger.active { background: #5c1d31; border-color: var(--rose); }
+  button.primary { background: linear-gradient(135deg, #0284c7, #6366f1); border: none; font-weight: 600; color: #fff; }
+  .ctrl { display: flex; flex-direction: column; gap: 4px; }
+  .ctrl-head { display: flex; justify-content: space-between; font-size: 0.78rem; }
+  .ctrl-head span:last-child { font-family: 'JetBrains Mono', monospace; color: var(--gold); }
+  input[type="range"] { width: 100%; accent-color: var(--cyan); }
+  .hint {
+    font-size: 0.75rem;
+    line-height: 1.45;
+    color: var(--muted);
+    background: rgba(56,189,248,0.06);
+    border: 1px solid rgba(56,189,248,0.18);
+    border-radius: 8px;
+    padding: 8px 10px;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act DXXXI · Verlet Silk Cloth & Fracture Mechanics Lab</h1>
+    <div class="sub">Position-Based Verlet Spring Lattice · Interactive Blade Slicing, Aerodynamic Gusts & Hookean Strain Heatmap</div>
+  </div>
+  <div class="sub" id="modeHint">Drag to Pull Silk · Right-Click or Blade Mode to Slice</div>
+</header>
+
+<div class="layout">
+  <div class="stage-card">
+    <canvas id="cloth" width="840" height="525"></canvas>
+    <div class="stats">
+      <div><div class="st-l">Intact Fibers</div><div class="st-v" id="mIntact">100%</div></div>
+      <div><div class="st-l">Snapped Links</div><div class="st-v" style="color:#fb7185;" id="mSnapped">0</div></div>
+      <div><div class="st-l">Peak Strain</div><div class="st-v" style="color:#fbbf24;" id="mStrain">1.00×</div></div>
+      <div><div class="st-l">Kinetic Energy</div><div class="st-v" style="color:#34d399;" id="mKE">0.0</div></div>
+    </div>
+  </div>
+
+  <aside class="panel">
+    <div>
+      <div class="sec-title">Interaction Tool</div>
+      <div class="btn-grid" id="toolBtns">
+        <button data-tool="pull" class="active">Grab & Pull</button>
+        <button data-tool="cut" class="danger">Slice Blade</button>
+        <button data-tool="pin">Toggle Pin</button>
+        <button data-tool="sphere">Wind Ball</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec-title">Cloth Preset</div>
+      <div class="btn-grid" id="presetBtns">
+        <button data-preset="curtain" class="active">Curtain</button>
+        <button data-preset="flag">Breezy Flag</button>
+        <button data-preset="hammock">Hammock</button>
+        <button data-preset="trampoline">4-Corner Net</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec-title">Render Style</div>
+      <div class="btn-grid" id="styleBtns">
+        <button data-style="strain" class="active">Strain Heat</button>
+        <button data-style="silk">Shaded Silk</button>
+      </div>
+    </div>
+
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Gravity g</span><span id="lblG">0.38</span></div>
+      <input id="slG" type="range" min="0.00" max="0.90" step="0.02" value="0.38">
+    </div>
+
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Wind Gust</span><span id="lblWind">0.18</span></div>
+      <input id="slWind" type="range" min="0.00" max="1.20" step="0.02" value="0.18">
+    </div>
+
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Tear Threshold</span><span id="lblTear">3.2×</span></div>
+      <input id="slTear" type="range" min="1.6" max="8.0" step="0.1" value="3.2">
+    </div>
+
+    <div class="ctrl">
+      <div class="ctrl-head"><span>Solver Iterations</span><span id="lblIter">6</span></div>
+      <input id="slIter" type="range" min="2" max="14" step="1" value="6">
+    </div>
+
+    <div class="btn-grid">
+      <button id="btnGust" class="primary">Impulse Gust!</button>
+      <button id="btnReset">Reset Mesh</button>
+    </div>
+
+    <div class="hint">
+      <b>Mechanics:</b> Each node integrates <b>x(t+dt) = 2x − x_prev + a·dt²</b> followed by Jakobsen Gauss–Seidel constraint projection. Over-stretched links exceed the fracture threshold and snap, propagating cascading stress tears!
+    </div>
+  </aside>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('cloth');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+
+  const COLS = 36, ROWS = 22;
+  const SPACING = 17;
+
+  let nodes = [];
+  let links = [];
+  let quads = [];
+  let totalInitialLinks = 0;
+
+  let tool = 'pull';
+  let preset = 'curtain';
+  let renderStyle = 'strain';
+  let gravity = 0.38;
+  let windBase = 0.18;
+  let tearMult = 3.2;
+  let solverIters = 6;
+  let simTime = 0;
+  let gustImpulse = 0;
+
+  let sphereActive = false;
+  let sphereX = W * 0.5, sphereY = H * 0.55, sphereR = 46;
+
+  let pointerDown = false;
+  let pointerBtn = 0;
+  let ptrX = 0, ptrY = 0, prevPtrX = 0, prevPtrY = 0;
+  let grabbedNode = null;
+  let slashTrail = [];
+
+  function buildMesh(kind) {
+    nodes = [];
+    links = [];
+    quads = [];
+    const startX = (W - (COLS - 1) * SPACING) * 0.5;
+    const startY = kind === 'flag' ? 75 : 44;
+
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const x = startX + c * SPACING;
+        const y = startY + r * SPACING;
+        let pinned = false;
+        if (kind === 'curtain') pinned = (r === 0 && (c % 5 === 0 || c === COLS - 1));
+        else if (kind === 'flag') pinned = (c === 0 && (r === 0 || r === Math.floor(ROWS / 2) || r === ROWS - 1));
+        else if (kind === 'hammock') pinned = (r === 0 && (c === 0 || c === COLS - 1));
+        else if (kind === 'trampoline') pinned = ((r === 0 || r === ROWS - 1) && (c === 0 || c === COLS - 1));
+        nodes.push({ x, y, ox: x, oy: y, pinned, r, c });
+      }
+    }
+
+    const at = (r, c) => r * COLS + c;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (c < COLS - 1) links.push({ a: at(r, c), b: at(r, c + 1), rest: SPACING, broken: false, strain: 1 });
+        if (r < ROWS - 1) links.push({ a: at(r, c), b: at(r + 1, c), rest: SPACING, broken: false, strain: 1 });
+        if (r < ROWS - 1 && c < COLS - 1) {
+          quads.push([at(r, c), at(r, c + 1), at(r + 1, c + 1), at(r + 1, c)]);
+        }
+      }
+    }
+    totalInitialLinks = links.length;
+    if (kind === 'flag' && windBase < 0.45) {
+      windBase = 0.55;
+      document.getElementById('slWind').value = '0.55';
+      document.getElementById('lblWind').textContent = '0.55';
+    }
+  }
+
+  function segIntersect(ax, ay, bx, by, cx, cy, dx, dy) {
+    const ccw = (px, py, qx, qy, rx, ry) => (ry - py) * (qx - px) > (qy - py) * (rx - px);
+    return ccw(ax, ay, cx, cy, dx, dy) !== ccw(bx, by, cx, cy, dx, dy) &&
+           ccw(ax, ay, bx, by, cx, cy) !== ccw(ax, ay, bx, by, dx, dy);
+  }
+
+  function sliceLinks(x1, y1, x2, y2) {
+    for (const l of links) {
+      if (l.broken) continue;
+      const na = nodes[l.a], nb = nodes[l.b];
+      if (segIntersect(x1, y1, x2, y2, na.x, na.y, nb.x, nb.y)) {
+        l.broken = true;
+      }
+    }
+  }
+
+  function stepPhysics() {
+    simTime += 0.016;
+    gustImpulse *= 0.94;
+    const damp = 0.992;
+
+    // 1. Verlet Integration + spatially varying wind wave
+    for (const n of nodes) {
+      if (n.pinned) { n.ox = n.x; n.oy = n.y; continue; }
+      const vx = (n.x - n.ox) * damp;
+      const vy = (n.y - n.oy) * damp;
+      n.ox = n.x;
+      n.oy = n.y;
+      const windWave = (windBase + gustImpulse) * (0.65 + 0.55 * Math.sin(simTime * 2.8 + n.y * 0.022 - n.x * 0.01));
+      const lift = (windBase + gustImpulse) * 0.18 * Math.cos(simTime * 3.7 + n.x * 0.03);
+      n.x += vx + windWave;
+      n.y += vy + gravity + lift;
+    }
+
+    if (grabbedNode && pointerDown && tool === 'pull' && pointerBtn === 0) {
+      grabbedNode.x = ptrX;
+      grabbedNode.y = ptrY;
+    }
+
+    // 2. Iterative Constraint Relaxation + Fracture Check
+    let peakStrain = 1.0;
+    for (let it = 0; it < solverIters; it++) {
+      for (const l of links) {
+        if (l.broken) continue;
+        const a = nodes[l.a], b = nodes[l.b];
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const dist = Math.hypot(dx, dy) || 1e-6;
+        const strain = dist / l.rest;
+        if (it === 0) {
+          l.strain = strain;
+          if (strain > peakStrain) peakStrain = strain;
+          if (strain > tearMult) { l.broken = true; continue; }
+        }
+        const diff = (l.rest - dist) / dist;
+        const ox = dx * diff * 0.5, oy = dy * diff * 0.5;
+        if (!a.pinned && !b.pinned) {
+          a.x -= ox; a.y -= oy;
+          b.x += ox; b.y += oy;
+        } else if (a.pinned && !b.pinned) {
+          b.x += ox * 2; b.y += oy * 2;
+        } else if (!a.pinned && b.pinned) {
+          a.x -= ox * 2; a.y -= oy * 2;
+        }
+      }
+
+      // Floor / walls + Wind Ball collision
+      for (const n of nodes) {
+        if (n.pinned) continue;
+        if (n.x < 10) n.x = 10;
+        if (n.x > W - 10) n.x = W - 10;
+        if (n.y < 10) n.y = 10;
+        if (n.y > H - 10) n.y = H - 10;
+        if (sphereActive) {
+          const dx = n.x - sphereX, dy = n.y - sphereY;
+          const d = Math.hypot(dx, dy);
+          if (d < sphereR && d > 1e-4) {
+            const push = (sphereR - d) / d;
+            n.x += dx * push;
+            n.y += dy * push;
+          }
+        }
+      }
+    }
+
+    return peakStrain;
+  }
+
+  function render(peakStrain) {
+    ctx.clearRect(0, 0, W, H);
+
+    // Optional shaded silk quads
+    if (renderStyle === 'silk') {
+      // Quick broken lookup by link? Draw intact quads where diagonals are reasonable
+      for (const q of quads) {
+        const n0 = nodes[q[0]], n1 = nodes[q[1]], n2 = nodes[q[2]], n3 = nodes[q[3]];
+        const maxEdge = Math.max(
+          Math.hypot(n1.x - n0.x, n1.y - n0.y),
+          Math.hypot(n2.x - n1.x, n2.y - n1.y),
+          Math.hypot(n3.x - n2.x, n3.y - n2.y),
+          Math.hypot(n0.x - n3.x, n0.y - n3.y)
+        );
+        if (maxEdge > SPACING * 2.15) continue;
+        // Pseudo-3D fold shading from quad compression
+        const area = 0.5 * Math.abs((n1.x - n0.x) * (n2.y - n0.y) - (n1.y - n0.y) * (n2.x - n0.x))
+                   + 0.5 * Math.abs((n2.x - n0.x) * (n3.y - n0.y) - (n2.y - n0.y) * (n3.x - n0.x));
+        const shade = Math.max(0.28, Math.min(1.0, area / (SPACING * SPACING)));
+        const r = Math.round(45 + 160 * shade * (n0.c / COLS));
+        const g = Math.round(90 + 115 * shade);
+        const b = Math.round(165 + 85 * shade * (1 - n0.r / ROWS));
+        ctx.fillStyle = `rgba(${r},${g},${b},0.85)`;
+        ctx.beginPath();
+        ctx.moveTo(n0.x, n0.y); ctx.lineTo(n1.x, n1.y); ctx.lineTo(n2.x, n2.y); ctx.lineTo(n3.x, n3.y);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // Draw fibers
+    let snapped = 0;
+    ctx.lineWidth = renderStyle === 'silk' ? 0.7 : 1.5;
+    for (const l of links) {
+      if (l.broken) { snapped++; continue; }
+      const a = nodes[l.a], b = nodes[l.b];
+      if (renderStyle === 'strain') {
+        const s = Math.max(0, Math.min(1, (l.strain - 1.0) / Math.max(0.3, tearMult - 1.0)));
+        const r = Math.round(56 + 199 * Math.pow(s, 0.7));
+        const g = Math.round(189 - 120 * s + 60 * (1 - Math.abs(s - 0.5) * 2));
+        const bl = Math.round(248 * (1 - s) + 90 * s);
+        ctx.strokeStyle = `rgb(${r},${g},${bl})`;
+      } else {
+        ctx.strokeStyle = 'rgba(226,232,240,0.22)';
+      }
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+
+    // Draw pins
+    for (const n of nodes) {
+      if (!n.pinned) continue;
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, 4.8, 0, Math.PI * 2);
+      ctx.fillStyle = '#fbbf24';
+      ctx.fill();
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+
+    // Draw interactive wind ball
+    if (sphereActive) {
+      const grad = ctx.createRadialGradient(sphereX - 14, sphereY - 14, 6, sphereX, sphereY, sphereR);
+      grad.addColorStop(0, 'rgba(56,189,248,0.85)');
+      grad.addColorStop(1, 'rgba(30,58,138,0.45)');
+      ctx.beginPath();
+      ctx.arc(sphereX, sphereY, sphereR, 0, Math.PI * 2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+    }
+
+    // Blade trail
+    if (slashTrail.length > 1) {
+      ctx.strokeStyle = '#fb7185';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      slashTrail.forEach((p, i) => i === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]));
+      ctx.stroke();
+      slashTrail.shift();
+    }
+
+    // Kinetic energy & metrics
+    let ke = 0;
+    for (const n of nodes) {
+      if (n.pinned) continue;
+      const vx = n.x - n.ox, vy = n.y - n.oy;
+      ke += 0.5 * (vx * vx + vy * vy);
+    }
+    const intactPct = ((totalInitialLinks - snapped) / totalInitialLinks) * 100;
+    document.getElementById('mIntact').textContent = `${intactPct.toFixed(1)}%`;
+    document.getElementById('mSnapped').textContent = String(snapped);
+    document.getElementById('mStrain').textContent = `${peakStrain.toFixed(2)}×`;
+    document.getElementById('mKE').textContent = ke.toFixed(1);
+  }
+
+  function getCoords(e) {
+    const rect = canvas.getBoundingClientRect();
+    return [((e.clientX - rect.left) / rect.width) * W, ((e.clientY - rect.top) / rect.height) * H];
+  }
+
+  function nearestNode(x, y, maxD = 26) {
+    let best = null, bd = maxD;
+    for (const n of nodes) {
+      const d = Math.hypot(n.x - x, n.y - y);
+      if (d < bd) { bd = d; best = n; }
+    }
+    return best;
+  }
+
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  canvas.addEventListener('pointerdown', (e) => {
+    const [x, y] = getCoords(e);
+    pointerDown = true; pointerBtn = e.button;
+    ptrX = prevPtrX = x; ptrY = prevPtrY = y;
+    if (tool === 'pin' && e.button === 0) {
+      const nd = nearestNode(x, y, 22);
+      if (nd) nd.pinned = !nd.pinned;
+      return;
+    }
+    if (tool === 'sphere' && e.button === 0) {
+      sphereActive = true; sphereX = x; sphereY = y;
+      return;
+    }
+    if (tool === 'pull' && e.button === 0) {
+      grabbedNode = nearestNode(x, y, 30);
+    }
+  });
+  window.addEventListener('pointerup', () => { pointerDown = false; grabbedNode = null; slashTrail = []; });
+  canvas.addEventListener('pointermove', (e) => {
+    const [x, y] = getCoords(e);
+    prevPtrX = ptrX; prevPtrY = ptrY;
+    ptrX = x; ptrY = y;
+    if (!pointerDown) return;
+    if (tool === 'cut' || pointerBtn === 2) {
+      sliceLinks(prevPtrX, prevPtrY, ptrX, ptrY);
+      slashTrail.push([x, y]);
+      if (slashTrail.length > 10) slashTrail.shift();
+    } else if (tool === 'sphere') {
+      sphereX = x; sphereY = y;
+    }
+  });
+
+  // UI wiring
+  document.querySelectorAll('#toolBtns button').forEach(b => {
+    b.addEventListener('click', () => {
+      document.querySelectorAll('#toolBtns button').forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      tool = b.dataset.tool;
+      sphereActive = (tool === 'sphere');
+    });
+  });
+  document.querySelectorAll('#presetBtns button').forEach(b => {
+    b.addEventListener('click', () => {
+      document.querySelectorAll('#presetBtns button').forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      preset = b.dataset.preset;
+      buildMesh(preset);
+    });
+  });
+  document.querySelectorAll('#styleBtns button').forEach(b => {
+    b.addEventListener('click', () => {
+      document.querySelectorAll('#styleBtns button').forEach(x => x.classList.remove('active'));
+      b.classList.add('active');
+      renderStyle = b.dataset.style;
+    });
+  });
+
+  document.getElementById('slG').addEventListener('input', e => {
+    gravity = parseFloat(e.target.value);
+    document.getElementById('lblG').textContent = gravity.toFixed(2);
+  });
+  document.getElementById('slWind').addEventListener('input', e => {
+    windBase = parseFloat(e.target.value);
+    document.getElementById('lblWind').textContent = windBase.toFixed(2);
+  });
+  document.getElementById('slTear').addEventListener('input', e => {
+    tearMult = parseFloat(e.target.value);
+    document.getElementById('lblTear').textContent = `${tearMult.toFixed(1)}×`;
+  });
+  document.getElementById('slIter').addEventListener('input', e => {
+    solverIters = parseInt(e.target.value, 10);
+    document.getElementById('lblIter').textContent = String(solverIters);
+  });
+  document.getElementById('btnGust').addEventListener('click', () => { gustImpulse = 2.6; });
+  document.getElementById('btnReset').addEventListener('click', () => buildMesh(preset));
+
+  buildMesh(preset);
+  function loop() {
+    const peak = stepPhysics();
+    render(peak);
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

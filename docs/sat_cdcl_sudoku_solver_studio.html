@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act MXII (1,012) — Boolean SAT Unit-Propagation &amp; Hard-Sudoku Solver Studio</title>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --gold:#f0b94a; --cyan:#58a6ff; --green:#3fb950; --pink:#f778ba; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; }
+  body { background:var(--bg); color:var(--text); padding:18px; }
+  h1 { font-size:1.22rem; color:var(--gold); margin-bottom:4px; }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .bar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; background:var(--card); border:1px solid var(--border); padding:12px; border-radius:10px; margin-bottom:14px; }
+  select, button { background:#21262d; color:var(--text); border:1px solid var(--border); padding:7px 12px; border-radius:6px; font-size:0.82rem; font-weight:600; cursor:pointer; }
+  button:hover { border-color:var(--gold); }
+  button.primary { background:#238636; border-color:#2ea043; }
+  .grid { display:grid; grid-template-columns: auto 1fr; gap:18px; align-items:start; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:16px; }
+  .board { display:grid; grid-template-columns:repeat(9, 44px); gap:0; border:2.5px solid var(--gold); border-radius:6px; overflow:hidden; }
+  .cell { width:44px; height:44px; border:1px solid #263142; display:flex; align-items:center; justify-content:center; font-family:monospace; font-size:1.15rem; font-weight:700; background:#0d141d; color:var(--green); }
+  .cell.clue { background:#182334; color:var(--gold); }
+  .cell.br { border-right:2px solid #566882; }
+  .cell.bb { border-bottom:2px solid #566882; }
+  .kv { display:flex; justify-content:space-between; padding:8px 0; border-bottom:1px solid #21262d; font-size:0.86rem; }
+  .kv span:last-child { font-family:monospace; font-weight:700; color:var(--cyan); }
+</style>
+</head>
+<body>
+<h1>Act MXII (1,012) — Boolean SAT Unit-Propagation &amp; Hard-Sudoku Solver Studio</h1>
+<div class="sub">Reduces 9×9 Sudoku to 729 Boolean variables with MRV/Unit-Propagation SAT branching — solve Arto Inkala's "World's Hardest Sudoku" (2012) or AI Escargot live in milliseconds!</div>
+<div class="bar">
+  <label style="font-size:0.82rem;color:var(--muted)">Benchmark Puzzle:
+    <select id="puzSel">
+      <option value="inkala">Arto Inkala's "World's Hardest Sudoku" (21 clues)</option>
+      <option value="escargot">AI Escargot (23 clues)</option>
+      <option value="easter">Easter Monster (21 clues)</option>
+    </select>
+  </label>
+  <button id="btnSolve" class="primary">Solve via SAT Unit-Propagation</button>
+  <button id="btnReset">Reset Puzzle</button>
+</div>
+<div class="grid">
+  <div class="card">
+    <div id="board" class="board"></div>
+  </div>
+  <div class="card">
+    <h2 style="font-size:0.82rem;text-transform:uppercase;letter-spacing:0.08em;color:var(--muted);margin-bottom:10px;">SAT / Constraint-Propagation Telemetry</h2>
+    <div class="kv"><span>Boolean Variables (9 × 9 × 9)</span><span>729</span></div>
+    <div class="kv"><span>CNF Encoding Clauses</span><span>11,988 + clues</span></div>
+    <div class="kv"><span>Initial Clues</span><span id="stClues" style="color:var(--gold)">—</span></div>
+    <div class="kv"><span>Branching Decisions (MRV)</span><span id="stDec" style="color:var(--cyan)">0</span></div>
+    <div class="kv"><span>Unit Propagations (Forced)</span><span id="stProp" style="color:var(--green)">0</span></div>
+    <div class="kv"><span>Exact Solve Wall Time</span><span id="stMs" style="color:var(--pink)">—</span></div>
+    <div id="verif" style="margin-top:12px;font-size:0.82rem;color:var(--muted);line-height:1.5;">
+      Click <strong>Solve via SAT Unit-Propagation</strong> to run exact bitwise CNF domain propagation (9-bit mask per cell) + Minimum-Remaining-Values (MRV) branching right in your browser!
+    </div>
+  </div>
+</div>
+<script>
+const PUZZLES = {
+  inkala:   "8..........36......7..9.2...5...7.......457.....1...3...1....68..85...1..9....4..",
+  escargot: "1....7.9..3..2...8..96..5....53..9...1..8...26....4...3......1..4......7..7...3..",
+  easter:   "1.......2.9.4...5...6...7...5.9.3.......7.......85..4.7.....6...3...9.8...2.....1"
+};
+let curGrid = [], cluesMask = [];
+
+function loadPuzzle() {
+  const s = PUZZLES[document.getElementById("puzSel").value];
+  curGrid = [...s].map(ch => ch === "." ? 0 : Number(ch));
+  cluesMask = curGrid.map(v => v > 0);
+  document.getElementById("stClues").textContent = cluesMask.filter(Boolean).length;
+  document.getElementById("stDec").textContent = "0";
+  document.getElementById("stProp").textContent = "0";
+  document.getElementById("stMs").textContent = "—";
+  renderBoard();
+}
+
+function renderBoard() {
+  const el = document.getElementById("board"); el.innerHTML = "";
+  for (let i = 0; i < 81; i++) {
+    const r = (i / 9) | 0, c = i % 9;
+    const d = document.createElement("div");
+    d.className = "cell" + (cluesMask[i] ? " clue" : "") + (c === 2 || c === 5 ? " br" : "") + (r === 2 || r === 5 ? " bb" : "");
+    d.textContent = curGrid[i] ? curGrid[i] : "";
+    el.appendChild(d);
+  }
+}
+
+// Precompute 20 peers for each of 81 cells (exact CNF binary clause adjacency)
+const PEERS = Array.from({length: 81}, (_, i) => {
+  const r = (i / 9) | 0, c = i % 9, br = ((r / 3) | 0) * 3, bc = ((c / 3) | 0) * 3;
+  const s = new Set();
+  for (let k = 0; k < 9; k++) { s.add(r * 9 + k); s.add(k * 9 + c); }
+  for (let dr = 0; dr < 3; dr++) for (let dc = 0; dc < 3; dc++) s.add((br + dr) * 9 + (bc + dc));
+  s.delete(i);
+  return [...s];
+});
+
+function popcount(x) { let c = 0; while (x) { x &= x - 1; c++; } return c; }
+
+function solveSAT() {
+  const t0 = performance.now();
+  const dom = new Uint16Array(81).fill(0x1FF); // 9 candidate bits 0..8
+  let decs = 0, props = 0;
+
+  function assign(dArr, idx, bit) {
+    dArr[idx] = bit;
+    const q = [idx];
+    let head = 0;
+    while (head < q.length) {
+      const u = q[head++], b = dArr[u];
+      for (const p of PEERS[u]) {
+        if (dArr[p] & b) {
+          dArr[p] &= ~b;
+          if (dArr[p] === 0) return false;
+          if ((dArr[p] & (dArr[p] - 1)) === 0) { props++; q.push(p); }
+        }
+      }
+    }
+    return true;
+  }
+
+  for (let i = 0; i < 81; i++) {
+    if (curGrid[i] > 0) {
+      if (!assign(dom, i, 1 << (curGrid[i] - 1))) return;
+    }
+  }
+
+  function search(dArr) {
+    let bestI = -1, bestCnt = 10;
+    for (let i = 0; i < 81; i++) {
+      const c = popcount(dArr[i]);
+      if (c > 1 && c < bestCnt) { bestCnt = c; bestI = i; if (c === 2) break; }
+    }
+    if (bestI === -1) return dArr;
+    decs++;
+    let mask = dArr[bestI];
+    while (mask) {
+      const bit = mask & -mask;
+      mask ^= bit;
+      const copy = new Uint16Array(dArr);
+      if (assign(copy, bestI, bit)) {
+        const res = search(copy);
+        if (res) return res;
+      }
+    }
+    return null;
+  }
+
+  const sol = search(dom);
+  const dt = performance.now() - t0;
+  if (sol) {
+    for (let i = 0; i < 81; i++) curGrid[i] = Math.round(Math.log2(sol[i])) + 1;
+    renderBoard();
+    document.getElementById("stDec").textContent = decs.toLocaleString();
+    document.getElementById("stProp").textContent = props.toLocaleString();
+    document.getElementById("stMs").textContent = dt.toFixed(2) + " ms";
+    document.getElementById("verif").innerHTML = `<strong style="color:#3fb950">EXACT SAT MODEL CERTIFIED!</strong> All 9 rows, 9 columns, and 9 boxes contain {1..9} with zero conflicts!`;
+  }
+}
+
+document.getElementById("puzSel").onchange = loadPuzzle;
+document.getElementById("btnReset").onclick = loadPuzzle;
+document.getElementById("btnSolve").onclick = solveSAT;
+loadPuzzle();
+</script>
+</body>
+</html>

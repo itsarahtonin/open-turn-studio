@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act CDLIV — Hyperbolic Poincaré Disk {p, q} Tessellation Explorer</title>
+<style>
+  :root {
+    --bg: #070810;
+    --panel: #101322;
+    --border: #263050;
+    --text: #eef2ff;
+    --muted: #8c9bc2;
+    --gold: #f5c85b;
+    --cyan: #38e8ff;
+    --rose: #ff4d8d;
+    --violet: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 50% 0%, #1a1836 0%, var(--bg) 65%);
+    color: var(--text);
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    min-height: 100vh;
+    padding: 16px;
+  }
+  .wrap { max-width: 1060px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+    gap: 8px; margin-bottom: 12px;
+  }
+  h1 { font-size: 1.3rem; font-weight: 700; }
+  h1 span { color: var(--gold); }
+  .subtitle { color: var(--muted); font-size: 0.85rem; }
+  .layout { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 14px; }
+  @media (max-width: 840px) { .layout { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.52);
+  }
+  canvas {
+    display: block; width: 100%; aspect-ratio: 1 / 1;
+    background: radial-gradient(circle at 50% 50%, #11162c 0%, #05060c 84%);
+    border: 1px solid #222c4a; border-radius: 10px;
+    cursor: grab; touch-action: none;
+  }
+  canvas:active { cursor: grabbing; }
+  .ctrl-title {
+    font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.08em;
+    color: var(--muted); margin: 10px 0 6px;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; }
+  button {
+    background: #17203a; color: var(--text); border: 1px solid #2f406b;
+    border-radius: 7px; padding: 7px 11px; font-size: 0.8rem; font-weight: 600;
+    cursor: pointer; transition: all 0.14s ease;
+  }
+  button:hover { background: #223057; border-color: var(--gold); }
+  button.active { background: #2f2814; border-color: var(--gold); color: var(--gold); }
+  .info-box {
+    background: #090d19; border: 1px solid #1e2a45; border-radius: 9px;
+    padding: 10px 12px; margin-top: 10px;
+    font-family: "JetBrains Mono", Consolas, monospace; font-size: 0.79rem; line-height: 1.65;
+  }
+  .slider-row {
+    display: grid; grid-template-columns: 82px 1fr 42px; align-items: center;
+    gap: 8px; margin-top: 8px; font-size: 0.8rem; color: var(--muted);
+  }
+  input[type=range] { accent-color: var(--gold); width: 100%; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Act CDLIV — <span>Hyperbolic Poincaré Disk</span> {p, q} Tessellation Explorer</h1>
+    <div class="subtitle">Drag inside the disk to glide through infinite hyperbolic space via exact conformal Möbius isometries T<sub>a</sub>(z) = (z &minus; a) / (1 &minus; &amacr;z)</div>
+  </header>
+
+  <div class="layout">
+    <div class="card">
+      <canvas id="diskCanvas" width="600" height="600"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="ctrl-title" style="margin-top:0;">Hyperbolic Schläfli Symbol {p, q} ((p&minus;2)(q&minus;2) &gt; 4)</div>
+      <div class="row">
+        <button class="active" data-pq="7,3">{7, 3} Escher Heptagons</button>
+        <button data-pq="5,4">{5, 4} Right-Angle Pentagons</button>
+        <button data-pq="4,5">{4, 5} Hyperbolic Squares</button>
+        <button data-pq="3,7">{3, 7} Hurwitz Triangles</button>
+      </div>
+
+      <div class="ctrl-title">Navigation &amp; Overlays</div>
+      <div class="row">
+        <button id="btnCenter">Recenter Origin</button>
+        <button id="btnSpin">Auto-Glide</button>
+        <button id="btnGeo" class="active">Exact Geodesic Arcs</button>
+        <button id="btnPalette">Theme: Twilight</button>
+      </div>
+
+      <div class="slider-row">
+        <span>Depth Rings:</span>
+        <input id="slDepth" type="range" min="2" max="4" step="1" value="3">
+        <strong id="valDepth" style="color:var(--gold);text-align:right;">3</strong>
+      </div>
+
+      <div class="info-box" id="infoBox"></div>
+
+      <div style="margin-top:10px;font-size:0.79rem;color:var(--muted);line-height:1.55;">
+        In hyperbolic geometry (Gaussian curvature <code style="color:var(--cyan);">K = -1</code>), every polygon above is <strong>100% congruent</strong>! Notice how all vertex angles remain strictly identical as tiles shrink exponentially toward the ideal boundary circle <code style="color:var(--gold);">|z| = 1</code> at infinite hyperbolic distance.
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const PI = Math.PI;
+  const canvas = document.getElementById('diskCanvas');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+  const CX = W * 0.5, CY = H * 0.5, R = W * 0.455;
+
+  // Complex arithmetic [re, im]
+  const cAdd = (a, b) => [a[0] + b[0], a[1] + b[1]];
+  const cSub = (a, b) => [a[0] - b[0], a[1] - b[1]];
+  const cMul = (a, b) => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
+  const cDiv = (a, b) => {
+    const d = b[0] * b[0] + b[1] * b[1];
+    return [(a[0] * b[0] + a[1] * b[1]) / d, (a[1] * b[0] - a[0] * b[1]) / d];
+  };
+  const cConj = (a) => [a[0], -a[1]];
+  const cAbs2 = (a) => a[0] * a[0] + a[1] * a[1];
+
+  // Exact Poincare disk Mobius automorphism: M(z) = e^{i*theta} * (z + a) / (1 + conj(a)*z)
+  function mobius(z, a, rot) {
+    const num = cAdd(z, a);
+    const den = cAdd([1, 0], cMul(cConj(a), z));
+    return cMul(rot, cDiv(num, den));
+  }
+
+  // Exact hyperbolic reflection of z across the geodesic through unit-disk points u, v!
+  function reflectGeodesic(z, u, v) {
+    // Map u -> 0 via Mobius T_{-u}, rotate so T(v) lies on real axis, conjugate, invert!
+    const nu = [-u[0], -u[1]];
+    const tv = mobius(v, nu, [1, 0]);
+    const len = Math.hypot(tv[0], tv[1]) || 1;
+    const rot = [tv[0] / len, -tv[1] / len];
+    const tz = mobius(z, nu, rot);
+    const cz = cConj(tz);
+    const invRot = [rot[0], -rot[1]];
+    const unrot = cMul(invRot, cz);
+    return mobius(unrot, u, [1, 0]);
+  }
+
+  // Exact Euclidean circle (cx, cy, rad) for orthogonal hyperbolic geodesic through z1, z2 in D
+  function geodesicCircle(z1, z2) {
+    const x1 = z1[0], y1 = z1[1], x2 = z2[0], y2 = z2[1];
+    const det = x1 * y2 - x2 * y1;
+    if (Math.abs(det) < 1e-5) return null; // Straight diameter!
+    const r1 = 1 + x1 * x1 + y1 * y1;
+    const r2 = 1 + x2 * x2 + y2 * y2;
+    const cx = (r1 * y2 - r2 * y1) / (2 * det);
+    const cy = (x1 * r2 - x2 * r1) / (2 * det);
+    const rad = Math.hypot(cx - x1, cy - y1);
+    return { cx, cy, rad };
+  }
+
+  let P = 7, Q = 3, DEPTH = 3;
+  let tiles = []; // [{ verts: [[x,y],...], parity: 0|1, depth: int }]
+  let viewA = [0, 0];
+  let viewRot = [1, 0];
+  let autoGlide = false;
+  let exactArcs = true;
+  let themeIdx = 0;
+
+  function buildTiling() {
+    tiles = [];
+    // Exact Poincare radius r0 of regular hyperbolic {p, q} polygon centered at origin:
+    // cosh(d) = cot(pi/p)*cot(pi/q) => r0 = sqrt((cos(pi/p + pi/q)) / (cos(pi/p - pi/q)))?
+    // Exact formula: tanh^2(R_H / 2) = r0^2 = (cos(pi/p + pi/q) ? wait: sin(pi/2 - pi/p - pi/q) / sin(pi/2 + pi/p - pi/q) = cos(pi/p + pi/q) / cos(pi/p - pi/q)!)
+    const a = PI / P, b = PI / Q;
+    const r0 = Math.sqrt(Math.cos(a + b) / Math.cos(a - b));
+
+    const rootVerts = [];
+    for (let k = 0; k < P; k++) {
+      const ang = (2 * PI * k) / P;
+      rootVerts.push([r0 * Math.cos(ang), r0 * Math.sin(ang)]);
+    }
+
+    const seen = new Set();
+    function centerKey(verts) {
+      let sx = 0, sy = 0;
+      for (const v of verts) { sx += v[0]; sy += v[1]; }
+      sx /= verts.length; sy /= verts.length;
+      return `${Math.round(sx * 140)},${Math.round(sy * 140)}`;
+    }
+
+    const queue = [{ verts: rootVerts, parity: 0, depth: 0 }];
+    seen.add(centerKey(rootVerts));
+    tiles.push(queue[0]);
+
+    const maxTiles = P === 3 ? 280 : 210;
+    let head = 0;
+    while (head < queue.length && tiles.length < maxTiles) {
+      const cur = queue[head++];
+      if (cur.depth >= DEPTH) continue;
+      const vs = cur.verts;
+      for (let i = 0; i < P; i++) {
+        const u = vs[i], v = vs[(i + 1) % P];
+        const nv = vs.map((pt) => reflectGeodesic(pt, u, v));
+        // Skip tiny boundary-hugging polygons
+        let sx = 0, sy = 0;
+        for (const pt of nv) { sx += pt[0]; sy += pt[1]; }
+        sx /= P; sy /= P;
+        if (sx * sx + sy * sy > 0.965) continue;
+        const key = centerKey(nv);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const child = { verts: nv, parity: 1 - cur.parity, depth: cur.depth + 1 };
+        tiles.push(child);
+        queue.push(child);
+        if (tiles.length >= maxTiles) break;
+      }
+    }
+    updateInfo();
+  }
+
+  function updateInfo() {
+    const a = PI / P, b = PI / Q;
+    const defectDeg = ((P - 2) * 180) - (P * (360 / Q));
+    const hypArea = ((P - 2) * PI) - (2 * PI * P / Q);
+    const originDist = 2 * Math.atanh(Math.min(0.999, Math.hypot(viewA[0], viewA[1])));
+    document.getElementById('infoBox').innerHTML =
+      `<div>Tiling: <strong style="color:#f5c85b;">{${P}, ${Q}}</strong> · Generated Tiles: <strong>${tiles.length}</strong></div>` +
+      `<div>Gauss–Bonnet Area: <strong style="color:#38e8ff;">${hypArea.toFixed(4)}</strong> (defect ${defectDeg.toFixed(1)}&deg;)</div>` +
+      `<div>Vertex Angle: <strong>${(360 / Q).toFixed(1)}&deg;</strong> (${Q} ${P}-gons meet at every vertex)</div>` +
+      `<div>Camera Shift d<sub>H</sub>(0, a): <strong style="color:#ff4d8d;">${originDist.toFixed(3)}</strong></div>`;
+  }
+
+  const THEMES = [
+    { name: 'Twilight',  c0: '#1c254a', c1: '#4c1d4f', stroke: '#f5c85b' },
+    { name: 'Escher',    c0: '#e8e4d8', c1: '#152338', stroke: '#38e8ff' },
+    { name: 'Emerald',   c0: '#0f362d', c1: '#231942', stroke: '#34d399' },
+  ];
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    const th = THEMES[themeIdx];
+
+    // Ideal Boundary Horizon Circle |z| = 1
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(CX, CY, R, 0, 2 * PI);
+    ctx.fillStyle = '#070913';
+    ctx.fill();
+    ctx.clip();
+
+    for (const tile of tiles) {
+      const tv = tile.verts.map((z) => mobius(z, viewA, viewRot));
+      ctx.beginPath();
+      const s0x = CX + tv[0][0] * R, s0y = CY - tv[0][1] * R;
+      ctx.moveTo(s0x, s0y);
+
+      for (let i = 0; i < tv.length; i++) {
+        const z1 = tv[i], z2 = tv[(i + 1) % tv.length];
+        const x2 = CX + z2[0] * R, y2 = CY - z2[1] * R;
+        if (!exactArcs) {
+          ctx.lineTo(x2, y2);
+        } else {
+          const gc = geodesicCircle(z1, z2);
+          if (!gc || gc.rad > 60) {
+            ctx.lineTo(x2, y2);
+          } else {
+            const gcx = CX + gc.cx * R, gcy = CY - gc.cy * R, gr = gc.rad * R;
+            const a1 = Math.atan2((CY - z1[1] * R) - gcy, (CX + z1[0] * R) - gcx);
+            const a2 = Math.atan2(y2 - gcy, x2 - gcx);
+            // Pick shortest arc direction between a1 and a2
+            let diff = a2 - a1;
+            while (diff > PI) diff -= 2 * PI;
+            while (diff < -PI) diff += 2 * PI;
+            ctx.arc(gcx, gcy, gr, a1, a2, diff < 0);
+          }
+        }
+      }
+      ctx.closePath();
+      ctx.fillStyle = tile.parity === 0 ? th.c0 : th.c1;
+      ctx.fill();
+      ctx.strokeStyle = th.stroke;
+      ctx.lineWidth = Math.max(0.65, 1.55 - tile.depth * 0.25);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+
+    // Luminous golden ideal horizon rim |z| = 1
+    ctx.strokeStyle = 'rgba(245, 200, 91, 0.72)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(CX, CY, R, 0, 2 * PI);
+    ctx.stroke();
+  }
+
+  // Smooth conformal Mobius drag inside the unit disk!
+  let dragging = false, lastZ = null;
+  function eventToDisk(e) {
+    const rect = canvas.getBoundingClientRect();
+    const x = (((e.clientX - rect.left) / rect.width) * W - CX) / R;
+    const y = (CY - ((e.clientY - rect.top) / rect.height) * H) / R;
+    const r = Math.hypot(x, y);
+    return r > 0.92 ? [x * (0.92 / r), y * (0.92 / r)] : [x, y];
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    autoGlide = false;
+    document.getElementById('btnSpin').classList.remove('active');
+    lastZ = eventToDisk(e);
+  });
+  window.addEventListener('pointerup', () => { dragging = false; });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const curZ = eventToDisk(e);
+    const dz = [curZ[0] - lastZ[0], curZ[1] - lastZ[1]];
+    // Compose small hyperbolic translation delta into viewA
+    const step = [dz[0] * 0.85, dz[1] * 0.85];
+    const nextA = mobius(viewA, step, [1, 0]);
+    const r = Math.hypot(nextA[0], nextA[1]);
+    viewA = r > 0.82 ? [nextA[0] * (0.82 / r), nextA[1] * (0.82 / r)] : nextA;
+    lastZ = curZ;
+    updateInfo();
+  });
+
+  let glidePhase = 0;
+  function tick() {
+    if (autoGlide) {
+      glidePhase += 0.015;
+      viewA = [0.48 * Math.cos(glidePhase), 0.48 * Math.sin(glidePhase * 0.7)];
+      viewRot = [Math.cos(glidePhase * 0.35), Math.sin(glidePhase * 0.35)];
+      updateInfo();
+    }
+    draw();
+    requestAnimationFrame(tick);
+  }
+
+  document.querySelectorAll('[data-pq]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      [P, Q] = btn.dataset.pq.split(',').map(Number);
+      document.querySelectorAll('[data-pq]').forEach((b) => b.classList.toggle('active', b === btn));
+      viewA = [0, 0]; viewRot = [1, 0];
+      buildTiling();
+    });
+  });
+
+  document.getElementById('btnCenter').addEventListener('click', () => {
+    viewA = [0, 0]; viewRot = [1, 0]; autoGlide = false;
+    document.getElementById('btnSpin').classList.remove('active');
+    updateInfo();
+  });
+  const btnSpin = document.getElementById('btnSpin');
+  btnSpin.addEventListener('click', () => { autoGlide = !autoGlide; btnSpin.classList.toggle('active', autoGlide); });
+  const btnGeo = document.getElementById('btnGeo');
+  btnGeo.addEventListener('click', () => { exactArcs = !exactArcs; btnGeo.classList.toggle('active', exactArcs); });
+  const btnPal = document.getElementById('btnPalette');
+  btnPal.addEventListener('click', () => {
+    themeIdx = (themeIdx + 1) % THEMES.length;
+    btnPal.textContent = `Theme: ${THEMES[themeIdx].name}`;
+  });
+  document.getElementById('slDepth').addEventListener('input', (e) => {
+    DEPTH = +e.target.value;
+    document.getElementById('valDepth').textContent = DEPTH;
+    buildTiling();
+  });
+
+  buildTiling();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

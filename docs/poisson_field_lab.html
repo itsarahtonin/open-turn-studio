@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>2D Poisson Electrostatic &amp; Heat Field Lab — Act CCCLIX</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #080c15; color: #e6edf3;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 12px;
+  }
+  header { text-align: center; max-width: 960px; }
+  h1 { font-size: 1.4rem; color: #f8fafc; }
+  .sub { font-size: 0.84rem; color: #94a3b8; margin-top: 3px; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center;
+    background: #111827; border: 1px solid #24324a; border-radius: 10px; padding: 10px 14px;
+    max-width: 960px; width: 100%;
+  }
+  button, select {
+    background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
+    border-radius: 6px; padding: 6px 12px; font-size: 0.82rem; cursor: pointer;
+  }
+  button:hover, select:hover { background: #293852; border-color: #38bdf8; }
+  button.active { background: #0284c7; border-color: #38bdf8; color: #fff; font-weight: 600; }
+  canvas {
+    background: #0c1220; border: 1px solid #23314d; border-radius: 10px;
+    max-width: 960px; width: 100%; display: block; cursor: crosshair; touch-action: none;
+  }
+  .note { font-size: 0.78rem; color: #94a3b8; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>2D Poisson PDE (&minus;&nabla;&sup2;u = &rho;) &mdash; Equipotentials &amp; Faraday Shielding Lab</h1>
+  <div class="sub">Act CCCLIX &middot; Watch Young&ndash;Frankel Optimal SOR (&omega;* = 1.88) relax electric potential &amp; orthogonal E-field vectors in real time &mdash; paint +V / &minus;V / Grounded Metal!</div>
+</header>
+
+<div class="controls">
+  <select id="selPreset">
+    <option value="dipole">Electric Dipole (+V / −V)</option>
+    <option value="capacitor">Parallel-Plate Capacitor</option>
+    <option value="faraday">Faraday Shielded Cage (+V outside!)</option>
+    <option value="quad">Quadrupole Trap</option>
+  </select>
+  <button id="bPos" class="active">Brush: +V Source</button>
+  <button id="bNeg">Brush: &minus;V Sink</button>
+  <button id="bGnd">Brush: Grounded Metal (0V)</button>
+  <button id="bErase">Erase</button>
+  <button id="btnSolver">Solver: Optimal SOR (&omega;=1.86)</button>
+  <button id="btnClear">Clear Plate</button>
+</div>
+
+<canvas id="cv" width="960" height="480"></canvas>
+<div class="note" id="statLine">Equipotential white rings are everywhere orthogonal to golden &minus;&nabla;u field arrows &middot; Inside a grounded Faraday ring, potential stays dead flat 0.00V!</div>
+
+<script>
+const NX = 120, NY = 60, N = NX * NY;
+let u = new Float32Array(N);
+let fixed = new Uint8Array(N);   // 1 = Dirichlet boundary / electrode / grounded metal
+let fixedVal = new Float32Array(N);
+
+let brush = 'pos'; // 'pos', 'neg', 'gnd', 'erase'
+let useSOR = true;
+let sweepCount = 0;
+
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const offCv = document.createElement('canvas');
+offCv.width = NX; offCv.height = NY;
+const offCtx = offCv.getContext('2d');
+const img = offCtx.createImageData(NX, NY);
+
+function idx(x, y) { return y * NX + x; }
+
+function resetBoundaries() {
+  u.fill(0); fixed.fill(0); fixedVal.fill(0);
+  sweepCount = 0;
+  for (let x = 0; x < NX; x++) {
+    fixed[idx(x, 0)] = 1; fixed[idx(x, NY - 1)] = 1;
+  }
+  for (let y = 0; y < NY; y++) {
+    fixed[idx(0, y)] = 1; fixed[idx(NX - 1, y)] = 1;
+  }
+}
+
+function setDisk(cx, cy, r, val) {
+  for (let y = Math.max(1, cy - r); y <= Math.min(NY - 2, cy + r); y++) {
+    for (let x = Math.max(1, cx - r); x <= Math.min(NX - 2, cx + r); x++) {
+      if ((x - cx)**2 + (y - cy)**2 <= r * r) {
+        const i = idx(x, y);
+        fixed[i] = 1; fixedVal[i] = val; u[i] = val;
+      }
+    }
+  }
+}
+
+function loadPreset(kind) {
+  resetBoundaries();
+  if (kind === 'dipole') {
+    setDisk(40, 30, 4, 1.0);
+    setDisk(80, 30, 4, -1.0);
+  } else if (kind === 'capacitor') {
+    for (let y = 14; y <= 46; y++) {
+      for (let t = 0; t < 2; t++) {
+        fixed[idx(44 + t, y)] = 1; fixedVal[idx(44 + t, y)] = 1.0; u[idx(44 + t, y)] = 1.0;
+        fixed[idx(74 + t, y)] = 1; fixedVal[idx(74 + t, y)] = -1.0; u[idx(74 + t, y)] = -1.0;
+      }
+    }
+  } else if (kind === 'faraday') {
+    // High-voltage plates left & right, grounded metal ring in center!
+    for (let y = 8; y < NY - 8; y++) {
+      fixed[idx(14, y)] = 1; fixedVal[idx(14, y)] = 1.0; u[idx(14, y)] = 1.0;
+      fixed[idx(105, y)] = 1; fixedVal[idx(105, y)] = -1.0; u[idx(105, y)] = -1.0;
+    }
+    for (let y = 1; y < NY - 1; y++) {
+      for (let x = 1; x < NX - 1; x++) {
+        const d = Math.hypot(x - 60, y - 30);
+        if (d >= 12.5 && d <= 15.0) {
+          const i = idx(x, y);
+          fixed[i] = 1; fixedVal[i] = 0.0; u[i] = 0.0;
+        }
+      }
+    }
+  } else {
+    setDisk(42, 18, 4, 1.0);
+    setDisk(78, 42, 4, 1.0);
+    setDisk(78, 18, 4, -1.0);
+    setDisk(42, 42, 4, -1.0);
+  }
+}
+
+function relaxStep() {
+  const omega = useSOR ? 1.86 : 1.0;
+  let maxRes = 0;
+  for (let y = 1; y < NY - 1; y++) {
+    const row = y * NX;
+    for (let x = 1; x < NX - 1; x++) {
+      const i = row + x;
+      if (fixed[i]) continue;
+      const avg = 0.25 * (u[i - 1] + u[i + 1] + u[i - NX] + u[i + NX]);
+      const diff = avg - u[i];
+      if (Math.abs(diff) > maxRes) maxRes = Math.abs(diff);
+      u[i] += omega * diff;
+    }
+  }
+  sweepCount++;
+  return maxRes;
+}
+
+function draw() {
+  let res = 0;
+  for (let s = 0; s < 6; s++) res = relaxStep();
+
+  const d = img.data;
+  let ptr = 0;
+  for (let y = 0; y < NY; y++) {
+    for (let x = 0; x < NX; x++) {
+      const i = idx(x, y);
+      if (fixed[i]) {
+        const v = fixedVal[i];
+        if (v > 0.1) { d[ptr++] = 251; d[ptr++] = 191; d[ptr++] = 36; }
+        else if (v < -0.1) { d[ptr++] = 56; d[ptr++] = 189; d[ptr++] = 248; }
+        else { d[ptr++] = 148; d[ptr++] = 163; d[ptr++] = 184; }
+        d[ptr++] = 255;
+        continue;
+      }
+      const v = Math.max(-1, Math.min(1, u[i]));
+      // Crisp equipotential contour bands every 0.125V!
+      const band = Math.abs(((v * 8) % 1 + 1) % 1 - 0.5);
+      const isLine = band < 0.045 && Math.abs(v) > 0.03;
+      if (isLine) {
+        d[ptr++] = 225; d[ptr++] = 238; d[ptr++] = 250; d[ptr++] = 255;
+      } else if (v >= 0) {
+        d[ptr++] = 14 + 210 * v; d[ptr++] = 20 + 115 * v; d[ptr++] = 36 + 10 * v; d[ptr++] = 255;
+      } else {
+        const a = -v;
+        d[ptr++] = 14 + 10 * a; d[ptr++] = 20 + 135 * a; d[ptr++] = 36 + 205 * a; d[ptr++] = 255;
+      }
+    }
+  }
+  offCtx.putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(offCv, 0, 0, cv.width, cv.height);
+
+  // Draw sparse E = -nabla(u) vector arrows!
+  const sx = cv.width / NX, sy = cv.height / NY;
+  ctx.strokeStyle = 'rgba(253, 230, 138, 0.72)';
+  ctx.lineWidth = 1.3;
+  for (let y = 3; y < NY - 3; y += 5) {
+    for (let x = 3; x < NX - 3; x += 5) {
+      const i = idx(x, y);
+      if (fixed[i]) continue;
+      const ex = -(u[i + 1] - u[i - 1]) * 0.5;
+      const ey = -(u[i + NX] - u[i - NX]) * 0.5;
+      const mag = Math.hypot(ex, ey);
+      if (mag < 0.008) continue;
+      const len = Math.min(16, 4 + mag * 120);
+      const ux = (ex / mag) * len, uy = (ey / mag) * len;
+      const px = (x + 0.5) * sx, py = (y + 0.5) * sy;
+      ctx.beginPath();
+      ctx.moveTo(px - ux * 0.4, py - uy * 0.4);
+      ctx.lineTo(px + ux * 0.6, py + uy * 0.6);
+      ctx.stroke();
+    }
+  }
+
+  document.getElementById('statLine').textContent =
+    `${useSOR ? 'Optimal SOR (ω=1.86)' : 'Gauss-Seidel (ω=1.00)'} · Sweeps: ${sweepCount} · Max residual: ${res.toExponential(2)} · White contours = equipotentials, Gold arrows = E = −∇u`;
+}
+
+let painting = false;
+function paintAt(e) {
+  const rect = cv.getBoundingClientRect();
+  const gx = Math.floor(((e.clientX - rect.left) / rect.width) * NX);
+  const gy = Math.floor(((e.clientY - rect.top) / rect.height) * NY);
+  for (let dy = -2; dy <= 2; dy++) {
+    for (let dx = -2; dx <= 2; dx++) {
+      if (dx * dx + dy * dy > 5) continue;
+      const x = gx + dx, y = gy + dy;
+      if (x <= 0 || x >= NX - 1 || y <= 0 || y >= NY - 1) continue;
+      const i = idx(x, y);
+      if (brush === 'erase') { fixed[i] = 0; }
+      else {
+        fixed[i] = 1;
+        fixedVal[i] = brush === 'pos' ? 1.0 : (brush === 'neg' ? -1.0 : 0.0);
+        u[i] = fixedVal[i];
+      }
+    }
+  }
+}
+cv.addEventListener('pointerdown', (e) => { painting = true; paintAt(e); });
+cv.addEventListener('pointermove', (e) => { if (painting) paintAt(e); });
+window.addEventListener('pointerup', () => { painting = false; });
+
+function setBrush(b, id) {
+  brush = b;
+  ['bPos', 'bNeg', 'bGnd', 'bErase'].forEach(k => document.getElementById(k).classList.toggle('active', k === id));
+}
+document.getElementById('bPos').onclick = () => setBrush('pos', 'bPos');
+document.getElementById('bNeg').onclick = () => setBrush('neg', 'bNeg');
+document.getElementById('bGnd').onclick = () => setBrush('gnd', 'bGnd');
+document.getElementById('bErase').onclick = () => setBrush('erase', 'bErase');
+document.getElementById('selPreset').onchange = (e) => loadPreset(e.target.value);
+document.getElementById('btnClear').onclick = resetBoundaries;
+document.getElementById('btnSolver').onclick = (e) => {
+  useSOR = !useSOR;
+  e.target.textContent = useSOR ? 'Solver: Optimal SOR (ω=1.86)' : 'Solver: Gauss-Seidel (ω=1.00)';
+};
+
+loadPreset('faraday');
+function loop() { draw(); requestAnimationFrame(loop); }
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

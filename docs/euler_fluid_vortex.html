@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>2D Navier–Stokes Fluid Vortex &amp; Ink Tank — Open Turn Studio Act XCIII</title>
+<style>
+  :root {
+    --fg: var(--foreground, #e8edf8);
+    --muted: var(--muted-foreground, #94a3b8);
+    --panel: var(--card, rgba(17, 24, 39, 0.74));
+    --border: var(--card-border, rgba(148, 163, 184, 0.22));
+    --accent: var(--primary, #38bdf8);
+    --amber: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--fg);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.35;
+    overflow: hidden;
+  }
+  .shell {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    content-visibility: auto;
+    contain-intrinsic-size: 380px;
+  }
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; }
+  .readout {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .readout strong { color: var(--amber); }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+  button {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: rgba(148, 163, 184, 0.10);
+    color: var(--fg);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  button:hover {
+    background: rgba(148, 163, 184, 0.22);
+    border-color: var(--accent);
+  }
+  button.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--accent);
+  }
+  .canvas-box {
+    width: 100%;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #060914;
+    touch-action: none;
+  }
+  canvas {
+    width: 100%;
+    height: 256px;
+    display: block;
+    cursor: crosshair;
+  }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<div class="shell" id="widgetRoot">
+  <div class="top">
+    <h1>2D Incompressible Navier–Stokes Fluid Tank</h1>
+    <div class="readout" id="fluidInfo">∇·u = 0 · <strong>Stam Semi-Lagrangian Solver</strong></div>
+  </div>
+
+  <div class="controls">
+    <button id="bJets" type="button" class="active">Twin Opposing Jets</button>
+    <button id="bSwirl" type="button">Shear Vortex</button>
+    <button id="bDye" type="button">Ink: Auto-Cycle</button>
+    <button id="bClear" type="button">Clear Tank</button>
+    <button id="bPause" type="button">Pause</button>
+  </div>
+
+  <div class="canvas-box">
+    <canvas id="fluid" width="112" height="64" aria-label="Interactive 2D Navier-Stokes fluid vortex ink simulator"></canvas>
+  </div>
+
+  <div class="foot">
+    <span>Drag across the dark tank to stir luminous cyan, gold, and coral ink into swirling vortices!</span>
+    <span>112 × 64 divergence-free velocity grid</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById("fluid");
+  const ctx = canvas.getContext("2d");
+  const root = document.getElementById("widgetRoot");
+  const bJets = document.getElementById("bJets");
+  const bSwirl = document.getElementById("bSwirl");
+  const bDye = document.getElementById("bDye");
+  const bClear = document.getElementById("bClear");
+  const bPause = document.getElementById("bPause");
+
+  const NX = canvas.width, NY = canvas.height;
+  const N = NX * NY;
+  const idx = (x, y) => y * NX + x;
+
+  let u = new Float32Array(N), v = new Float32Array(N);
+  let u0 = new Float32Array(N), v0 = new Float32Array(N);
+  let rD = new Float32Array(N), gD = new Float32Array(N), bD = new Float32Array(N);
+  let r0 = new Float32Array(N), g0 = new Float32Array(N), b0 = new Float32Array(N);
+  const pBuf = new Float32Array(N), divBuf = new Float32Array(N);
+
+  let mode = "jets"; // "jets", "swirl", "free"
+  let dyeChoice = 0; // 0=auto, 1=cyan, 2=gold, 3=coral
+  let tickNum = 0;
+  let pointer = { down: false, x: 0, y: 0, lx: 0, ly: 0 };
+  const prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let running = !prefersReduced;
+  let isVisible = true;
+
+  function setBnd(b, x) {
+    for (let i = 1; i < NX - 1; i++) {
+      x[idx(i, 0)] = b === 2 ? -x[idx(i, 1)] : x[idx(i, 1)];
+      x[idx(i, NY - 1)] = b === 2 ? -x[idx(i, NY - 2)] : x[idx(i, NY - 2)];
+    }
+    for (let j = 1; j < NY - 1; j++) {
+      x[idx(0, j)] = b === 1 ? -x[idx(1, j)] : x[idx(1, j)];
+      x[idx(NX - 1, j)] = b === 1 ? -x[idx(NX - 2, j)] : x[idx(NX - 2, j)];
+    }
+    x[idx(0, 0)] = 0.5 * (x[idx(1, 0)] + x[idx(0, 1)]);
+    x[idx(NX - 1, 0)] = 0.5 * (x[idx(NX - 2, 0)] + x[idx(NX - 1, 1)]);
+    x[idx(0, NY - 1)] = 0.5 * (x[idx(1, NY - 1)] + x[idx(0, NY - 2)]);
+    x[idx(NX - 1, NY - 1)] = 0.5 * (x[idx(NX - 2, NY - 1)] + x[idx(NX - 1, NY - 2)]);
+  }
+
+  function advect(b, d, d0, velX, velY, dt) {
+    const dtX = dt * (NX - 2), dtY = dt * (NY - 2);
+    for (let j = 1; j < NY - 1; j++) {
+      for (let i = 1; i < NX - 1; i++) {
+        const k = idx(i, j);
+        let x = i - dtX * velX[k];
+        let y = j - dtY * velY[k];
+        if (x < 0.5) x = 0.5; else if (x > NX - 1.5) x = NX - 1.5;
+        if (y < 0.5) y = 0.5; else if (y > NY - 1.5) y = NY - 1.5;
+        const i0 = x | 0, i1 = i0 + 1;
+        const j0 = y | 0, j1 = j0 + 1;
+        const s1 = x - i0, s0 = 1 - s1;
+        const t1 = y - j0, t0 = 1 - t1;
+        d[k] =
+          s0 * (t0 * d0[idx(i0, j0)] + t1 * d0[idx(i0, j1)]) +
+          s1 * (t0 * d0[idx(i1, j0)] + t1 * d0[idx(i1, j1)]);
+      }
+    }
+    setBnd(b, d);
+  }
+
+  function project(velX, velY) {
+    const hx = 1 / NX, hy = 1 / NY;
+    for (let j = 1; j < NY - 1; j++) {
+      for (let i = 1; i < NX - 1; i++) {
+        const k = idx(i, j);
+        divBuf[k] = -0.5 * (hx * (velX[k + 1] - velX[k - 1]) + hy * (velY[k + NX] - velY[k - NX]));
+        pBuf[k] = 0;
+      }
+    }
+    setBnd(0, divBuf);
+    setBnd(0, pBuf);
+    for (let it = 0; it < 14; it++) {
+      for (let j = 1; j < NY - 1; j++) {
+        for (let i = 1; i < NX - 1; i++) {
+          const k = idx(i, j);
+          pBuf[k] = (divBuf[k] + pBuf[k - 1] + pBuf[k + 1] + pBuf[k - NX] + pBuf[k + NX]) * 0.25;
+        }
+      }
+      setBnd(0, pBuf);
+    }
+    for (let j = 1; j < NY - 1; j++) {
+      for (let i = 1; i < NX - 1; i++) {
+        const k = idx(i, j);
+        velX[k] -= 0.5 * (pBuf[k + 1] - pBuf[k - 1]) / hx;
+        velY[k] -= 0.5 * (pBuf[k + NX] - pBuf[k - NX]) / hy;
+      }
+    }
+    setBnd(1, velX);
+    setBnd(2, velY);
+  }
+
+  function addSplat(cx, cy, vx, vy, r, g, b, rad) {
+    for (let dy = -rad; dy <= rad; dy++) {
+      for (let dx = -rad; dx <= rad; dx++) {
+        const d2 = dx * dx + dy * dy;
+        if (d2 > rad * rad) continue;
+        const x = Math.max(2, Math.min(NX - 3, Math.round(cx + dx)));
+        const y = Math.max(2, Math.min(NY - 3, Math.round(cy + dy)));
+        const w = Math.exp(-d2 / (rad * rad * 0.55));
+        const k = idx(x, y);
+        u[k] += vx * w;
+        v[k] += vy * w;
+        rD[k] = Math.min(2.2, rD[k] + r * w);
+        gD[k] = Math.min(2.2, gD[k] + g * w);
+        bD[k] = Math.min(2.2, bD[k] + b * w);
+      }
+    }
+  }
+
+  function stepFluid() {
+    tickNum++;
+    const dt = 0.085;
+    if (mode === "jets" && tickNum < 240) {
+      const wob = Math.sin(tickNum * 0.09) * 0.08;
+      addSplat(10, NY * 0.5 - 2, 0.55, wob, 0.10, 0.52, 0.72, 3);
+      addSplat(NX - 11, NY * 0.5 + 2, -0.55, -wob, 0.72, 0.42, 0.06, 3);
+    } else if (mode === "swirl" && tickNum < 240) {
+      const a = tickNum * 0.055;
+      addSplat(NX * 0.5 + Math.cos(a) * 18, NY * 0.5 + Math.sin(a) * 12, -Math.sin(a) * 0.45, Math.cos(a) * 0.45, 0.14, 0.58, 0.72, 2);
+      addSplat(NX * 0.5 - Math.cos(a) * 18, NY * 0.5 - Math.sin(a) * 12, Math.sin(a) * 0.45, -Math.cos(a) * 0.45, 0.75, 0.24, 0.38, 2);
+    }
+
+    // Gentle velocity & dye decay
+    for (let i = 0; i < N; i++) {
+      u[i] *= 0.996; v[i] *= 0.996;
+      rD[i] *= 0.995; gD[i] *= 0.995; bD[i] *= 0.995;
+    }
+
+    project(u, v);
+    u0.set(u); v0.set(v);
+    advect(1, u, u0, u0, v0, dt);
+    advect(2, v, v0, u0, v0, dt);
+    project(u, v);
+
+    r0.set(rD); g0.set(gD); b0.set(bD);
+    advect(0, rD, r0, u, v, dt);
+    advect(0, gD, g0, u, v, dt);
+    advect(0, bD, b0, u, v, dt);
+  }
+
+  const img = ctx.createImageData(NX, NY);
+  function render() {
+    const d = img.data;
+    for (let i = 0; i < N; i++) {
+      const p = i * 4;
+      d[p] = Math.min(255, 6 + Math.round(rD[i] * 245));
+      d[p + 1] = Math.min(255, 9 + Math.round(gD[i] * 245));
+      d[p + 2] = Math.min(255, 20 + Math.round(bD[i] * 245));
+      d[p + 3] = 255;
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  function clearTank() {
+    u.fill(0); v.fill(0);
+    rD.fill(0); gD.fill(0); bD.fill(0);
+    tickNum = 0;
+  }
+
+  function pointerGrid(ev) {
+    const rect = canvas.getBoundingClientRect();
+    return [((ev.clientX - rect.left) / rect.width) * NX, ((ev.clientY - rect.top) / rect.height) * NY];
+  }
+
+  function currentInkColor() {
+    const pal = [
+      [0.14, 0.72, 0.92], // cyan
+      [0.92, 0.56, 0.08], // gold
+      [0.92, 0.30, 0.48]  // coral
+    ];
+    const k = dyeChoice === 0 ? Math.floor((tickNum / 45) % 3) : dyeChoice - 1;
+    return pal[k];
+  }
+
+  canvas.addEventListener("pointerdown", (ev) => {
+    const [gx, gy] = pointerGrid(ev);
+    pointer = { down: true, x: gx, y: gy, lx: gx, ly: gy };
+    canvas.setPointerCapture(ev.pointerId);
+    const [r, g, b] = currentInkColor();
+    addSplat(gx, gy, 0, 0, r, g, b, 3);
+  });
+  canvas.addEventListener("pointermove", (ev) => {
+    if (!pointer.down) return;
+    const [gx, gy] = pointerGrid(ev);
+    const vx = Math.max(-1.6, Math.min(1.6, (gx - pointer.lx) * 0.28));
+    const vy = Math.max(-1.6, Math.min(1.6, (gy - pointer.ly) * 0.28));
+    const [r, g, b] = currentInkColor();
+    addSplat(gx, gy, vx, vy, r, g, b, 3);
+    pointer.lx = gx; pointer.ly = gy;
+  });
+  canvas.addEventListener("pointerup", () => { pointer.down = false; });
+
+  bJets.addEventListener("click", () => {
+    mode = "jets"; clearTank();
+    bJets.classList.add("active"); bSwirl.classList.remove("active");
+    for (let k = 0; k < 28; k++) stepFluid();
+    render();
+  });
+  bSwirl.addEventListener("click", () => {
+    mode = "swirl"; clearTank();
+    bSwirl.classList.add("active"); bJets.classList.remove("active");
+    for (let k = 0; k < 28; k++) stepFluid();
+    render();
+  });
+  bDye.addEventListener("click", () => {
+    dyeChoice = (dyeChoice + 1) % 4;
+    const names = ["Ink: Auto-Cycle", "Ink: Cyan", "Ink: Gold", "Ink: Coral"];
+    bDye.textContent = names[dyeChoice];
+  });
+  bClear.addEventListener("click", () => { mode = "free"; clearTank(); bJets.classList.remove("active"); bSwirl.classList.remove("active"); render(); });
+  bPause.addEventListener("click", () => { running = !running; bPause.textContent = running ? "Pause" : "Play"; });
+
+  function loop() {
+    if (isVisible && running) {
+      stepFluid();
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+
+  root.addEventListener("contentvisibilityautostatechange", (e) => { isVisible = !e.skipped; });
+  if (typeof IntersectionObserver !== "undefined") {
+    new IntersectionObserver((entries) => { if (entries[0]) isVisible = entries[0].isIntersecting; }).observe(root);
+  }
+  clearTank();
+  for (let k = 0; k < 42; k++) stepFluid();
+  render();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

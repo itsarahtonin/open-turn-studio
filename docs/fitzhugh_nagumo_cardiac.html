@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>FitzHugh&ndash;Nagumo Cardiac Action-Potential &amp; Fibrillation Lab — Act CCCLXXII</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #070a12; color: #e6edf3;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 12px;
+  }
+  header { text-align: center; max-width: 960px; }
+  h1 { font-size: 1.42rem; color: #f8fafc; }
+  .sub { font-size: 0.84rem; color: #94a3b8; margin-top: 3px; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center;
+    background: #111827; border: 1px solid #24324a; border-radius: 10px; padding: 10px 14px;
+    max-width: 960px; width: 100%;
+  }
+  button {
+    background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
+    border-radius: 6px; padding: 6px 12px; font-size: 0.82rem; cursor: pointer;
+    font-weight: 600;
+  }
+  button:hover { background: #293852; border-color: #38bdf8; }
+  button.shock { background: #dc2626; border-color: #f87171; color: #fff; }
+  button.shock:hover { background: #b91c1c; }
+  button.primary { background: #0284c7; border-color: #38bdf8; color: #fff; }
+  label { font-size: 0.8rem; color: #cbd5e1; display: flex; align-items: center; gap: 6px; }
+  input[type=range] { accent-color: #fb7185; width: 95px; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; max-width: 960px; width: 100%; }
+  canvas {
+    background: #0c1220; border: 1px solid #23314d; border-radius: 10px; display: block;
+  }
+  #cvTissue { cursor: crosshair; touch-action: none; }
+  .note { font-size: 0.78rem; color: #94a3b8; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>FitzHugh&ndash;Nagumo Cardiac Action-Potential &amp; Spiral Fibrillation PDE</h1>
+  <div class="sub">Act CCCLXXII &middot; &part;v/&part;t = D&nabla;&sup2;v + v &minus; v&sup3;/3 &minus; w &mdash; click tissue to spark action potentials, induce a re-entrant spiral rotor, or fire a Defibrillator Shock!</div>
+</header>
+
+<div class="controls">
+  <button id="btnSpiral" class="primary">Induce Spiral Rotor (S1&ndash;S2)</button>
+  <button id="btnTwin">Counter-Rotating Twin Rotors</button>
+  <button id="btnPacemaker">Sinus Pacemaker: OFF</button>
+  <button id="btnDefib" class="shock">⚡ DEFIBRILLATOR SHOCK</button>
+  <label>Recovery &epsilon; <strong id="lblEps" style="color:#fb7185">0.080</strong>
+    <input type="range" id="rngEps" min="0.04" max="0.14" step="0.005" value="0.08">
+  </label>
+  <button id="btnClear">Rest Tissue</button>
+</div>
+
+<div class="row">
+  <canvas id="cvTissue" width="520" height="420"></canvas>
+  <canvas id="cvEcg" width="420" height="420"></canvas>
+</div>
+<div class="note">Left: Excitable myocardial sheet (Coral/Gold = depolarized wave front v, Indigo = refractory recovery tail w) &middot; Right: Live pseudo-ECG &amp; (v, w) phase-plane limit cycle at probe crosshair!</div>
+
+<script>
+const NX = 130, NY = 105, N = NX * NY;
+let v = new Float32Array(N);
+let w = new Float32Array(N);
+let vNext = new Float32Array(N);
+
+// FitzHugh-Nagumo parameters (excitable resting point v* ~ -1.1994, w* ~ -0.6243)
+const A = 0.7, B = 0.8, D = 0.22, DT = 0.14;
+let eps = 0.08;
+let pacemaker = false;
+let simStep = 0;
+
+// Probe location for live ECG + (v, w) phase portrait
+const probeX = 65, probeY = 52;
+const ecgHist = [];
+const phaseHist = [];
+
+const cvT = document.getElementById('cvTissue');
+const ctxT = cvT.getContext('2d');
+const offCv = document.createElement('canvas');
+offCv.width = NX; offCv.height = NY;
+const offCtx = offCv.getContext('2d');
+const img = offCtx.createImageData(NX, NY);
+
+const cvE = document.getElementById('cvEcg');
+const ctxE = cvE.getContext('2d');
+
+function restTissue() {
+  v.fill(-1.1994);
+  w.fill(-0.6243);
+  ecgHist.length = 0;
+  phaseHist.length = 0;
+}
+
+function seedSpiral() {
+  restTissue();
+  // Classic S1-S2 broken-wavefront initial condition: left-half depolarized, lower-half refractory!
+  for (let y = 0; y < NY; y++) {
+    for (let x = 0; x < NX; x++) {
+      const i = y * NX + x;
+      if (x >= 58 && x <= 68 && y <= 55) v[i] = 1.85;
+      if (x >= 46 && x < 58 && y <= 58) w[i] = 1.25;
+    }
+  }
+}
+
+function seedTwinRotors() {
+  restTissue();
+  for (let y = 0; y < NY; y++) {
+    for (let x = 0; x < NX; x++) {
+      const i = y * NX + x;
+      if (x >= 60 && x <= 70 && y >= 28 && y <= 76) v[i] = 1.85;
+      if (x >= 48 && x < 60 && y >= 24 && y <= 80) w[i] = 1.25;
+    }
+  }
+}
+
+function exciteDisk(cx, cy, r = 5, amp = 1.95) {
+  for (let y = Math.max(1, cy - r); y <= Math.min(NY - 2, cy + r); y++) {
+    for (let x = Math.max(1, cx - r); x <= Math.min(NX - 2, cx + r); x++) {
+      if ((x - cx)**2 + (y - cy)**2 <= r * r) v[y * NX + x] = amp;
+    }
+  }
+}
+
+function stepPDE() {
+  simStep++;
+  if (pacemaker && simStep % 190 === 0) {
+    exciteDisk(14, Math.floor(NY / 2), 6, 2.0);
+  }
+  for (let y = 0; y < NY; y++) {
+    const ym = y > 0 ? y - 1 : 0;
+    const yp = y < NY - 1 ? y + 1 : NY - 1;
+    const row = y * NX, rM = ym * NX, rP = yp * NX;
+    for (let x = 0; x < NX; x++) {
+      const xm = x > 0 ? x - 1 : 0;
+      const xp = x < NX - 1 ? x + 1 : NX - 1;
+      const i = row + x;
+      const vi = v[i], wi = w[i];
+      const lap = v[row + xm] + v[row + xp] + v[rM + x] + v[rP + x] - 4 * vi;
+      const dv = D * lap + vi - (vi * vi * vi) / 3 - wi;
+      const dw = eps * (vi + A - B * wi);
+      vNext[i] = Math.max(-2.6, Math.min(2.6, vi + DT * dv));
+      w[i] = Math.max(-2.0, Math.min(2.5, wi + DT * dw));
+    }
+  }
+  const tmp = v; v = vNext; vNext = tmp;
+}
+
+function drawTissue() {
+  const d = img.data;
+  let ptr = 0;
+  for (let i = 0; i < N; i++) {
+    const vn = Math.max(0, Math.min(1, (v[i] + 1.5) / 3.4));
+    const wn = Math.max(0, Math.min(1, (w[i] + 0.8) / 2.2));
+    // Hot coral/gold action-potential wave front + cool violet refractory wake
+    const R = 10 + 240 * Math.pow(vn, 1.35) + 35 * wn * (1 - vn);
+    const G = 14 + 195 * Math.pow(vn, 2.2) + 22 * wn * (1 - vn);
+    const B = 28 + 55 * Math.pow(vn, 3.0) + 125 * wn * (1 - vn);
+    d[ptr++] = Math.min(255, R);
+    d[ptr++] = Math.min(255, G);
+    d[ptr++] = Math.min(255, B);
+    d[ptr++] = 255;
+  }
+  offCtx.putImageData(img, 0, 0);
+  ctxT.imageSmoothingEnabled = true;
+  ctxT.drawImage(offCv, 0, 0, cvT.width, cvT.height);
+
+  // Probe crosshair
+  const px = (probeX / NX) * cvT.width, py = (probeY / NY) * cvT.height;
+  ctxT.strokeStyle = '#34d399';
+  ctxT.lineWidth = 1.6;
+  ctxT.beginPath();
+  ctxT.moveTo(px - 8, py); ctxT.lineTo(px + 8, py);
+  ctxT.moveTo(px, py - 8); ctxT.lineTo(px, py + 8);
+  ctxT.stroke();
+}
+
+function drawTelemetry() {
+  const W = cvE.width, H = cvE.height;
+  ctxE.clearRect(0, 0, W, H);
+
+  // Top Half: Live Pseudo-ECG Action Potential Trace v(t)
+  ctxE.fillStyle = '#0f172a';
+  ctxE.fillRect(10, 10, W - 20, 185);
+  ctxE.strokeStyle = '#1e293b';
+  ctxE.strokeRect(10, 10, W - 20, 185);
+  ctxE.fillStyle = '#cbd5e1';
+  ctxE.font = '600 11.5px system-ui';
+  ctxE.fillText('Live Probe Membrane Potential v(t) (Action Potential Spikes)', 20, 28);
+
+  if (ecgHist.length > 1) {
+    ctxE.beginPath();
+    ctxE.strokeStyle = '#34d399';
+    ctxE.lineWidth = 2.0;
+    for (let i = 0; i < ecgHist.length; i++) {
+      const sx = 20 + (i / 220) * (W - 40);
+      const sy = 178 - ((ecgHist[i] + 2.2) / 4.5) * 135;
+      if (i === 0) ctxE.moveTo(sx, sy); else ctxE.lineTo(sx, sy);
+    }
+    ctxE.stroke();
+  }
+
+  // Bottom Half: (v, w) FitzHugh-Nagumo Phase Plane + Cubic Nullcline w = v - v^3/3!
+  const by = 208, bh = 202;
+  ctxE.fillStyle = '#0f172a';
+  ctxE.fillRect(10, by, W - 20, bh);
+  ctxE.strokeStyle = '#1e293b';
+  ctxE.strokeRect(10, by, W - 20, bh);
+  ctxE.fillStyle = '#cbd5e1';
+  ctxE.font = '600 11.5px system-ui';
+  ctxE.fillText('FitzHugh-Nagumo (v, w) Phase Plane & Cubic Nullcline', 20, by + 18);
+
+  const toVX = vv => 24 + ((vv + 2.4) / 4.8) * (W - 48);
+  const toWY = ww => (by + bh - 16) - ((ww + 1.2) / 3.0) * (bh - 42);
+
+  // Cubic nullcline w = v - v^3/3 (dashed cyan)
+  ctxE.save();
+  ctxE.setLineDash([4, 4]);
+  ctxE.strokeStyle = '#38bdf888';
+  ctxE.lineWidth = 1.5;
+  ctxE.beginPath();
+  for (let s = 0; s <= 80; s++) {
+    const vv = -2.2 + 4.4 * (s / 80);
+    const ww = vv - (vv * vv * vv) / 3;
+    const sx = toVX(vv), sy = toWY(ww);
+    if (s === 0) ctxE.moveTo(sx, sy); else ctxE.lineTo(sx, sy);
+  }
+  ctxE.stroke();
+  // Linear w-nullcline w = (v + A) / B (dashed amber)
+  ctxE.strokeStyle = '#fbbf2488';
+  ctxE.beginPath();
+  ctxE.moveTo(toVX(-2.2), toWY((-2.2 + A) / B));
+  ctxE.lineTo(toVX(2.2), toWY((2.2 + A) / B));
+  ctxE.stroke();
+  ctxE.restore();
+
+  if (phaseHist.length > 1) {
+    ctxE.beginPath();
+    ctxE.strokeStyle = '#fb7185';
+    ctxE.lineWidth = 2.0;
+    for (let i = 0; i < phaseHist.length; i++) {
+      const sx = toVX(phaseHist[i][0]), sy = toWY(phaseHist[i][1]);
+      if (i === 0) ctxE.moveTo(sx, sy); else ctxE.lineTo(sx, sy);
+    }
+    ctxE.stroke();
+    const cur = phaseHist[phaseHist.length - 1];
+    ctxE.fillStyle = '#fde68a';
+    ctxE.beginPath(); ctxE.arc(toVX(cur[0]), toWY(cur[1]), 4.2, 0, Math.PI * 2); ctxE.fill();
+  }
+}
+
+let painting = false;
+function sparkAt(e) {
+  const rect = cvT.getBoundingClientRect();
+  const gx = Math.floor(((e.clientX - rect.left) / rect.width) * NX);
+  const gy = Math.floor(((e.clientY - rect.top) / rect.height) * NY);
+  exciteDisk(gx, gy, 5, 2.0);
+}
+cvT.addEventListener('pointerdown', (e) => { painting = true; sparkAt(e); });
+cvT.addEventListener('pointermove', (e) => { if (painting) sparkAt(e); });
+window.addEventListener('pointerup', () => { painting = false; });
+
+document.getElementById('btnSpiral').onclick = seedSpiral;
+document.getElementById('btnTwin').onclick = seedTwinRotors;
+document.getElementById('btnClear').onclick = restTissue;
+document.getElementById('btnDefib').onclick = () => {
+  // Biphasic defibrillation shock: uniformly depolarizes all tissue so rotors cannot re-enter!
+  for (let i = 0; i < N; i++) v[i] = 2.1;
+};
+document.getElementById('btnPacemaker').onclick = (e) => {
+  pacemaker = !pacemaker;
+  e.target.textContent = 'Sinus Pacemaker: ' + (pacemaker ? 'ON' : 'OFF');
+};
+document.getElementById('rngEps').oninput = (e) => {
+  eps = parseFloat(e.target.value);
+  document.getElementById('lblEps').textContent = eps.toFixed(3);
+};
+
+seedSpiral();
+function loop() {
+  for (let s = 0; s < 5; s++) stepPDE();
+  const pi = probeY * NX + probeX;
+  ecgHist.push(v[pi]);
+  phaseHist.push([v[pi], w[pi]]);
+  if (ecgHist.length > 220) ecgHist.shift();
+  if (phaseHist.length > 180) phaseHist.shift();
+  drawTissue();
+  drawTelemetry();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

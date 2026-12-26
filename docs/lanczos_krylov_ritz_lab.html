@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 880 — Lanczos Krylov Ritz-Tree &amp; Paige Orthogonality Studio</title>
+<style>
+  :root { --bg: #070b14; --panel: #0f172a; --border: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --cyan: #38bdf8; --emerald: #34d399; --rose: #fb7185; --gold: #fbbf24; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  header { text-align: center; max-width: 960px; }
+  h1 { font-size: 1.42rem; background: linear-gradient(90deg, #34d399, #38bdf8, #fb7185); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin-top: 4px; }
+  .grid { display: grid; grid-template-columns: 530px 370px; gap: 16px; max-width: 920px; width: 100%; }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .card h2 { font-size: 0.9rem; color: var(--cyan); text-transform: uppercase; letter-spacing: 0.08em; }
+  canvas { width: 100%; background: #020617; border: 1px solid #1e293b; border-radius: 10px; display: block; }
+  .row { display: flex; align-items: center; gap: 10px; font-size: 0.83rem; color: var(--muted); }
+  .row input { flex: 1; accent-color: var(--emerald); }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { background: #1e293b; color: var(--text); border: 1px solid #334155; padding: 6px 11px; border-radius: 8px; cursor: pointer; font-size: 0.81rem; font-weight: 600; }
+  button:hover { border-color: var(--cyan); }
+  button.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .stat { background: #020617; border: 1px solid #1e293b; border-radius: 9px; padding: 8px 10px; }
+  .stat .k { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; }
+  .stat .v { font-size: 0.95rem; font-weight: 700; font-family: Consolas, monospace; margin-top: 2px; }
+  .hint { font-size: 0.78rem; color: var(--muted); line-height: 1.48; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DCCCLXXX (880) — Lanczos Krylov Ritz-Value Tree &amp; Paige Orthogonality Studio</h1>
+  <div class="sub">N = 60 Outlier+Bulk Spectrum {12, 9, 6.5} ∪ [0, 2] · Watch Extremal Eigenvalues Lock in ~12 Steps &amp; Naive Lanczos Spawn Ghost Copies!</div>
+</header>
+<div class="grid">
+  <div class="card">
+    <h2>Ritz Value Evolution θᵢ⁽ᵐ⁾ vs. Krylov Step m (1 → 34)</h2>
+    <canvas id="ritzCanvas" width="500" height="340"></canvas>
+    <div class="row">
+      <span>Inspect Step m = <strong id="m-val" style="color:#34d399">26</strong></span>
+      <input id="sl-m" type="range" min="2" max="34" value="26">
+    </div>
+    <div class="controls">
+      <button id="mode-re" class="active">Reorthogonalized (Exact)</button>
+      <button id="mode-naive">Naive Lanczos (Ghost Copies!)</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Orthogonality Drift log₁₀ ‖QᵀQ − I‖∞</h2>
+    <canvas id="orthCanvas" width="340" height="200"></canvas>
+    <div class="stats">
+      <div class="stat"><div class="k">Outlier 12.0 Err</div><div class="v" id="st-e1" style="color:#34d399">—</div></div>
+      <div class="stat"><div class="k">Outlier 9.0 Err</div><div class="v" id="st-e2" style="color:#38bdf8">—</div></div>
+      <div class="stat"><div class="k">Reorth ‖QᵀQ-I‖</div><div class="v" id="st-or" style="color:#34d399">—</div></div>
+      <div class="stat"><div class="k">Naive ‖QᵀQ-I‖</div><div class="v" id="st-on" style="color:#fb7185">—</div></div>
+    </div>
+    <div class="hint">
+      <strong>Paige's Phenomenon (1971):</strong> The exact moment an extremal Ritz value converges to <code>12.0</code>, finite-precision roundoff leaks back into the Krylov basis, collapsing <code>QᵀQ</code> from <code>10⁻¹⁵</code> straight to <code>1.0</code> and birthing <strong>ghost duplicate eigenvalues</strong>! Switch to <em>Naive Lanczos</em> above to watch the ghost branches fork right at <code>m ≈ 18</code>!
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+  const N = 60, M = 34;
+  const spec = [12.0, 9.0, 6.5];
+  for (let i = 0; i < N - 3; i++) spec.push(2.0 * i / (N - 4));
+  const q0 = Array.from({ length: N }, (_, i) => Math.sin(0.37 * Math.pow(i + 1, 1.3)) + 0.5 * Math.cos(1.13 * i));
+
+  function dot(a, b) { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; }
+  function norm(a) { return Math.sqrt(dot(a, a)); }
+
+  function tridiagEigs(al, be) {
+    const m = al.length;
+    if (m === 1) return [al[0]];
+    const d = al.slice(), e = be.slice(); e.push(0);
+    for (let l = 0; l < m; l++) {
+      for (let it = 0; it < 200; it++) {
+        let me = l;
+        while (me < m - 1 && Math.abs(e[me]) > 1e-13 * (Math.abs(d[me]) + Math.abs(d[me + 1]))) me++;
+        if (me === l) break;
+        let g = (d[l + 1] - d[l]) / (2 * e[l]);
+        let r = Math.hypot(g, 1);
+        g = d[me] - d[l] + e[l] / (g + (g >= 0 ? r : -r));
+        let s = 1, c = 1, p = 0, broke = false;
+        for (let i = me - 1; i >= l; i--) {
+          const f = s * e[i], b = c * e[i];
+          r = Math.hypot(f, g); e[i + 1] = r;
+          if (r === 0) { d[i + 1] -= p; e[me] = 0; broke = true; break; }
+          s = f / r; c = g / r; g = d[i + 1] - p;
+          r = (d[i] - g) * s + 2 * c * b; p = s * r; d[i + 1] = g + p; g = c * r - b;
+        }
+        if (!broke) { d[l] -= p; e[l] = g; e[me] = 0; }
+      }
+    }
+    return d.sort((a, b) => a - b);
+  }
+
+  function runLanczos(reorth) {
+    const n0 = norm(q0);
+    let q = q0.map(v => v / n0), qPrev = new Array(N).fill(0), betaPrev = 0;
+    const Q = [q], al = [], be = [], ritzHist = [], orthHist = [];
+    for (let j = 0; j < M; j++) {
+      const w = q.map((v, i) => spec[i] * v - (j > 0 ? betaPrev * qPrev[i] : 0));
+      const a = dot(q, w);
+      for (let i = 0; i < N; i++) w[i] -= a * q[i];
+      if (reorth) {
+        for (let pass = 0; pass < 2; pass++) {
+          for (let k = 0; k < Q.length; k++) {
+            const p = dot(Q[k], w);
+            for (let i = 0; i < N; i++) w[i] -= p * Q[k][i];
+          }
+        }
+      }
+      const b = norm(w);
+      al.push(a);
+      ritzHist.push(tridiagEigs(al, be));
+      let mxO = 0;
+      for (let r = 0; r < Q.length; r++) for (let c = r; c < Q.length; c++) {
+        const err = Math.abs(dot(Q[r], Q[c]) - (r === c ? 1 : 0));
+        if (err > mxO) mxO = err;
+      }
+      orthHist.push(mxO);
+      if (j < M - 1) {
+        be.push(b); qPrev = q; q = w.map(v => v / (b || 1)); Q.push(q); betaPrev = b;
+      }
+    }
+    return { ritzHist, orthHist };
+  }
+
+  const resRe = runLanczos(true);
+  const resNa = runLanczos(false);
+  let showNaive = false;
+  let curM = 26;
+
+  const rCtx = document.getElementById('ritzCanvas').getContext('2d');
+  const oCtx = document.getElementById('orthCanvas').getContext('2d');
+
+  function render() {
+    const active = showNaive ? resNa : resRe;
+    const W = 500, H = 340, padL = 36, padR = 16, padT = 16, padB = 26;
+    rCtx.fillStyle = '#020617'; rCtx.fillRect(0, 0, W, H);
+
+    const toX = m => padL + ((m - 1) / (M - 1)) * (W - padL - padR);
+    const toY = lam => H - padB - ((lam + 0.5) / 13.5) * (H - padT - padB);
+
+    // True outlier reference lines
+    [12.0, 9.0, 6.5, 2.0, 0.0].forEach(val => {
+      const y = toY(val);
+      rCtx.strokeStyle = val > 2 ? 'rgba(251,191,36,0.28)' : 'rgba(148,163,184,0.16)';
+      rCtx.setLineDash([4, 4]); rCtx.beginPath(); rCtx.moveTo(padL, y); rCtx.lineTo(W - padR, y); rCtx.stroke();
+      rCtx.setLineDash([]);
+      rCtx.fillStyle = '#64748b'; rCtx.font = '10px Consolas'; rCtx.fillText(val.toFixed(1), 4, y + 3);
+    });
+
+    // Cursor line at curM
+    const cx = toX(curM);
+    rCtx.strokeStyle = 'rgba(52,211,153,0.45)'; rCtx.lineWidth = 1.5;
+    rCtx.beginPath(); rCtx.moveTo(cx, padT); rCtx.lineTo(cx, H - padB); rCtx.stroke();
+
+    // Plot Ritz dots for every step m = 1..M
+    for (let m = 1; m <= M; m++) {
+      const x = toX(m);
+      const eigs = active.ritzHist[m - 1];
+      eigs.forEach((v, idx) => {
+        const isGhost = showNaive && idx > 0 && Math.abs(v - eigs[idx - 1]) < 0.08 && v > 5.0;
+        rCtx.fillStyle = isGhost ? '#fb7185' : (m === curM ? '#fbbf24' : (showNaive ? '#38bdf8' : '#34d399'));
+        rCtx.beginPath(); rCtx.arc(x, toY(v), m === curM ? 3.8 : (isGhost ? 3.5 : 2.3), 0, Math.PI * 2); rCtx.fill();
+      });
+    }
+
+    // Orthogonality log10 chart
+    const OW = 340, OH = 200;
+    oCtx.fillStyle = '#020617'; oCtx.fillRect(0, 0, OW, OH);
+    const plotO = (arr, col) => {
+      oCtx.strokeStyle = col; oCtx.lineWidth = 2.2;
+      oCtx.beginPath();
+      for (let i = 0; i < arr.length; i++) {
+        const x = 14 + (i / (M - 1)) * (OW - 28);
+        const lv = Math.max(-16, Math.min(1, Math.log10(arr[i] + 1e-16)));
+        const y = OH - 18 - ((lv + 16) / 17) * (OH - 34);
+        if (i === 0) oCtx.moveTo(x, y); else oCtx.lineTo(x, y);
+      }
+      oCtx.stroke();
+    };
+    plotO(resNa.orthHist, '#fb7185');
+    plotO(resRe.orthHist, '#34d399');
+    oCtx.fillStyle = '#94a3b8'; oCtx.font = '10px Consolas';
+    oCtx.fillText('— Naive (Rose)  — Reorth (Emerald)  [10⁻¹⁶ → 10⁰]', 10, 14);
+
+    // Telemetry at curM
+    const eCur = active.ritzHist[curM - 1];
+    const err1 = Math.min(...eCur.map(v => Math.abs(v - 12.0)));
+    const err2 = Math.min(...eCur.map(v => Math.abs(v - 9.0)));
+    document.getElementById('st-e1').textContent = err1.toExponential(2);
+    document.getElementById('st-e2').textContent = err2.toExponential(2);
+    document.getElementById('st-or').textContent = resRe.orthHist[curM - 1].toExponential(1);
+    document.getElementById('st-on').textContent = resNa.orthHist[curM - 1].toExponential(1);
+  }
+
+  document.getElementById('mode-re').addEventListener('click', () => {
+    showNaive = false; document.getElementById('mode-re').classList.add('active'); document.getElementById('mode-naive').classList.remove('active'); render();
+  });
+  document.getElementById('mode-naive').addEventListener('click', () => {
+    showNaive = true; document.getElementById('mode-naive').classList.add('active'); document.getElementById('mode-re').classList.remove('active'); render();
+  });
+  document.getElementById('sl-m').addEventListener('input', e => {
+    curM = Number(e.target.value); document.getElementById('m-val').textContent = curM; render();
+  });
+  render();
+})();
+</script>
+</body>
+</html>

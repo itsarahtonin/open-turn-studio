@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Conway's Game of Life: Glider Gun &amp; Methuselahs — Open Turn Studio Act LXVIII</title>
+<style>
+  :root {
+    --fg: var(--foreground, #e8edf8);
+    --muted: var(--muted-foreground, #94a3b8);
+    --panel: var(--card, rgba(17, 24, 39, 0.74));
+    --border: var(--card-border, rgba(148, 163, 184, 0.22));
+    --accent: var(--primary, #38bdf8);
+    --amber: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--fg);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.35;
+    overflow: hidden;
+  }
+  .shell {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    content-visibility: auto;
+    contain-intrinsic-size: 380px;
+  }
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; }
+  .readout {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .readout strong { color: var(--amber); }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+  button {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: rgba(148, 163, 184, 0.10);
+    color: var(--fg);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  button:hover {
+    background: rgba(148, 163, 184, 0.22);
+    border-color: var(--accent);
+  }
+  button.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--accent);
+  }
+  .canvas-box {
+    width: 100%;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #060a14;
+    touch-action: none;
+  }
+  canvas {
+    width: 100%;
+    height: 256px;
+    display: block;
+    image-rendering: pixelated;
+    cursor: crosshair;
+  }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<div class="shell" id="widgetRoot">
+  <div class="top">
+    <h1>Conway's Game of Life — Glider Gun &amp; Methuselahs</h1>
+    <div class="readout" id="lifeStats">Gen <strong>0</strong> · Live: <strong>0</strong></div>
+  </div>
+
+  <div class="controls">
+    <button id="bGun" type="button" class="active">Gosper Glider Gun</button>
+    <button id="bRPent" type="button">R-Pentomino (5)</button>
+    <button id="bDiehard" type="button">Diehard (7→0 @130)</button>
+    <button id="bPulsar" type="button">Pulsar + Gliders</button>
+    <button id="bSpeed" type="button">Speed: 1×</button>
+    <button id="bStep" type="button">+1</button>
+    <button id="bPause" type="button">Pause</button>
+  </div>
+
+  <div class="canvas-box">
+    <canvas id="life" width="176" height="96" aria-label="Interactive Conway's Game of Life simulation"></canvas>
+  </div>
+
+  <div class="foot">
+    <span>Click or drag to paint live cells. Glowing indigo trails trace recent history.</span>
+    <span id="seedNote">Gosper Gun (1970): fires 1 glider every 30 gens</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById("life");
+  const ctx = canvas.getContext("2d");
+  const root = document.getElementById("widgetRoot");
+  const lifeStats = document.getElementById("lifeStats");
+  const seedNote = document.getElementById("seedNote");
+
+  const bGun = document.getElementById("bGun");
+  const bRPent = document.getElementById("bRPent");
+  const bDiehard = document.getElementById("bDiehard");
+  const bPulsar = document.getElementById("bPulsar");
+  const bSpeed = document.getElementById("bSpeed");
+  const bStep = document.getElementById("bStep");
+  const bPause = document.getElementById("bPause");
+
+  const W = canvas.width, H = canvas.height, N = W * H;
+  let grid = new Uint8Array(N);
+  let nxt = new Uint8Array(N);
+  let trail = new Uint8Array(N);
+  let gen = 0;
+  let stepsPerFrame = 1;
+  let wrapEdges = false;
+  const prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let running = !prefersReduced;
+  let isVisible = true;
+  let painting = false;
+
+  const PATTERNS = {
+    gun: [
+      [1,5],[1,6],[2,5],[2,6],
+      [11,5],[11,6],[11,7],[12,4],[12,8],[13,3],[13,9],[14,3],[14,9],[15,6],
+      [16,4],[16,8],[17,5],[17,6],[17,7],[18,6],
+      [21,3],[21,4],[21,5],[22,3],[22,4],[22,5],[23,2],[23,6],[25,1],[25,2],[25,6],[25,7],
+      [35,3],[35,4],[36,3],[36,4]
+    ],
+    rpent: [[1,0],[2,0],[0,1],[1,1],[1,2]],
+    diehard: [[6,0],[0,1],[1,1],[1,2],[5,2],[6,2],[7,2]],
+    pulsar: (() => {
+      const q = [[2,0],[3,0],[4,0],[0,2],[0,3],[0,4],[5,2],[5,3],[5,4],[2,5],[3,5],[4,5]];
+      const out = [];
+      for (const [x, y] of q) {
+        out.push([6 + x, 6 + y], [6 - x, 6 + y], [6 + x, 6 - y], [6 - x, 6 - y]);
+      }
+      // Plus two friendly gliders
+      const g = [[1,0],[2,1],[0,2],[1,2],[2,2]];
+      for (const [x, y] of g) out.push([x - 18, y - 14], [x + 28, y + 18]);
+      return out;
+    })()
+  };
+
+  function placePattern(pts, ox, oy) {
+    for (const [x, y] of pts) {
+      const gx = x + ox, gy = y + oy;
+      if (gx >= 0 && gx < W && gy >= 0 && gy < H) {
+        grid[gy * W + gx] = 1;
+        trail[gy * W + gx] = 255;
+      }
+    }
+  }
+
+  function loadPreset(name) {
+    grid.fill(0);
+    trail.fill(0);
+    gen = 0;
+    [bGun, bRPent, bDiehard, bPulsar].forEach((b) => b.classList.remove("active"));
+    if (name === "gun") {
+      wrapEdges = false;
+      placePattern(PATTERNS.gun, 14, 10);
+      bGun.classList.add("active");
+      seedNote.textContent = "Gosper Gun (1970): fires 1 glider every 30 gens (open edges)";
+    } else if (name === "rpent") {
+      wrapEdges = false;
+      placePattern(PATTERNS.rpent, Math.floor(W / 2) - 1, Math.floor(H / 2) - 1);
+      bRPent.classList.add("active");
+      seedNote.textContent = "R-Pentomino: 5 cells erupting into ash + escaping gliders";
+    } else if (name === "diehard") {
+      wrapEdges = false;
+      placePattern(PATTERNS.diehard, Math.floor(W / 2) - 4, Math.floor(H / 2) - 1);
+      bDiehard.classList.add("active");
+      seedNote.textContent = "Diehard: 7 cells that vanish completely at exact gen 130!";
+    } else {
+      wrapEdges = true;
+      placePattern(PATTERNS.pulsar, Math.floor(W / 2) - 6, Math.floor(H / 2) - 6);
+      bPulsar.classList.add("active");
+      seedNote.textContent = "Period-3 Pulsar + cruising gliders on toroidal dish";
+    }
+    render();
+  }
+
+  function stepOnce() {
+    for (let y = 0; y < H; y++) {
+      const ym = y === 0 ? (wrapEdges ? H - 1 : -1) : y - 1;
+      const yp = y === H - 1 ? (wrapEdges ? 0 : -1) : y + 1;
+      for (let x = 0; x < W; x++) {
+        const xm = x === 0 ? (wrapEdges ? W - 1 : -1) : x - 1;
+        const xp = x === W - 1 ? (wrapEdges ? 0 : -1) : x + 1;
+        let nb = 0;
+        if (ym >= 0) {
+          const r = ym * W;
+          if (xm >= 0) nb += grid[r + xm];
+          nb += grid[r + x];
+          if (xp >= 0) nb += grid[r + xp];
+        }
+        const r0 = y * W;
+        if (xm >= 0) nb += grid[r0 + xm];
+        if (xp >= 0) nb += grid[r0 + xp];
+        if (yp >= 0) {
+          const r = yp * W;
+          if (xm >= 0) nb += grid[r + xm];
+          nb += grid[r + x];
+          if (xp >= 0) nb += grid[r + xp];
+        }
+        const idx = r0 + x;
+        const alive = grid[idx];
+        const nextAlive = nb === 3 || (alive && nb === 2) ? 1 : 0;
+        nxt[idx] = nextAlive;
+        if (nextAlive) trail[idx] = 255;
+        else if (trail[idx] > 0) trail[idx] = Math.max(0, trail[idx] - 9);
+      }
+    }
+    const tmp = grid; grid = nxt; nxt = tmp;
+    gen++;
+  }
+
+  const img = ctx.createImageData(W, H);
+  function render() {
+    const d = img.data;
+    let live = 0;
+    for (let i = 0; i < N; i++) {
+      const p = i * 4;
+      if (grid[i]) {
+        live++;
+        d[p] = 56; d[p + 1] = 228; d[p + 2] = 255; d[p + 3] = 255;
+      } else {
+        const tr = trail[i];
+        d[p] = 6 + (tr >> 3);
+        d[p + 1] = 10 + (tr >> 2);
+        d[p + 2] = 20 + ((tr * 3) >> 3);
+        d[p + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    lifeStats.innerHTML = `Gen <strong>${gen}</strong> · Live: <strong>${live}</strong>`;
+  }
+
+  function paintAt(ev) {
+    const rect = canvas.getBoundingClientRect();
+    const gx = Math.max(0, Math.min(W - 1, Math.floor(((ev.clientX - rect.left) / rect.width) * W)));
+    const gy = Math.max(0, Math.min(H - 1, Math.floor(((ev.clientY - rect.top) / rect.height) * H)));
+    grid[gy * W + gx] = 1;
+    trail[gy * W + gx] = 255;
+    render();
+  }
+
+  canvas.addEventListener("pointerdown", (ev) => {
+    painting = true;
+    canvas.setPointerCapture(ev.pointerId);
+    paintAt(ev);
+  });
+  canvas.addEventListener("pointermove", (ev) => { if (painting) paintAt(ev); });
+  canvas.addEventListener("pointerup", () => { painting = false; });
+
+  bGun.addEventListener("click", () => loadPreset("gun"));
+  bRPent.addEventListener("click", () => loadPreset("rpent"));
+  bDiehard.addEventListener("click", () => loadPreset("diehard"));
+  bPulsar.addEventListener("click", () => loadPreset("pulsar"));
+  bSpeed.addEventListener("click", () => {
+    stepsPerFrame = stepsPerFrame === 1 ? 4 : 1;
+    bSpeed.textContent = stepsPerFrame === 1 ? "Speed: 1×" : "Speed: 4×";
+    bSpeed.classList.toggle("active", stepsPerFrame > 1);
+  });
+  bStep.addEventListener("click", () => { running = false; bPause.textContent = "Play"; stepOnce(); render(); });
+  bPause.addEventListener("click", () => { running = !running; bPause.textContent = running ? "Pause" : "Play"; });
+
+  let tickCount = 0;
+  function loop() {
+    if (isVisible && running) {
+      tickCount++;
+      if (stepsPerFrame > 1) {
+        for (let k = 0; k < stepsPerFrame; k++) stepOnce();
+        render();
+      } else if (tickCount % 3 === 0) {
+        stepOnce();
+        render();
+      }
+    }
+    requestAnimationFrame(loop);
+  }
+
+  root.addEventListener("contentvisibilityautostatechange", (e) => { isVisible = !e.skipped; });
+  if (typeof IntersectionObserver !== "undefined") {
+    new IntersectionObserver((entries) => { if (entries[0]) isVisible = entries[0].isIntersecting; }).observe(root);
+  }
+  loadPreset("gun");
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 1,644: Hungarian (Kuhn-Munkres) Primal-Dual Assignment Studio</title>
+<style>
+  :root {
+    --bg: #0c111b;
+    --panel: #141c2b;
+    --border: #25334a;
+    --text: #e7eef9;
+    --muted: #93a7c4;
+    --gold: #f5b942;
+    --mint: #3be8a0;
+    --cyan: #38d9f5;
+    --rose: #ff5c7c;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    background: radial-gradient(circle at top, #172236 0%, var(--bg) 65%);
+    color: var(--text);
+    padding: 18px;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 10px;
+    border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 16px;
+  }
+  h1 { margin: 0; font-size: 1.4rem; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 0.9rem; }
+  .grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 16px; }
+  @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+    box-shadow: 0 10px 26px rgba(0,0,0,0.34);
+  }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  button, select {
+    background: #1d2a40; color: var(--text); border: 1px solid #334869;
+    padding: 7px 11px; border-radius: 8px; font-size: 0.85rem; cursor: pointer;
+  }
+  button:hover { background: #293b59; }
+  table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+  th, td {
+    border: 1px solid #24334b; text-align: center; padding: 6px 4px; font-variant-numeric: tabular-nums;
+  }
+  th { background: #101725; color: var(--muted); font-size: 0.8rem; }
+  .pot { background: #101b2c; color: var(--cyan); font-weight: 700; font-size: 0.84rem; }
+  .cell-in {
+    width: 100%; background: transparent; border: none; color: var(--text);
+    text-align: center; font-size: 0.96rem; font-weight: 600; outline: none;
+  }
+  td.tight { background: rgba(56, 217, 245, 0.10); }
+  td.matched {
+    background: rgba(59, 232, 160, 0.24);
+    box-shadow: inset 0 0 0 2px var(--mint);
+  }
+  td.matched .cell-in { color: #eafff5; }
+  .slack { font-size: 0.68rem; color: var(--muted); display: block; margin-top: 2px; }
+  canvas {
+    width: 100%; height: auto; display: block; border-radius: 8px;
+    background: #090e17; border: 1px solid #1f2d42;
+  }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 12px; }
+  .stat { background: #0e1522; border: 1px solid #213049; border-radius: 8px; padding: 9px 11px; }
+  .stat .k { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .stat .v { font-size: 1.05rem; font-weight: 700; margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .note { margin-top: 10px; font-size: 0.83rem; color: var(--muted); line-height: 1.45; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,644: Hungarian Primal-Dual Assignment Studio</h1>
+      <div class="sub">Edit any cost cell to watch O(N^3) Optimal Matching, Dual Potentials u_i + v_j &lt;= C_ij, and Exact Strong Duality!</div>
+    </div>
+    <div class="sub">Click any number in the matrix to modify costs live</div>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <div class="controls">
+        <label style="font-size:0.85rem;color:var(--muted);">Size N:
+          <select id="selN">
+            <option value="4">4 x 4</option>
+            <option value="5" selected>5 x 5</option>
+            <option value="6">6 x 6</option>
+            <option value="7">7 x 7</option>
+          </select>
+        </label>
+        <button id="btnRand">Random Matrix</button>
+        <button id="btnGeo">2D Euclidean Distances</button>
+        <button id="btnTrap">Near-Tie Bottleneck</button>
+      </div>
+      <div id="tableHost"></div>
+      <div class="note">
+        <strong>Green cells:</strong> Optimal matching edges (slack = 0). <strong>Faint cyan cells:</strong> Other tight edges in the equality subgraph where <code>u_i + v_j = C_ij</code>. Every reduced cost <code>C_ij - u_i - v_j</code> is guaranteed &gt;= 0!
+      </div>
+    </div>
+
+    <div class="card">
+      <div style="font-weight:600;color:var(--cyan);margin-bottom:8px;">Equality Subgraph &amp; Optimal Assignment</div>
+      <canvas id="bipCanvas" width="440" height="320"></canvas>
+      <div class="stats">
+        <div class="stat"><div class="k">Primal Optimal Cost</div><div class="v" id="sPrimal" style="color:var(--mint)">-</div></div>
+        <div class="stat"><div class="k">Dual Sum (sum u + sum v)</div><div class="v" id="sDual" style="color:var(--cyan)">-</div></div>
+        <div class="stat"><div class="k">Duality Gap</div><div class="v" id="sGap" style="color:var(--gold)">-</div></div>
+        <div class="stat"><div class="k">Min Reduced Cost</div><div class="v" id="sMinSlack" style="color:var(--text)">-</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+let N = 5;
+let C = [];
+
+function hungarian(mat) {
+  const n = mat.length;
+  const INF = 1e15;
+  const u = new Array(n + 1).fill(0);
+  const v = new Array(n + 1).fill(0);
+  const p = new Array(n + 1).fill(0);
+  const way = new Array(n + 1).fill(0);
+
+  for (let i = 1; i <= n; i++) {
+    p[0] = i;
+    let j0 = 0;
+    const minv = new Array(n + 1).fill(INF);
+    const used = new Array(n + 1).fill(false);
+    do {
+      used[j0] = true;
+      const i0 = p[j0];
+      let delta = INF, j1 = 0;
+      for (let j = 1; j <= n; j++) {
+        if (!used[j]) {
+          const cur = mat[i0 - 1][j - 1] - u[i0] - v[j];
+          if (cur < minv[j]) { minv[j] = cur; way[j] = j0; }
+          if (minv[j] < delta) { delta = minv[j]; j1 = j; }
+        }
+      }
+      for (let j = 0; j <= n; j++) {
+        if (used[j]) { u[p[j]] += delta; v[j] -= delta; }
+        else { minv[j] -= delta; }
+      }
+      j0 = j1;
+    } while (p[j0] !== 0);
+    do {
+      const j1 = way[j0];
+      p[j0] = p[j1];
+      j0 = j1;
+    } while (j0 !== 0);
+  }
+
+  const match = new Array(n).fill(-1);
+  for (let j = 1; j <= n; j++) match[p[j] - 1] = j - 1;
+  let cost = 0;
+  for (let i = 0; i < n; i++) cost += mat[i][match[i]];
+  return { cost, match, u: u.slice(1), v: v.slice(1) };
+}
+
+function genRandom() {
+  C = Array.from({ length: N }, () =>
+    Array.from({ length: N }, () => Math.floor(Math.random() * 45) + 5)
+  );
+  renderAll();
+}
+
+function genGeo() {
+  const workers = Array.from({ length: N }, () => [Math.random() * 50, Math.random() * 50]);
+  const tasks = Array.from({ length: N }, () => [Math.random() * 50, Math.random() * 50]);
+  C = workers.map(w => tasks.map(t => Math.round(Math.hypot(w[0] - t[0], w[1] - t[1]))));
+  renderAll();
+}
+
+function genTrap() {
+  C = Array.from({ length: N }, (_, i) =>
+    Array.from({ length: N }, (_, j) => 10 + ((i + j) % N) * 6 + (i === j ? 1 : 0))
+  );
+  renderAll();
+}
+
+function renderAll() {
+  const res = hungarian(C);
+  const host = document.getElementById("tableHost");
+  let html = "<table><thead><tr><th>W \\ T</th>";
+  for (let j = 0; j < N; j++) html += "<th>T" + (j + 1) + "<br><span class='pot'>v=" + res.v[j] + "</span></th>";
+  html += "<th>Row u_i</th></tr></thead><tbody>";
+
+  let minSlack = Infinity;
+  for (let i = 0; i < N; i++) {
+    html += "<tr><th>W" + (i + 1) + "</th>";
+    for (let j = 0; j < N; j++) {
+      const sl = C[i][j] - res.u[i] - res.v[j];
+      if (sl < minSlack) minSlack = sl;
+      const isMatch = res.match[i] === j;
+      const cls = isMatch ? "matched" : (sl === 0 ? "tight" : "");
+      html += "<td class='" + cls + "'><input class='cell-in' type='number' data-i='" + i + "' data-j='" + j + "' value='" + C[i][j] + "'><span class='slack'>s=" + sl + "</span></td>";
+    }
+    html += "<td class='pot'>u=" + res.u[i] + "</td></tr>";
+  }
+  html += "</tbody></table>";
+  host.innerHTML = html;
+
+  host.querySelectorAll("input.cell-in").forEach(inp => {
+    inp.addEventListener("change", () => {
+      const i = parseInt(inp.dataset.i, 10);
+      const j = parseInt(inp.dataset.j, 10);
+      const val = parseInt(inp.value, 10);
+      if (!Number.isNaN(val)) {
+        C[i][j] = val;
+        renderAll();
+      }
+    });
+  });
+
+  const dualSum = res.u.reduce((a, b) => a + b, 0) + res.v.reduce((a, b) => a + b, 0);
+  document.getElementById("sPrimal").textContent = String(res.cost);
+  document.getElementById("sDual").textContent = String(dualSum);
+  document.getElementById("sGap").textContent = String(res.cost - dualSum) + " (EXACT!)";
+  document.getElementById("sMinSlack").textContent = String(minSlack) + " (>= 0)";
+
+  drawGraph(res);
+}
+
+function drawGraph(res) {
+  const cv = document.getElementById("bipCanvas");
+  const ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const lx = 95, rx = cv.width - 95;
+  const step = (cv.height - 60) / Math.max(1, N - 1);
+  const ys = Array.from({ length: N }, (_, i) => 30 + i * step);
+
+  // Tight non-matched edges
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+      if (C[i][j] - res.u[i] - res.v[j] === 0 && res.match[i] !== j) {
+        ctx.beginPath();
+        ctx.moveTo(lx, ys[i]);
+        ctx.lineTo(rx, ys[j]);
+        ctx.strokeStyle = "rgba(56, 217, 245, 0.35)";
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([4, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+  }
+
+  // Matched optimal edges
+  for (let i = 0; i < N; i++) {
+    const j = res.match[i];
+    ctx.beginPath();
+    ctx.moveTo(lx, ys[i]);
+    ctx.lineTo(rx, ys[j]);
+    ctx.strokeStyle = "#3be8a0";
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    const mx = 0.5 * (lx + rx), my = 0.5 * (ys[i] + ys[j]);
+    ctx.fillStyle = "#0b1320";
+    ctx.fillRect(mx - 14, my - 9, 28, 18);
+    ctx.fillStyle = "#f5b942";
+    ctx.font = "bold 11px Segoe UI, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(C[i][j]), mx, my);
+  }
+
+  // Nodes
+  for (let i = 0; i < N; i++) {
+    ctx.beginPath(); ctx.arc(lx, ys[i], 15, 0, Math.PI * 2);
+    ctx.fillStyle = "#16243a"; ctx.fill();
+    ctx.strokeStyle = "#38d9f5"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = "#e7eef9"; ctx.font = "bold 12px Segoe UI, sans-serif";
+    ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText("W" + (i + 1), lx, ys[i]);
+
+    ctx.beginPath(); ctx.arc(rx, ys[i], 15, 0, Math.PI * 2);
+    ctx.fillStyle = "#16243a"; ctx.fill();
+    ctx.strokeStyle = "#f5b942"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = "#e7eef9";
+    ctx.fillText("T" + (i + 1), rx, ys[i]);
+  }
+}
+
+document.getElementById("selN").addEventListener("change", e => {
+  N = parseInt(e.target.value, 10);
+  genRandom();
+});
+document.getElementById("btnRand").addEventListener("click", genRandom);
+document.getElementById("btnGeo").addEventListener("click", genGeo);
+document.getElementById("btnTrap").addEventListener("click", genTrap);
+
+genRandom();
+</script>
+</body>
+</html>

@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 915 — Frank-Wolfe &amp; Away-Step Simplex Studio</title>
+<style>
+  :root {
+    --bg: #0b0f17;
+    --panel: #121826;
+    --border: #24304a;
+    --text: #e6edf7;
+    --muted: #93a4c3;
+    --fw: #f59e0b;
+    --afw: #10b981;
+    --pgd: #60a5fa;
+    --opt: #f43f5e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: radial-gradient(circle at 20% 0%, #152036 0%, var(--bg) 65%);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 18px 22px 28px;
+  }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+    gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bottom: 16px;
+  }
+  h1 { margin: 0; font-size: 1.35rem; letter-spacing: 0.01em; }
+  .subtitle { color: var(--muted); font-size: 0.88rem; }
+  .grid {
+    display: grid; grid-template-columns: minmax(340px, 1.15fr) minmax(320px, 1fr); gap: 16px;
+  }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px;
+    box-shadow: 0 10px 26px rgba(0,0,0,0.35);
+  }
+  .card h2 {
+    margin: 0 0 10px; font-size: 0.96rem; color: #c7d6f0;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  canvas {
+    width: 100%; display: block; border-radius: 8px; background: #0a0e16;
+    border: 1px solid #1d273c; cursor: crosshair;
+  }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 12px;
+    font-size: 0.84rem; color: var(--muted);
+  }
+  .ctrl { display: flex; flex-direction: column; gap: 3px; min-width: 130px; }
+  .ctrl label { display: flex; justify-content: space-between; gap: 8px; }
+  .ctrl span.val { color: var(--text); font-variant-numeric: tabular-nums; font-weight: 600; }
+  input[type=range] { accent-color: var(--afw); cursor: pointer; }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  button {
+    background: #1b253a; color: var(--text); border: 1px solid #304163; border-radius: 7px;
+    padding: 6px 11px; font-size: 0.82rem; cursor: pointer; transition: 0.15s;
+  }
+  button:hover { background: #263552; border-color: #4c6496; }
+  button.active { background: #144037; border-color: var(--afw); color: #a7f3d0; }
+  .legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 0.82rem; margin: 8px 0 4px; }
+  .leg { display: flex; align-items: center; gap: 6px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .metrics {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px;
+  }
+  .m-box {
+    background: #0d1320; border: 1px solid #1e2940; border-radius: 8px; padding: 8px 10px;
+    font-variant-numeric: tabular-nums;
+  }
+  .m-box .m-title { font-size: 0.75rem; font-weight: 700; margin-bottom: 3px; }
+  .m-box .m-val { font-size: 0.85rem; color: var(--text); line-height: 1.45; }
+  .note {
+    margin-top: 10px; font-size: 0.81rem; color: var(--muted); line-height: 1.5;
+    background: #0d1320; border-left: 3px solid var(--afw); padding: 8px 11px; border-radius: 4px;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act 915 — Frank–Wolfe, Away-Step FW &amp; PGD on the Probability Simplex &Delta;<sub>3</sub></h1>
+    <div class="subtitle">Click or drag anywhere on the simplex canvas to move the unconstrained quadratic target &mu; &mdash; watch Wolfe's boundary zig-zagging vs. Away-Step's linear drop!</div>
+  </div>
+  <div class="subtitle" id="statusBadge">Act CMXV &bull; Exact Quadratic Line Search</div>
+</header>
+
+<div class="grid">
+  <div class="card">
+    <h2>
+      <span>Barycentric Simplex &Delta;<sub>3</sub> &amp; Contours</span>
+      <span class="subtitle" id="optLabel">x* = (0.00, 0.50, 0.50)</span>
+    </h2>
+    <canvas id="simplexCanvas" width="560" height="460"></canvas>
+    <div class="legend">
+      <div class="leg"><span class="dot" style="background:var(--fw)"></span>Vanilla FW (O(1/t) zig-zag)</div>
+      <div class="leg"><span class="dot" style="background:var(--afw)"></span>Away-Step FW (linear!)</div>
+      <div class="leg"><span class="dot" style="background:var(--pgd)"></span>Projected GD (Duchi)</div>
+      <div class="leg"><span class="dot" style="background:var(--opt)"></span>Constrained x* &amp; Target &mu;</div>
+    </div>
+    <div class="btn-row">
+      <button id="presetEdge" class="active">Edge Optimum (Classic Zig-Zag)</button>
+      <button id="presetVertex">Corner Optimum</button>
+      <button id="presetInterior">Interior Optimum</button>
+      <button id="presetSteep">Ill-Conditioned Edge (&kappa;=25)</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>
+      <span>Log<sub>10</sub> Suboptimality &amp; Duality Gap Certificate</span>
+      <span class="subtitle">f(x<sub>t</sub>) &minus; f* &le; g<sub>FW</sub>(x<sub>t</sub>)</span>
+    </h2>
+    <canvas id="chartCanvas" width="520" height="270"></canvas>
+    <div class="controls">
+      <div class="ctrl">
+        <label>Condition &kappa; <span class="val" id="kappaVal">6.0</span></label>
+        <input id="kappaSlider" type="range" min="1" max="30" step="0.5" value="6">
+      </div>
+      <div class="ctrl">
+        <label>Tilt &theta; <span class="val" id="angleVal">25&deg;</span></label>
+        <input id="angleSlider" type="range" min="0" max="180" step="5" value="25">
+      </div>
+      <div class="ctrl">
+        <label>Iterations <span class="val" id="iterVal">60</span></label>
+        <input id="iterSlider" type="range" min="10" max="120" step="5" value="60">
+      </div>
+    </div>
+
+    <div class="metrics">
+      <div class="m-box">
+        <div class="m-title" style="color:var(--fw)">VANILLA FW</div>
+        <div class="m-val" id="mFW">—</div>
+      </div>
+      <div class="m-box">
+        <div class="m-title" style="color:var(--afw)">AWAY-STEP FW</div>
+        <div class="m-val" id="mAFW">—</div>
+      </div>
+      <div class="m-box">
+        <div class="m-title" style="color:var(--pgd)">PROJECTED GD</div>
+        <div class="m-val" id="mPGD">—</div>
+      </div>
+    </div>
+
+    <div class="note" id="insightBox">
+      When the constrained minimum lies on a boundary edge of &Delta;<sub>3</sub>, Vanilla Frank–Wolfe can only move toward vertices e<sub>1</sub>, e<sub>2</sub>, e<sub>3</sub>, creating an ever-flatter zig-zag with O(1/t) convergence. Away-Step FW drops the inactive vertex weight cleanly and converges at an exact linear rate!
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  // Equilateral simplex vertices in 2D canvas coordinates (normalized centered triangle)
+  // e0 = top, e1 = bottom-left, e2 = bottom-right
+  const V2 = [
+    [0.0, -0.78],
+    [-0.78, 0.57],
+    [0.78, 0.57]
+  ];
+
+  // State: unconstrained target mu in 2D plane of triangle (can lie outside simplex!)
+  const state = {
+    mu2: [0.0, 0.78], // below bottom edge -> pushes x* onto edge (e1, e2)!
+    kappa: 6.0,
+    angleDeg: 25,
+    maxIter: 60,
+    dragging: false
+  };
+
+  const sCanvas = document.getElementById("simplexCanvas");
+  const sCtx = sCanvas.getContext("2d");
+  const cCanvas = document.getElementById("chartCanvas");
+  const cCtx = cCanvas.getContext("2d");
+
+  function toPixel(p2) {
+    const cx = sCanvas.width * 0.5;
+    const cy = sCanvas.height * 0.52;
+    const sc = sCanvas.width * 0.44;
+    return [cx + p2[0] * sc, cy + p2[1] * sc];
+  }
+  function fromPixel(px, py) {
+    const cx = sCanvas.width * 0.5;
+    const cy = sCanvas.height * 0.52;
+    const sc = sCanvas.width * 0.44;
+    return [(px - cx) / sc, (py - cy) / sc];
+  }
+  function baryTo2D(x) {
+    return [
+      x[0] * V2[0][0] + x[1] * V2[1][0] + x[2] * V2[2][0],
+      x[0] * V2[0][1] + x[1] * V2[1][1] + x[2] * V2[2][1]
+    ];
+  }
+
+  // Build 2x2 SPD Hessian H in triangle plane: R(theta) diag(1, kappa) R(theta)^T
+  function buildHessian2D() {
+    const th = state.angleDeg * Math.PI / 180;
+    const c = Math.cos(th), s = Math.sin(th);
+    const k = state.kappa;
+    const h00 = c * c + k * s * s;
+    const h01 = (1 - k) * c * s;
+    const h11 = s * s + k * c * c;
+    return [h00, h01, h11];
+  }
+
+  // Quadratic f(x) = 0.5 (P x - mu)^T H (P x - mu) on Delta_3
+  function evalF(x, H) {
+    const p = baryTo2D(x);
+    const dx = p[0] - state.mu2[0];
+    const dy = p[1] - state.mu2[1];
+    return 0.5 * (H[0] * dx * dx + 2 * H[1] * dx * dy + H[2] * dy * dy);
+  }
+  function evalGradBary(x, H) {
+    const p = baryTo2D(x);
+    const dx = p[0] - state.mu2[0];
+    const dy = p[1] - state.mu2[1];
+    const gx = H[0] * dx + H[1] * dy;
+    const gy = H[1] * dx + H[2] * dy;
+    return [
+      V2[0][0] * gx + V2[0][1] * gy,
+      V2[1][0] * gx + V2[1][1] * gy,
+      V2[2][0] * gx + V2[2][1] * gy
+    ];
+  }
+  function quadDirDenom(d, H) {
+    const p = baryTo2D(d);
+    return H[0] * p[0] * p[0] + 2 * H[1] * p[0] * p[1] + H[2] * p[1] * p[1];
+  }
+
+  // Exact Duchi projection onto Delta_3
+  function projectSimplex3(y) {
+    const u = y.slice().sort((a, b) => b - a);
+    let cssv = 0, rho = 0, theta = 0;
+    for (let i = 0; i < 3; i++) {
+      cssv += u[i];
+      const t = (cssv - 1.0) / (i + 1);
+      if (u[i] - t > 0) { rho = i + 1; theta = t; }
+    }
+    return [Math.max(0, y[0] - theta), Math.max(0, y[1] - theta), Math.max(0, y[2] - theta)];
+  }
+
+  function runFW(H, maxIter) {
+    let x = [1, 0, 0]; // always start at top vertex e0 for vivid visual comparison!
+    const path = [x.slice()], vals = [], gaps = [];
+    for (let t = 0; t < maxIter; t++) {
+      const g = evalGradBary(x, H);
+      const fv = evalF(x, H);
+      let j = 0;
+      if (g[1] < g[j]) j = 1;
+      if (g[2] < g[j]) j = 2;
+      const d = [-x[0], -x[1], -x[2]];
+      d[j] += 1;
+      const gap = -(g[0] * d[0] + g[1] * d[1] + g[2] * d[2]);
+      vals.push(fv);
+      gaps.push(Math.max(gap, 1e-16));
+      if (gap < 1e-15) break;
+      const denom = quadDirDenom(d, H);
+      const gamma = denom <= 1e-24 ? 1.0 : Math.min(1.0, Math.max(0.0, gap / denom));
+      x = [x[0] + gamma * d[0], x[1] + gamma * d[1], x[2] + gamma * d[2]];
+      path.push(x.slice());
+    }
+    return { x, path, vals, gaps };
+  }
+
+  function runAFW(H, maxIter) {
+    let a = [1, 0, 0];
+    const path = [a.slice()], vals = [], gaps = [];
+    let aways = 0, drops = 0;
+    for (let t = 0; t < maxIter; t++) {
+      const x = a;
+      const g = evalGradBary(x, H);
+      const fv = evalF(x, H);
+      let jFW = 0;
+      if (g[1] < g[jFW]) jFW = 1;
+      if (g[2] < g[jFW]) jFW = 2;
+      let jAW = -1, maxG = -1e300;
+      for (let i = 0; i < 3; i++) {
+        if (a[i] > 1e-15 && g[i] > maxG) { maxG = g[i]; jAW = i; }
+      }
+      const dFW = [-x[0], -x[1], -x[2]]; dFW[jFW] += 1;
+      const gFW = -(g[0] * dFW[0] + g[1] * dFW[1] + g[2] * dFW[2]);
+      const dAW = [x[0], x[1], x[2]]; dAW[jAW] -= 1;
+      const gAW = -(g[0] * dAW[0] + g[1] * dAW[1] + g[2] * dAW[2]);
+
+      vals.push(fv);
+      gaps.push(Math.max(gFW, 1e-16));
+      if (gFW < 1e-15) break;
+
+      let dir, gMax, isAway, gDir;
+      if (gFW >= gAW) {
+        dir = dFW; gMax = 1.0; isAway = false; gDir = gFW;
+      } else {
+        dir = dAW; gMax = a[jAW] / Math.max(1e-18, 1.0 - a[jAW]); isAway = true; gDir = gAW;
+      }
+      const denom = quadDirDenom(dir, H);
+      const gamma = denom <= 1e-24 ? gMax : Math.min(gMax, Math.max(0.0, gDir / denom));
+      if (!isAway) {
+        a = [a[0] * (1 - gamma), a[1] * (1 - gamma), a[2] * (1 - gamma)];
+        a[jFW] += gamma;
+      } else {
+        aways++;
+        const isDrop = gamma >= gMax - 1e-13;
+        if (isDrop) drops++;
+        a = [a[0] * (1 + gamma), a[1] * (1 + gamma), a[2] * (1 + gamma)];
+        a[jAW] = isDrop ? 0 : Math.max(0, a[jAW] - gamma);
+      }
+      const s = a[0] + a[1] + a[2];
+      a = [a[0] / s, a[1] / s, a[2] / s];
+      path.push(a.slice());
+    }
+    return { x: a, path, vals, gaps, aways, drops };
+  }
+
+  function runPGD(H, maxIter) {
+    // Lipschitz constant L of barycentric quadratic = max eig of P^T H P
+    // Conservative tight upper bound: 3 * kappa * 0.85
+    const step = 1.0 / (2.5 * state.kappa);
+    let x = [1, 0, 0];
+    const path = [x.slice()], vals = [], gaps = [];
+    for (let t = 0; t < maxIter; t++) {
+      const g = evalGradBary(x, H);
+      const fv = evalF(x, H);
+      const minG = Math.min(g[0], g[1], g[2]);
+      const gap = (g[0] * x[0] + g[1] * x[1] + g[2] * x[2]) - minG;
+      vals.push(fv);
+      gaps.push(Math.max(gap, 1e-16));
+      if (gap < 1e-15) break;
+      x = projectSimplex3([x[0] - step * g[0], x[1] - step * g[1], x[2] - step * g[2]]);
+      path.push(x.slice());
+    }
+    return { x, path, vals, gaps };
+  }
+
+  function computeExactOpt(H) {
+    const ref = runAFW(H, 400);
+    return { x: ref.x, f: evalF(ref.x, H) };
+  }
+
+  function drawSimplex(H, opt, fw, afw, pgd) {
+    const w = sCanvas.width, h = sCanvas.height;
+    sCtx.clearRect(0, 0, w, h);
+
+    // Draw quadratic level-set contours around mu2
+    const [mx, my] = toPixel(state.mu2);
+    const th = state.angleDeg * Math.PI / 180;
+    const sc = w * 0.44;
+    sCtx.save();
+    sCtx.translate(mx, my);
+    sCtx.rotate(th);
+    const levels = [0.02, 0.06, 0.14, 0.28, 0.5, 0.85, 1.35, 2.0, 3.0];
+    for (let i = 0; i < levels.length; i++) {
+      const lv = levels[i];
+      const rx = Math.sqrt(2 * lv) * sc;
+      const ry = Math.sqrt(2 * lv / state.kappa) * sc;
+      sCtx.beginPath();
+      sCtx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+      sCtx.strokeStyle = i % 2 === 0 ? "rgba(148,163,184,0.16)" : "rgba(148,163,184,0.09)";
+      sCtx.lineWidth = 1;
+      sCtx.stroke();
+    }
+    sCtx.restore();
+
+    // Draw simplex triangle
+    const P = V2.map(toPixel);
+    sCtx.beginPath();
+    sCtx.moveTo(P[0][0], P[0][1]);
+    sCtx.lineTo(P[1][0], P[1][1]);
+    sCtx.lineTo(P[2][0], P[2][1]);
+    sCtx.closePath();
+    sCtx.fillStyle = "rgba(30, 41, 68, 0.42)";
+    sCtx.fill();
+    sCtx.strokeStyle = "#475d8c";
+    sCtx.lineWidth = 2;
+    sCtx.stroke();
+
+    // Vertex labels
+    sCtx.fillStyle = "#cbd5e1";
+    sCtx.font = "600 13px ui-sans-serif, system-ui";
+    sCtx.textAlign = "center";
+    sCtx.fillText("e₁ (1,0,0)  [start]", P[0][0], P[0][1] - 11);
+    sCtx.fillText("e₂ (0,1,0)", P[1][0] - 12, P[1][1] + 20);
+    sCtx.fillText("e₃ (0,0,1)", P[2][0] + 12, P[2][1] + 20);
+
+    // Helper to draw trajectory
+    function drawPath(path, color, width, dash) {
+      sCtx.save();
+      sCtx.strokeStyle = color;
+      sCtx.lineWidth = width;
+      sCtx.setLineDash(dash || []);
+      sCtx.beginPath();
+      for (let i = 0; i < path.length; i++) {
+        const pt = toPixel(baryTo2D(path[i]));
+        if (i === 0) sCtx.moveTo(pt[0], pt[1]);
+        else sCtx.lineTo(pt[0], pt[1]);
+      }
+      sCtx.stroke();
+      sCtx.setLineDash([]);
+      sCtx.fillStyle = color;
+      for (let i = 0; i < Math.min(path.length, 30); i++) {
+        const pt = toPixel(baryTo2D(path[i]));
+        sCtx.beginPath();
+        sCtx.arc(pt[0], pt[1], i === path.length - 1 ? 4.5 : 2.3, 0, Math.PI * 2);
+        sCtx.fill();
+      }
+      sCtx.restore();
+    }
+
+    drawPath(pgd.path, "#60a5fa", 2.0, [4, 3]);
+    drawPath(fw.path, "#f59e0b", 2.1, []);
+    drawPath(afw.path, "#10b981", 2.8, []);
+
+    // Draw unconstrained target mu2 and constrained optimum x*
+    const optP = toPixel(baryTo2D(opt.x));
+    sCtx.save();
+    sCtx.strokeStyle = "rgba(244,63,94,0.45)";
+    sCtx.setLineDash([4, 4]);
+    sCtx.beginPath();
+    sCtx.moveTo(mx, my);
+    sCtx.lineTo(optP[0], optP[1]);
+    sCtx.stroke();
+    sCtx.setLineDash([]);
+
+    // Unconstrained mu cross
+    sCtx.strokeStyle = "#f43f5e";
+    sCtx.lineWidth = 2.2;
+    sCtx.beginPath();
+    sCtx.moveTo(mx - 6, my - 6); sCtx.lineTo(mx + 6, my + 6);
+    sCtx.moveTo(mx + 6, my - 6); sCtx.lineTo(mx - 6, my + 6);
+    sCtx.stroke();
+    sCtx.fillStyle = "#fda4af";
+    sCtx.font = "600 12px ui-sans-serif";
+    sCtx.fillText("μ (drag me)", mx, my + 18);
+
+    // Constrained x* star dot
+    sCtx.fillStyle = "#f43f5e";
+    sCtx.beginPath();
+    sCtx.arc(optP[0], optP[1], 6, 0, Math.PI * 2);
+    sCtx.fill();
+    sCtx.strokeStyle = "#fff";
+    sCtx.lineWidth = 1.5;
+    sCtx.stroke();
+    sCtx.restore();
+  }
+
+  function drawChart(opt, fw, afw, pgd) {
+    const w = cCanvas.width, h = cCanvas.height;
+    cCtx.clearRect(0, 0, w, h);
+    const pad = { l: 48, r: 16, t: 18, b: 30 };
+    const pw = w - pad.l - pad.r;
+    const ph = h - pad.t - pad.b;
+
+    const minLog = -14, maxLog = 1;
+    function mapX(i) { return pad.l + (i / Math.max(1, state.maxIter - 1)) * pw; }
+    function mapY(v) {
+      const lv = Math.max(minLog, Math.min(maxLog, Math.log10(Math.max(v, 1e-16))));
+      return pad.t + (1 - (lv - minLog) / (maxLog - minLog)) * ph;
+    }
+
+    // Grid lines
+    cCtx.strokeStyle = "#1e2940";
+    cCtx.lineWidth = 1;
+    cCtx.fillStyle = "#7f93b5";
+    cCtx.font = "11px ui-monospace, monospace";
+    cCtx.textAlign = "right";
+    for (let e = 0; e >= -14; e -= 2) {
+      const y = mapY(Math.pow(10, e));
+      cCtx.beginPath(); cCtx.moveTo(pad.l, y); cCtx.lineTo(w - pad.r, y); cCtx.stroke();
+      cCtx.fillText("1e" + e, pad.l - 6, y + 3.5);
+    }
+    cCtx.textAlign = "center";
+    for (let t = 0; t <= state.maxIter; t += Math.max(10, Math.floor(state.maxIter / 6))) {
+      const x = mapX(t);
+      cCtx.fillText(String(t), x, h - 10);
+    }
+
+    function plotCurve(arr, color, dash, width) {
+      cCtx.save();
+      cCtx.strokeStyle = color;
+      cCtx.lineWidth = width || 2.2;
+      cCtx.setLineDash(dash || []);
+      cCtx.beginPath();
+      for (let i = 0; i < arr.length; i++) {
+        const x = mapX(i);
+        const y = mapY(arr[i]);
+        if (i === 0) cCtx.moveTo(x, y); else cCtx.lineTo(x, y);
+      }
+      cCtx.stroke();
+      cCtx.restore();
+    }
+
+    const subFW = fw.vals.map(v => Math.max(v - opt.f, 1e-16));
+    const subAFW = afw.vals.map(v => Math.max(v - opt.f, 1e-16));
+    const subPGD = pgd.vals.map(v => Math.max(v - opt.f, 1e-16));
+
+    // Duality gap dashed upper envelopes
+    plotCurve(fw.gaps, "rgba(245,158,11,0.4)", [4, 4], 1.4);
+    plotCurve(afw.gaps, "rgba(16,185,129,0.4)", [4, 4], 1.4);
+
+    // True suboptimality f(x_t) - f*
+    plotCurve(subPGD, "#60a5fa", [], 2.0);
+    plotCurve(subFW, "#f59e0b", [], 2.3);
+    plotCurve(subAFW, "#10b981", [], 2.6);
+  }
+
+  function fmt(v) { return v < 1e-14 ? "< 1e-14" : v.toExponential(1); }
+
+  function render() {
+    const H = buildHessian2D();
+    const opt = computeExactOpt(H);
+    const fw = runFW(H, state.maxIter);
+    const afw = runAFW(H, state.maxIter);
+    const pgd = runPGD(H, state.maxIter);
+
+    drawSimplex(H, opt, fw, afw, pgd);
+    drawChart(opt, fw, afw, pgd);
+
+    document.getElementById("optLabel").textContent =
+      `x* = (${opt.x[0].toFixed(2)}, ${opt.x[1].toFixed(2)}, ${opt.x[2].toFixed(2)})`;
+    document.getElementById("mFW").innerHTML =
+      `f&minus;f*: ${fmt(Math.max(0, fw.vals[fw.vals.length - 1] - opt.f))}<br>gap: ${fmt(fw.gaps[fw.gaps.length - 1])}<br>steps: ${fw.vals.length}`;
+    document.getElementById("mAFW").innerHTML =
+      `f&minus;f*: ${fmt(Math.max(0, afw.vals[afw.vals.length - 1] - opt.f))}<br>gap: ${fmt(afw.gaps[afw.gaps.length - 1])}<br>steps: ${afw.vals.length} (drop ${afw.drops})`;
+    document.getElementById("mPGD").innerHTML =
+      `f&minus;f*: ${fmt(Math.max(0, pgd.vals[pgd.vals.length - 1] - opt.f))}<br>gap: ${fmt(pgd.gaps[pgd.gaps.length - 1])}<br>steps: ${pgd.vals.length}`;
+
+    const activeOpt = opt.x.filter(v => v > 1e-4).length;
+    const insight = document.getElementById("insightBox");
+    if (activeOpt === 2) {
+      insight.textContent = "Boundary edge optimum (2 active atoms)! Vanilla FW zig-zags back and forth between the two edge endpoints at O(1/t), while Away-Step FW drops e₁ cleanly and rockets linearly to machine precision.";
+    } else if (activeOpt === 1) {
+      insight.textContent = "Vertex optimum (1 active atom)! All three methods identify the optimal corner rapidly; AFW and FW hit it in a single LMO step once aligned.";
+    } else {
+      insight.textContent = "Interior optimum (3 active atoms)! Because x* lies strictly inside the simplex, even Vanilla FW enjoys a non-zero boundary margin, though Away-Step FW still trims curvature oscillations sharply.";
+    }
+  }
+
+  function updateMouse(ev) {
+    const rect = sCanvas.getBoundingClientRect();
+    const px = (ev.clientX - rect.left) * (sCanvas.width / rect.width);
+    const py = (ev.clientY - rect.top) * (sCanvas.height / rect.height);
+    state.mu2 = fromPixel(px, py);
+    render();
+  }
+  sCanvas.addEventListener("pointerdown", e => { state.dragging = true; sCanvas.setPointerCapture(e.pointerId); updateMouse(e); });
+  sCanvas.addEventListener("pointermove", e => { if (state.dragging) updateMouse(e); });
+  sCanvas.addEventListener("pointerup", () => { state.dragging = false; });
+
+  document.getElementById("kappaSlider").addEventListener("input", e => {
+    state.kappa = parseFloat(e.target.value);
+    document.getElementById("kappaVal").textContent = state.kappa.toFixed(1);
+    render();
+  });
+  document.getElementById("angleSlider").addEventListener("input", e => {
+    state.angleDeg = parseFloat(e.target.value);
+    document.getElementById("angleVal").textContent = state.angleDeg + "°";
+    render();
+  });
+  document.getElementById("iterSlider").addEventListener("input", e => {
+    state.maxIter = parseInt(e.target.value, 10);
+    document.getElementById("iterVal").textContent = String(state.maxIter);
+    render();
+  });
+
+  function setActive(id) {
+    ["presetEdge", "presetVertex", "presetInterior", "presetSteep"].forEach(b =>
+      document.getElementById(b).classList.toggle("active", b === id)
+    );
+  }
+  document.getElementById("presetEdge").onclick = () => {
+    state.mu2 = [0.0, 0.78]; state.kappa = 6.0; state.angleDeg = 25;
+    document.getElementById("kappaSlider").value = "6"; document.getElementById("kappaVal").textContent = "6.0";
+    document.getElementById("angleSlider").value = "25"; document.getElementById("angleVal").textContent = "25°";
+    setActive("presetEdge"); render();
+  };
+  document.getElementById("presetVertex").onclick = () => {
+    state.mu2 = [1.05, 0.78]; state.kappa = 4.0; state.angleDeg = 10;
+    document.getElementById("kappaSlider").value = "4"; document.getElementById("kappaVal").textContent = "4.0";
+    document.getElementById("angleSlider").value = "10"; document.getElementById("angleVal").textContent = "10°";
+    setActive("presetVertex"); render();
+  };
+  document.getElementById("presetInterior").onclick = () => {
+    state.mu2 = [0.05, 0.14]; state.kappa = 8.0; state.angleDeg = 40;
+    document.getElementById("kappaSlider").value = "8"; document.getElementById("kappaVal").textContent = "8.0";
+    document.getElementById("angleSlider").value = "40"; document.getElementById("angleVal").textContent = "40°";
+    setActive("presetInterior"); render();
+  };
+  document.getElementById("presetSteep").onclick = () => {
+    state.mu2 = [0.18, 0.85]; state.kappa = 25.0; state.angleDeg = 15;
+    document.getElementById("kappaSlider").value = "25"; document.getElementById("kappaVal").textContent = "25.0";
+    document.getElementById("angleSlider").value = "15"; document.getElementById("angleVal").textContent = "15°";
+    setActive("presetSteep"); render();
+  };
+
+  render();
+})();
+</script>
+</body>
+</html>

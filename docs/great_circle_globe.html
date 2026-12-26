@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CCLXII · 3D Great-Circle Geodesic Globe vs. Mercator Rhumb Line</title>
+<style>
+  :root {
+    --bg: #f4f6fb;
+    --panel: #ffffff;
+    --ink: #151b2b;
+    --muted: #5a647c;
+    --border: #d7deeb;
+    --accent: #2563eb;
+    --geo: #10b981;
+    --rhumb: #f43f5e;
+    --anti: #d97706;
+    --ocean1: #e0f2fe;
+    --ocean2: #93c5fd;
+    --land: #cbd5e1;
+    --land-stroke: #64748b;
+    --grid: rgba(30, 58, 138, 0.14);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #090e19;
+      --panel: #111829;
+      --ink: #eaf0fa;
+      --muted: #93a3bf;
+      --border: #23304a;
+      --accent: #60a5fa;
+      --geo: #34d399;
+      --rhumb: #fb7185;
+      --anti: #fbbf24;
+      --ocean1: #0f294a;
+      --ocean2: #081326;
+      --land: #1f3352;
+      --land-stroke: #47658f;
+      --grid: rgba(148, 163, 184, 0.16);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 16px 18px 28px; }
+  header { margin-bottom: 12px; }
+  h1 { margin: 0; font-size: 1.32rem; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); font-size: 0.88rem; margin: 2px 0 0; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px; margin-bottom: 12px;
+    font-size: 0.85rem;
+  }
+  select, button {
+    font: inherit; padding: 6px 10px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--bg); color: var(--ink);
+    cursor: pointer;
+  }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  button:hover, select:hover { border-color: var(--accent); }
+  .layout { display: grid; grid-template-columns: 1.25fr 1fr; gap: 14px; align-items: start; }
+  @media (max-width: 820px) { .layout { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px; content-visibility: auto;
+  }
+  .card h2 { margin: 0 0 6px; font-size: 0.96rem; }
+  .hint { color: var(--muted); font-size: 0.79rem; margin-bottom: 8px; }
+  canvas {
+    display: block; width: 100%; border-radius: 10px;
+    cursor: grab; touch-action: none;
+  }
+  canvas:active { cursor: grabbing; }
+  .metrics {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 10px;
+  }
+  .m {
+    background: var(--bg); border: 1px solid var(--border);
+    border-radius: 8px; padding: 8px 10px;
+  }
+  .m .k { font-size: 0.72rem; text-transform: uppercase; color: var(--muted); letter-spacing: 0.04em; }
+  .m .v { font-size: 1.05rem; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .leg { display: flex; flex-wrap: wrap; gap: 12px; font-size: 0.8rem; margin-top: 8px; color: var(--muted); }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>3D Great-Circle Geodesic Globe vs. Mercator Rhumb Line</h1>
+    <p class="sub">Act CCLXII (262) · Why Tokyo &rarr; New York arcs over Alaska: shortest paths on S&sup2; vs. constant-compass lines on flat maps</p>
+  </header>
+
+  <div class="controls">
+    <label>From: <select id="selA"></select></label>
+    <label>To: <select id="selB"></select></label>
+    <button id="btnTokyoNY" class="primary">Tokyo &rarr; NYC</button>
+    <button id="btnLonSyd">London &rarr; Sydney</button>
+    <button id="btnSFPar">San Francisco &rarr; Paris</button>
+    <button id="btnRace">&#9992; Race Jets</button>
+    <button id="btnFocus">Center Route</button>
+    <button id="btnSpin">Auto-Spin: Off</button>
+  </div>
+
+  <div class="layout">
+    <div class="card">
+      <h2>Draggable 3D Orthographic Globe</h2>
+      <div class="hint">Drag to rotate Earth &middot; Green = exact S&sup2; geodesic &middot; Red = flat-map Mercator straight line (rhumb)</div>
+      <canvas id="globeCanvas" height="440"></canvas>
+      <div class="leg">
+        <span><i class="dot" style="background:var(--geo)"></i>Great Circle (Geodesic)</span>
+        <span><i class="dot" style="background:var(--rhumb)"></i>Mercator Straight Line (Rhumb)</span>
+        <span><i class="dot" style="background:var(--anti)"></i>Antipode of Origin A</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Flat Mercator Projection (The Illusion!)</h2>
+      <div class="hint">On a flat Mercator map, the curved green path is actually SHORTER than the straight red line!</div>
+      <canvas id="flatCanvas" height="250"></canvas>
+      <div class="metrics">
+        <div class="m"><div class="k">Great Circle Distance</div><div class="v" id="stGeo" style="color:var(--geo)">0 km</div></div>
+        <div class="m"><div class="k">Mercator Rhumb Distance</div><div class="v" id="stRhumb" style="color:var(--rhumb)">0 km</div></div>
+        <div class="m"><div class="k">Distance Saved</div><div class="v" id="stSave">0 km (0%)</div></div>
+        <div class="m"><div class="k">Geodesic Peak Latitude</div><div class="v" id="stApex">0&deg;</div></div>
+        <div class="m"><div class="k">Initial Geodesic Bearing</div><div class="v" id="stBearG">0&deg;</div></div>
+        <div class="m"><div class="k">Constant Rhumb Bearing</div><div class="v" id="stBearR">0&deg;</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const R_EARTH = 6371.0;
+  const RAD = Math.PI / 180;
+  const DEG = 180 / Math.PI;
+
+  const CITIES = [
+    { name: 'Tokyo', lat: 35.68, lon: 139.69 },
+    { name: 'New York', lat: 40.71, lon: -74.01 },
+    { name: 'San Francisco', lat: 37.77, lon: -122.42 },
+    { name: 'London', lat: 51.51, lon: -0.13 },
+    { name: 'Paris', lat: 48.86, lon: 2.35 },
+    { name: 'Sydney', lat: -33.87, lon: 151.21 },
+    { name: 'Reykjavik', lat: 64.15, lon: -21.94 },
+    { name: 'Cape Town', lat: -33.92, lon: 18.42 },
+    { name: 'Santiago', lat: -33.45, lon: -70.67 },
+    { name: 'Singapore', lat: 1.35, lon: 103.82 },
+    { name: 'Anchorage', lat: 61.22, lon: -149.90 },
+    { name: 'Madrid', lat: 40.42, lon: -3.70 }
+  ];
+
+  // Simplified stylized continent outlines [lon, lat]
+  const LANDS = [
+    // North America
+    [[-166,60],[-150,70],[-125,70],[-95,68],[-78,52],[-60,46],[-75,35],[-82,25],[-97,26],[-105,20],[-87,14],[-79,9],[-85,11],[-110,24],[-124,42],[-135,58],[-166,60]],
+    // Greenland
+    [[-52,60],[-42,60],[-20,72],[-25,82],[-55,81],[-68,75],[-52,60]],
+    // South America
+    [[-79,9],[-62,10],[-35,-6],[-40,-22],[-56,-36],[-68,-54],[-75,-46],[-72,-18],[-81,-4],[-79,9]],
+    // Europe
+    [[-10,36],[0,38],[10,44],[26,40],[40,47],[42,66],[24,70],[5,61],[-5,48],[-10,36]],
+    // Africa
+    [[-17,15],[-6,35],[10,37],[32,31],[43,12],[51,12],[40,-10],[32,-26],[20,-35],[12,-18],[8,4],[-8,5],[-17,15]],
+    // Asia
+    [[40,47],[60,70],[110,74],[170,66],[160,55],[140,46],[130,35],[120,24],[105,10],[98,16],[80,8],[67,24],[48,30],[36,36],[40,47]],
+    // Japan
+    [[130,32],[136,35],[141,40],[145,44],[140,42],[135,36],[130,32]],
+    // Australia
+    [[114,-22],[128,-14],[142,-11],[153,-26],[148,-38],[136,-35],[115,-34],[114,-22]],
+    // Antarctica strip
+    [[-180,-72],[-120,-74],[-60,-65],[0,-70],[60,-68],[120,-67],[180,-72],[180,-85],[-180,-85],[-180,-72]]
+  ];
+
+  const globeCanvas = document.getElementById('globeCanvas');
+  const flatCanvas = document.getElementById('flatCanvas');
+  const selA = document.getElementById('selA');
+  const selB = document.getElementById('selB');
+  const stGeo = document.getElementById('stGeo');
+  const stRhumb = document.getElementById('stRhumb');
+  const stSave = document.getElementById('stSave');
+  const stApex = document.getElementById('stApex');
+  const stBearG = document.getElementById('stBearG');
+  const stBearR = document.getElementById('stBearR');
+  const btnSpin = document.getElementById('btnSpin');
+
+  CITIES.forEach((c, i) => {
+    selA.add(new Option(c.name, i));
+    selB.add(new Option(c.name, i));
+  });
+  selA.value = '0'; // Tokyo
+  selB.value = '1'; // New York
+
+  let rotLon = -155; // centered near Pacific/Alaska
+  let rotLat = 54;
+  let autoSpin = false;
+  let racing = false;
+  let raceDistKm = 0;
+  let lastTs = 0;
+  let isVisible = true;
+  let drag = { active: false, x: 0, y: 0 };
+
+  function cssVar(n) { return getComputedStyle(document.documentElement).getPropertyValue(n).trim(); }
+
+  function toVec(latDeg, lonDeg) {
+    const la = latDeg * RAD, lo = lonDeg * RAD;
+    return [Math.cos(la) * Math.cos(lo), Math.cos(la) * Math.sin(lo), Math.sin(la)];
+  }
+  function fromVec(v) {
+    const lat = Math.asin(Math.max(-1, Math.min(1, v[2]))) * DEG;
+    const lon = Math.atan2(v[1], v[0]) * DEG;
+    return { lat, lon };
+  }
+
+  function computeRoute(a, b) {
+    const va = toVec(a.lat, a.lon);
+    const vb = toVec(b.lat, b.lon);
+    const dot = Math.max(-1, Math.min(1, va[0]*vb[0] + va[1]*vb[1] + va[2]*vb[2]));
+    const omega = Math.acos(dot);
+    const geoKm = omega * R_EARTH;
+
+    // Great-circle slerp points
+    const steps = 120;
+    const geoPts = [];
+    let maxAbsLat = Math.max(Math.abs(a.lat), Math.abs(b.lat));
+    let apexLat = a.lat;
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      let v;
+      if (omega < 1e-6) {
+        v = va;
+      } else {
+        const s0 = Math.sin((1 - t) * omega) / Math.sin(omega);
+        const s1 = Math.sin(t * omega) / Math.sin(omega);
+        v = [va[0]*s0 + vb[0]*s1, va[1]*s0 + vb[1]*s1, va[2]*s0 + vb[2]*s1];
+      }
+      const ll = fromVec(v);
+      geoPts.push(ll);
+      if (Math.abs(ll.lat) > maxAbsLat) {
+        maxAbsLat = Math.abs(ll.lat);
+        apexLat = ll.lat;
+      }
+    }
+
+    // Initial geodesic bearing
+    const p1 = a.lat * RAD, p2 = b.lat * RAD;
+    const dLonG = (b.lon - a.lon) * RAD;
+    const bearG = (Math.atan2(Math.sin(dLonG)*Math.cos(p2), Math.cos(p1)*Math.sin(p2) - Math.sin(p1)*Math.cos(p2)*Math.cos(dLonG)) * DEG + 360) % 360;
+
+    // Rhumb line (Mercator straight line)
+    let dLonR = (b.lon - a.lon) * RAD;
+    if (Math.abs(dLonR) > Math.PI) dLonR = dLonR > 0 ? -(2*Math.PI - dLonR) : (2*Math.PI + dLonR);
+    const psi1 = Math.log(Math.tan(Math.PI/4 + p1/2));
+    const psi2 = Math.log(Math.tan(Math.PI/4 + p2/2));
+    const dPsi = psi2 - psi1;
+    const q = Math.abs(dPsi) > 1e-10 ? (p2 - p1) / dPsi : Math.cos(p1);
+    const rhumbKm = Math.hypot(p2 - p1, q * dLonR) * R_EARTH;
+    const bearR = (Math.atan2(dLonR, dPsi) * DEG + 360) % 360;
+
+    const rhumbPts = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const psi = psi1 + t * dPsi;
+      const lat = (2 * Math.atan(Math.exp(psi)) - Math.PI / 2) * DEG;
+      let lon = a.lon + t * (dLonR * DEG);
+      while (lon > 180) lon -= 360;
+      while (lon < -180) lon += 360;
+      rhumbPts.push({ lat, lon });
+    }
+
+    return { geoPts, rhumbPts, geoKm, rhumbKm, apexLat, bearG, bearR };
+  }
+
+  function projectGlobe(latDeg, lonDeg, cx, cy, R) {
+    const la = latDeg * RAD, lo = lonDeg * RAD;
+    const la0 = rotLat * RAD, lo0 = rotLon * RAD;
+    const dLo = lo - lo0;
+    const cosc = Math.sin(la0)*Math.sin(la) + Math.cos(la0)*Math.cos(la)*Math.cos(dLo);
+    const x = cx + R * Math.cos(la) * Math.sin(dLo);
+    const y = cy - R * (Math.cos(la0)*Math.sin(la) - Math.sin(la0)*Math.cos(la)*Math.cos(dLo));
+    return { x, y, visible: cosc >= 0, depth: cosc };
+  }
+
+  function sizeCanvas(canvas, cssH) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(280, canvas.clientWidth || 500);
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(cssH * dpr);
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx, w, h: cssH };
+  }
+
+  function samplePointAlong(pts, frac) {
+    const idx = Math.max(0, Math.min(pts.length - 1, frac * (pts.length - 1)));
+    const i0 = Math.floor(idx), i1 = Math.min(pts.length - 1, i0 + 1);
+    const t = idx - i0;
+    let dLon = pts[i1].lon - pts[i0].lon;
+    if (dLon > 180) dLon -= 360;
+    if (dLon < -180) dLon += 360;
+    return {
+      lat: pts[i0].lat + (pts[i1].lat - pts[i0].lat) * t,
+      lon: pts[i0].lon + dLon * t
+    };
+  }
+
+  function drawGlobe(route, cityA, cityB) {
+    const { ctx, w, h } = sizeCanvas(globeCanvas, 440);
+    ctx.clearRect(0, 0, w, h);
+    const cx = w * 0.5, cy = h * 0.5, R = Math.min(w, h) * 0.43;
+
+    // Ocean sphere shading
+    const grad = ctx.createRadialGradient(cx - R*0.32, cy - R*0.32, R*0.12, cx, cy, R);
+    grad.addColorStop(0, cssVar('--ocean1'));
+    grad.addColorStop(1, cssVar('--ocean2'));
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.clip();
+
+    // Graticule
+    ctx.strokeStyle = cssVar('--grid');
+    ctx.lineWidth = 1;
+    for (let lat = -60; lat <= 60; lat += 30) {
+      ctx.beginPath();
+      let started = false;
+      for (let lon = -180; lon <= 180; lon += 4) {
+        const p = projectGlobe(lat, lon, cx, cy, R);
+        if (p.visible) { if (!started) { ctx.moveTo(p.x, p.y); started = true; } else ctx.lineTo(p.x, p.y); }
+        else started = false;
+      }
+      ctx.stroke();
+    }
+    for (let lon = -180; lon < 180; lon += 30) {
+      ctx.beginPath();
+      let started = false;
+      for (let lat = -88; lat <= 88; lat += 4) {
+        const p = projectGlobe(lat, lon, cx, cy, R);
+        if (p.visible) { if (!started) { ctx.moveTo(p.x, p.y); started = true; } else ctx.lineTo(p.x, p.y); }
+        else started = false;
+      }
+      ctx.stroke();
+    }
+
+    // Continents
+    ctx.fillStyle = cssVar('--land');
+    ctx.strokeStyle = cssVar('--land-stroke');
+    ctx.lineWidth = 1;
+    for (const poly of LANDS) {
+      ctx.beginPath();
+      let visCount = 0;
+      let started = false;
+      for (let i = 0; i < poly.length; i++) {
+        const p = projectGlobe(poly[i][1], poly[i][0], cx, cy, R);
+        if (p.visible) {
+          visCount++;
+          if (!started) { ctx.moveTo(p.x, p.y); started = true; } else ctx.lineTo(p.x, p.y);
+        } else {
+          started = false;
+        }
+      }
+      if (visCount >= 3) { ctx.fill(); ctx.stroke(); }
+    }
+
+    // Draw curve helper on sphere
+    const strokePath = (pts, color, width, dash) => {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      if (dash) ctx.setLineDash(dash);
+      ctx.beginPath();
+      let started = false;
+      for (const pt of pts) {
+        const p = projectGlobe(pt.lat, pt.lon, cx, cy, R);
+        if (p.visible) {
+          if (!started) { ctx.moveTo(p.x, p.y); started = true; } else ctx.lineTo(p.x, p.y);
+        } else {
+          started = false;
+        }
+      }
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    strokePath(route.rhumbPts, cssVar('--rhumb'), 2.5, [6, 4]);
+    strokePath(route.geoPts, cssVar('--geo'), 3.2, null);
+
+    // Racing jets (flying at identical airspeed!)
+    if (racing && route.geoKm > 1) {
+      const fGeo = Math.min(1, raceDistKm / route.geoKm);
+      const fRhumb = Math.min(1, raceDistKm / route.rhumbKm);
+      const jg = samplePointAlong(route.geoPts, fGeo);
+      const jr = samplePointAlong(route.rhumbPts, fRhumb);
+      for (const [pt, col] of [[jr, cssVar('--rhumb')], [jg, cssVar('--geo')]]) {
+        const p = projectGlobe(pt.lat, pt.lon, cx, cy, R);
+        if (p.visible) {
+          ctx.fillStyle = col;
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.arc(p.x, p.y, 6.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        }
+      }
+    }
+
+    // Antipode of City A
+    const antiA = { name: `Antipode(${cityA.name})`, lat: -cityA.lat, lon: cityA.lon > 0 ? cityA.lon - 180 : cityA.lon + 180 };
+    const drawPin = (city, color, radius) => {
+      const p = projectGlobe(city.lat, city.lon, cx, cy, R);
+      if (!p.visible) return;
+      ctx.fillStyle = color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, radius, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = cssVar('--ink');
+      ctx.font = 'bold 11px ui-sans-serif, system-ui, sans-serif';
+      ctx.fillText(city.name, p.x + 8, p.y + 4);
+    };
+    drawPin(antiA, cssVar('--anti'), 4.5);
+    drawPin(cityA, cssVar('--accent'), 5.5);
+    drawPin(cityB, cssVar('--accent'), 5.5);
+
+    ctx.restore();
+
+    // Globe rim
+    ctx.strokeStyle = cssVar('--border');
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.stroke();
+  }
+
+  function drawMercator(route, cityA, cityB) {
+    const { ctx, w, h } = sizeCanvas(flatCanvas, 250);
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = cssVar('--ocean2');
+    ctx.fillRect(0, 0, w, h);
+
+    const maxLat = 82;
+    const maxPsi = Math.log(Math.tan(Math.PI/4 + (maxLat * RAD)/2));
+    const proj = (lat, lon) => {
+      const clamped = Math.max(-maxLat, Math.min(maxLat, lat));
+      const psi = Math.log(Math.tan(Math.PI/4 + (clamped * RAD)/2));
+      return {
+        x: ((lon + 180) / 360) * w,
+        y: (0.5 - psi / (2 * maxPsi)) * h
+      };
+    };
+
+    // Continents on Mercator
+    ctx.fillStyle = cssVar('--land');
+    ctx.strokeStyle = cssVar('--land-stroke');
+    ctx.lineWidth = 0.8;
+    for (const poly of LANDS) {
+      ctx.beginPath();
+      poly.forEach((pt, idx) => {
+        const p = proj(pt[1], pt[0]);
+        if (idx === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+      });
+      ctx.fill(); ctx.stroke();
+    }
+
+    const drawFlatCurve = (pts, col, lw, dash) => {
+      ctx.save();
+      ctx.strokeStyle = col;
+      ctx.lineWidth = lw;
+      if (dash) ctx.setLineDash(dash);
+      ctx.beginPath();
+      let prevX = null;
+      for (const pt of pts) {
+        const p = proj(pt.lat, pt.lon);
+        if (prevX === null || Math.abs(p.x - prevX) > w * 0.45) ctx.moveTo(p.x, p.y);
+        else ctx.lineTo(p.x, p.y);
+        prevX = p.x;
+      }
+      ctx.stroke();
+      ctx.restore();
+    };
+    drawFlatCurve(route.rhumbPts, cssVar('--rhumb'), 2.2, [5, 4]);
+    drawFlatCurve(route.geoPts, cssVar('--geo'), 2.8, null);
+
+    if (racing && route.geoKm > 1) {
+      const jg = samplePointAlong(route.geoPts, Math.min(1, raceDistKm / route.geoKm));
+      const jr = samplePointAlong(route.rhumbPts, Math.min(1, raceDistKm / route.rhumbKm));
+      for (const [pt, col] of [[jr, cssVar('--rhumb')], [jg, cssVar('--geo')]]) {
+        const p = proj(pt.lat, pt.lon);
+        ctx.fillStyle = col;
+        ctx.beginPath(); ctx.arc(p.x, p.y, 4.8, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+
+    for (const city of [cityA, cityB]) {
+      const p = proj(city.lat, city.lon);
+      ctx.fillStyle = cssVar('--accent');
+      ctx.beginPath(); ctx.arc(p.x, p.y, 4.2, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  function centerOnRoute() {
+    const a = CITIES[parseInt(selA.value, 10)];
+    const b = CITIES[parseInt(selB.value, 10)];
+    const va = toVec(a.lat, a.lon);
+    const vb = toVec(b.lat, b.lon);
+    const m = [va[0]+vb[0], va[1]+vb[1], va[2]+vb[2]];
+    const len = Math.hypot(m[0], m[1], m[2]);
+    if (len > 1e-4) {
+      const ll = fromVec([m[0]/len, m[1]/len, m[2]/len]);
+      rotLat = Math.max(-75, Math.min(75, ll.lat));
+      rotLon = ll.lon;
+    }
+  }
+
+  function updateReadout(route) {
+    const saved = Math.max(0, route.rhumbKm - route.geoKm);
+    const pct = route.rhumbKm > 0 ? (saved / route.rhumbKm) * 100 : 0;
+    stGeo.textContent = `${Math.round(route.geoKm).toLocaleString()} km`;
+    stRhumb.textContent = `${Math.round(route.rhumbKm).toLocaleString()} km`;
+    stSave.textContent = `${Math.round(saved).toLocaleString()} km (${pct.toFixed(1)}%)`;
+    stApex.textContent = `${Math.abs(route.apexLat).toFixed(1)}\u00B0 ${route.apexLat >= 0 ? 'N' : 'S'}`;
+    stBearG.textContent = `${route.bearG.toFixed(1)}\u00B0`;
+    stBearR.textContent = `${route.bearR.toFixed(1)}\u00B0`;
+  }
+
+  function setPreset(ia, ib) {
+    selA.value = String(ia);
+    selB.value = String(ib);
+    racing = true;
+    raceDistKm = 0;
+    centerOnRoute();
+  }
+
+  document.getElementById('btnTokyoNY').addEventListener('click', () => setPreset(0, 1));
+  document.getElementById('btnLonSyd').addEventListener('click', () => setPreset(3, 5));
+  document.getElementById('btnSFPar').addEventListener('click', () => setPreset(2, 4));
+  document.getElementById('btnRace').addEventListener('click', () => { racing = true; raceDistKm = 0; });
+  document.getElementById('btnFocus').addEventListener('click', centerOnRoute);
+  btnSpin.addEventListener('click', () => {
+    autoSpin = !autoSpin;
+    btnSpin.textContent = autoSpin ? 'Auto-Spin: On' : 'Auto-Spin: Off';
+  });
+  selA.addEventListener('change', () => { racing = false; centerOnRoute(); });
+  selB.addEventListener('change', () => { racing = false; centerOnRoute(); });
+
+  globeCanvas.addEventListener('pointerdown', (ev) => {
+    globeCanvas.setPointerCapture(ev.pointerId);
+    drag = { active: true, x: ev.clientX, y: ev.clientY };
+    autoSpin = false;
+    btnSpin.textContent = 'Auto-Spin: Off';
+  });
+  globeCanvas.addEventListener('pointermove', (ev) => {
+    if (!drag.active) return;
+    const dx = ev.clientX - drag.x;
+    const dy = ev.clientY - drag.y;
+    drag.x = ev.clientX;
+    drag.y = ev.clientY;
+    rotLon -= dx * 0.42;
+    rotLat = Math.max(-85, Math.min(85, rotLat + dy * 0.42));
+  });
+  const endDrag = () => { drag.active = false; };
+  globeCanvas.addEventListener('pointerup', endDrag);
+  globeCanvas.addEventListener('pointercancel', endDrag);
+
+  const io = new IntersectionObserver((entries) => {
+    isVisible = entries.some(e => e.isIntersecting);
+  }, { threshold: 0.05 });
+  io.observe(globeCanvas);
+
+  centerOnRoute();
+
+  function frame(ts) {
+    const dt = Math.min(0.05, (ts - lastTs) * 0.001 || 0.016);
+    lastTs = ts;
+    if (isVisible) {
+      if (autoSpin && !drag.active) rotLon += dt * 14;
+      const a = CITIES[parseInt(selA.value, 10)];
+      const b = CITIES[parseInt(selB.value, 10)];
+      const route = computeRoute(a, b);
+      if (racing) {
+        raceDistKm += dt * 2800; // supersonic showcase speed
+        if (raceDistKm > route.rhumbKm + 1600) raceDistKm = 0;
+      }
+      updateReadout(route);
+      drawGlobe(route, a, b);
+      drawMercator(route, a, b);
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

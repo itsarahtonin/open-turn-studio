@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Act CCXXXV — Content-Aware Seam Carving (Dynamic Programming)</title>
+<style>
+  :root {
+    --bg: #080d1a; --panel: #11182c; --border: #243356;
+    --text: #e6eefc; --muted: #8fa3c6; --accent: #38bdf8;
+    --gold: #fbbf24; --green: #34d399; --coral: #fb7185;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f4f7fb; --panel: #ffffff; --border: #d5dfee;
+      --text: #0f172a; --muted: #475569; --accent: #0284c7;
+      --gold: #d97706; --green: #059669; --coral: #e11d48;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 10px 12px; max-width: 920px; margin: 0 auto;
+    content-visibility: auto;
+  }
+  .hdr { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  h1 { font-size: 15px; font-weight: 700; }
+  .sub { font-size: 11.5px; color: var(--muted); }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px; display: flex; flex-direction: column; gap: 5px;
+  }
+  .ct { font-size: 11.5px; font-weight: 600; color: var(--muted); display: flex; justify-content: space-between; }
+  canvas { width: 100%; height: 220px; display: block; border-radius: 6px; background: #050812; }
+  .controls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    margin-top: 8px; padding: 7px 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  }
+  button {
+    background: transparent; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 9px; font-size: 11.5px; cursor: pointer; font-weight: 600;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  button.go { background: var(--green); color: #052e16; border-color: var(--green); }
+  .stats {
+    display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .stats b { color: var(--text); font-variant-numeric: tabular-nums; }
+  @media (max-width: 680px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="hdr">
+  <h1>Act CCXXXV — Avidan–Shamir Content-Aware Seam Carving (DP)</h1>
+  <div class="sub">Minimum-energy Sobel seams snake around balloons &amp; peaks &middot; Subjects stay round while empty sky vanishes!</div>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <div class="ct">
+      <span>Seam-Carved Result (Coral = Next DP Seam)</span>
+      <span id="wBadge">180 &times; 110</span>
+    </div>
+    <canvas id="carveCv" width="360" height="220"></canvas>
+  </div>
+  <div class="card">
+    <div class="ct">
+      <span id="rightTitle">Naive Uniform Squash (Same Width — Subjects Distorted!)</span>
+      <span id="eBadge">Energy: —</span>
+    </div>
+    <canvas id="refCv" width="360" height="220"></canvas>
+  </div>
+</div>
+
+<div class="controls">
+  <button id="btnCarve1" class="go">Carve 1 Seam</button>
+  <button id="btnCarve25" class="go">Carve 25 Seams</button>
+  <button id="btnAuto">Auto-Carve (-40%)</button>
+  <button id="btnEnergy">Right View: Energy Map</button>
+  <button id="sBalloons" class="active">Twin Balloons</button>
+  <button id="sTower">Lighthouse &amp; Sun</button>
+  <button id="btnReset">Reset Width</button>
+</div>
+
+<div class="stats">
+  <span>Current Width: <b id="stW">180</b> / 180 px (<b id="stPct">100%</b>)</span>
+  <span>Seams Removed: <b id="stRem">0</b></span>
+  <span>Next Seam Cost: <b id="stCost">0</b> (DP O(WH) optimal!)</span>
+</div>
+
+<script>
+(() => {
+  const carveCv = document.getElementById('carveCv');
+  const cCtx = carveCv.getContext('2d');
+  const refCv = document.getElementById('refCv');
+  const rCtx = refCv.getContext('2d');
+
+  const INIT_W = 180, H = 110;
+  let curW = INIT_W;
+  let scene = 'balloons';
+  let showEnergy = false;
+  let autoCarving = false;
+
+  // Store original & active RGBA pixel buffers
+  let origRGB = new Uint8ClampedArray(INIT_W * H * 4);
+  let curRGB = new Uint8ClampedArray(INIT_W * H * 4);
+  let energyBuf = new Float32Array(INIT_W * H);
+  let nextSeam = new Int32Array(H);
+  let nextCost = 0;
+
+  function paintScene(kind) {
+    const tmp = document.createElement('canvas');
+    tmp.width = INIT_W; tmp.height = H;
+    const g = tmp.getContext('2d');
+
+    if (kind === 'balloons') {
+      // Dusk sky gradient (low-energy smooth blue!)
+      const sky = g.createLinearGradient(0, 0, 0, H);
+      sky.addColorStop(0, '#0f2347');
+      sky.addColorStop(0.62, '#2d5a8c');
+      sky.addColorStop(1, '#e89b6d');
+      g.fillStyle = sky; g.fillRect(0, 0, INIT_W, H);
+
+      // Calm horizon water
+      g.fillStyle = '#18375c'; g.fillRect(0, 82, INIT_W, H - 82);
+
+      // Left hot-air balloon (crisp high-energy stripes!)
+      g.fillStyle = '#fb7185';
+      g.beginPath(); g.arc(40, 38, 17, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#fbbf24';
+      g.beginPath(); g.ellipse(40, 38, 8, 17, 0, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = '#ffffff'; g.lineWidth = 1.5;
+      g.beginPath(); g.arc(40, 38, 17, 0, Math.PI * 2); g.stroke();
+      g.fillStyle = '#78350f'; g.fillRect(36, 58, 8, 6);
+
+      // Right emerald/gold balloon
+      g.fillStyle = '#34d399';
+      g.beginPath(); g.arc(140, 44, 15, 0, Math.PI * 2); g.fill();
+      g.fillStyle = '#fef08a';
+      g.beginPath(); g.ellipse(140, 44, 6, 15, 0, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = '#0f172a'; g.lineWidth = 1.4;
+      g.beginPath(); g.arc(140, 44, 15, 0, Math.PI * 2); g.stroke();
+      g.fillStyle = '#78350f'; g.fillRect(137, 62, 6, 5);
+
+      // Small sailboat near center-bottom
+      g.fillStyle = '#f8fafc';
+      g.beginPath(); g.moveTo(90, 68); g.lineTo(100, 83); g.lineTo(90, 83); g.closePath(); g.fill();
+      g.fillStyle = '#e11d48';
+      g.beginPath(); g.moveTo(84, 84); g.lineTo(102, 84); g.lineTo(98, 90); g.lineTo(88, 90); g.closePath(); g.fill();
+    } else {
+      const sky = g.createLinearGradient(0, 0, 0, H);
+      sky.addColorStop(0, '#0c1836');
+      sky.addColorStop(0.7, '#315485');
+      sky.addColorStop(1, '#f59e0b');
+      g.fillStyle = sky; g.fillRect(0, 0, INIT_W, H);
+
+      // Glowing Sun on right
+      g.fillStyle = '#fde047';
+      g.beginPath(); g.arc(142, 34, 16, 0, Math.PI * 2); g.fill();
+      g.strokeStyle = '#fb923c'; g.lineWidth = 2; g.stroke();
+
+      // Sea
+      g.fillStyle = '#122c4f'; g.fillRect(0, 80, INIT_W, 30);
+
+      // Striped Lighthouse on left rock
+      g.fillStyle = '#334155';
+      g.beginPath(); g.moveTo(15, 84); g.lineTo(58, 84); g.lineTo(50, 72); g.lineTo(25, 72); g.closePath(); g.fill();
+      for (let i = 0; i < 4; i++) {
+        g.fillStyle = i % 2 === 0 ? '#f8fafc' : '#e11d48';
+        g.fillRect(32, 32 + i * 10, 12, 10);
+      }
+      g.fillStyle = '#fbbf24'; g.fillRect(34, 24, 8, 8);
+      g.fillStyle = '#0f172a';
+      g.beginPath(); g.moveTo(31, 24); g.lineTo(45, 24); g.lineTo(38, 16); g.closePath(); g.fill();
+    }
+
+    const data = g.getImageData(0, 0, INIT_W, H).data;
+    origRGB.set(data);
+    curRGB.set(data);
+    curW = INIT_W;
+    autoCarving = false;
+    document.getElementById('btnAuto').classList.remove('active');
+    computeSeam();
+    render();
+  }
+
+  function computeSeam() {
+    const w = curW;
+    // 1. Dual-gradient Sobel-like energy map E(x, y)
+    for (let y = 0; y < H; y++) {
+      const ym = y > 0 ? y - 1 : 0;
+      const yp = y < H - 1 ? y + 1 : H - 1;
+      for (let x = 0; x < w; x++) {
+        const xm = x > 0 ? x - 1 : 0;
+        const xp = x < w - 1 ? x + 1 : w - 1;
+        const il = (y * w + xm) * 4, ir = (y * w + xp) * 4;
+        const iu = (ym * w + x) * 4, id = (yp * w + x) * 4;
+        const dx = Math.abs(curRGB[ir] - curRGB[il]) + Math.abs(curRGB[ir + 1] - curRGB[il + 1]) + Math.abs(curRGB[ir + 2] - curRGB[il + 2]);
+        const dy = Math.abs(curRGB[id] - curRGB[iu]) + Math.abs(curRGB[id + 1] - curRGB[iu + 1]) + Math.abs(curRGB[id + 2] - curRGB[iu + 2]);
+        energyBuf[y * w + x] = Math.sqrt(dx * dx + dy * dy);
+      }
+    }
+
+    // 2. Dynamic Programming cumulative energy M(y, x)
+    const dp = new Float32Array(w * H);
+    const parent = new Int8Array(w * H);
+    for (let x = 0; x < w; x++) dp[x] = energyBuf[x];
+    for (let y = 1; y < H; y++) {
+      const row = y * w, prev = (y - 1) * w;
+      for (let x = 0; x < w; x++) {
+        let best = dp[prev + x], dir = 0;
+        if (x > 0 && dp[prev + x - 1] < best) { best = dp[prev + x - 1]; dir = -1; }
+        if (x < w - 1 && dp[prev + x + 1] < best) { best = dp[prev + x + 1]; dir = 1; }
+        dp[row + x] = energyBuf[row + x] + best;
+        parent[row + x] = dir;
+      }
+    }
+
+    // 3. Backtrack exact minimum-energy vertical seam!
+    let bestX = 0, bestVal = dp[(H - 1) * w];
+    for (let x = 1; x < w; x++) {
+      if (dp[(H - 1) * w + x] < bestVal) { bestVal = dp[(H - 1) * w + x]; bestX = x; }
+    }
+    nextCost = bestVal;
+    let cx = bestX;
+    for (let y = H - 1; y >= 0; y--) {
+      nextSeam[y] = cx;
+      cx += parent[y * w + cx];
+    }
+  }
+
+  function removeOneSeam() {
+    if (curW <= 96) { autoCarving = false; document.getElementById('btnAuto').classList.remove('active'); return; }
+    const oldW = curW;
+    const newW = curW - 1;
+    const nxt = new Uint8ClampedArray(newW * H * 4);
+    for (let y = 0; y < H; y++) {
+      const cut = nextSeam[y];
+      for (let x = 0, nx = 0; x < oldW; x++) {
+        if (x === cut) continue;
+        const si = (y * oldW + x) * 4;
+        const di = (y * newW + nx) * 4;
+        nxt[di] = curRGB[si]; nxt[di + 1] = curRGB[si + 1]; nxt[di + 2] = curRGB[si + 2]; nxt[di + 3] = 255;
+        nx++;
+      }
+    }
+    curRGB = nxt;
+    curW = newW;
+    computeSeam();
+  }
+
+  function render() {
+    // Left canvas: seam-carved image centered + next coral seam highlighted!
+    cCtx.fillStyle = '#050812';
+    cCtx.fillRect(0, 0, carveCv.width, carveCv.height);
+    const tmp = document.createElement('canvas');
+    tmp.width = curW; tmp.height = H;
+    const tCtx = tmp.getContext('2d');
+    const img = tCtx.createImageData(curW, H);
+    img.data.set(curRGB);
+    // Paint glowing coral next seam directly on preview
+    for (let y = 0; y < H; y++) {
+      const idx = (y * curW + nextSeam[y]) * 4;
+      img.data[idx] = 251; img.data[idx + 1] = 113; img.data[idx + 2] = 133;
+    }
+    tCtx.putImageData(img, 0, 0);
+    const drawW = (curW / INIT_W) * carveCv.width;
+    const offX = (carveCv.width - drawW) * 0.5;
+    cCtx.imageSmoothingEnabled = false;
+    cCtx.drawImage(tmp, offX, 0, drawW, carveCv.height);
+
+    // Right canvas: either Naive Uniform Squash to exact same width OR live Sobel Energy Map!
+    rCtx.fillStyle = '#050812';
+    rCtx.fillRect(0, 0, refCv.width, refCv.height);
+    if (!showEnergy) {
+      const oTmp = document.createElement('canvas');
+      oTmp.width = INIT_W; oTmp.height = H;
+      const oCtx = oTmp.getContext('2d');
+      const oImg = oCtx.createImageData(INIT_W, H);
+      oImg.data.set(origRGB);
+      oCtx.putImageData(oImg, 0, 0);
+      rCtx.imageSmoothingEnabled = true;
+      rCtx.drawImage(oTmp, offX, 0, drawW, refCv.height);
+    } else {
+      const eTmp = document.createElement('canvas');
+      eTmp.width = curW; eTmp.height = H;
+      const eCtx = eTmp.getContext('2d');
+      const eImg = eCtx.createImageData(curW, H);
+      for (let i = 0; i < curW * H; i++) {
+        const v = Math.min(255, Math.round(energyBuf[i] * 1.1));
+        eImg.data[i * 4] = Math.round(v * 0.35);
+        eImg.data[i * 4 + 1] = Math.round(v * 0.85);
+        eImg.data[i * 4 + 2] = Math.min(255, Math.round(v * 1.2));
+        eImg.data[i * 4 + 3] = 255;
+      }
+      for (let y = 0; y < H; y++) {
+        const idx = (y * curW + nextSeam[y]) * 4;
+        eImg.data[idx] = 251; eImg.data[idx + 1] = 191; eImg.data[idx + 2] = 36;
+      }
+      eCtx.putImageData(eImg, 0, 0);
+      rCtx.imageSmoothingEnabled = false;
+      rCtx.drawImage(eTmp, offX, 0, drawW, refCv.height);
+    }
+
+    document.getElementById('wBadge').textContent = `${curW} \u00D7 ${H}`;
+    document.getElementById('stW').textContent = curW;
+    document.getElementById('stPct').textContent = ((100 * curW) / INIT_W).toFixed(0) + '%';
+    document.getElementById('stRem').textContent = INIT_W - curW;
+    document.getElementById('stCost').textContent = Math.round(nextCost).toLocaleString();
+    document.getElementById('eBadge').textContent = `Seam Cost: ${Math.round(nextCost)}`;
+  }
+
+  document.getElementById('btnCarve1').onclick = () => { removeOneSeam(); render(); };
+  document.getElementById('btnCarve25').onclick = () => { for (let i = 0; i < 25; i++) removeOneSeam(); render(); };
+  document.getElementById('btnAuto').onclick = (e) => {
+    autoCarving = !autoCarving;
+    e.target.classList.toggle('active', autoCarving);
+  };
+  document.getElementById('btnEnergy').onclick = (e) => {
+    showEnergy = !showEnergy;
+    e.target.classList.toggle('active', showEnergy);
+    document.getElementById('rightTitle').textContent = showEnergy
+      ? 'Live Sobel Gradient Energy Map (Gold = Min-Energy Seam)'
+      : 'Naive Uniform Squash (Same Width \u2014 Subjects Distorted!)';
+    render();
+  };
+  document.getElementById('sBalloons').onclick = () => {
+    scene = 'balloons';
+    document.getElementById('sBalloons').classList.add('active');
+    document.getElementById('sTower').classList.remove('active');
+    paintScene('balloons');
+  };
+  document.getElementById('sTower').onclick = () => {
+    scene = 'tower';
+    document.getElementById('sTower').classList.add('active');
+    document.getElementById('sBalloons').classList.remove('active');
+    paintScene('tower');
+  };
+  document.getElementById('btnReset').onclick = () => paintScene(scene);
+
+  paintScene('balloons');
+  let frame = 0;
+  function tick() {
+    if (autoCarving && curW > 108) {
+      if (frame % 3 === 0) { removeOneSeam(); render(); }
+      frame++;
+    } else if (autoCarving) {
+      autoCarving = false;
+      document.getElementById('btnAuto').classList.remove('active');
+    }
+    requestAnimationFrame(tick);
+  }
+  tick();
+})();
+</script>
+</body>
+</html>

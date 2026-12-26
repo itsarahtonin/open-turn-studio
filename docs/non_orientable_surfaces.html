@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Non-Orientable Topology: Möbius Strip &amp; Klein Bottle</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #63b3ed;
+    --right: #34d399;
+    --left: #f87171;
+    --gold: #f6ad55;
+    --canvas-bg: #090c12;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #2563eb;
+      --right: #059669;
+      --left: #dc2626;
+      --gold: #d97706;
+      --canvas-bg: #101520;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  canvas {
+    width: 100%;
+    height: 278px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    cursor: grab;
+    touch-action: none;
+  }
+  canvas:active { cursor: grabbing; }
+  .footer {
+    margin-top: 7px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+  .badge.flipped {
+    background: color-mix(in srgb, var(--left) 24%, transparent);
+    color: var(--left);
+  }
+  .badge.normal {
+    background: color-mix(in srgb, var(--right) 20%, transparent);
+    color: var(--right);
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">Non-Orientable Topology: Möbius Strip &amp; Figure-8 Klein Bottle</div>
+      <div class="sub">Drag to orbit · watch the chiral walker's normal arrow &amp; handedness invert after 1 lap (2π) and restore at 4π</div>
+    </div>
+    <div class="btns">
+      <button id="btnMobius" class="active">Möbius (1 twist)</button>
+      <button id="btnKlein">Klein Bottle</button>
+      <button id="btnCyl">Cylinder (0 twists)</button>
+      <button id="btnPause">Pause Walk</button>
+    </div>
+  </div>
+
+  <canvas id="cv" width="756" height="278" aria-label="3D rotatable non-orientable surface with chiral walker"></canvas>
+
+  <div class="footer">
+    <span id="topoMeta">Möbius Strip · Sides: 1 · Boundary loops: 1 · Euler χ = 0 · Non-orientable</span>
+    <span class="badge normal" id="chirality">Lap 0.00 / 2 · Handedness: RIGHT (Original)</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const btnMobius = document.getElementById('btnMobius');
+  const btnKlein = document.getElementById('btnKlein');
+  const btnCyl = document.getElementById('btnCyl');
+  const btnPause = document.getElementById('btnPause');
+  const topoMeta = document.getElementById('topoMeta');
+  const chirality = document.getElementById('chirality');
+
+  const W = cv.width, H = cv.height;
+  let mode = 'mobius'; // 'mobius' | 'klein' | 'cylinder'
+  let rotX = 0.62, rotY = 0.45;
+  let dragging = false, lastX = 0, lastY = 0;
+  let uWalk = 0; // walks in [0, 4*PI)
+  let paused = false;
+  let visible = true;
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function surfacePoint(u, v) {
+    if (mode === 'mobius') {
+      // u in [0, 2pi), v in [-0.42, 0.42]
+      const R = 1.45;
+      const half = u * 0.5;
+      const r = R + v * Math.cos(half);
+      return [r * Math.cos(u), r * Math.sin(u), v * Math.sin(half)];
+    } else if (mode === 'cylinder') {
+      const R = 1.45;
+      return [R * Math.cos(u), R * Math.sin(u), v * 1.15];
+    } else {
+      // Figure-8 Klein bottle immersion in R^3: u in [0, 2pi), v in [0, 2pi)
+      const r = 1.65;
+      const half = u * 0.5;
+      const cH = Math.cos(half), sH = Math.sin(half);
+      const sv = Math.sin(v), s2v = Math.sin(2 * v) * 0.5;
+      const rad = r + cH * sv - sH * s2v;
+      return [
+        rad * Math.cos(u) * 0.72,
+        rad * Math.sin(u) * 0.72,
+        (sH * sv + cH * s2v) * 0.95
+      ];
+    }
+  }
+
+  function surfaceFrame(u, v) {
+    const eps = 1e-3;
+    const p = surfacePoint(u, v);
+    const pu = surfacePoint(u + eps, v);
+    const pv = surfacePoint(u, v + eps);
+    const tu = [pu[0] - p[0], pu[1] - p[1], pu[2] - p[2]];
+    const tv = [pv[0] - p[0], pv[1] - p[1], pv[2] - p[2]];
+    // Normalize tu, tv
+    const nu = Math.hypot(...tu) || 1;
+    const nv = Math.hypot(...tv) || 1;
+    const T = [tu[0] / nu, tu[1] / nu, tu[2] / nu];
+    const B0 = [tv[0] / nv, tv[1] / nv, tv[2] / nv];
+    // Cross product N = T x B0
+    const N = [
+      T[1] * B0[2] - T[2] * B0[1],
+      T[2] * B0[0] - T[0] * B0[2],
+      T[0] * B0[1] - T[1] * B0[0]
+    ];
+    const nn = Math.hypot(...N) || 1;
+    const nHat = [N[0] / nn, N[1] / nn, N[2] / nn];
+    // Orthonormal side vector S = nHat x T
+    const S = [
+      nHat[1] * T[2] - nHat[2] * T[1],
+      nHat[2] * T[0] - nHat[0] * T[2],
+      nHat[0] * T[1] - nHat[1] * T[0]
+    ];
+    return { p, T, S, N: nHat };
+  }
+
+  function rot3(p) {
+    // Rotate around Y then X
+    const cy = Math.cos(rotY), sy = Math.sin(rotY);
+    const x1 = p[0] * cy + p[2] * sy;
+    const z1 = -p[0] * sy + p[2] * cy;
+    const cx = Math.cos(rotX), sx = Math.sin(rotX);
+    const y2 = p[1] * cx - z1 * sx;
+    const z2 = p[1] * sx + z1 * cx;
+    return [x1, y2, z2];
+  }
+
+  function project(p3) {
+    const r = rot3(p3);
+    const fov = 4.6;
+    const s = (fov / (fov - r[2])) * 92;
+    return { x: W * 0.5 + r[0] * s, y: H * 0.52 - r[1] * s, z: r[2] };
+  }
+
+  function setMode(m) {
+    mode = m;
+    uWalk = 0;
+    btnMobius.classList.toggle('active', m === 'mobius');
+    btnKlein.classList.toggle('active', m === 'klein');
+    btnCyl.classList.toggle('active', m === 'cylinder');
+    if (m === 'mobius') {
+      topoMeta.textContent = 'Möbius Strip · Sides: 1 · Boundary loops: 1 · Euler χ = 0 · Non-orientable';
+    } else if (m === 'klein') {
+      topoMeta.textContent = 'Figure-8 Klein Bottle · Sides: 1 · Boundary loops: 0 (closed!) · Euler χ = 0 · Non-orientable';
+    } else {
+      topoMeta.textContent = 'Orientable Cylinder (control) · Sides: 2 · Boundary loops: 2 · Euler χ = 0 · Handedness preserved!';
+    }
+  }
+
+  function draw() {
+    ctx.fillStyle = '#090c12';
+    ctx.fillRect(0, 0, W, H);
+
+    // Build mesh quads
+    const NU = 48;
+    const NV = mode === 'klein' ? 22 : 10;
+    const vMin = mode === 'klein' ? 0 : -0.44;
+    const vMax = mode === 'klein' ? Math.PI * 2 : 0.44;
+    const quads = [];
+
+    for (let i = 0; i < NU; i++) {
+      const u0 = (i / NU) * Math.PI * 2;
+      const u1 = ((i + 1) / NU) * Math.PI * 2;
+      for (let j = 0; j < NV; j++) {
+        const v0 = vMin + (j / NV) * (vMax - vMin);
+        const v1 = vMin + ((j + 1) / NV) * (vMax - vMin);
+        const p00 = project(surfacePoint(u0, v0));
+        const p10 = project(surfacePoint(u1, v0));
+        const p11 = project(surfacePoint(u1, v1));
+        const p01 = project(surfacePoint(u0, v1));
+        const zAvg = (p00.z + p10.z + p11.z + p01.z) * 0.25;
+        const hue = mode === 'klein'
+          ? (195 + 55 * Math.sin(u0 + v0))
+          : (200 + 30 * (j / NV));
+        quads.push({ pts: [p00, p10, p11, p01], z: zAvg, hue, isEdge: (mode !== 'klein' && (j === 0 || j === NV - 1)) });
+      }
+    }
+
+    // Painter's sort back-to-front
+    quads.sort((a, b) => a.z - b.z);
+    for (const q of quads) {
+      const shade = Math.max(0.22, Math.min(0.95, 0.56 + q.z * 0.22));
+      ctx.beginPath();
+      ctx.moveTo(q.pts[0].x, q.pts[0].y);
+      ctx.lineTo(q.pts[1].x, q.pts[1].y);
+      ctx.lineTo(q.pts[2].x, q.pts[2].y);
+      ctx.lineTo(q.pts[3].x, q.pts[3].y);
+      ctx.closePath();
+      const alpha = mode === 'klein' ? 0.32 : 0.52;
+      ctx.fillStyle = `hsla(${q.hue.toFixed(0)}, 62%, ${(shade * 52).toFixed(0)}%, ${alpha})`;
+      ctx.fill();
+      ctx.strokeStyle = q.isEdge
+        ? 'rgba(246, 173, 85, 0.55)'
+        : 'rgba(130, 170, 230, 0.16)';
+      ctx.lineWidth = q.isEdge ? 1.4 : 0.7;
+      ctx.stroke();
+    }
+
+    // Draw starting gate ring at u = 0
+    const startP = surfacePoint(0, 0);
+    const startProj = project(startP);
+    ctx.strokeStyle = 'rgba(246, 173, 85, 0.85)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(startProj.x, startProj.y, 7, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Draw walker's trail along centerline v = 0
+    const trailSteps = 64;
+    ctx.beginPath();
+    for (let k = 0; k <= trailSteps; k++) {
+      const uk = (k / trailSteps) * uWalk;
+      const fr = surfaceFrame(uk, 0);
+      const pt = project([
+        fr.p[0] + fr.N[0] * 0.05,
+        fr.p[1] + fr.N[1] * 0.05,
+        fr.p[2] + fr.N[2] * 0.05
+      ]);
+      if (k === 0) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y);
+    }
+    ctx.strokeStyle = 'rgba(255, 210, 120, 0.7)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Chiral walker at uWalk along v = 0:
+    // Because surfacePoint(u, 0) uses half-angle u/2 for Mobius & Klein,
+    // surfaceFrame(uWalk, 0) AUTOMATICALLY tracks continuous parallel transport across [0, 4pi]!
+    const fr = surfaceFrame(uWalk, 0);
+    const lift = 0.08;
+    const base = [
+      fr.p[0] + fr.N[0] * lift,
+      fr.p[1] + fr.N[1] * lift,
+      fr.p[2] + fr.N[2] * lift
+    ];
+    const nose = [base[0] + fr.T[0] * 0.28, base[1] + fr.T[1] * 0.28, base[2] + fr.T[2] * 0.28];
+    const wingR = [base[0] - fr.T[0] * 0.1 + fr.S[0] * 0.22, base[1] - fr.T[1] * 0.1 + fr.S[1] * 0.22, base[2] - fr.T[2] * 0.1 + fr.S[2] * 0.22];
+    const wingL = [base[0] - fr.T[0] * 0.1 - fr.S[0] * 0.22, base[1] - fr.T[1] * 0.1 - fr.S[1] * 0.22, base[2] - fr.T[2] * 0.1 - fr.S[2] * 0.22];
+    const normTip = [base[0] + fr.N[0] * 0.42, base[1] + fr.N[1] * 0.42, base[2] + fr.N[2] * 0.42];
+
+    const pB = project(base), pN = project(nose), pR = project(wingR), pL = project(wingL), pUp = project(normTip);
+
+    // Chiral body (green right wing, coral left wing)
+    ctx.beginPath();
+    ctx.moveTo(pN.x, pN.y); ctx.lineTo(pR.x, pR.y); ctx.lineTo(pB.x, pB.y); ctx.closePath();
+    ctx.fillStyle = '#34d399';
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(pN.x, pN.y); ctx.lineTo(pL.x, pL.y); ctx.lineTo(pB.x, pB.y); ctx.closePath();
+    ctx.fillStyle = '#f87171';
+    ctx.fill();
+
+    // Surface normal arrow
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(pB.x, pB.y);
+    ctx.lineTo(pUp.x, pUp.y);
+    ctx.stroke();
+    ctx.fillStyle = '#fde047';
+    ctx.beginPath();
+    ctx.arc(pUp.x, pUp.y, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Legend top-left
+    ctx.font = '10.5px system-ui, sans-serif';
+    ctx.fillStyle = '#fde047'; ctx.fillText('● Yellow = Surface Normal (N)', 12, 18);
+    ctx.fillStyle = '#34d399'; ctx.fillText('▲ Green = Right Wing', 12, 33);
+    ctx.fillStyle = '#f87171'; ctx.fillText('▲ Coral = Left Wing', 12, 48);
+
+    // Chirality indicator
+    const laps = uWalk / (Math.PI * 2);
+    const isFlipped = (mode !== 'cylinder') && (laps >= 1.0);
+    chirality.className = 'badge ' + (isFlipped ? 'flipped' : 'normal');
+    if (mode === 'cylinder') {
+      chirality.textContent = `Lap ${laps.toFixed(2)} / 2 · Handedness: ORIGINAL (Preserved!)`;
+    } else {
+      chirality.textContent = isFlipped
+        ? `Lap ${laps.toFixed(2)} / 2 · MIRROR-REVERSED (Normal Flipped 180°!)`
+        : `Lap ${laps.toFixed(2)} / 2 · Handedness: ORIGINAL (Pass 1.00 to invert!)`;
+    }
+  }
+
+  cv.addEventListener('pointerdown', (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
+  window.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    rotY += (e.clientX - lastX) * 0.008;
+    rotX = Math.max(-1.4, Math.min(1.4, rotX + (e.clientY - lastY) * 0.008));
+    lastX = e.clientX; lastY = e.clientY;
+    draw();
+  });
+  window.addEventListener('pointerup', () => { dragging = false; });
+
+  btnMobius.addEventListener('click', () => { setMode('mobius'); draw(); });
+  btnKlein.addEventListener('click', () => { setMode('klein'); draw(); });
+  btnCyl.addEventListener('click', () => { setMode('cylinder'); draw(); });
+  btnPause.addEventListener('click', () => {
+    paused = !paused;
+    btnPause.textContent = paused ? 'Resume Walk' : 'Pause Walk';
+    btnPause.classList.toggle('active', paused);
+  });
+
+  let lastT = performance.now();
+  function tick(now) {
+    const dt = Math.min(0.05, (now - lastT) / 1000);
+    lastT = now;
+    if (visible && !paused && !reducedMotion) {
+      uWalk = (uWalk + dt * 0.95) % (Math.PI * 4);
+      if (!dragging) rotY += dt * 0.22;
+      draw();
+    }
+    requestAnimationFrame(tick);
+  }
+
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; }).observe(cv);
+  }
+
+  setMode('mobius');
+  draw();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

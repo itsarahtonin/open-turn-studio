@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 1,480 - 1D d'Alembert Wave Splitting &amp; Plucked-String Harmonics Studio</title>
+<style>
+  :root { --bg:#060a14; --panel:#0e172a; --border:#243554; --cyan:#22d3ee; --gold:#fbbf24; --rose:#fb7185; --mint:#34d399; --text:#e2e8f0; --muted:#94a3b8; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:radial-gradient(circle at 25% 10%, #14243e, var(--bg) 65%); color:var(--text); font-family:'Segoe UI',system-ui,sans-serif; padding:18px; min-height:100vh; }
+  .wrap { max-width:1160px; margin:0 auto; display:flex; flex-direction:column; gap:14px; }
+  header { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:16px 20px; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; }
+  h1 { font-size:21px; color:var(--cyan); }
+  .sub { font-size:13px; color:var(--muted); margin-top:3px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px; display:flex; flex-direction:column; gap:10px; }
+  canvas { width:100%; border-radius:10px; background:#040811; border:1px solid #1e2d48; display:block; cursor:pointer; }
+  .controls { display:flex; flex-wrap:wrap; gap:10px; align-items:center; font-size:12px; color:var(--muted); }
+  button { background:#182742; color:var(--text); border:1px solid #354c73; border-radius:8px; padding:6px 12px; font-size:12px; font-weight:600; cursor:pointer; }
+  button.primary { background:linear-gradient(135deg,#0284c7,#22d3ee); color:#040811; border-color:#67e8f9; }
+  button:hover { border-color:var(--gold); }
+  .mono { font-family:ui-monospace,Consolas,monospace; font-size:12px; color:var(--mint); background:#070d19; border:1px solid #1e2d48; border-radius:8px; padding:9px 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>1D Wave Equation: d'Alembert Splitting, Reflections &amp; Normal Harmonics</h1>
+      <div class="sub">Act 1,480 | Click Anywhere Along the String to Pluck a Wave Pulse, Toggle Fixed (Inverted) vs. Free (Upright) Endpoints &amp; Inspect Energy Partition</div>
+    </div>
+    <div style="font-size:12px;color:var(--gold);font-weight:700;">u_tt = c^2 u_xx | E = K + U = const</div>
+  </header>
+
+  <div class="card">
+    <canvas id="wCanvas" width="1100" height="360"></canvas>
+    <div class="controls">
+      <button class="primary" id="btnGauss">Gaussian Pulse</button>
+      <button id="btnPluck">Triangular Guitar Pluck</button>
+      <button id="btnDual">Dual Collision Pulses</button>
+      <button id="btnMode3">Standing Mode n=3</button>
+      <button id="btnBC">BC: Fixed (Dirichlet)</button>
+      <button id="btnPause">Pause / Play</button>
+    </div>
+    <div class="mono" id="readout">Running symplectic Velocity-Verlet...</div>
+  </div>
+</div>
+
+<script>
+(function() {
+  const N = 220;
+  const dx = 1 / (N - 1);
+  const c = 1.0;
+  const dt = 0.42 * dx / c; // CFL = 0.42 < 1.0 -> exact symplectic stability!
+
+  const canvas = document.getElementById('wCanvas');
+  const ctx = canvas.getContext('2d');
+  const readout = document.getElementById('readout');
+  const btnBC = document.getElementById('btnBC');
+
+  let u = new Float64Array(N), v = new Float64Array(N), a = new Float64Array(N);
+  let fixedBC = true, paused = false;
+
+  function applyBC(arr) {
+    if (fixedBC) { arr[0] = 0; arr[N - 1] = 0; }
+    else { arr[0] = arr[1]; arr[N - 1] = arr[N - 2]; }
+  }
+
+  function computeAccel() {
+    const inv = (c * c) / (dx * dx);
+    for (let i = 1; i < N - 1; i++) a[i] = inv * (u[i + 1] - 2 * u[i] + u[i - 1]);
+    a[0] = fixedBC ? 0 : inv * 2 * (u[1] - u[0]);
+    a[N - 1] = fixedBC ? 0 : inv * 2 * (u[N - 2] - u[N - 1]);
+  }
+
+  function setGaussian(center) {
+    for (let i = 0; i < N; i++) {
+      const x = i * dx;
+      u[i] = 0.9 * Math.exp(-320 * (x - center) * (x - center));
+      v[i] = 0;
+    }
+    applyBC(u); computeAccel();
+  }
+
+  function setPluck(pos) {
+    for (let i = 0; i < N; i++) {
+      const x = i * dx;
+      u[i] = x < pos ? (x / pos) * 0.85 : ((1 - x) / (1 - pos)) * 0.85;
+      v[i] = 0;
+    }
+    applyBC(u); computeAccel();
+  }
+
+  function setDual() {
+    for (let i = 0; i < N; i++) {
+      const x = i * dx;
+      u[i] = 0.75 * Math.exp(-380 * (x - 0.25) * (x - 0.25)) + 0.75 * Math.exp(-380 * (x - 0.75) * (x - 0.75));
+      v[i] = 0;
+    }
+    applyBC(u); computeAccel();
+  }
+
+  function setMode3() {
+    for (let i = 0; i < N; i++) {
+      const x = i * dx;
+      u[i] = 0.8 * Math.sin(3 * Math.PI * x);
+      v[i] = 0;
+    }
+    applyBC(u); computeAccel();
+  }
+
+  function stepVerlet() {
+    for (let i = 0; i < N; i++) v[i] += 0.5 * dt * a[i];
+    for (let i = 0; i < N; i++) u[i] += dt * v[i];
+    applyBC(u);
+    computeAccel();
+    for (let i = 0; i < N; i++) v[i] += 0.5 * dt * a[i];
+    if (fixedBC) { v[0] = 0; v[N - 1] = 0; }
+  }
+
+  function render() {
+    if (!paused) { for (let s = 0; s < 3; s++) stepVerlet(); }
+    const W = canvas.width, H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
+    const midY = 165;
+
+    // Reference axis
+    ctx.strokeStyle = '#1e2d48';
+    ctx.beginPath(); ctx.moveTo(24, midY); ctx.lineTo(W - 24, midY); ctx.stroke();
+
+    // Compute kinetic & potential energy
+    let K = 0, U = 0;
+    for (let i = 0; i < N - 1; i++) {
+      K += 0.5 * v[i] * v[i] * dx;
+      const ux = (u[i + 1] - u[i]) / dx;
+      U += 0.5 * c * c * ux * ux * dx;
+    }
+    const E = K + U;
+
+    // Draw wave string with velocity color tint
+    ctx.strokeStyle = '#22d3ee';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let i = 0; i < N; i++) {
+      const px = 24 + (i / (N - 1)) * (W - 48);
+      const py = midY - u[i] * 115;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+
+    // Endpoints markers
+    [24, W - 24].forEach(function(ex, idx) {
+      const ey = midY - (idx === 0 ? u[0] : u[N - 1]) * 115;
+      ctx.beginPath();
+      ctx.arc(ex, ey, 6, 0, Math.PI * 2);
+      ctx.fillStyle = fixedBC ? '#fb7185' : '#34d399';
+      ctx.fill();
+    });
+
+    // Live Fourier sine-mode bars (modes 1..12) at bottom
+    const barBase = H - 24;
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '11px monospace';
+    ctx.fillText('Harmonic Amplitudes (Modes 1..12):', 26, barBase - 54);
+    for (let m = 1; m <= 12; m++) {
+      let amp = 0;
+      for (let i = 0; i < N; i++) amp += u[i] * Math.sin(m * Math.PI * i * dx) * dx * 2;
+      const h = Math.min(48, Math.abs(amp) * 60);
+      const bx = 260 + (m - 1) * 58;
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(bx, barBase - h, 30, h);
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText('n=' + m, bx + 4, barBase + 14);
+    }
+
+    readout.textContent =
+      'BC: ' + (fixedBC ? 'Fixed (Phase-Inverting)' : 'Free (Phase-Preserving)') + ' | ' +
+      'Kinetic K = ' + K.toFixed(4) + ' | Potential U = ' + U.toFixed(4) + ' | Total E = ' + E.toFixed(5);
+
+    requestAnimationFrame(render);
+  }
+
+  canvas.addEventListener('click', function(ev) {
+    const r = canvas.getBoundingClientRect();
+    const xFrac = Math.max(0.08, Math.min(0.92, ((ev.clientX - r.left) * (canvas.width / r.width) - 24) / (canvas.width - 48)));
+    setGaussian(xFrac);
+  });
+
+  document.getElementById('btnGauss').addEventListener('click', function() { setGaussian(0.5); });
+  document.getElementById('btnPluck').addEventListener('click', function() { setPluck(0.28); });
+  document.getElementById('btnDual').addEventListener('click', setDual);
+  document.getElementById('btnMode3').addEventListener('click', setMode3);
+  btnBC.addEventListener('click', function() {
+    fixedBC = !fixedBC;
+    btnBC.textContent = fixedBC ? 'BC: Fixed (Dirichlet)' : 'BC: Free (Neumann)';
+  });
+  document.getElementById('btnPause').addEventListener('click', function() { paused = !paused; });
+
+  setGaussian(0.5);
+  render();
+})();
+</script>
+</body>
+</html>

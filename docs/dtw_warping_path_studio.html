@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 927 — Dynamic Time Warping (DTW) &amp; LB_Keogh Studio</title>
+<style>
+  :root {
+    --bg: #080c15;
+    --panel: #111827;
+    --border: #23304a;
+    --text: #e6edf7;
+    --muted: #93a4c3;
+    --q: #38bdf8;
+    --c: #f59e0b;
+    --path: #10b981;
+    --env: #a78bfa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: radial-gradient(circle at 20% 0%, #15223b 0%, var(--bg) 68%);
+    color: var(--text);
+    padding: 16px 20px 26px;
+  }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+    gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px;
+  }
+  h1 { margin: 0; font-size: 1.3rem; }
+  .sub { color: var(--muted); font-size: 0.85rem; }
+  .grid { display: grid; grid-template-columns: 1.15fr 0.85fr; gap: 14px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 13px;
+    box-shadow: 0 10px 26px rgba(0,0,0,0.36);
+  }
+  .card h2 {
+    margin: 0 0 9px; font-size: 0.93rem; color: #c7d6f0;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  canvas { width: 100%; display: block; border-radius: 8px; background: #070b13; border: 1px solid #1d2940; }
+  .controls { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; font-size: 0.82rem; color: var(--muted); }
+  .ctrl { display: flex; flex-direction: column; gap: 3px; min-width: 120px; flex: 1; }
+  .ctrl label { display: flex; justify-content: space-between; }
+  .val { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  input[type=range] { accent-color: var(--path); cursor: pointer; }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 9px; }
+  button {
+    background: #1a243a; color: var(--text); border: 1px solid #304266; border-radius: 7px;
+    padding: 5px 10px; font-size: 0.8rem; cursor: pointer;
+  }
+  button.active { background: #103c36; border-color: var(--path); color: #a7f3d0; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
+  .sbox {
+    background: #0c1220; border: 1px solid #1e2a42; border-radius: 8px; padding: 8px 10px;
+    font-variant-numeric: tabular-nums;
+  }
+  .stitle { font-size: 0.72rem; font-weight: 700; color: var(--muted); margin-bottom: 3px; }
+  .sval { font-size: 0.9rem; font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act 927 — Dynamic Time Warping (DTW), Sakoe–Chiba Band &amp; LB<sub>Keogh</sub> Studio</h1>
+    <div class="sub">Stretch or shift waveform C(t) nonlinearly against Q(t) — watch DTW elastic ribbons snap peaks into alignment while Euclidean distance explodes!</div>
+  </div>
+  <div class="sub" id="boundCheck">LB_Keogh &le; DTW &le; Euclidean: EXACT</div>
+</header>
+
+<div class="grid">
+  <div class="card">
+    <h2>
+      <span>Time-Series Alignment Ribbons &amp; LB<sub>Keogh</sub> Envelope</span>
+      <span class="sub">Cyan = Q(t) &bull; Amber = Warped C(t)</span>
+    </h2>
+    <canvas id="waveCanvas" width="560" height="320"></canvas>
+    <div class="btn-row">
+      <button id="prDouble" class="active">Twin Peak</button>
+      <button id="prDipole">Signed Dipole</button>
+      <button id="prChirp">Damped Chirp</button>
+      <button id="btnEnv" class="active">LB_Keogh Envelope: ON</button>
+    </div>
+    <div class="controls">
+      <div class="ctrl">
+        <label>Time Warp &alpha; <span class="val" id="aVal">1.65</span></label>
+        <input id="aSlider" type="range" min="0.45" max="2.40" step="0.05" value="1.65">
+      </div>
+      <div class="ctrl">
+        <label>Phase Shift <span class="val" id="sVal">+0.08</span></label>
+        <input id="sSlider" type="range" min="-0.16" max="0.16" step="0.01" value="0.08">
+      </div>
+      <div class="ctrl">
+        <label>Sakoe–Chiba w <span class="val" id="wVal">10</span></label>
+        <input id="wSlider" type="range" min="0" max="36" step="1" value="10">
+      </div>
+    </div>
+    <div class="stats">
+      <div class="sbox"><div class="stitle">EUCLIDEAN L2</div><div class="sval" id="stEuc" style="color:var(--c)">—</div></div>
+      <div class="sbox"><div class="stitle">EXACT DTW(w)</div><div class="sval" id="stDtw" style="color:var(--path)">—</div></div>
+      <div class="sbox"><div class="stitle">LB_KEOGH BOUND</div><div class="sval" id="stLb" style="color:var(--env)">—</div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>
+      <span>Accumulated Cost Matrix D(i, j) &amp; Optimal Path</span>
+      <span class="sub" id="pathLen">Path len: —</span>
+    </h2>
+    <canvas id="matCanvas" width="380" height="380"></canvas>
+  </div>
+</div>
+
+<script>
+(() => {
+  const wCan = document.getElementById("waveCanvas");
+  const wCtx = wCan.getContext("2d");
+  const mCan = document.getElementById("matCanvas");
+  const mCtx = mCan.getContext("2d");
+
+  const N = 48;
+  const st = { preset: "double", alpha: 1.65, shift: 0.08, band: 10, showEnv: true };
+
+  function evalShape(tau) {
+    if (st.preset === "double") {
+      return 1.5 * Math.exp(-Math.pow((tau - 0.30) / 0.07, 2)) + 1.5 * Math.exp(-Math.pow((tau - 0.70) / 0.07, 2));
+    }
+    if (st.preset === "dipole") {
+      return 1.7 * Math.exp(-Math.pow((tau - 0.34) / 0.08, 2)) - 1.7 * Math.exp(-Math.pow((tau - 0.66) / 0.08, 2));
+    }
+    return 1.6 * Math.exp(-2.8 * tau) * Math.sin(2 * Math.PI * (2.2 * tau + 2.5 * tau * tau));
+  }
+
+  function zNorm(arr) {
+    const mu = arr.reduce((a, b) => a + b, 0) / arr.length;
+    const sd = Math.sqrt(arr.reduce((a, b) => a + (b - mu) * (b - mu), 0) / arr.length) || 1;
+    return arr.map(v => (v - mu) / sd);
+  }
+
+  function buildPair() {
+    const Q = [], C = [];
+    for (let i = 0; i < N; i++) {
+      const t = i / (N - 1);
+      Q.push(evalShape(t));
+      const tau = Math.max(0, Math.min(1, Math.pow(t, st.alpha) + st.shift * Math.sin(Math.PI * t)));
+      C.push(evalShape(tau));
+    }
+    return [zNorm(Q), zNorm(C)];
+  }
+
+  function solveDTW(Q, C, w) {
+    const INF = 1e18;
+    const dp = Array.from({ length: N }, () => new Float64Array(N).fill(INF));
+    const prev = Array.from({ length: N }, () => new Int8Array(N).fill(-1));
+    dp[0][0] = (Q[0] - C[0]) ** 2;
+    for (let i = 0; i < N; i++) {
+      const j0 = Math.max(0, i - w), j1 = Math.min(N - 1, i + w);
+      for (let j = j0; j <= j1; j++) {
+        if (i === 0 && j === 0) continue;
+        const cost = (Q[i] - C[j]) ** 2;
+        let best = INF, dir = -1;
+        if (i > 0 && j > 0 && dp[i - 1][j - 1] < best) { best = dp[i - 1][j - 1]; dir = 0; }
+        if (i > 0 && dp[i - 1][j] < best) { best = dp[i - 1][j]; dir = 1; }
+        if (j > 0 && dp[i][j - 1] < best) { best = dp[i][j - 1]; dir = 2; }
+        dp[i][j] = cost + best;
+        prev[i][j] = dir;
+      }
+    }
+    const path = [];
+    let i = N - 1, j = N - 1;
+    while (i >= 0 && j >= 0) {
+      path.push([i, j]);
+      const d = prev[i][j];
+      if (d === 0) { i--; j--; }
+      else if (d === 1) i--;
+      else if (d === 2) j--;
+      else break;
+    }
+    path.reverse();
+    return { dp, dist: Math.sqrt(dp[N - 1][N - 1]), path };
+  }
+
+  function render() {
+    const [Q, C] = buildPair();
+    const { dp, dist, path } = solveDTW(Q, C, st.band);
+
+    // Euclidean & LB_Keogh
+    let euc2 = 0, lb2 = 0;
+    const U = [], L = [];
+    for (let i = 0; i < N; i++) {
+      euc2 += (Q[i] - C[i]) ** 2;
+      let u = -1e9, l = 1e9;
+      for (let j = Math.max(0, i - st.band); j <= Math.min(N - 1, i + st.band); j++) {
+        if (Q[j] > u) u = Q[j]; if (Q[j] < l) l = Q[j];
+      }
+      U.push(u); L.push(l);
+      if (C[i] > u) lb2 += (C[i] - u) ** 2;
+      else if (C[i] < l) lb2 += (l - C[i]) ** 2;
+    }
+    const euc = Math.sqrt(euc2), lb = Math.sqrt(lb2);
+
+    // Draw waveforms & elastic alignment ribbons
+    const W = wCan.width, H = wCan.height;
+    wCtx.clearRect(0, 0, W, H);
+    const pad = { l: 24, r: 24, t: 22, b: 22 };
+    const pw = W - pad.l - pad.r;
+    const mapX = i => pad.l + (i / (N - 1)) * pw;
+    const mapYTop = v => pad.t + 68 - v * 26;
+    const mapYBot = v => H - pad.b - 68 - v * 26;
+
+    // LB_Keogh shaded envelope around top wave Q
+    if (st.showEnv) {
+      wCtx.beginPath();
+      for (let i = 0; i < N; i++) {
+        const x = mapX(i), y = mapYTop(U[i]);
+        if (i === 0) wCtx.moveTo(x, y); else wCtx.lineTo(x, y);
+      }
+      for (let i = N - 1; i >= 0; i--) wCtx.lineTo(mapX(i), mapYTop(L[i]));
+      wCtx.closePath();
+      wCtx.fillStyle = "rgba(167, 139, 250, 0.16)";
+      wCtx.fill();
+      wCtx.strokeStyle = "rgba(167, 139, 250, 0.45)";
+      wCtx.lineWidth = 1;
+      wCtx.stroke();
+    }
+
+    // Alignment ribbons between Q[i] and C[j]
+    wCtx.strokeStyle = "rgba(16, 185, 129, 0.34)";
+    wCtx.lineWidth = 1.2;
+    for (let k = 0; k < path.length; k += 2) {
+      const [i, j] = path[k];
+      wCtx.beginPath();
+      wCtx.moveTo(mapX(i), mapYTop(Q[i]));
+      wCtx.lineTo(mapX(j), mapYBot(C[j]));
+      wCtx.stroke();
+    }
+
+    function drawWave(arr, yFn, col) {
+      wCtx.strokeStyle = col; wCtx.lineWidth = 2.6;
+      wCtx.beginPath();
+      for (let i = 0; i < N; i++) {
+        const x = mapX(i), y = yFn(arr[i]);
+        if (i === 0) wCtx.moveTo(x, y); else wCtx.lineTo(x, y);
+      }
+      wCtx.stroke();
+    }
+    drawWave(Q, mapYTop, "#38bdf8");
+    drawWave(C, mapYBot, "#f59e0b");
+
+    // Draw NxN cost matrix with Sakoe-Chiba corridor & glowing path
+    const mw = mCan.width, mh = mCan.height;
+    mCtx.clearRect(0, 0, mw, mh);
+    const cellW = mw / N, cellH = mh / N;
+    let maxD = 1e-6;
+    for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+      if (dp[i][j] < 1e12 && dp[i][j] > maxD) maxD = dp[i][j];
+    }
+    for (let i = 0; i < N; i++) {
+      for (let j = 0; j < N; j++) {
+        const v = dp[i][j];
+        if (v > 1e12) {
+          mCtx.fillStyle = "#080c15";
+        } else {
+          const t = Math.pow(v / maxD, 0.42);
+          const r = (18 + 210 * t) | 0;
+          const g = (30 + 60 * (1 - Math.abs(t - 0.5) * 2)) | 0;
+          const b = (65 + 150 * (1 - t)) | 0;
+          mCtx.fillStyle = `rgb(${r},${g},${b})`;
+        }
+        mCtx.fillRect(j * cellW, (N - 1 - i) * cellH, Math.ceil(cellW), Math.ceil(cellH));
+      }
+    }
+    // Optimal warping path
+    mCtx.strokeStyle = "#10b981";
+    mCtx.lineWidth = 3;
+    mCtx.beginPath();
+    for (let k = 0; k < path.length; k++) {
+      const [i, j] = path[k];
+      const px = (j + 0.5) * cellW, py = (N - 1 - i + 0.5) * cellH;
+      if (k === 0) mCtx.moveTo(px, py); else mCtx.lineTo(px, py);
+    }
+    mCtx.stroke();
+
+    document.getElementById("stEuc").textContent = euc.toFixed(3);
+    document.getElementById("stDtw").textContent = dist.toFixed(3);
+    document.getElementById("stLb").textContent = lb.toFixed(3);
+    document.getElementById("pathLen").textContent = `Path len: ${path.length} (vs ${N} diag)`;
+    document.getElementById("boundCheck").textContent =
+      `LB (${lb.toFixed(2)}) ≤ DTW (${dist.toFixed(2)}) ≤ Euc (${euc.toFixed(2)}): ${lb <= dist + 1e-9 && dist <= euc + 1e-9 ? "EXACT" : "CHECK"}`;
+  }
+
+  function setPreset(p, btnId) {
+    st.preset = p;
+    ["prDouble", "prDipole", "prChirp"].forEach(id =>
+      document.getElementById(id).classList.toggle("active", id === btnId)
+    );
+    render();
+  }
+  document.getElementById("prDouble").onclick = () => setPreset("double", "prDouble");
+  document.getElementById("prDipole").onclick = () => setPreset("dipole", "prDipole");
+  document.getElementById("prChirp").onclick = () => setPreset("chirp", "prChirp");
+  document.getElementById("btnEnv").onclick = () => {
+    st.showEnv = !st.showEnv;
+    const b = document.getElementById("btnEnv");
+    b.textContent = "LB_Keogh Envelope: " + (st.showEnv ? "ON" : "OFF");
+    b.classList.toggle("active", st.showEnv);
+    render();
+  };
+  document.getElementById("aSlider").addEventListener("input", e => {
+    st.alpha = parseFloat(e.target.value);
+    document.getElementById("aVal").textContent = st.alpha.toFixed(2);
+    render();
+  });
+  document.getElementById("sSlider").addEventListener("input", e => {
+    st.shift = parseFloat(e.target.value);
+    document.getElementById("sVal").textContent = (st.shift >= 0 ? "+" : "") + st.shift.toFixed(2);
+    render();
+  });
+  document.getElementById("wSlider").addEventListener("input", e => {
+    st.band = parseInt(e.target.value, 10);
+    document.getElementById("wVal").textContent = String(st.band);
+    render();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

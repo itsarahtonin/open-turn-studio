@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DCCLII (752) — Interior-Point Central Path vs. Simplex Vertex Walk</title>
+<style>
+  :root {
+    --bg: #070c18;
+    --panel: #10192d;
+    --border: #24355a;
+    --text: #e8eefc;
+    --muted: #8fa2c9;
+    --ipm: #34d399;
+    --simp: #fb7185;
+    --obj: #facc15;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 18px;
+    background: radial-gradient(circle at 20% 0%, #162547 0%, #070c18 65%);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, sans-serif;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    gap: 10px; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--border);
+  }
+  h1 { margin: 0; font-size: 1.32rem; }
+  .sub { font-size: 0.83rem; color: var(--muted); margin-top: 3px; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
+  button {
+    background: #1a2947; color: var(--text); border: 1px solid #354c7c;
+    padding: 7px 12px; border-radius: 8px; font-size: 0.82rem; font-weight: 600; cursor: pointer;
+  }
+  button.active { background: linear-gradient(135deg, #059669, #10b981); border-color: #6ee7b7; color: #052e16; }
+
+  .grid { display: grid; grid-template-columns: 1.5fr 1fr; gap: 14px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
+  .ptitle {
+    font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.07em; color: var(--muted);
+    margin: 0 0 8px 0; display: flex; justify-content: space-between; align-items: center;
+  }
+  canvas { width: 100%; display: block; border-radius: 8px; background: #050912; border: 1px solid #1d2c4a; }
+  .ctrl { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; font-size: 0.82rem; color: var(--muted); }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  input[type=range] { flex: 1; accent-color: #34d399; }
+  .card {
+    background: #0b1324; border: 1px solid #203152; border-radius: 8px; padding: 10px 12px;
+    font-size: 0.81rem; line-height: 1.5; margin-top: 10px; color: #cbd5e1;
+  }
+  .card strong { color: #fff; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act DCCLII (752) &mdash; Interior-Point Central Path vs. Simplex Vertex Walk</h1>
+      <div class="sub">Logarithmic barrier potential <code>&Phi;<sub>&mu;</sub>(x) = c<sup>T</sup>x &minus; &mu;&sum; ln(b<sub>i</sub> &minus; a<sub>i</sub><sup>T</sup>x)</code> cutting straight through the feasible interior as &mu; &rarr; 0</div>
+    </div>
+    <div class="toolbar" id="polyBtns">
+      <button class="active" data-p="oct">8-Facet Polytope</button>
+      <button data-p="km">2D Klee&ndash;Minty Trap</button>
+      <button data-p="gem">Asymmetric Jewel</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="panel">
+      <div class="ptitle">
+        <span>Feasible Polytope, Log-Barrier Contours &amp; Optimization Paths</span>
+        <span id="optReadout" style="color:#facc15;font-weight:700;">&mdash;</span>
+      </div>
+      <canvas id="lpCanvas" width="640" height="500"></canvas>
+    </div>
+
+    <div class="panel">
+      <div class="ptitle"><span>Objective Direction &amp; Barrier Parameter &mu;</span></div>
+      <div class="ctrl">
+        <div class="row">
+          <span>Minimize Direction &theta;:</span>
+          <input type="range" id="slAng" min="0" max="360" step="1" value="235">
+          <span id="valAng">235&deg;</span>
+        </div>
+        <div class="row">
+          <span>Barrier Weight &mu; (10<sup>k</sup>):</span>
+          <input type="range" id="slMu" min="-3.2" max="1.2" step="0.05" value="-0.8">
+          <span id="valMu">0.16</span>
+        </div>
+        <div class="row">
+          <label><input type="checkbox" id="chkCont" checked> Show Barrier Iso-Contours</label>
+          <label><input type="checkbox" id="chkSimp" checked> Show Simplex Boundary Walk</label>
+        </div>
+      </div>
+
+      <div class="card" id="statCard"></div>
+      <div class="card">
+        <strong>Two Worlds of Linear Programming:</strong><br>
+        <span style="color:#fb7185"><strong>&bull; Simplex (Dantzig 1947):</strong></span> Walks strictly along boundary edges from vertex to vertex. Usually blazingly fast, yet on deformed <em>Klee&ndash;Minty</em> cubes it visits all <code>2<sup>d</sup>&minus;1</code> corners (`4,095` pivots at `d=12`)!<br>
+        <span style="color:#34d399"><strong>&bull; Interior-Point (Karmarkar / Mehrotra):</strong></span> Starts at the analytic center (<code>&mu; &rarr; &infin;</code>) where barrier repulsion balances all walls, then tracks the smooth <strong>Central Path</strong> straight to the optimum in <code>O(&radic;d)</code> Newton steps (`19` iters at `d=12`!).
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('lpCanvas');
+  const ctx = cv.getContext('2d');
+  let polyKey = 'oct';
+
+  // Polygons defined by half-spaces a_i * x + b_i * y <= rhs_i (in world coords [-2.2, 2.2]^2)
+  function makePolygonHalfspaces(key) {
+    let verts = [];
+    if (key === 'oct') {
+      verts = [[-1.5,-0.6],[-0.5,-1.55],[0.9,-1.4],[1.65,-0.3],[1.35,1.0],[0.3,1.55],[-1.1,1.3],[-1.7,0.4]];
+    } else if (key === 'km') {
+      // 2D deformed Klee-Minty trapezoid (long narrow tilted wedge)
+      verts = [[-1.6,-1.3],[1.55,-1.3],[1.2,1.35],[-1.6,0.55]];
+    } else {
+      verts = [[-1.6,-1.1],[0.4,-1.55],[1.7,-0.4],[1.4,0.8],[0.5,1.55],[-0.8,1.35],[-1.65,0.2]];
+    }
+    // Ensure CCW order -> outward normals (dy, -dx)
+    const hs = [];
+    for (let i = 0; i < verts.length; i++) {
+      const a = verts[i], b = verts[(i + 1) % verts.length];
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const len = Math.hypot(dx, dy);
+      const nx = dy / len, ny = -dx / len;
+      const rhs = nx * a[0] + ny * a[1];
+      hs.push({ nx, ny, rhs });
+    }
+    return { verts, hs };
+  }
+
+  function barrierVal(x, y, cx, cy, mu, hs) {
+    let v = cx * x + cy * y;
+    for (const h of hs) {
+      const s = h.rhs - (h.nx * x + h.ny * y);
+      if (s <= 1e-9) return 1e18;
+      v -= mu * Math.log(s);
+    }
+    return v;
+  }
+
+  // Exact damped 2D Newton solver for min c^T x - mu * sum ln(s_i)
+  function solveBarrierCenter(cx, cy, mu, hs, start) {
+    let x = start[0], y = start[1];
+    for (let it = 0; it < 28; it++) {
+      let gx = cx, gy = cy;
+      let hxx = 0, hxy = 0, hyy = 0;
+      for (const h of hs) {
+        const s = h.rhs - (h.nx * x + h.ny * y);
+        const inv = 1 / Math.max(1e-12, s);
+        const inv2 = inv * inv;
+        gx += mu * h.nx * inv;
+        gy += mu * h.ny * inv;
+        hxx += mu * h.nx * h.nx * inv2;
+        hxy += mu * h.nx * h.ny * inv2;
+        hyy += mu * h.ny * h.ny * inv2;
+      }
+      const det = hxx * hyy - hxy * hxy;
+      if (det < 1e-18) break;
+      const dx = -(hyy * gx - hxy * gy) / det;
+      const dy = -(-hxy * gx + hxx * gy) / det;
+      if (Math.hypot(dx, dy) < 1e-9) break;
+      // Fraction-to-boundary backtracking
+      let step = 1.0;
+      const f0 = barrierVal(x, y, cx, cy, mu, hs);
+      for (let ls = 0; ls < 24; ls++) {
+        const nx = x + step * dx, ny = y + step * dy;
+        if (barrierVal(nx, ny, cx, cy, mu, hs) < f0) {
+          x = nx; y = ny; break;
+        }
+        step *= 0.5;
+      }
+    }
+    return [x, y];
+  }
+
+  function render() {
+    const { verts, hs } = makePolygonHalfspaces(polyKey);
+    const deg = parseFloat(document.getElementById('slAng').value);
+    const rad = deg * Math.PI / 180;
+    const cx = Math.cos(rad), cy = Math.sin(rad);
+    const logMu = parseFloat(document.getElementById('slMu').value);
+    const curMu = Math.pow(10, logMu);
+
+    document.getElementById('valAng').textContent = `${deg}°`;
+    document.getElementById('valMu').textContent = curMu < 0.01 ? curMu.toExponential(1) : curMu.toFixed(2);
+
+    // Analytic center (mu -> inf == c = 0, mu = 1)
+    const center = solveBarrierCenter(0, 0, 1.0, hs, [0, 0]);
+    // Trace full Central Path from mu = 100 -> 1e-4
+    const path = [center];
+    let pt = center;
+    const mus = [];
+    for (let k = 1.8; k >= -3.8; k -= 0.14) mus.push(Math.pow(10, k));
+    for (const m of mus) {
+      pt = solveBarrierCenter(cx, cy, m, hs, pt);
+      path.push(pt);
+    }
+    const curPt = solveBarrierCenter(cx, cy, curMu, hs, center);
+
+    // Exact optimal vertex & worst starting vertex for Simplex walk
+    let bestIdx = 0, worstIdx = 0;
+    let bestObj = 1e18, worstObj = -1e18;
+    verts.forEach((v, i) => {
+      const o = cx * v[0] + cy * v[1];
+      if (o < bestObj) { bestObj = o; bestIdx = i; }
+      if (o > worstObj) { worstObj = o; worstIdx = i; }
+    });
+
+    // Simplex boundary walk from worst vertex along decreasing edge
+    const simpPath = [worstIdx];
+    let curV = worstIdx;
+    for (let step = 0; step < verts.length; step++) {
+      if (curV === bestIdx) break;
+      const n1 = (curV + 1) % verts.length;
+      const n2 = (curV - 1 + verts.length) % verts.length;
+      const o1 = cx * verts[n1][0] + cy * verts[n1][1];
+      const o2 = cx * verts[n2][0] + cy * verts[n2][1];
+      const oc = cx * verts[curV][0] + cy * verts[curV][1];
+      // Take valid improving neighbor (for Klee-Minty demonstrate the longer improving chain!)
+      const cands = [];
+      if (o1 < oc - 1e-9) cands.push([n1, o1]);
+      if (o2 < oc - 1e-9) cands.push([n2, o2]);
+      if (!cands.length) break;
+      // Pick steeper or longer edge
+      cands.sort((a, b) => a[1] - b[1]);
+      curV = polyKey === 'km' && cands.length > 1 ? cands[1][0] : cands[0][0];
+      simpPath.push(curV);
+    }
+
+    const W = cv.width, H = cv.height;
+    ctx.clearRect(0, 0, W, H);
+    const scale = 128;
+    const toX = x => W / 2 + x * scale;
+    const toY = y => H / 2 - y * scale;
+
+    // 1. Barrier contour heatmap inside polygon
+    if (document.getElementById('chkCont').checked) {
+      const fMin = barrierVal(curPt[0], curPt[1], cx, cy, curMu, hs);
+      const stepPx = 5;
+      for (let py = 0; py < H; py += stepPx) {
+        for (let px = 0; px < W; px += stepPx) {
+          const wx = (px - W / 2) / scale, wy = (H / 2 - py) / scale;
+          const v = barrierVal(wx, wy, cx, cy, curMu, hs);
+          if (v > 1e12) continue;
+          const diff = Math.max(0, v - fMin);
+          const ring = Math.sin(Math.sqrt(diff) * 7.5);
+          const t = Math.exp(-diff * 0.45);
+          const alpha = 0.14 + 0.28 * t + (Math.abs(ring) > 0.94 ? 0.22 : 0);
+          ctx.fillStyle = `rgba(52, 211, 153, ${alpha.toFixed(3)})`;
+          ctx.fillRect(px, py, stepPx, stepPx);
+        }
+      }
+    }
+
+    // 2. Polygon outline
+    ctx.strokeStyle = '#60a5fa';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    verts.forEach((v, i) => { if (i === 0) ctx.moveTo(toX(v[0]), toY(v[1])); else ctx.lineTo(toX(v[0]), toY(v[1])); });
+    ctx.closePath();
+    ctx.stroke();
+
+    // 3. Simplex boundary walk (coral arrows)
+    if (document.getElementById('chkSimp').checked) {
+      ctx.strokeStyle = '#fb7185';
+      ctx.lineWidth = 3.2;
+      ctx.setLineDash([7, 4]);
+      ctx.beginPath();
+      simpPath.forEach((vi, i) => {
+        const v = verts[vi];
+        if (i === 0) ctx.moveTo(toX(v[0]), toY(v[1])); else ctx.lineTo(toX(v[0]), toY(v[1]));
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // 4. Smooth Central Path (emerald)
+    ctx.strokeStyle = '#34d399';
+    ctx.lineWidth = 3.0;
+    ctx.beginPath();
+    path.forEach((p, i) => { if (i === 0) ctx.moveTo(toX(p[0]), toY(p[1])); else ctx.lineTo(toX(p[0]), toY(p[1])); });
+    ctx.stroke();
+
+    // Vertices
+    verts.forEach((v, i) => {
+      ctx.fillStyle = i === bestIdx ? '#facc15' : '#94a3b8';
+      ctx.beginPath(); ctx.arc(toX(v[0]), toY(v[1]), i === bestIdx ? 7 : 4.5, 0, Math.PI * 2); ctx.fill();
+    });
+
+    // Analytic center & Current mu point
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath(); ctx.arc(toX(center[0]), toY(center[1]), 5.5, 0, Math.PI * 2); ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(toX(curPt[0]), toY(curPt[1]), 7.5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#34d399'; ctx.lineWidth = 2.8; ctx.stroke();
+
+    // Objective arrow (-c direction = improvement direction!)
+    const ox = 86, oy = 74;
+    ctx.strokeStyle = '#facc15'; ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox - cx * 40, oy + cy * 40); ctx.stroke();
+    ctx.fillStyle = '#facc15'; ctx.font = 'bold 11px Segoe UI, sans-serif';
+    ctx.fillText('−c (min)', ox - 24, oy - 44);
+
+    const curObj = cx * curPt[0] + cy * curPt[1];
+    const gap = Math.max(0, curObj - bestObj);
+    document.getElementById('optReadout').textContent = `Optimal Vertex #${bestIdx + 1} (Z* = ${bestObj.toFixed(3)})`;
+    document.getElementById('statCard').innerHTML =
+      `<strong>Current Barrier Point x(&mu; = ${curMu < 0.01 ? curMu.toExponential(1) : curMu.toFixed(2)}):</strong><br>` +
+      `x(&mu;) = (${curPt[0].toFixed(3)}, ${curPt[1].toFixed(3)})<br>` +
+      `Duality Gap c<sup>T</sup>x(&mu;) &minus; Z* = <strong style="color:#34d399">${gap.toFixed(4)}</strong> (exact theory &approx; m&middot;&mu; = ${(hs.length * curMu).toFixed(3)})<br>` +
+      `Simplex Boundary Hops: <strong style="color:#fb7185">${simpPath.length - 1}</strong>`;
+  }
+
+  document.querySelectorAll('#polyBtns button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#polyBtns button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      polyKey = btn.dataset.p;
+      render();
+    });
+  });
+  ['slAng', 'slMu', 'chkCont', 'chkSimp'].forEach(id => document.getElementById(id).addEventListener('input', render));
+  ['chkCont', 'chkSimp'].forEach(id => document.getElementById(id).addEventListener('change', render));
+
+  render();
+})();
+</script>
+</body>
+</html>

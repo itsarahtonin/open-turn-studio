@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CCCXII · Hamiltonian Monte Carlo (HMC) vs. Random-Walk Metropolis</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --panel: #101728;
+    --ink: #ecf0fc;
+    --muted: #93a3c0;
+    --border: #23314d;
+    --hmc: #34d399;
+    --rw: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 16px 18px 28px; }
+  h1 { margin: 0; font-size: 1.32rem; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin: 3px 0 12px; }
+  .bar {
+    display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; font-size: 0.84rem;
+  }
+  button {
+    font: inherit; padding: 6px 11px; border-radius: 8px;
+    border: 1px solid var(--border); background: #18233a; color: var(--ink);
+    cursor: pointer;
+  }
+  button.primary { background: var(--hmc); border-color: var(--hmc); color: #05160e; font-weight: 700; }
+  button:hover { border-color: var(--hmc); }
+  label.sl { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+  input[type="range"] { width: 88px; accent-color: var(--hmc); }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px; content-visibility: auto;
+  }
+  .card h2 { margin: 0 0 5px; font-size: 0.98rem; }
+  .hint { font-size: 0.8rem; color: var(--muted); margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+  canvas {
+    display: block; width: 100%; height: 420px;
+    border-radius: 8px; background: #050810; border: 1px solid var(--border);
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Hamiltonian Monte Carlo (HMC) vs. Random-Walk Metropolis · Banana Canyon Race</h1>
+  <p class="sub">Act CCCXII (312) · Target density x &sim; N(0,1), y|x &sim; N(x&sup2;, 0.2&sup2;) (exact E[y] = 1.000) — watch Symplectic Leapfrog HMC surf the curved valley while Random-Walk diffuses!</p>
+
+  <div class="bar">
+    <button id="btnReset" class="primary">Restart Race</button>
+    <button id="btnPause">Pause</button>
+    <button id="btnStep">Step +1 Proposal</button>
+    <label class="sl">HMC Leapfrog L <input id="lR" type="range" min="6" max="36" step="1" value="24" /><span id="lV">24</span></label>
+    <label class="sl">HMC Step &epsilon; <input id="eR" type="range" min="0.02" max="0.12" step="0.005" value="0.045" /><span id="eV">0.045</span></label>
+    <label class="sl">RWMH Step &sigma; <input id="sR" type="range" min="0.08" max="0.55" step="0.02" value="0.22" /><span id="sV">0.22</span></label>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2 style="color:var(--hmc)">Symplectic Leapfrog HMC</h2>
+      <div class="hint" id="stHmc">Samples: 0 &middot; Accept: 0% &middot; Mean y: 0.000 (exact 1.000)</div>
+      <canvas id="hmcCanvas"></canvas>
+    </div>
+    <div class="card">
+      <h2 style="color:var(--rw)">Random-Walk Metropolis-Hastings</h2>
+      <div class="hint" id="stRw">Samples: 0 &middot; Accept: 0% &middot; Mean y: 0.000 (exact 1.000)</div>
+      <canvas id="rwCanvas"></canvas>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const hmcCanvas = document.getElementById('hmcCanvas');
+  const rwCanvas = document.getElementById('rwCanvas');
+  const stHmc = document.getElementById('stHmc');
+  const stRw = document.getElementById('stRw');
+  const lR = document.getElementById('lR'), eR = document.getElementById('eR'), sR = document.getElementById('sR');
+  const lV = document.getElementById('lV'), eV = document.getElementById('eV'), sV = document.getElementById('sV');
+  const btnPause = document.getElementById('btnPause');
+
+  const SIG2 = 0.04;
+  const U = (x, y) => 0.5 * (x * x + ((y - x * x) ** 2) / SIG2);
+  const gradU = (x, y) => [x - (2 * x * (y - x * x)) / SIG2, (y - x * x) / SIG2];
+  function randn() {
+    let u = 0, v = 0;
+    while (u === 0) u = Math.random();
+    while (v === 0) v = Math.random();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  }
+
+  let hmcState, rwState, hmcSamples, rwSamples, lastArc, lastRwProp;
+  let hmcAcc, hmcTot, rwAcc, rwTot, hmcSumY, rwSumY;
+  let paused = false, isVisible = true, lastStepAt = 0;
+
+  // Pre-render smooth density contour backdrop onto an offscreen canvas!
+  const bgOff = document.createElement('canvas');
+  bgOff.width = 240; bgOff.height = 200;
+  function buildBackdrop() {
+    const octx = bgOff.getContext('2d');
+    const img = octx.createImageData(240, 200);
+    const d = img.data;
+    for (let py = 0; py < 200; py++) {
+      const y = 5.2 - (py / 199) * 6.0; // y in [-0.8, 5.2]
+      for (let px = 0; px < 240; px++) {
+        const x = -2.8 + (px / 239) * 5.6; // x in [-2.8, 2.8]
+        const dens = Math.exp(-U(x, y));
+        const p = (py * 240 + px) * 4;
+        d[p] = Math.min(255, 8 + dens * 46);
+        d[p + 1] = Math.min(255, 14 + dens * 86);
+        d[p + 2] = Math.min(255, 28 + dens * 155);
+        d[p + 3] = 255;
+      }
+    }
+    octx.putImageData(img, 0, 0);
+  }
+  buildBackdrop();
+
+  function resetRace() {
+    hmcState = [0.0, 0.0];
+    rwState = [0.0, 0.0];
+    hmcSamples = [[0.0, 0.0]];
+    rwSamples = [[0.0, 0.0]];
+    lastArc = [];
+    lastRwProp = null;
+    hmcAcc = hmcTot = rwAcc = rwTot = 0;
+    hmcSumY = rwSumY = 0;
+    renderBoth();
+  }
+
+  function stepOnce() {
+    // --- HMC Step ---
+    const L = parseInt(lR.value, 10);
+    const eps = parseFloat(eR.value);
+    let qx = hmcState[0], qy = hmcState[1];
+    let px = randn(), py = randn();
+    const H0 = U(qx, qy) + 0.5 * (px * px + py * py);
+    const arc = [[qx, qy]];
+
+    let [gx, gy] = gradU(qx, qy);
+    px -= 0.5 * eps * gx; py -= 0.5 * eps * gy;
+    for (let i = 0; i < L; i++) {
+      qx += eps * px; qy += eps * py;
+      arc.push([qx, qy]);
+      [gx, gy] = gradU(qx, qy);
+      if (i !== L - 1) { px -= eps * gx; py -= eps * gy; }
+    }
+    px -= 0.5 * eps * gx; py -= 0.5 * eps * gy;
+    const H1 = U(qx, qy) + 0.5 * (px * px + py * py);
+    const dH = H1 - H0;
+    hmcTot++;
+    if (dH <= 0 || Math.random() < Math.exp(-dH)) {
+      hmcState = [qx, qy];
+      hmcAcc++;
+    }
+    lastArc = arc;
+    hmcSamples.push(hmcState.slice());
+    if (hmcSamples.length > 600) hmcSamples.shift();
+    hmcSumY += hmcState[1];
+
+    // --- RWMH Step ---
+    const sig = parseFloat(sR.value);
+    const nx = rwState[0] + randn() * sig;
+    const ny = rwState[1] + randn() * sig;
+    const dU = U(nx, ny) - U(rwState[0], rwState[1]);
+    rwTot++;
+    lastRwProp = [rwState[0], rwState[1], nx, ny, dU <= 0 || Math.random() < Math.exp(-dU)];
+    if (lastRwProp[4]) {
+      rwState = [nx, ny];
+      rwAcc++;
+    }
+    rwSamples.push(rwState.slice());
+    if (rwSamples.length > 600) rwSamples.shift();
+    rwSumY += rwState[1];
+  }
+
+  function drawPanel(canvas, samples, curState, color, arc, rwProp) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = Math.max(280, canvas.clientWidth || 460);
+    const H = 420;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    ctx.drawImage(bgOff, 0, 0, W, H);
+    const toX = (x) => ((x + 2.8) / 5.6) * W;
+    const toY = (y) => ((5.2 - y) / 6.0) * H;
+
+    // Reference y = x^2 ridge curve
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    for (let i = 0; i <= 80; i++) {
+      const x = -2.3 + (i / 80) * 4.6;
+      const px = toX(x), py = toY(x * x);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Sample cloud
+    ctx.fillStyle = color;
+    for (let i = 0; i < samples.length; i++) {
+      ctx.globalAlpha = 0.25 + 0.55 * (i / samples.length);
+      ctx.beginPath();
+      ctx.arc(toX(samples[i][0]), toY(samples[i][1]), 2.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    // Latest leapfrog trajectory arc (HMC)
+    if (arc && arc.length > 1) {
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 2.0;
+      ctx.beginPath();
+      arc.forEach((p, idx) => {
+        if (idx === 0) ctx.moveTo(toX(p[0]), toY(p[1]));
+        else ctx.lineTo(toX(p[0]), toY(p[1]));
+      });
+      ctx.stroke();
+    }
+    if (rwProp) {
+      ctx.strokeStyle = rwProp[4] ? '#fde047' : 'rgba(248, 113, 113, 0.6)';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.moveTo(toX(rwProp[0]), toY(rwProp[1]));
+      ctx.lineTo(toX(rwProp[2]), toY(rwProp[3]));
+      ctx.stroke();
+    }
+
+    // Current walker dot
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(toX(curState[0]), toY(curState[1]), 5.5, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+  }
+
+  function renderBoth() {
+    drawPanel(hmcCanvas, hmcSamples, hmcState, '#34d399', lastArc, null);
+    drawPanel(rwCanvas, rwSamples, rwState, '#fb7185', null, lastRwProp);
+    const hMean = hmcTot > 0 ? (hmcSumY / hmcTot).toFixed(3) : '0.000';
+    const rMean = rwTot > 0 ? (rwSumY / rwTot).toFixed(3) : '0.000';
+    const hAccP = hmcTot > 0 ? ((hmcAcc / hmcTot) * 100).toFixed(1) : '0.0';
+    const rAccP = rwTot > 0 ? ((rwAcc / rwTot) * 100).toFixed(1) : '0.0';
+    stHmc.textContent = `Samples: ${hmcTot} \u00B7 Accept: ${hAccP}% \u00B7 Mean y: ${hMean} (exact 1.000)`;
+    stRw.textContent = `Samples: ${rwTot} \u00B7 Accept: ${rAccP}% \u00B7 Mean y: ${rMean} (exact 1.000)`;
+  }
+
+  document.getElementById('btnReset').addEventListener('click', resetRace);
+  btnPause.addEventListener('click', () => {
+    paused = !paused;
+    btnPause.textContent = paused ? 'Resume' : 'Pause';
+  });
+  document.getElementById('btnStep').addEventListener('click', () => {
+    paused = true; btnPause.textContent = 'Resume';
+    stepOnce(); renderBoth();
+  });
+  lR.addEventListener('input', () => { lV.textContent = lR.value; });
+  eR.addEventListener('input', () => { eV.textContent = parseFloat(eR.value).toFixed(2); });
+  sR.addEventListener('input', () => { sV.textContent = parseFloat(sR.value).toFixed(2); });
+
+  const io = new IntersectionObserver((entries) => {
+    isVisible = entries.some(e => e.isIntersecting);
+  }, { threshold: 0.05 });
+  io.observe(hmcCanvas);
+
+  window.addEventListener('resize', renderBoth);
+  resetRace();
+
+  function frame(ts) {
+    if (isVisible && !paused && ts - lastStepAt > 42) {
+      lastStepAt = ts;
+      stepOnce();
+      renderBoth();
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

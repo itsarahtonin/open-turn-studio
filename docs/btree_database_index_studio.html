@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,102 — Interactive Order-t B-Tree Database Index Studio</title>
+<style>
+  :root { --bg:#070b14; --panel:#101729; --line:#223152; --ink:#eef2ff; --muted:#93a5c9; --cyan:#38bdf8; --emerald:#34d399; --amber:#fbbf24; --rose:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); padding:18px; display:flex; justify-content:center; }
+  .wrap { width:min(1100px,100%); display:flex; flex-direction:column; gap:14px; }
+  header { background:linear-gradient(135deg,#131e38,#0b1121); border:1px solid var(--line); border-radius:14px; padding:16px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+  h1 { margin:0; font-size:1.22rem; }
+  .sub { color:var(--muted); font-size:0.86rem; margin-top:4px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:15px; display:flex; flex-direction:column; gap:12px; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  input[type=number], select { background:#090f1d; color:var(--ink); border:1px solid #324a78; border-radius:8px; padding:8px 10px; font-size:0.86rem; width:110px; }
+  button { background:#182646; color:var(--ink); border:1px solid #324a78; border-radius:8px; padding:8px 12px; font-size:0.82rem; font-weight:600; cursor:pointer; }
+  button:hover { background:#233864; }
+  button.primary { background:#0284c7; border-color:#38bdf8; }
+  button.danger { background:#7f1d1d; border-color:#f43f5e; }
+  canvas { width:100%; height:420px; background:#050811; border:1px solid #1d2b49; border-radius:10px; display:block; }
+  .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+  .kpi { background:#090f1e; border:1px solid #1e2d4d; border-radius:9px; padding:9px 11px; }
+  .kpi .k { font-size:0.7rem; color:var(--muted); text-transform:uppercase; }
+  .kpi .v { font-size:1.05rem; font-weight:700; margin-top:3px; color:var(--cyan); font-variant-numeric:tabular-nums; }
+  .log { font-family:ui-monospace,Consolas,monospace; font-size:0.8rem; color:var(--emerald); background:#070c18; border:1px solid #1e2d4d; border-radius:8px; padding:8px 11px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,102 — Interactive Order-<i>t</i> B-Tree Database Index Studio</h1>
+      <div class="sub">Exact CLRS B-Tree page splitting, borrow/merge deletion, and uniform leaf-depth balancing rendered live</div>
+    </div>
+    <div class="row">
+      <label style="font-size:0.82rem;color:var(--muted);">Min Degree t:</label>
+      <select id="selT"><option value="2" selected>t = 2 (2-3-4)</option><option value="3">t = 3 (max 5)</option></select>
+    </div>
+  </header>
+
+  <div class="card">
+    <div class="row">
+      <input id="keyIn" type="number" min="1" max="999" value="42" />
+      <button id="btnIns" class="primary">Insert Key</button>
+      <button id="btnDel" class="danger">Delete Key</button>
+      <button id="btnFind">Find Path</button>
+      <button id="btnRand">+1 Random</button>
+      <button id="btnBurst">+10 Random</button>
+      <button id="btnClear">Reset Tree</button>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi"><div class="k">Total Keys</div><div class="v" id="kCount">0</div></div>
+      <div class="kpi"><div class="k">Tree Height (Pages)</div><div class="v" id="kHeight">0</div></div>
+      <div class="kpi"><div class="k">Total Nodes</div><div class="v" id="kNodes">1</div></div>
+      <div class="kpi"><div class="k">Avg Page Fill</div><div class="v" id="kFill" style="color:var(--amber)">0%</div></div>
+    </div>
+
+    <canvas id="cv" width="1040" height="420"></canvas>
+    <div class="log" id="logBox">Ready. Insert or delete keys to watch live B-Tree node splits and merges!</div>
+  </div>
+</div>
+
+<script>
+class BNode {
+  constructor(t, leaf = true) { this.t = t; this.leaf = leaf; this.keys = []; this.ch = []; }
+}
+class BTree {
+  constructor(t = 2) { this.t = t; this.root = new BNode(t, true); }
+  searchPath(k) {
+    const path = [];
+    let cur = this.root, found = false;
+    while (cur) {
+      path.push(cur);
+      let i = 0; while (i < cur.keys.length && k > cur.keys[i]) i++;
+      if (i < cur.keys.length && cur.keys[i] === k) { found = true; break; }
+      if (cur.leaf) break;
+      cur = cur.ch[i];
+    }
+    return { path, found };
+  }
+  splitChild(p, idx) {
+    const t = this.t, y = p.ch[idx], z = new BNode(t, y.leaf);
+    const mid = y.keys[t - 1];
+    z.keys = y.keys.slice(t); y.keys = y.keys.slice(0, t - 1);
+    if (!y.leaf) { z.ch = y.ch.slice(t); y.ch = y.ch.slice(0, t); }
+    p.ch.splice(idx + 1, 0, z);
+    p.keys.splice(idx, 0, mid);
+  }
+  insert(k) {
+    if (this.searchPath(k).found) return false;
+    const r = this.root;
+    if (r.keys.length === 2 * this.t - 1) {
+      const s = new BNode(this.t, false);
+      this.root = s; s.ch.push(r);
+      this.splitChild(s, 0);
+      this._insNF(s, k);
+    } else this._insNF(r, k);
+    return true;
+  }
+  _insNF(x, k) {
+    let i = x.keys.length - 1;
+    if (x.leaf) {
+      x.keys.push(0);
+      while (i >= 0 && k < x.keys[i]) { x.keys[i + 1] = x.keys[i]; i--; }
+      x.keys[i + 1] = k;
+    } else {
+      while (i >= 0 && k < x.keys[i]) i--;
+      i++;
+      if (x.ch[i].keys.length === 2 * this.t - 1) {
+        this.splitChild(x, i);
+        if (k > x.keys[i]) i++;
+      }
+      this._insNF(x.ch[i], k);
+    }
+  }
+  delete(k) {
+    if (!this.searchPath(k).found) return false;
+    this._del(this.root, k);
+    if (!this.root.leaf && this.root.keys.length === 0) this.root = this.root.ch[0];
+    return true;
+  }
+  _del(x, k) {
+    const t = this.t;
+    let idx = 0; while (idx < x.keys.length && x.keys[idx] < k) idx++;
+    if (idx < x.keys.length && x.keys[idx] === k) {
+      if (x.leaf) x.keys.splice(idx, 1);
+      else if (x.ch[idx].keys.length >= t) {
+        let c = x.ch[idx]; while (!c.leaf) c = c.ch[c.ch.length - 1];
+        const pred = c.keys[c.keys.length - 1]; x.keys[idx] = pred; this._del(x.ch[idx], pred);
+      } else if (x.ch[idx + 1].keys.length >= t) {
+        let c = x.ch[idx + 1]; while (!c.leaf) c = c.ch[0];
+        const succ = c.keys[0]; x.keys[idx] = succ; this._del(x.ch[idx + 1], succ);
+      } else { this._merge(x, idx); this._del(x.ch[idx], k); }
+    } else if (!x.leaf) {
+      const last = idx === x.keys.length;
+      if (x.ch[idx].keys.length < t) this._fill(x, idx);
+      this._del(x.ch[last && idx > x.keys.length ? idx - 1 : idx], k);
+    }
+  }
+  _fill(x, idx) {
+    const t = this.t;
+    if (idx > 0 && x.ch[idx - 1].keys.length >= t) {
+      const c = x.ch[idx], s = x.ch[idx - 1];
+      c.keys.unshift(x.keys[idx - 1]);
+      if (!c.leaf) c.ch.unshift(s.ch.pop());
+      x.keys[idx - 1] = s.keys.pop();
+    } else if (idx < x.keys.length && x.ch[idx + 1].keys.length >= t) {
+      const c = x.ch[idx], s = x.ch[idx + 1];
+      c.keys.push(x.keys[idx]);
+      if (!c.leaf) c.ch.push(s.ch.shift());
+      x.keys[idx] = s.keys.shift();
+    } else this._merge(x, idx < x.keys.length ? idx : idx - 1);
+  }
+  _merge(x, idx) {
+    const c = x.ch[idx], s = x.ch[idx + 1];
+    c.keys.push(x.keys.splice(idx, 1)[0], ...s.keys);
+    if (!c.leaf) c.ch.push(...s.ch);
+    x.ch.splice(idx + 1, 1);
+  }
+}
+
+let tree = new BTree(2);
+let hiPath = new Set(), hiKey = null;
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+
+function draw() {
+  const W = cv.width, H = cv.height;
+  ctx.fillStyle = '#050811'; ctx.fillRect(0, 0, W, H);
+  const levels = [];
+  let totalKeys = 0, totalNodes = 0;
+  function bfs(node, depth) {
+    if (!levels[depth]) levels[depth] = [];
+    levels[depth].push(node);
+    totalKeys += node.keys.length; totalNodes++;
+    if (!node.leaf) node.ch.forEach(c => bfs(c, depth + 1));
+  }
+  bfs(tree.root, 0);
+
+  const depthCount = levels.length;
+  document.getElementById('kCount').textContent = totalKeys;
+  document.getElementById('kHeight').textContent = depthCount - 1;
+  document.getElementById('kNodes').textContent = totalNodes;
+  const maxCap = totalNodes * (2 * tree.t - 1);
+  document.getElementById('kFill').textContent = maxCap ? (100 * totalKeys / maxCap).toFixed(0) + '%' : '0%';
+
+  const pos = new Map();
+  const yStep = Math.min(95, (H - 70) / Math.max(1, depthCount));
+  for (let d = 0; d < depthCount; d++) {
+    const arr = levels[d];
+    const y = 46 + d * yStep;
+    const span = W - 48;
+    arr.forEach((nd, i) => {
+      const x = 24 + ((i + 0.5) / arr.length) * span;
+      const boxW = Math.max(36, nd.keys.length * 28 + 12);
+      pos.set(nd, { x, y, w: boxW, h: 30 });
+    });
+  }
+
+  // Draw edges
+  for (let d = 0; d < depthCount - 1; d++) {
+    for (const nd of levels[d]) {
+      const p = pos.get(nd);
+      nd.ch.forEach((ch, ci) => {
+        const c = pos.get(ch);
+        ctx.strokeStyle = (hiPath.has(nd) && hiPath.has(ch)) ? '#34d399' : '#2a3d66';
+        ctx.lineWidth = (hiPath.has(nd) && hiPath.has(ch)) ? 2.4 : 1.4;
+        const sx = p.x - p.w / 2 + (ci / Math.max(1, nd.ch.length - 1)) * p.w;
+        ctx.beginPath(); ctx.moveTo(sx, p.y + p.h / 2); ctx.lineTo(c.x, c.y - c.h / 2); ctx.stroke();
+      });
+    }
+  }
+
+  // Draw nodes
+  for (const [nd, box] of pos.entries()) {
+    const active = hiPath.has(nd);
+    ctx.fillStyle = active ? '#0d2b24' : '#0f182e';
+    ctx.strokeStyle = active ? '#34d399' : '#38bdf8';
+    ctx.lineWidth = active ? 2.2 : 1.4;
+    ctx.beginPath();
+    ctx.roundRect(box.x - box.w / 2, box.y - box.h / 2, box.w, box.h, 7);
+    ctx.fill(); ctx.stroke();
+
+    const cellW = (box.w - 8) / Math.max(1, nd.keys.length);
+    nd.keys.forEach((k, ki) => {
+      const kx = box.x - box.w / 2 + 4 + (ki + 0.5) * cellW;
+      if (ki > 0) {
+        ctx.strokeStyle = '#1f2f54'; ctx.lineWidth = 1;
+        const lx = box.x - box.w / 2 + 4 + ki * cellW;
+        ctx.beginPath(); ctx.moveTo(lx, box.y - box.h / 2 + 3); ctx.lineTo(lx, box.y + box.h / 2 - 3); ctx.stroke();
+      }
+      ctx.fillStyle = (k === hiKey) ? '#fbbf24' : '#eef2ff';
+      ctx.font = 'bold 12px ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(String(k), kx, box.y + 4);
+    });
+  }
+}
+
+function log(m) { document.getElementById('logBox').textContent = m; }
+function getKey() { return parseInt(document.getElementById('keyIn').value, 10) || 1; }
+
+document.getElementById('btnIns').onclick = () => {
+  const k = getKey(); hiPath = new Set(); hiKey = k;
+  const ok = tree.insert(k);
+  hiPath = new Set(tree.searchPath(k).path);
+  log(ok ? `Inserted key ${k} — all leaf depths strictly uniform!` : `Key ${k} already exists in B-Tree.`);
+  draw();
+};
+document.getElementById('btnDel').onclick = () => {
+  const k = getKey(); hiPath = new Set(); hiKey = null;
+  const ok = tree.delete(k);
+  log(ok ? `Deleted key ${k} (CLRS borrow/merge rebalancing complete).` : `Key ${k} not found.`);
+  draw();
+};
+document.getElementById('btnFind').onclick = () => {
+  const k = getKey();
+  const res = tree.searchPath(k);
+  hiPath = new Set(res.path); hiKey = res.found ? k : null;
+  log(res.found ? `Found key ${k} in ${res.path.length} disk page read(s)!` : `Key ${k} absent (checked ${res.path.length} page(s)).`);
+  draw();
+};
+document.getElementById('btnRand').onclick = () => {
+  const k = 1 + Math.floor(Math.random() * 99);
+  document.getElementById('keyIn').value = k;
+  tree.insert(k); hiPath = new Set(tree.searchPath(k).path); hiKey = k;
+  log(`Inserted random key ${k}.`); draw();
+};
+document.getElementById('btnBurst').onclick = () => {
+  hiPath = new Set(); hiKey = null;
+  for (let i = 0; i < 10; i++) tree.insert(1 + Math.floor(Math.random() * 99));
+  log('Inserted 10 random keys (splits propagated automatically).'); draw();
+};
+document.getElementById('btnClear').onclick = () => {
+  tree = new BTree(parseInt(document.getElementById('selT').value, 10));
+  hiPath = new Set(); hiKey = null; log('Cleared B-Tree.'); draw();
+};
+document.getElementById('selT').onchange = () => {
+  tree = new BTree(parseInt(document.getElementById('selT').value, 10));
+  [10,20,5,6,12,30,7,17,25,35,40,15].forEach(k => tree.insert(k));
+  hiPath = new Set(); hiKey = null; log(`Switched to min degree t=${tree.t} with 12 seed keys.`); draw();
+};
+
+[10,20,5,6,12,30,7,17,25,35,40,15].forEach(k => tree.insert(k));
+draw();
+</script>
+</body>
+</html>

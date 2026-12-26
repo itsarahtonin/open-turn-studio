@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Forest-Fire Self-Organized Criticality</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --tree: #10b981;
+    --fire: #f97316;
+    --accent: #63b3ed;
+    --canvas-bg: #090c12;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --tree: #059669;
+      --fire: #ea580c;
+      --accent: #2563eb;
+      --canvas-bg: #0f1420;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--fire); }
+  button.active {
+    background: color-mix(in srgb, var(--fire) 20%, transparent);
+    border-color: var(--fire);
+    color: var(--fire);
+  }
+  .stage {
+    display: grid;
+    grid-template-columns: 1.85fr 1fr;
+    gap: 8px;
+  }
+  @media (max-width: 580px) { .stage { grid-template-columns: 1fr; } }
+  canvas {
+    width: 100%;
+    height: 242px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+  }
+  #cvGrid { cursor: crosshair; touch-action: none; }
+  .controls {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-top: 8px;
+  }
+  .ctrl { font-size: 11px; color: var(--muted); display: flex; flex-direction: column; gap: 2px; }
+  .ctrl-top { display: flex; justify-content: space-between; color: var(--text); font-weight: 600; }
+  input[type=range] { width: 100%; accent-color: var(--fire); }
+  .footer {
+    margin-top: 6px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">Drossel–Schwabl Forest-Fire Self-Organized Criticality</div>
+      <div class="sub">Slow regrowth (p) + rare lightning (f ≪ p) self-tune into power-law wildfire cascades · click to strike lightning or draw firebreaks</div>
+    </div>
+    <div class="btns">
+      <button id="btnTool" class="active">Click: Lightning ⚡</button>
+      <button id="btnPause">Pause</button>
+      <button id="btnReset">Reset Forest</button>
+    </div>
+  </div>
+
+  <div class="stage">
+    <canvas id="cvGrid" width="480" height="242" aria-label="2D forest fire cellular automaton"></canvas>
+    <canvas id="cvHist" width="256" height="242" aria-label="Log-log fire size distribution"></canvas>
+  </div>
+
+  <div class="controls">
+    <div class="ctrl">
+      <div class="ctrl-top"><span>Tree Regrowth Rate (p)</span><span id="vp">0.012</span></div>
+      <input id="slp" type="range" min="0.003" max="0.035" step="0.001" value="0.012">
+    </div>
+    <div class="ctrl">
+      <div class="ctrl-top"><span>Lightning Ratio (p / f)</span><span id="vpf">120×</span></div>
+      <input id="slpf" type="range" min="30" max="400" step="10" value="120">
+    </div>
+  </div>
+
+  <div class="footer">
+    <span>High p/f builds dense canopies that shatter in huge rare megafires — straight slope on log-log histogram = scale-free criticality!</span>
+    <span class="badge" id="stats">Tree Cover: 0% · Fires: 0 · Largest: 0</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cvG = document.getElementById('cvGrid');
+  const ctxG = cvG.getContext('2d');
+  const cvH = document.getElementById('cvHist');
+  const ctxH = cvH.getContext('2d');
+  const btnTool = document.getElementById('btnTool');
+  const btnPause = document.getElementById('btnPause');
+  const btnReset = document.getElementById('btnReset');
+  const slp = document.getElementById('slp');
+  const slpf = document.getElementById('slpf');
+  const vp = document.getElementById('vp');
+  const vpf = document.getElementById('vpf');
+  const stats = document.getElementById('stats');
+
+  // States: 0=ash/empty, 1=tree, 2=burning, 3=ember, 4=stone firebreak
+  const GW = 120, GH = 60, N = GW * GH;
+  let grid = new Uint8Array(N);
+  let nxt = new Uint8Array(N);
+  const off = document.createElement('canvas');
+  off.width = GW; off.height = GH;
+  const offCtx = off.getContext('2d');
+  const img = offCtx.createImageData(GW, GH);
+
+  let pGrow = 0.012;
+  let ratioPF = 120;
+  let tool = 'lightning'; // 'lightning' | 'firebreak'
+  let paused = false;
+  let drawing = false;
+  let visible = true;
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // Log2-binned fire size histogram (bins 0..12 => sizes 1..4096)
+  const NBINS = 13;
+  let sizeBins = new Int32Array(NBINS);
+  let totalFires = 0;
+  let largestFire = 0;
+
+  function igniteClusterMeasure(startIdx) {
+    // BFS count cluster size right as lightning hits so histogram captures true avalanche size!
+    if (grid[startIdx] !== 1) return;
+    const seen = new Uint8Array(N);
+    const q = [startIdx];
+    seen[startIdx] = 1;
+    let sz = 0;
+    while (q.length) {
+      const u = q.pop();
+      sz++;
+      const x = u % GW, y = (u / GW) | 0;
+      if (x > 0) { const v = u - 1; if (!seen[v] && grid[v] === 1) { seen[v] = 1; q.push(v); } }
+      if (x + 1 < GW) { const v = u + 1; if (!seen[v] && grid[v] === 1) { seen[v] = 1; q.push(v); } }
+      if (y > 0) { const v = u - GW; if (!seen[v] && grid[v] === 1) { seen[v] = 1; q.push(v); } }
+      if (y + 1 < GH) { const v = u + GW; if (!seen[v] && grid[v] === 1) { seen[v] = 1; q.push(v); } }
+    }
+    grid[startIdx] = 2;
+    totalFires++;
+    if (sz > largestFire) largestFire = sz;
+    const b = Math.min(NBINS - 1, Math.floor(Math.log2(Math.max(1, sz))));
+    sizeBins[b]++;
+  }
+
+  function resetForest() {
+    sizeBins.fill(0);
+    totalFires = 0;
+    largestFire = 0;
+    for (let i = 0; i < N; i++) grid[i] = Math.random() < 0.48 ? 1 : 0;
+  }
+
+  function step() {
+    const fStrike = pGrow / ratioPF;
+    for (let y = 0; y < GH; y++) {
+      const row = y * GW;
+      for (let x = 0; x < GW; x++) {
+        const i = row + x;
+        const s = grid[i];
+        if (s === 4) { nxt[i] = 4; continue; }
+        if (s === 2) { nxt[i] = 3; continue; }
+        if (s === 3) { nxt[i] = 0; continue; }
+        if (s === 0) {
+          nxt[i] = Math.random() < pGrow ? 1 : 0;
+          continue;
+        }
+        // Tree (s === 1): check 4-neighbors for burning
+        const burnNb =
+          (x > 0 && grid[i - 1] === 2) ||
+          (x + 1 < GW && grid[i + 1] === 2) ||
+          (y > 0 && grid[i - GW] === 2) ||
+          (y + 1 < GH && grid[i + GW] === 2);
+        if (burnNb) {
+          nxt[i] = 2;
+        } else if (Math.random() < fStrike) {
+          igniteClusterMeasure(i);
+          nxt[i] = 2;
+        } else {
+          nxt[i] = 1;
+        }
+      }
+    }
+    const tmp = grid; grid = nxt; nxt = tmp;
+  }
+
+  function render() {
+    let trees = 0;
+    const d = img.data;
+    for (let i = 0; i < N; i++) {
+      const s = grid[i];
+      const o = i * 4;
+      if (s === 0) { d[o] = 11; d[o + 1] = 15; d[o + 2] = 22; d[o + 3] = 255; }
+      else if (s === 1) { trees++; d[o] = 18; d[o + 1] = 152; d[o + 2] = 98; d[o + 3] = 255; }
+      else if (s === 2) { d[o] = 255; d[o + 1] = 188; d[o + 2] = 48; d[o + 3] = 255; }
+      else if (s === 3) { d[o] = 220; d[o + 1] = 58; d[o + 2] = 28; d[o + 3] = 255; }
+      else { d[o] = 100; d[o + 1] = 116; d[o + 2] = 139; d[o + 3] = 255; }
+    }
+    offCtx.putImageData(img, 0, 0);
+    ctxG.imageSmoothingEnabled = false;
+    ctxG.drawImage(off, 0, 0, cvG.width, cvG.height);
+
+    // Log-log histogram right pane
+    const HW = cvH.width, HH = cvH.height;
+    ctxH.fillStyle = '#090c12';
+    ctxH.fillRect(0, 0, HW, HH);
+    const padL = 32, padR = 12, padT = 24, padB = 26;
+    const pw = HW - padL - padR, ph = HH - padT - padB;
+    ctxH.strokeStyle = '#283042';
+    ctxH.lineWidth = 1;
+    ctxH.strokeRect(padL, padT, pw, ph);
+
+    ctxH.fillStyle = '#cbd5e1';
+    ctxH.font = 'bold 10px system-ui, sans-serif';
+    ctxH.textAlign = 'center';
+    ctxH.fillText('Log-Log Avalanche Size Spectrum', HW * 0.5, 14);
+    ctxH.fillStyle = '#93a0b8';
+    ctxH.font = '9.5px system-ui, sans-serif';
+    ctxH.fillText('log₂(Fire Size) →', padL + pw * 0.5, HH - 7);
+
+    let maxLog = 2.0;
+    for (let b = 0; b < NBINS; b++) {
+      if (sizeBins[b] > 0) {
+        const ly = Math.log10(sizeBins[b] + 1);
+        if (ly > maxLog) maxLog = ly * 1.1;
+      }
+    }
+
+    const pts = [];
+    for (let b = 0; b < NBINS; b++) {
+      const cnt = sizeBins[b];
+      if (cnt <= 0) continue;
+      const x = padL + (b / (NBINS - 1)) * pw;
+      const y = padT + ph - (Math.log10(cnt + 1) / maxLog) * ph;
+      pts.push({ x, y, b });
+    }
+    if (pts.length > 1) {
+      ctxH.strokeStyle = 'rgba(249, 115, 22, 0.72)';
+      ctxH.lineWidth = 2;
+      ctxH.beginPath();
+      ctxH.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length; i++) ctxH.lineTo(pts[i].x, pts[i].y);
+      ctxH.stroke();
+    }
+    for (const p of pts) {
+      ctxH.fillStyle = '#fbbf24';
+      ctxH.beginPath(); ctxH.arc(p.x, p.y, 3.3, 0, Math.PI * 2); ctxH.fill();
+    }
+
+    // X-axis tick labels
+    ctxH.fillStyle = '#64748b';
+    ctxH.font = '9px system-ui, sans-serif';
+    for (const [b, lbl] of [[0, '1'], [4, '16'], [8, '256'], [12, '4k']]) {
+      ctxH.fillText(lbl, padL + (b / (NBINS - 1)) * pw, padT + ph + 11);
+    }
+
+    stats.textContent = `Tree Cover: ${(trees / N * 100).toFixed(1)}% · Fires: ${totalFires} · Largest: ${largestFire} trees`;
+  }
+
+  function interact(e) {
+    const r = cvG.getBoundingClientRect();
+    const gx = Math.floor(((e.clientX - r.left) / r.width) * GW);
+    const gy = Math.floor(((e.clientY - r.top) / r.height) * GH);
+    if (gx < 0 || gx >= GW || gy < 0 || gy >= GH) return;
+    if (tool === 'lightning') {
+      // Ignite nearest tree within radius 3
+      for (let rad = 0; rad <= 3; rad++) {
+        for (let dy = -rad; dy <= rad; dy++) {
+          for (let dx = -rad; dx <= rad; dx++) {
+            const nx = gx + dx, ny = gy + dy;
+            if (nx >= 0 && nx < GW && ny >= 0 && ny < GH && grid[ny * GW + nx] === 1) {
+              igniteClusterMeasure(ny * GW + nx);
+              render();
+              return;
+            }
+          }
+        }
+      }
+    } else {
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = gx + dx, ny = gy + dy;
+          if (nx >= 0 && nx < GW && ny >= 0 && ny < GH) grid[ny * GW + nx] = 4;
+        }
+      }
+      render();
+    }
+  }
+
+  cvG.addEventListener('pointerdown', (e) => { drawing = true; interact(e); });
+  cvG.addEventListener('pointermove', (e) => { if (drawing && tool === 'firebreak') interact(e); });
+  window.addEventListener('pointerup', () => { drawing = false; });
+
+  btnTool.addEventListener('click', () => {
+    tool = tool === 'lightning' ? 'firebreak' : 'lightning';
+    btnTool.textContent = tool === 'lightning' ? 'Click: Lightning ⚡' : 'Draw: Firebreak 🧱';
+  });
+  btnPause.addEventListener('click', () => {
+    paused = !paused;
+    btnPause.textContent = paused ? 'Resume' : 'Pause';
+    btnPause.classList.toggle('active', paused);
+  });
+  btnReset.addEventListener('click', () => { resetForest(); render(); });
+  slp.addEventListener('input', () => { pGrow = parseFloat(slp.value); vp.textContent = pGrow.toFixed(3); });
+  slpf.addEventListener('input', () => { ratioPF = parseInt(slpf.value, 10); vpf.textContent = `${ratioPF}×`; });
+
+  function loop() {
+    if (visible && !paused && !reducedMotion) {
+      step();
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; }).observe(cvG);
+  }
+
+  resetForest();
+  for (let i = 0; i < 65; i++) step();
+  render();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

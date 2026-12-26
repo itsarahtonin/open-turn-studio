@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,520: MST Trinity Studio (Kruskal, Prim, Boruvka &amp; 2nd-Best)</title>
+<style>
+  :root {
+    --bg: #080d17; --panel: #111827; --border: #1f2d45;
+    --text: #e2e8f0; --muted: #94a3b8;
+    --mst: #34d399; --cand: #fbbf24; --swap: #f43f5e; --node: #38bdf8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; padding: 18px; }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { font-size: 1.35rem; font-weight: 700; margin-bottom: 4px; color: #f8fafc; }
+  .sub { color: var(--muted); font-size: 0.88rem; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: 1fr 310px; gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  canvas { width: 100%; height: 490px; display: block; background: #060a12; border-radius: 8px; border: 1px solid #162238; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+  .tabs button { flex: 1; background: #1e293b; color: #cbd5e1; border: 1px solid #334155; border-radius: 6px; padding: 7px 4px; cursor: pointer; font-weight: 600; font-size: 0.8rem; }
+  .tabs button.active { background: #0ea5e9; color: #04131c; border-color: #38bdf8; }
+  .btns { display: flex; gap: 8px; margin-bottom: 12px; }
+  .btns button { flex: 1; background: #1e293b; color: #f1f5f9; border: 1px solid #334155; border-radius: 6px; padding: 8px; cursor: pointer; font-weight: 600; font-size: 0.82rem; }
+  .btns button:hover { background: #334155; }
+  .stat { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #17233a; font-size: 0.84rem; }
+  .stat:last-child { border-bottom: none; }
+  .note { margin-top: 10px; font-size: 0.8rem; color: var(--muted); line-height: 1.45; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act 1,520: Minimum Spanning Tree Trinity Studio</h1>
+  <div class="sub">Step through Kruskal (DSU), Prim (frontier cut), and Boruvka (parallel rounds) on identical weighted graphs, plus Second-Best MST edge swap inspection.</div>
+  <div class="grid">
+    <div class="card">
+      <canvas id="graph" width="760" height="490"></canvas>
+    </div>
+    <div class="card">
+      <div class="tabs">
+        <button id="algKruskal" class="active">Kruskal</button>
+        <button id="algPrim">Prim</button>
+        <button id="algBoruvka">Boruvka</button>
+      </div>
+      <div class="btns">
+        <button id="stepBtn">Step</button>
+        <button id="playBtn">Auto Play</button>
+        <button id="newBtn">New Graph</button>
+      </div>
+      <div class="btns">
+        <button id="secondBtn">Toggle 2nd-Best Swap</button>
+      </div>
+      <div class="stat"><span>Algorithm</span><strong id="algOut">Kruskal (DSU)</strong></div>
+      <div class="stat"><span>Step / Round</span><strong id="stepOut">0 / 0</strong></div>
+      <div class="stat"><span>Tree Edges</span><strong id="edgeOut">0 / 17</strong></div>
+      <div class="stat"><span>Current Weight</span><strong id="wCurOut" style="color:var(--mst)">0</strong></div>
+      <div class="stat"><span>Optimal MST Weight</span><strong id="wOptOut">0</strong></div>
+      <div class="stat"><span>Second-Best Weight</span><strong id="w2Out" style="color:var(--swap)">0</strong></div>
+      <div class="note" id="noteOut">All three algorithms find the exact same unique MST when edge weights are distinct.</div>
+    </div>
+  </div>
+</div>
+<script>
+const canvas = document.getElementById('graph');
+const ctx = canvas.getContext('2d');
+let algo = 'kruskal';
+let nodes = [];
+let edges = [];
+let steps = [];
+let stepIdx = 0;
+let mstOpt = [];
+let optWeight = 0;
+let secondSwap = null;
+let showSecond = false;
+let timer = null;
+
+function generateGraph() {
+  stopAuto();
+  const N = 18;
+  nodes = [];
+  const W = canvas.width, H = canvas.height;
+  for (let i = 0; i < N; i++) {
+    const ring = i < 6 ? 0 : 1;
+    const ang = (ring === 0 ? i / 6 : (i - 6) / 12) * Math.PI * 2 + (ring * 0.25);
+    const rx = (ring === 0 ? 135 : 285) + (Math.random() - 0.5) * 48;
+    const ry = (ring === 0 ? 95 : 185) + (Math.random() - 0.5) * 36;
+    nodes.push({ id: i, x: W / 2 + Math.cos(ang) * rx, y: H / 2 + Math.sin(ang) * ry });
+  }
+  const edgeMap = new Map();
+  const usedW = new Set();
+  for (let i = 0; i < N; i++) {
+    const dists = nodes.map((nd, j) => ({ j, d: Math.hypot(nd.x - nodes[i].x, nd.y - nodes[i].y) }))
+      .filter(o => o.j !== i).sort((a, b) => a.d - b.d).slice(0, 4);
+    for (const o of dists) {
+      const u = Math.min(i, o.j), v = Math.max(i, o.j);
+      const key = u + '-' + v;
+      if (!edgeMap.has(key)) {
+        let w = Math.max(5, Math.round(o.d / 3.8));
+        while (usedW.has(w)) w += 1;
+        usedW.add(w);
+        edgeMap.set(key, { id: edgeMap.size, u, v, w });
+      }
+    }
+  }
+  edges = Array.from(edgeMap.values());
+  computeOptimalAndSecond();
+  buildSteps();
+  render();
+}
+
+function computeOptimalAndSecond() {
+  const N = nodes.length;
+  const par = Array.from({length: N}, (_, i) => i);
+  const find = x => par[x] === x ? x : (par[x] = find(par[x]));
+  mstOpt = [];
+  optWeight = 0;
+  for (const e of [...edges].sort((a, b) => a.w - b.w)) {
+    const ru = find(e.u), rv = find(e.v);
+    if (ru !== rv) {
+      par[rv] = ru;
+      mstOpt.push(e);
+      optWeight += e.w;
+    }
+  }
+  const adj = Array.from({length: N}, () => []);
+  mstOpt.forEach(e => { adj[e.u].push([e.v, e]); adj[e.v].push([e.u, e]); });
+  const mstSet = new Set(mstOpt.map(e => e.id));
+  let best2 = Infinity, bestAdd = null, bestDrop = null;
+  for (const e of edges) {
+    if (mstSet.has(e.id)) continue;
+    // BFS path from e.u to e.v in MST to find max-weight cycle edge
+    const q = [[e.u, null]], vis = new Set([e.u]), parentE = new Map();
+    while (q.length) {
+      const [cur] = q.shift();
+      if (cur === e.v) break;
+      for (const [nxt, ed] of adj[cur]) {
+        if (!vis.has(nxt)) { vis.add(nxt); parentE.set(nxt, [cur, ed]); q.push([nxt, ed]); }
+      }
+    }
+    let cur = e.v, maxE = null;
+    while (cur !== e.u) {
+      const [prev, ed] = parentE.get(cur);
+      if (!maxE || ed.w > maxE.w) maxE = ed;
+      cur = prev;
+    }
+    const w2 = optWeight + e.w - maxE.w;
+    if (w2 < best2) { best2 = w2; bestAdd = e; bestDrop = maxE; }
+  }
+  secondSwap = { weight: best2, add: bestAdd, drop: bestDrop };
+}
+
+function buildSteps() {
+  const N = nodes.length;
+  steps = [];
+  if (algo === 'kruskal') {
+    const par = Array.from({length: N}, (_, i) => i);
+    const find = x => par[x] === x ? x : (par[x] = find(par[x]));
+    const picked = [];
+    for (const e of [...edges].sort((a, b) => a.w - b.w)) {
+      const ru = find(e.u), rv = find(e.v);
+      if (ru !== rv) {
+        par[rv] = ru;
+        picked.push(e);
+        steps.push({ picked: [...picked], focus: [e], msg: 'Kruskal accepted edge (' + e.u + ',' + e.v + ') w=' + e.w });
+      }
+    }
+  } else if (algo === 'prim') {
+    const seen = new Set([0]);
+    const picked = [];
+    while (seen.size < N) {
+      let best = null;
+      for (const e of edges) {
+        const a = seen.has(e.u), b = seen.has(e.v);
+        if (a !== b && (!best || e.w < best.w)) best = e;
+      }
+      if (!best) break;
+      seen.add(best.u); seen.add(best.v);
+      picked.push(best);
+      steps.push({ picked: [...picked], focus: [best], msg: 'Prim cut minimum edge (' + best.u + ',' + best.v + ') w=' + best.w });
+    }
+  } else {
+    const par = Array.from({length: N}, (_, i) => i);
+    const find = x => par[x] === x ? x : (par[x] = find(par[x]));
+    const picked = [];
+    let comps = N, round = 0;
+    while (comps > 1 && round < 10) {
+      round++;
+      const cheap = new Map();
+      for (const e of edges) {
+        const ru = find(e.u), rv = find(e.v);
+        if (ru === rv) continue;
+        if (!cheap.has(ru) || e.w < cheap.get(ru).w) cheap.set(ru, e);
+        if (!cheap.has(rv) || e.w < cheap.get(rv).w) cheap.set(rv, e);
+      }
+      const added = [];
+      for (const e of new Set(cheap.values())) {
+        const ru = find(e.u), rv = find(e.v);
+        if (ru !== rv) { par[rv] = ru; picked.push(e); added.push(e); comps--; }
+      }
+      steps.push({ picked: [...picked], focus: added, msg: 'Boruvka round ' + round + ' merged ' + added.length + ' edges in parallel' });
+    }
+  }
+  stepIdx = steps.length;
+}
+
+function render() {
+  const W = canvas.width, H = canvas.height;
+  ctx.clearRect(0, 0, W, H);
+  const st = stepIdx > 0 && steps[stepIdx - 1] ? steps[stepIdx - 1] : { picked: [], focus: [], msg: 'Press Step or Auto Play.' };
+  const pickedSet = new Set(st.picked.map(e => e.id));
+  const focusSet = new Set(st.focus.map(e => e.id));
+
+  for (const e of edges) {
+    const a = nodes[e.u], b = nodes[e.v];
+    let col = '#1e293b', lw = 1.4, dash = [];
+    if (pickedSet.has(e.id)) { col = '#34d399'; lw = 3.2; }
+    if (focusSet.has(e.id)) { col = '#fbbf24'; lw = 4.2; }
+    if (showSecond && secondSwap) {
+      if (e.id === secondSwap.add.id) { col = '#f43f5e'; lw = 4.0; dash = [6, 4]; }
+      if (e.id === secondSwap.drop.id) { col = '#64748b'; lw = 2.0; dash = [4, 4]; }
+    }
+    ctx.save();
+    ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.setLineDash(dash);
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    ctx.restore();
+
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    ctx.fillStyle = (pickedSet.has(e.id) || (showSecond && secondSwap && e.id === secondSwap.add.id)) ? '#f8fafc' : '#64748b';
+    ctx.font = '11px system-ui';
+    ctx.textAlign = 'center';
+    ctx.fillText(String(e.w), mx, my - 3);
+  }
+
+  for (const nd of nodes) {
+    ctx.fillStyle = '#0f172a';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.arc(nd.x, nd.y, 12, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = 'bold 11px system-ui';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(nd.id), nd.x, nd.y);
+  }
+
+  const curW = st.picked.reduce((s, e) => s + e.w, 0);
+  document.getElementById('algOut').textContent = algo === 'kruskal' ? 'Kruskal (DSU)' : algo === 'prim' ? 'Prim (Cut)' : 'Boruvka (Parallel)';
+  document.getElementById('stepOut').textContent = stepIdx + ' / ' + steps.length;
+  document.getElementById('edgeOut').textContent = st.picked.length + ' / ' + (nodes.length - 1);
+  document.getElementById('wCurOut').textContent = String(curW);
+  document.getElementById('wOptOut').textContent = String(optWeight);
+  document.getElementById('w2Out').textContent = secondSwap ? (secondSwap.weight + ' (+' + (secondSwap.weight - optWeight) + ')') : '-';
+  document.getElementById('noteOut').textContent = showSecond && secondSwap
+    ? ('2nd-Best Swap: add (' + secondSwap.add.u + ',' + secondSwap.add.v + ') w=' + secondSwap.add.w + ', drop (' + secondSwap.drop.u + ',' + secondSwap.drop.v + ') w=' + secondSwap.drop.w)
+    : st.msg;
+}
+
+function stopAuto() {
+  if (timer) { clearInterval(timer); timer = null; document.getElementById('playBtn').textContent = 'Auto Play'; }
+}
+function setAlgo(a) {
+  stopAuto(); algo = a;
+  ['Kruskal', 'Prim', 'Boruvka'].forEach(nm => {
+    document.getElementById('alg' + nm).classList.toggle('active', nm.toLowerCase() === a);
+  });
+  buildSteps(); stepIdx = 0; render();
+}
+
+document.getElementById('algKruskal').onclick = () => setAlgo('kruskal');
+document.getElementById('algPrim').onclick = () => setAlgo('prim');
+document.getElementById('algBoruvka').onclick = () => setAlgo('boruvka');
+document.getElementById('stepBtn').onclick = () => { stopAuto(); stepIdx = stepIdx >= steps.length ? 0 : stepIdx + 1; render(); };
+document.getElementById('playBtn').onclick = () => {
+  if (timer) { stopAuto(); return; }
+  if (stepIdx >= steps.length) stepIdx = 0;
+  document.getElementById('playBtn').textContent = 'Pause';
+  timer = setInterval(() => {
+    stepIdx++;
+    render();
+    if (stepIdx >= steps.length) stopAuto();
+  }, 420);
+};
+document.getElementById('newBtn').onclick = () => generateGraph();
+document.getElementById('secondBtn').onclick = () => { showSecond = !showSecond; render(); };
+
+generateGraph();
+</script>
+</body>
+</html>

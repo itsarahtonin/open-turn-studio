@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 829 — 3D Kabsch SO(3) &amp; ICP Point-Cloud Registration Studio</title>
+<style>
+  :root { --bg:#060a14; --panel:#0f172a; --ink:#e2e8f0; --muted:#94a3b8; --cyan:#38bdf8; --gold:#fbbf24; --green:#34d399; --rose:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; padding:18px; }
+  h1 { margin:0 0 4px; font-size:1.3rem; color:var(--cyan); }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .grid { display:grid; grid-template-columns:1fr 315px; gap:14px; max-width:1120px; }
+  .card { background:var(--panel); border:1px solid #1e293b; border-radius:12px; padding:14px; }
+  canvas { display:block; width:100%; border-radius:8px; background:radial-gradient(circle at center, #0e172a 0%, #050810 100%); border:1px solid #1e293b; cursor:grab; }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:8px 0; }
+  button { background:#1e293b; color:var(--ink); border:1px solid #334155; border-radius:8px; padding:8px; font-size:0.8rem; font-weight:700; cursor:pointer; }
+  button.primary { background:#0284c7; border-color:#38bdf8; color:#fff; }
+  button.go { background:#065f46; border-color:#34d399; color:#fff; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:8px 0; font-size:0.82rem; }
+  input[type=range] { width:140px; accent-color:var(--cyan); }
+  .stats { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }
+  .stat { background:#080e1c; border:1px solid #1e293b; border-radius:8px; padding:8px; }
+  .stat .k { color:var(--muted); font-size:0.68rem; text-transform:uppercase; }
+  .stat .v { font-size:0.96rem; font-weight:800; margin-top:2px; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<h1>Act DCCCXXIX (829) — 3D Kabsch SO(3) &amp; ICP Point-Cloud Registration</h1>
+<div class="sub">Drag the viewport to orbit in 3D! Exact 3×3 Jacobi SVD Kabsch updates with <code>det(R) = +1</code> reflection guard align the scrambled <b>cyan lidar scan</b> onto the <b>gold reference trefoil</b> without correspondence labels.</div>
+
+<div class="grid">
+  <div class="card">
+    <canvas id="cv" width="740" height="500"></canvas>
+  </div>
+  <div class="card">
+    <div class="row"><span>Init Tilt Angle (°)</span><input id="ang" type="range" min="10" max="55" step="1" value="32"><span id="angV">32°</span></div>
+    <div class="row"><span>Sensor Noise σ</span><input id="sig" type="range" min="0" max="0.08" step="0.005" value="0.015"><span id="sigV">0.015</span></div>
+    <div class="btns">
+      <button id="btnStep" class="primary">Single ICP Step</button>
+      <button id="btnAnim" class="go">Animate Snap-Align</button>
+      <button id="btnScram">Scramble New Pose</button>
+      <button id="btnLinks">Toggle Lasers</button>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="k">ICP Iteration</div><div class="v" id="stIt">0</div></div>
+      <div class="stat"><div class="k">Current RMSD</div><div class="v" id="stRms" style="color:var(--green)">—</div></div>
+      <div class="stat"><div class="k">Initial RMSD</div><div class="v" id="stInit" style="color:var(--rose)">—</div></div>
+      <div class="stat"><div class="k">det(R) SO(3)</div><div class="v" id="stDet" style="color:var(--cyan)">+1.000000</div></div>
+    </div>
+
+    <div style="margin-top:12px;font-size:0.76rem;color:var(--muted);margin-bottom:4px">Monotonic RMSD Convergence Curve</div>
+    <canvas id="ch" width="290" height="140"></canvas>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const ch = document.getElementById('ch'), cctx = ch.getContext('2d');
+
+const mul3 = (A, B) => [0,1,2].map(i => [0,1,2].map(j => A[i][0]*B[0][j]+A[i][1]*B[1][j]+A[i][2]*B[2][j]));
+const tr3 = A => [0,1,2].map(i => [0,1,2].map(j => A[j][i]));
+const det3 = A => A[0][0]*(A[1][1]*A[2][2]-A[1][2]*A[2][1]) - A[0][1]*(A[1][0]*A[2][2]-A[1][2]*A[2][0]) + A[0][2]*(A[1][0]*A[2][1]-A[1][1]*A[2][0]);
+const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+
+function symEig3(S) {
+  const A = S.map(r => r.slice()), V = [[1,0,0],[0,1,0],[0,0,1]];
+  for (let it = 0; it < 40; it++) {
+    let p = 0, q = 1, mx = Math.abs(A[0][1]);
+    for (const [i, j] of [[0,2],[1,2]]) if (Math.abs(A[i][j]) > mx) { mx = Math.abs(A[i][j]); p = i; q = j; }
+    if (mx < 1e-14) break;
+    const diff = A[q][q] - A[p][p], th = Math.abs(diff) < 1e-25 ? Math.PI/4 : 0.5*Math.atan2(2*A[p][q], diff);
+    const c = Math.cos(th), s = Math.sin(th), app = A[p][p], aqq = A[q][q], apq = A[p][q];
+    A[p][p] = c*c*app - 2*s*c*apq + s*s*aqq; A[q][q] = s*s*app + 2*s*c*apq + c*c*aqq; A[p][q] = A[q][p] = 0;
+    for (let r = 0; r < 3; r++) if (r !== p && r !== q) {
+      const arp = A[r][p], arq = A[r][q];
+      A[r][p] = A[p][r] = c*arp - s*arq; A[r][q] = A[q][r] = s*arp + c*arq;
+    }
+    for (let r = 0; r < 3; r++) {
+      const vp = V[r][p], vq = V[r][q];
+      V[r][p] = c*vp - s*vq; V[r][q] = s*vp + c*vq;
+    }
+  }
+  const ord = [0,1,2].sort((a, b) => A[b][b] - A[a][a]);
+  return {ev: ord.map(k => A[k][k]), V: [0,1,2].map(r => ord.map(c => V[r][c]))};
+}
+
+function kabsch(P, Q) {
+  const n = P.length, mp = [0,0,0], mq = [0,0,0];
+  for (let i = 0; i < n; i++) for (let d = 0; d < 3; d++) { mp[d] += P[i][d]/n; mq[d] += Q[i][d]/n; }
+  const H = [[0,0,0],[0,0,0],[0,0,0]];
+  for (let k = 0; k < n; k++) for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) H[i][j] += (P[k][i]-mp[i])*(Q[k][j]-mq[j]);
+  const {ev, V} = symEig3(mul3(tr3(H), H));
+  const Ucols = [];
+  for (let k = 0; k < 3; k++) {
+    const sig = Math.sqrt(Math.max(0, ev[k]));
+    if (sig > 1e-11) {
+      const hv = [0,1,2].map(r => H[r][0]*V[0][k]+H[r][1]*V[1][k]+H[r][2]*V[2][k]);
+      const nm = Math.hypot(...hv);
+      Ucols.push(hv.map(v => v/nm));
+    } else Ucols.push(null);
+  }
+  if (!Ucols[2] && Ucols[0] && Ucols[1]) Ucols[2] = cross(Ucols[0], Ucols[1]);
+  const U = [0,1,2].map(r => [0,1,2].map(c => Ucols[c][r]));
+  let R = mul3(V, tr3(U));
+  if (det3(R) < 0) {
+    const Vf = V.map(r => [r[0], r[1], -r[2]]);
+    R = mul3(Vf, tr3(U));
+  }
+  const t = [0,1,2].map(r => mq[r] - (R[r][0]*mp[0]+R[r][1]*mp[1]+R[r][2]*mp[2]));
+  return {R, t};
+}
+
+function rodrigues(ax, ang) {
+  const n = Math.hypot(...ax), [x,y,z] = ax.map(v => v/n), c = Math.cos(ang), s = Math.sin(ang), o = 1-c;
+  return [[c+x*x*o, x*y*o-z*s, x*z*o+y*s],[y*x*o+z*s, c+y*y*o, y*z*o-x*s],[z*x*o-y*s, z*y*o+x*s, c+z*z*o]];
+}
+const applyRT = (pts, R, t) => pts.map(p => [R[0][0]*p[0]+R[0][1]*p[1]+R[0][2]*p[2]+t[0], R[1][0]*p[0]+R[1][1]*p[1]+R[1][2]*p[2]+t[1], R[2][0]*p[0]+R[2][1]*p[1]+R[2][2]*p[2]+t[2]]);
+
+// 84-point 3D trefoil reference
+const REF = [];
+for (let k = 0; k < 84; k++) {
+  const u = 2*Math.PI*k/84;
+  REF.push([Math.sin(u)+2*Math.sin(2*u), Math.cos(u)-2*Math.cos(2*u), -Math.sin(3*u)+0.35*Math.cos(u)]);
+}
+
+let cur = [], pairs = [], hist = [], lastDet = 1, showLasers = true, anim = null;
+let yaw = 0.55, pitch = 0.35, dragging = false, lx = 0, ly = 0;
+
+function computeMatches() {
+  pairs = []; let sq = 0;
+  for (const p of cur) {
+    let best = REF[0], bd = Infinity;
+    for (const q of REF) {
+      const d = (p[0]-q[0])**2 + (p[1]-q[1])**2 + (p[2]-q[2])**2;
+      if (d < bd) { bd = d; best = q; }
+    }
+    pairs.push(best); sq += bd;
+  }
+  return Math.sqrt(sq / cur.length);
+}
+
+function scramble() {
+  if (anim) { clearInterval(anim); anim = null; }
+  const deg = +document.getElementById('ang').value, sig = +document.getElementById('sig').value;
+  document.getElementById('angV').textContent = deg + '°';
+  document.getElementById('sigV').textContent = sig.toFixed(3);
+  const ax = [Math.random()-0.5, Math.random()-0.5, Math.random()-0.5];
+  const R = rodrigues(ax, deg*Math.PI/180), t = [0.7*(Math.random()-0.5), 0.7*(Math.random()-0.5), 0.7*(Math.random()-0.5)];
+  cur = applyRT(REF, R, t).map(p => [p[0]+sig*(Math.random()-0.5)*2, p[1]+sig*(Math.random()-0.5)*2, p[2]+sig*(Math.random()-0.5)*2]);
+  lastDet = 1;
+  hist = [computeMatches()];
+  render();
+}
+
+function icpStep() {
+  const {R, t} = kabsch(cur, pairs);
+  lastDet = det3(R);
+  cur = applyRT(cur, R, t);
+  const rms = computeMatches();
+  hist.push(rms);
+  render();
+  return hist.length >= 2 ? Math.abs(hist[hist.length-2] - rms) : 1;
+}
+
+function proj(p) {
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+  const x1 = cy*p[0] - sy*p[2], z1 = sy*p[0] + cy*p[2];
+  const y2 = cp*p[1] - sp*z1, z2 = sp*p[1] + cp*z1;
+  const f = 520 / (8.5 - z2);
+  return [cv.width/2 + x1*f, cv.height/2 - y2*f, z2];
+}
+
+function render() {
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  if (showLasers) {
+    ctx.strokeStyle = 'rgba(251,113,133,0.35)'; ctx.lineWidth = 1.1;
+    for (let i = 0; i < cur.length; i++) {
+      const a = proj(cur[i]), b = proj(pairs[i]);
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+    }
+  }
+  for (const p of REF) {
+    const [x, y] = proj(p);
+    ctx.fillStyle = '#fbbf24'; ctx.beginPath(); ctx.arc(x, y, 3.6, 0, Math.PI*2); ctx.fill();
+  }
+  for (const p of cur) {
+    const [x, y] = proj(p);
+    ctx.fillStyle = '#38bdf8'; ctx.beginPath(); ctx.arc(x, y, 3.2, 0, Math.PI*2); ctx.fill();
+  }
+
+  document.getElementById('stIt').textContent = String(hist.length - 1);
+  document.getElementById('stRms').textContent = hist[hist.length-1].toFixed(4);
+  document.getElementById('stInit').textContent = hist[0].toFixed(4);
+  document.getElementById('stDet').textContent = (lastDet >= 0 ? '+' : '') + lastDet.toFixed(6);
+
+  const cw = ch.width, chh = ch.height;
+  cctx.clearRect(0, 0, cw, chh);
+  const hi = Math.max(...hist, 0.2);
+  cctx.strokeStyle = '#34d399'; cctx.lineWidth = 2.2;
+  cctx.beginPath();
+  hist.forEach((v, i) => {
+    const px = 12 + (cw - 24)*(hist.length === 1 ? 0 : i/(hist.length-1));
+    const py = chh - 14 - (chh - 26)*(v / hi);
+    i ? cctx.lineTo(px, py) : cctx.moveTo(px, py);
+  });
+  cctx.stroke();
+}
+
+cv.addEventListener('pointerdown', e => { dragging = true; lx = e.clientX; ly = e.clientY; });
+window.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  yaw += (e.clientX - lx)*0.008; pitch = Math.max(-1.4, Math.min(1.4, pitch + (e.clientY - ly)*0.008));
+  lx = e.clientX; ly = e.clientY; render();
+});
+window.addEventListener('pointerup', () => { dragging = false; });
+
+document.getElementById('btnStep').onclick = icpStep;
+document.getElementById('btnAnim').onclick = () => {
+  if (anim) clearInterval(anim);
+  let k = 0;
+  anim = setInterval(() => { const d = icpStep(); if (d < 1e-5 || ++k >= 35) { clearInterval(anim); anim = null; } }, 120);
+};
+document.getElementById('btnScram').onclick = scramble;
+document.getElementById('btnLinks').onclick = () => { showLasers = !showLasers; render(); };
+document.getElementById('ang').oninput = scramble;
+document.getElementById('sig').oninput = scramble;
+scramble();
+</script>
+</body>
+</html>

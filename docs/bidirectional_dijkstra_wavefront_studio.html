@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,357 — Bidirectional Dijkstra vs. Forward Dijkstra Wavefront Studio</title>
+<style>
+  :root {
+    --bg: #0b0e15; --panel: #131a27; --border: #25334a;
+    --text: #e6edf7; --muted: #93a4be; --gold: #f5c542;
+    --cyan: #38bdf8; --mint: #34d399; --rose: #fb7185;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px; }
+  h1 { font-size: 1.32rem; color: var(--gold); }
+  .sub { font-size: 0.88rem; color: var(--muted); }
+  .bar {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 14px; margin-bottom: 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+  }
+  button {
+    background: #1d283b; color: var(--text); border: 1px solid var(--border);
+    padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 0.84rem;
+  }
+  button:hover { border-color: var(--gold); color: var(--gold); }
+  button.go { border-color: var(--mint); color: var(--mint); background: #122d26; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+  .card h2 { font-size: 0.96rem; margin-bottom: 8px; display: flex; justify-content: space-between; }
+  canvas {
+    width: 100%; aspect-ratio: 1; display: block; background: #070b12;
+    border: 1px solid var(--border); border-radius: 7px; cursor: crosshair;
+  }
+  .stats { display: flex; justify-content: space-between; margin-top: 8px; font-size: 0.84rem; color: var(--muted); }
+  .stats b { color: var(--gold); }
+  @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,357 — Bidirectional Dijkstra vs. Forward Dijkstra Dual-Wavefront Studio</h1>
+      <div class="sub">Drag on either map to paint walls · Watch two radius-R/2 circles cover half the area of one radius-R circle (2·π(R/2)² = ½·πR²)</div>
+    </div>
+    <div class="sub" id="ratioBadge">Contraction: —</div>
+  </header>
+
+  <div class="bar">
+    <button id="btnRun" class="go">Launch Wavefronts</button>
+    <button id="btnMaze">Random Obstacles</button>
+    <button id="btnSlit">Twin-Gate Barrier</button>
+    <button id="btnClear">Clear Walls</button>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2><span style="color:var(--mint);">Bidirectional Dijkstra (Meet-in-the-Middle)</span><span style="color:var(--cyan);font-size:0.8rem;">Cyan + Rose</span></h2>
+      <canvas id="cvBi" width="480" height="480"></canvas>
+      <div class="stats"><span>Nodes Popped: <b id="biPops">0</b></span><span>Path Cost: <b id="biDist">—</b></span></div>
+    </div>
+    <div class="card">
+      <h2><span style="color:var(--cyan);">Standard Forward Dijkstra (Single Source)</span><span style="color:var(--muted);font-size:0.8rem;">Area ~ πR²</span></h2>
+      <canvas id="cvFwd" width="480" height="480"></canvas>
+      <div class="stats"><span>Nodes Popped: <b id="fwdPops">0</b></span><span>Path Cost: <b id="fwdDist">—</b></span></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const G = 40;
+const CELL = 480 / G;
+const START = [4, 4], GOAL = [35, 35];
+let walls = new Uint8Array(G * G);
+let painting = false;
+let animId = 0;
+
+let fwdSteps = [], biSteps = [], fwdPath = [], biPath = [];
+let fwdCost = 0, biCost = 0, stepIdx = 0;
+
+const ctxBi = document.getElementById('cvBi').getContext('2d');
+const ctxFwd = document.getElementById('cvFwd').getContext('2d');
+
+function id(x, y) { return y * G + x; }
+function nbrs(u) {
+  const x = u % G, y = (u / G) | 0;
+  const out = [];
+  const dirs = [[1,0,1],[-1,0,1],[0,1,1],[0,-1,1],[1,1,1.4142],[1,-1,1.4142],[-1,1,1.4142],[-1,-1,1.4142]];
+  for (const [dx, dy, w] of dirs) {
+    const nx = x + dx, ny = y + dy;
+    if (nx >= 0 && nx < G && ny >= 0 && ny < G && !walls[id(nx, ny)]) out.push([id(nx, ny), w]);
+  }
+  return out;
+}
+
+function solveBoth() {
+  const s = id(START[0], START[1]), t = id(GOAL[0], GOAL[1]);
+  // 1. Forward Dijkstra
+  const df = new Float64Array(G * G).fill(Infinity);
+  const pf = new Int32Array(G * G).fill(-1);
+  const vf = new Uint8Array(G * G);
+  df[s] = 0;
+  fwdSteps = [];
+  const pq = [[0, s]];
+  while (pq.length) {
+    pq.sort((a, b) => a[0] - b[0]);
+    const [d, u] = pq.shift();
+    if (vf[u]) continue;
+    vf[u] = 1;
+    fwdSteps.push(u);
+    if (u === t) break;
+    for (const [v, w] of nbrs(u)) {
+      if (d + w < df[v]) { df[v] = d + w; pf[v] = u; pq.push([d + w, v]); }
+    }
+  }
+  fwdCost = df[t];
+  fwdPath = [];
+  if (isFinite(fwdCost)) { for (let c = t; c !== -1; c = pf[c]) fwdPath.push(c); }
+
+  // 2. Bidirectional Dijkstra
+  const d1 = new Float64Array(G * G).fill(Infinity);
+  const d2 = new Float64Array(G * G).fill(Infinity);
+  const p1 = new Int32Array(G * G).fill(-1);
+  const p2 = new Int32Array(G * G).fill(-1);
+  const v1 = new Uint8Array(G * G), v2 = new Uint8Array(G * G);
+  d1[s] = 0; d2[t] = 0;
+  const q1 = [[0, s]], q2 = [[0, t]];
+  biSteps = [];
+  let mu = Infinity, meet = -1;
+  while (q1.length && q2.length) {
+    q1.sort((a, b) => a[0] - b[0]);
+    q2.sort((a, b) => a[0] - b[0]);
+    while (q1.length && v1[q1[0][1]]) q1.shift();
+    while (q2.length && v2[q2[0][1]]) q2.shift();
+    if (!q1.length || !q2.length) break;
+    if (q1[0][0] + q2[0][0] >= mu) break;
+    if (q1[0][0] <= q2[0][0]) {
+      const [d, u] = q1.shift();
+      v1[u] = 1; biSteps.push([u, 0]);
+      for (const [v, w] of nbrs(u)) {
+        if (d + w < d1[v]) { d1[v] = d + w; p1[v] = u; q1.push([d + w, v]); }
+        if (d + w + d2[v] < mu) { mu = d + w + d2[v]; meet = v; }
+      }
+    } else {
+      const [d, u] = q2.shift();
+      v2[u] = 1; biSteps.push([u, 1]);
+      for (const [v, w] of nbrs(u)) {
+        if (d + w < d2[v]) { d2[v] = d + w; p2[v] = u; q2.push([d + w, v]); }
+        if (d1[v] + d + w < mu) { mu = d1[v] + d + w; meet = v; }
+      }
+    }
+  }
+  biCost = mu;
+  biPath = [];
+  if (meet !== -1) {
+    for (let c = meet; c !== -1; c = p1[c]) biPath.push(c);
+    biPath.reverse();
+    for (let c = p2[meet]; c !== -1; c = p2[c]) biPath.push(c);
+  }
+}
+
+function drawCanvas(ctx, explored, path, isBi) {
+  ctx.fillStyle = '#070b12';
+  ctx.fillRect(0, 0, 480, 480);
+  for (let i = 0; i < G * G; i++) {
+    if (walls[i]) {
+      ctx.fillStyle = '#334155';
+      ctx.fillRect((i % G) * CELL, ((i / G) | 0) * CELL, CELL - 0.5, CELL - 0.5);
+    }
+  }
+  for (const item of explored) {
+    const u = isBi ? item[0] : item;
+    ctx.fillStyle = isBi ? (item[1] === 0 ? 'rgba(56,189,248,0.45)' : 'rgba(251,113,133,0.45)') : 'rgba(56,189,248,0.42)';
+    ctx.fillRect((u % G) * CELL, ((u / G) | 0) * CELL, CELL - 0.5, CELL - 0.5);
+  }
+  if (path.length > 1) {
+    ctx.strokeStyle = '#f5c542';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    for (let i = 0; i < path.length; i++) {
+      const px = (path[i] % G + 0.5) * CELL, py = (((path[i] / G) | 0) + 0.5) * CELL;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#34d399';
+  ctx.fillRect(START[0] * CELL, START[1] * CELL, CELL, CELL);
+  ctx.fillStyle = '#fb7185';
+  ctx.fillRect(GOAL[0] * CELL, GOAL[1] * CELL, CELL, CELL);
+}
+
+function launch() {
+  cancelAnimationFrame(animId);
+  solveBoth();
+  stepIdx = 0;
+  function frame() {
+    stepIdx += 12;
+    const biDone = stepIdx >= biSteps.length;
+    const fwdDone = stepIdx >= fwdSteps.length;
+    drawCanvas(ctxBi, biSteps.slice(0, stepIdx), biDone ? biPath : [], true);
+    drawCanvas(ctxFwd, fwdSteps.slice(0, stepIdx), fwdDone ? fwdPath : [], false);
+    document.getElementById('biPops').textContent = String(Math.min(stepIdx, biSteps.length));
+    document.getElementById('fwdPops').textContent = String(Math.min(stepIdx, fwdSteps.length));
+    document.getElementById('biDist').textContent = biDone ? (isFinite(biCost) ? biCost.toFixed(2) : 'Blocked') : '…';
+    document.getElementById('fwdDist').textContent = fwdDone ? (isFinite(fwdCost) ? fwdCost.toFixed(2) : 'Blocked') : '…';
+    if (biDone && fwdDone && biSteps.length > 0) {
+      document.getElementById('ratioBadge').textContent = 'Contraction: ' + (fwdSteps.length / biSteps.length).toFixed(2) + '× fewer pops';
+    }
+    if (!biDone || !fwdDone) animId = requestAnimationFrame(frame);
+  }
+  animId = requestAnimationFrame(frame);
+}
+
+function makeSlit() {
+  walls.fill(0);
+  for (let y = 2; y < G - 2; y++) if (y !== 10 && y !== 11 && y !== 28 && y !== 29) walls[id(20, y)] = 1;
+  launch();
+}
+function makeRand() {
+  walls.fill(0);
+  for (let i = 0; i < 18; i++) {
+    const rx = 6 + ((Math.random() * 26) | 0), ry = 6 + ((Math.random() * 26) | 0);
+    for (let dx = 0; dx < 3; dx++) for (let dy = 0; dy < 3; dy++) walls[id(rx + dx, ry + dy)] = 1;
+  }
+  walls[id(START[0], START[1])] = 0; walls[id(GOAL[0], GOAL[1])] = 0;
+  launch();
+}
+
+function paintAt(cv, e) {
+  const r = cv.getBoundingClientRect();
+  const x = Math.floor((e.clientX - r.left) * (G / r.width));
+  const y = Math.floor((e.clientY - r.top) * (G / r.height));
+  if (x >= 0 && x < G && y >= 0 && y < G && !(x === START[0] && y === START[1]) && !(x === GOAL[0] && y === GOAL[1])) {
+    walls[id(x, y)] = 1;
+    drawCanvas(ctxBi, [], [], true);
+    drawCanvas(ctxFwd, [], [], false);
+  }
+}
+
+for (const cv of [document.getElementById('cvBi'), document.getElementById('cvFwd')]) {
+  cv.addEventListener('mousedown', (e) => { painting = true; paintAt(cv, e); });
+  cv.addEventListener('mousemove', (e) => { if (painting) paintAt(cv, e); });
+}
+window.addEventListener('mouseup', () => { if (painting) { painting = false; launch(); } });
+document.getElementById('btnRun').addEventListener('click', launch);
+document.getElementById('btnMaze').addEventListener('click', makeRand);
+document.getElementById('btnSlit').addEventListener('click', makeSlit);
+document.getElementById('btnClear').addEventListener('click', () => { walls.fill(0); launch(); });
+
+makeSlit();
+</script>
+</body>
+</html>

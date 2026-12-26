@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CCLXXXV · 3D Polyhedra, Duality &amp; Descartes' 720° Defect</title>
+<style>
+  :root {
+    --bg: #080c16;
+    --panel: #101728;
+    --ink: #eaf0fc;
+    --muted: #93a3c0;
+    --border: #23314d;
+    --accent: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 16px 18px 28px; }
+  h1 { margin: 0; font-size: 1.32rem; letter-spacing: -0.02em; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin: 3px 0 12px; }
+  .bar {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 10px 12px; margin-bottom: 12px; font-size: 0.84rem;
+  }
+  button, select {
+    font: inherit; padding: 6px 11px; border-radius: 8px;
+    border: 1px solid var(--border); background: #182338; color: var(--ink);
+    cursor: pointer;
+  }
+  button.active { background: var(--accent); border-color: var(--accent); color: #111; font-weight: 700; }
+  button:hover, select:hover { border-color: var(--accent); }
+  .stats {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    gap: 10px; margin-bottom: 12px;
+  }
+  .st {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px 12px;
+  }
+  .st .k { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .st .v { font-size: 1.08rem; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  canvas {
+    display: block; width: 100%; height: 500px;
+    border-radius: 12px; background: radial-gradient(circle at 50% 42%, #131e36 0%, #060912 100%);
+    border: 1px solid var(--border); cursor: grab; touch-action: none;
+  }
+  canvas:active { cursor: grabbing; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>3D Polyhedra Observatory · Euler's &chi;=2 &amp; Descartes' 720&deg; Angular Defect</h1>
+  <p class="sub">Act CCLXXXV (285) · Drag to spin convex polyhedra, nest their exact geometric Duals inside, and verify &Sigma;(360&deg; &minus; vertex angles) = 720&deg; on every solid!</p>
+
+  <div class="bar">
+    <label>Solid:
+      <select id="solidSel">
+        <option value="tetra">Tetrahedron (Self-Dual)</option>
+        <option value="cube">Cube (Dual: Octahedron)</option>
+        <option value="octa">Octahedron (Dual: Cube)</option>
+        <option value="icosa" selected>Icosahedron (&phi;-Geometry, Dual: Dodecahedron)</option>
+        <option value="dodeca">Dodecahedron (&phi;-Geometry, Dual: Icosahedron)</option>
+        <option value="cubocta">Cuboctahedron (Archimedean Vector Equilibrium)</option>
+        <option value="bucky">Truncated Icosahedron (C60 Soccer Ball!)</option>
+      </select>
+    </label>
+    <button id="btnDual" class="active">Nested Dual: ON</button>
+    <button id="btnGlass" class="active">Translucent Glass</button>
+    <button id="btnSpin" class="active">Auto-Spin: ON</button>
+  </div>
+
+  <div class="stats">
+    <div class="st"><div class="k">V / E / F</div><div class="v" id="stVEF">12 / 30 / 20</div></div>
+    <div class="st"><div class="k">Euler V &minus; E + F</div><div class="v" id="stChi" style="color:#34d399">2</div></div>
+    <div class="st"><div class="k">Defect / Vertex</div><div class="v" id="stDefV">60.0&deg;</div></div>
+    <div class="st"><div class="k">Total Descartes Defect</div><div class="v" id="stDefTot" style="color:#fbbf24">720.00&deg; (4&pi;)</div></div>
+    <div class="st"><div class="k">Schl&auml;fli / Symmetry</div><div class="v" id="stSym">{3, 5} &middot; I<sub>h</sub></div></div>
+  </div>
+
+  <canvas id="c"></canvas>
+</div>
+
+<script>
+(() => {
+  const PHI = (1 + Math.sqrt(5)) / 2;
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const solidSel = document.getElementById('solidSel');
+  const btnDual = document.getElementById('btnDual');
+  const btnGlass = document.getElementById('btnGlass');
+  const btnSpin = document.getElementById('btnSpin');
+  const stVEF = document.getElementById('stVEF');
+  const stChi = document.getElementById('stChi');
+  const stDefV = document.getElementById('stDefV');
+  const stDefTot = document.getElementById('stDefTot');
+  const stSym = document.getElementById('stSym');
+
+  const norm = (v) => {
+    const l = Math.hypot(v[0], v[1], v[2]) || 1;
+    return [v[0]/l, v[1]/l, v[2]/l];
+  };
+  const sub = (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]];
+  const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+  const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+
+  // Build outward-oriented face list from vertices + known face-center normals or convex hull!
+  function orientFace(verts, idxs) {
+    const c = [0, 0, 0];
+    for (const i of idxs) { c[0] += verts[i][0]; c[1] += verts[i][1]; c[2] += verts[i][2]; }
+    const n = norm(c);
+    // Tangent basis (u, v) on face plane
+    const ref = Math.abs(n[0]) < 0.8 ? [1, 0, 0] : [0, 1, 0];
+    const u = norm(cross(n, ref));
+    const v = cross(n, u);
+    return idxs.slice().sort((a, b) => {
+      const da = sub(verts[a], c), db = sub(verts[b], c);
+      return Math.atan2(dot(da, v), dot(da, u)) - Math.atan2(dot(db, v), dot(db, u));
+    });
+  }
+
+  // Exact convex-hull face builder for symmetric unit-sphere vertex sets
+  function facesFromConvexVerts(rawVerts) {
+    const verts = rawVerts.map(norm);
+    const n = verts.length;
+    const faceMap = new Map();
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        for (let k = j + 1; k < n; k++) {
+          let fn = cross(sub(verts[j], verts[i]), sub(verts[k], verts[i]));
+          const fl = Math.hypot(fn[0], fn[1], fn[2]);
+          if (fl < 1e-6) continue;
+          fn = [fn[0]/fl, fn[1]/fl, fn[2]/fl];
+          if (dot(fn, verts[i]) < 0) fn = [-fn[0], -fn[1], -fn[2]];
+          const d0 = dot(fn, verts[i]);
+          let valid = true;
+          const coplanar = [];
+          for (let m = 0; m < n; m++) {
+            const dm = dot(fn, verts[m]);
+            if (dm > d0 + 1e-5) { valid = false; break; }
+            if (Math.abs(dm - d0) < 1e-4) coplanar.push(m);
+          }
+          if (valid && coplanar.length >= 3) {
+            const key = coplanar.slice().sort((a, b) => a - b).join(',');
+            if (!faceMap.has(key)) faceMap.set(key, orientFace(verts, coplanar));
+          }
+        }
+      }
+    }
+    return { verts, faces: [...faceMap.values()] };
+  }
+
+  function buildDual(solid) {
+    // Polar dual vertices = normalized face centroids; dual faces = vertices around each primal vertex!
+    const dVerts = solid.faces.map(f => {
+      const c = [0, 0, 0];
+      for (const i of f) { c[0] += solid.verts[i][0]; c[1] += solid.verts[i][1]; c[2] += solid.verts[i][2]; }
+      return norm(c);
+    });
+    const dFaces = [];
+    for (let vi = 0; vi < solid.verts.length; vi++) {
+      const incident = [];
+      solid.faces.forEach((f, fi) => { if (f.includes(vi)) incident.push(fi); });
+      if (incident.length >= 3) dFaces.push(orientFace(dVerts, incident));
+    }
+    return { verts: dVerts, faces: dFaces };
+  }
+
+  function buildSolids() {
+    const tetra = facesFromConvexVerts([[1,1,1],[1,-1,-1],[-1,1,-1],[-1,-1,1]]);
+    const cubeV = [];
+    for (const x of [-1,1]) for (const y of [-1,1]) for (const z of [-1,1]) cubeV.push([x,y,z]);
+    const cube = facesFromConvexVerts(cubeV);
+    const octa = facesFromConvexVerts([[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]]);
+
+    const icoV = [];
+    for (const s1 of [-1,1]) for (const s2 of [-1,1]) {
+      icoV.push([0, s1, s2*PHI]);
+      icoV.push([s1, s2*PHI, 0]);
+      icoV.push([s2*PHI, 0, s1]);
+    }
+    const icosa = facesFromConvexVerts(icoV);
+    const dodeca = buildDual(icosa);
+
+    const coV = [];
+    for (const s1 of [-1,1]) for (const s2 of [-1,1]) {
+      coV.push([s1, s2, 0]); coV.push([s1, 0, s2]); coV.push([0, s1, s2]);
+    }
+    const cubocta = facesFromConvexVerts(coV);
+
+    // Truncated Icosahedron (C60) directly from truncating Icosahedron edges at 1/3 & 2/3!
+    const edgeMap = new Map();
+    const bVerts = [];
+    const getVert = (a, b) => {
+      const key = `${a}->${b}`;
+      if (edgeMap.has(key)) return edgeMap.get(key);
+      const va = icosa.verts[a], vb = icosa.verts[b];
+      const p = norm([(2*va[0]+vb[0])/3, (2*va[1]+vb[1])/3, (2*va[2]+vb[2])/3]);
+      const idx = bVerts.length;
+      bVerts.push(p);
+      edgeMap.set(key, idx);
+      return idx;
+    };
+    const bFaces = [];
+    // 20 hexagons from each icosahedron triangle
+    for (const f of icosa.faces) {
+      const hex = [
+        getVert(f[0], f[1]), getVert(f[1], f[0]),
+        getVert(f[1], f[2]), getVert(f[2], f[1]),
+        getVert(f[2], f[0]), getVert(f[0], f[2])
+      ];
+      bFaces.push(orientFace(bVerts, hex));
+    }
+    // 12 pentagons around each icosahedron vertex
+    for (let v = 0; v < icosa.verts.length; v++) {
+      const nbrs = new Set();
+      for (const f of icosa.faces) {
+        const p = f.indexOf(v);
+        if (p !== -1) { nbrs.add(f[(p+1)%3]); nbrs.add(f[(p+2)%3]); }
+      }
+      const pent = [...nbrs].map(nb => getVert(v, nb));
+      bFaces.push(orientFace(bVerts, pent));
+    }
+    const bucky = { verts: bVerts, faces: bFaces };
+
+    return {
+      tetra: { ...tetra, sym: '{3, 3} \u00B7 T_d', dual: buildDual(tetra) },
+      cube: { ...cube, sym: '{4, 3} \u00B7 O_h', dual: octa },
+      octa: { ...octa, sym: '{3, 4} \u00B7 O_h', dual: cube },
+      icosa: { ...icosa, sym: '{3, 5} \u00B7 I_h', dual: dodeca },
+      dodeca: { ...dodeca, sym: '{5, 3} \u00B7 I_h', dual: icosa },
+      cubocta: { ...cubocta, sym: '(3.4)\u00B2 \u00B7 O_h', dual: buildDual(cubocta) },
+      bucky: { ...bucky, sym: '5.6\u00B2 \u00B7 I_h (C60)', dual: buildDual(bucky) }
+    };
+  }
+
+  function solidMetrics(solid) {
+    const V = solid.verts.length;
+    const F = solid.faces.length;
+    const eSet = new Set();
+    const angleSum = new Float64Array(V);
+    for (const f of solid.faces) {
+      const k = f.length;
+      for (let i = 0; i < k; i++) {
+        const a = f[(i + k - 1) % k], b = f[i], c = f[(i + 1) % k];
+        eSet.add(a < b ? `${a},${b}` : `${b},${a}`);
+        const u = norm(sub(solid.verts[a], solid.verts[b]));
+        const v = norm(sub(solid.verts[c], solid.verts[b]));
+        angleSum[b] += Math.acos(Math.max(-1, Math.min(1, dot(u, v))));
+      }
+    }
+    let totDef = 0;
+    for (let i = 0; i < V; i++) totDef += (2 * Math.PI - angleSum[i]);
+    const E = eSet.size;
+    return {
+      V, E, F,
+      chi: V - E + F,
+      defV: ((2 * Math.PI - angleSum[0]) * 180) / Math.PI,
+      defTot: (totDef * 180) / Math.PI
+    };
+  }
+
+  const SOLIDS = buildSolids();
+  let curKey = 'icosa';
+  let showDual = true;
+  let glass = true;
+  let spin = true;
+  let rotX = 0.45, rotY = 0.65;
+  let drag = { on: false, x: 0, y: 0 };
+  let isVisible = true;
+  let W = 960, H = 500;
+
+  function updateInfo() {
+    const s = SOLIDS[curKey];
+    const m = solidMetrics(s);
+    stVEF.textContent = `${m.V} / ${m.E} / ${m.F}`;
+    stChi.textContent = String(m.chi);
+    stDefV.textContent = `${m.defV.toFixed(1)}\u00B0`;
+    stDefTot.textContent = `${m.defTot.toFixed(2)}\u00B0 (4\u03C0)`;
+    stSym.textContent = s.sym;
+  }
+
+  function rotatePt(p) {
+    const cx = Math.cos(rotY), sx = Math.sin(rotY);
+    const cy = Math.cos(rotX), sy = Math.sin(rotX);
+    const x1 = p[0] * cx + p[2] * sx;
+    const z1 = -p[0] * sx + p[2] * cx;
+    const y2 = p[1] * cy - z1 * sy;
+    const z2 = p[1] * sy + z1 * cy;
+    return [x1, y2, z2];
+  }
+
+  function renderMesh(solid, scale, hueBase, alphaFace, strokeCol, lw) {
+    const cx = W * 0.5, cy = H * 0.5;
+    const rVerts = solid.verts.map(rotatePt);
+    const proj = (p) => {
+      const persp = 3.4 / (3.4 - p[2] * 0.85);
+      return [cx + p[0] * scale * persp, cy - p[1] * scale * persp];
+    };
+    const light = norm([0.45, 0.65, 0.85]);
+
+    const polys = solid.faces.map((f) => {
+      let zAvg = 0;
+      for (const i of f) zAvg += rVerts[i][2];
+      zAvg /= f.length;
+      const n = norm(cross(sub(rVerts[f[1]], rVerts[f[0]]), sub(rVerts[f[2]], rVerts[f[0]])));
+      // Ensure normal faces outward
+      const nDotC = dot(n, rVerts[f[0]]);
+      const outN = nDotC >= 0 ? n : [-n[0], -n[1], -n[2]];
+      const lam = Math.max(0.18, dot(outN, light) * 0.65 + 0.35);
+      return { f, zAvg, lam, sides: f.length };
+    });
+    polys.sort((a, b) => a.zAvg - b.zAvg);
+
+    for (const poly of polys) {
+      ctx.beginPath();
+      poly.f.forEach((vi, idx) => {
+        const [x, y] = proj(rVerts[vi]);
+        if (idx === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.closePath();
+      const hue = poly.sides === 5 && curKey === 'bucky' ? 35 : hueBase + (poly.sides % 3) * 14;
+      const lit = Math.round(24 + poly.lam * 36);
+      ctx.fillStyle = `hsla(${hue}, 78%, ${lit}%, ${alphaFace})`;
+      ctx.fill();
+      ctx.strokeStyle = strokeCol;
+      ctx.lineWidth = lw;
+      ctx.stroke();
+    }
+  }
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = Math.max(320, canvas.clientWidth || 960);
+    H = 500;
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function draw() {
+    ctx.clearRect(0, 0, W, H);
+    const s = SOLIDS[curKey];
+    const R = Math.min(W, H) * 0.36;
+    if (showDual && s.dual) {
+      renderMesh(s.dual, R * 0.66, 36, glass ? 0.52 : 0.85, 'rgba(251, 191, 36, 0.72)', 1.2);
+    }
+    renderMesh(s, R, 206, glass ? 0.34 : 0.90, 'rgba(186, 230, 253, 0.85)', 1.6);
+  }
+
+  solidSel.addEventListener('change', () => { curKey = solidSel.value; updateInfo(); });
+  btnDual.addEventListener('click', () => {
+    showDual = !showDual;
+    btnDual.classList.toggle('active', showDual);
+    btnDual.textContent = showDual ? 'Nested Dual: ON' : 'Nested Dual: OFF';
+  });
+  btnGlass.addEventListener('click', () => {
+    glass = !glass;
+    btnGlass.classList.toggle('active', glass);
+    btnGlass.textContent = glass ? 'Translucent Glass' : 'Opaque Solid';
+  });
+  btnSpin.addEventListener('click', () => {
+    spin = !spin;
+    btnSpin.classList.toggle('active', spin);
+    btnSpin.textContent = spin ? 'Auto-Spin: ON' : 'Auto-Spin: OFF';
+  });
+
+  canvas.addEventListener('pointerdown', (ev) => {
+    canvas.setPointerCapture(ev.pointerId);
+    drag = { on: true, x: ev.clientX, y: ev.clientY };
+  });
+  canvas.addEventListener('pointermove', (ev) => {
+    if (!drag.on) return;
+    rotY += (ev.clientX - drag.x) * 0.008;
+    rotX += (ev.clientY - drag.y) * 0.008;
+    drag.x = ev.clientX; drag.y = ev.clientY;
+  });
+  const endD = () => { drag.on = false; };
+  canvas.addEventListener('pointerup', endD);
+  canvas.addEventListener('pointercancel', endD);
+
+  const io = new IntersectionObserver((entries) => {
+    isVisible = entries.some(e => e.isIntersecting);
+  }, { threshold: 0.05 });
+  io.observe(canvas);
+
+  window.addEventListener('resize', resize);
+  resize();
+  updateInfo();
+
+  function frame() {
+    if (isVisible) {
+      if (spin && !drag.on) { rotY += 0.0065; rotX += 0.0024; }
+      draw();
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Magnetic Dipoles &amp; Compass-Needle Lattice</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --north: #f87171;
+    --south: #38bdf8;
+    --gold: #f6ad55;
+    --canvas-bg: #090c12;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --north: #dc2626;
+      --south: #0284c7;
+      --gold: #d97706;
+      --canvas-bg: #0f1420;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--south); }
+  button.active {
+    background: color-mix(in srgb, var(--south) 20%, transparent);
+    border-color: var(--south);
+    color: var(--south);
+  }
+  canvas {
+    width: 100%;
+    height: 288px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    cursor: grab;
+    touch-action: none;
+  }
+  canvas:active { cursor: grabbing; }
+  .footer {
+    margin-top: 7px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">Magnetic Dipoles &amp; Compass-Needle Lattice</div>
+      <div class="sub">Drag magnets to move · double-click a magnet to rotate 90° · live 286-compass lattice &amp; RK2 Faraday field lines</div>
+    </div>
+    <div class="btns">
+      <button id="btnAttract" class="active">Attracting Pair</button>
+      <button id="btnRepel">Repelling Pair</button>
+      <button id="btnQuad">Quadrupole Trap</button>
+      <button id="btnHalbach">Halbach Array</button>
+      <button id="btnLines" class="active">Flux Lines</button>
+    </div>
+  </div>
+
+  <canvas id="cv" width="756" height="288" aria-label="Interactive magnetic dipole field and compass needles"></canvas>
+
+  <div class="footer">
+    <span>Each dipole contributes B(r) ∝ (3(m·r̂)r̂ − m)/r³ · Halbach arrays cancel field on one side and double it on the other!</span>
+    <span class="badge" id="stats">Preset: Attracting Pair · Dipoles: 2 · Flux Lines: On</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const btnAttract = document.getElementById('btnAttract');
+  const btnRepel = document.getElementById('btnRepel');
+  const btnQuad = document.getElementById('btnQuad');
+  const btnHalbach = document.getElementById('btnHalbach');
+  const btnLines = document.getElementById('btnLines');
+  const stats = document.getElementById('stats');
+
+  const W = cv.width, H = cv.height;
+  let magnets = []; // { x, y, ang, str }
+  let showLines = true;
+  let presetName = 'Attracting Pair';
+  let dragIdx = -1;
+  let hoverPos = { x: W * 0.5, y: H * 0.5, inside: false };
+
+  function setPreset(name) {
+    presetName = name;
+    btnAttract.classList.toggle('active', name === 'Attracting Pair');
+    btnRepel.classList.toggle('active', name === 'Repelling Pair');
+    btnQuad.classList.toggle('active', name === 'Quadrupole Trap');
+    btnHalbach.classList.toggle('active', name === 'Halbach Array');
+
+    if (name === 'Attracting Pair') {
+      magnets = [
+        { x: W * 0.33, y: H * 0.5, ang: 0, str: 1 },
+        { x: W * 0.67, y: H * 0.5, ang: 0, str: 1 }
+      ];
+    } else if (name === 'Repelling Pair') {
+      magnets = [
+        { x: W * 0.34, y: H * 0.5, ang: 0, str: 1 },
+        { x: W * 0.66, y: H * 0.5, ang: Math.PI, str: 1 }
+      ];
+    } else if (name === 'Quadrupole Trap') {
+      magnets = [
+        { x: W * 0.36, y: H * 0.30, ang: 0, str: 1 },
+        { x: W * 0.64, y: H * 0.30, ang: Math.PI * 0.5, str: 1 },
+        { x: W * 0.64, y: H * 0.70, ang: Math.PI, str: 1 },
+        { x: W * 0.36, y: H * 0.70, ang: -Math.PI * 0.5, str: 1 }
+      ];
+    } else {
+      // 5-magnet linear Halbach array: 90-degree progressive rotation focuses flux strongly below & cancels above!
+      magnets = [];
+      for (let i = 0; i < 5; i++) {
+        magnets.push({
+          x: W * 0.22 + i * (W * 0.14),
+          y: H * 0.48,
+          ang: -Math.PI * 0.5 + i * (Math.PI * 0.5),
+          str: 1
+        });
+      }
+    }
+    draw();
+  }
+
+  function fieldAt(x, y) {
+    let bx = 0, by = 0;
+    const poleSep = 18;
+    for (const m of magnets) {
+      const dx = Math.cos(m.ang) * poleSep;
+      const dy = Math.sin(m.ang) * poleSep;
+      // Model each bar magnet as a crisp N (+1) / S (-1) monopole pair for realistic near-field geometry!
+      const nx = m.x + dx, ny = m.y + dy;
+      const sx = m.x - dx, sy = m.y - dy;
+      const rnx = x - nx, rny = y - ny;
+      const rsx = x - sx, rsy = y - sy;
+      const dn2 = rnx * rnx + rny * rny + 140;
+      const ds2 = rsx * rsx + rsy * rsy + 140;
+      const dn3 = dn2 * Math.sqrt(dn2);
+      const ds3 = ds2 * Math.sqrt(ds2);
+      bx += m.str * (rnx / dn3 - rsx / ds3);
+      by += m.str * (rny / dn3 - rsy / ds3);
+    }
+    return { bx, by, mag: Math.hypot(bx, by) };
+  }
+
+  function traceLine(x0, y0, dir) {
+    const pts = [[x0, y0]];
+    let x = x0, y = y0;
+    const ds = 6.5 * dir;
+    for (let s = 0; s < 95; s++) {
+      const f1 = fieldAt(x, y);
+      if (f1.mag < 1e-9) break;
+      const ux1 = f1.bx / f1.mag, uy1 = f1.by / f1.mag;
+      const mx = x + ux1 * ds * 0.5, my = y + uy1 * ds * 0.5;
+      const f2 = fieldAt(mx, my);
+      if (f2.mag < 1e-9) break;
+      x += (f2.bx / f2.mag) * ds;
+      y += (f2.by / f2.mag) * ds;
+      pts.push([x, y]);
+      if (x < -12 || x > W + 12 || y < -12 || y > H + 12) break;
+      // Stop if we entered a South pole
+      let hitPole = false;
+      for (const m of magnets) {
+        const sx = m.x - Math.cos(m.ang) * 18;
+        const sy = m.y - Math.sin(m.ang) * 18;
+        if (Math.hypot(x - sx, y - sy) < 11) { hitPole = true; break; }
+      }
+      if (hitPole) break;
+    }
+    return pts;
+  }
+
+  function draw() {
+    ctx.fillStyle = '#090c12';
+    ctx.fillRect(0, 0, W, H);
+
+    // 1. Compass needle lattice (22 x 13 = 286 needles)
+    const COLS = 22, ROWS = 13;
+    const dx = W / COLS, dy = H / ROWS;
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        const cx = (c + 0.5) * dx;
+        const cy = (r + 0.5) * dy;
+        // Skip right on top of magnet body
+        let skip = false;
+        for (const m of magnets) {
+          if (Math.hypot(cx - m.x, cy - m.y) < 28) { skip = true; break; }
+        }
+        if (skip) continue;
+
+        const f = fieldAt(cx, cy);
+        const ang = Math.atan2(f.by, f.bx);
+        const intensity = Math.min(1.0, Math.pow(f.mag * 160000, 0.34));
+        const len = 6.5 + 3.5 * intensity;
+        const vx = Math.cos(ang) * len, vy = Math.sin(ang) * len;
+
+        // South tail (blue) -> North tip (coral)
+        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = `rgba(56, 189, 248, ${(0.22 + 0.55 * intensity).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.moveTo(cx - vx, cy - vy); ctx.lineTo(cx, cy);
+        ctx.stroke();
+
+        ctx.strokeStyle = `rgba(248, 113, 113, ${(0.28 + 0.65 * intensity).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy); ctx.lineTo(cx + vx, cy + vy);
+        ctx.stroke();
+      }
+    }
+
+    // 2. Faraday RK2 flux lines launched around every North pole
+    if (showLines) {
+      ctx.lineWidth = 1.25;
+      for (const m of magnets) {
+        const nx = m.x + Math.cos(m.ang) * 18;
+        const ny = m.y + Math.sin(m.ang) * 18;
+        const nRays = magnets.length > 3 ? 6 : 10;
+        for (let k = 0; k < nRays; k++) {
+          const a = m.ang + ((k + 0.5) / nRays - 0.5) * Math.PI * 1.5;
+          const pts = traceLine(nx + Math.cos(a) * 10, ny + Math.sin(a) * 10, 1);
+          if (pts.length < 3) continue;
+          ctx.strokeStyle = 'rgba(246, 173, 85, 0.42)';
+          ctx.beginPath();
+          ctx.moveTo(pts[0][0], pts[0][1]);
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+          ctx.stroke();
+        }
+      }
+    }
+
+    // 3. Draw bar magnets (North = coral, South = cyan)
+    for (const m of magnets) {
+      ctx.save();
+      ctx.translate(m.x, m.y);
+      ctx.rotate(m.ang);
+
+      // South half
+      ctx.fillStyle = '#0284c7';
+      ctx.beginPath();
+      ctx.roundRect(-24, -10, 24, 20, [5, 0, 0, 5]);
+      ctx.fill();
+
+      // North half
+      ctx.fillStyle = '#dc2626';
+      ctx.beginPath();
+      ctx.roundRect(0, -10, 24, 20, [0, 5, 5, 0]);
+      ctx.fill();
+
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.roundRect(-24, -10, 48, 20, 5);
+      ctx.stroke();
+
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 11px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('S', -12, 0.5);
+      ctx.fillText('N', 12, 0.5);
+      ctx.restore();
+    }
+
+    let bRead = '';
+    if (hoverPos.inside) {
+      const f = fieldAt(hoverPos.x, hoverPos.y);
+      bRead = ` · Cursor |B| = ${(f.mag * 1e5).toFixed(2)}`;
+    }
+    stats.textContent = `Preset: ${presetName} · Dipoles: ${magnets.length}${bRead}`;
+  }
+
+  function pos(e) {
+    const r = cv.getBoundingClientRect();
+    return {
+      x: (e.clientX - r.left) * (W / r.width),
+      y: (e.clientY - r.top) * (H / r.height)
+    };
+  }
+
+  cv.addEventListener('pointerdown', (e) => {
+    const p = pos(e);
+    for (let i = 0; i < magnets.length; i++) {
+      if (Math.hypot(p.x - magnets[i].x, p.y - magnets[i].y) < 28) {
+        dragIdx = i;
+        cv.setPointerCapture(e.pointerId);
+        break;
+      }
+    }
+  });
+  cv.addEventListener('pointermove', (e) => {
+    const p = pos(e);
+    hoverPos = { x: p.x, y: p.y, inside: true };
+    if (dragIdx !== -1) {
+      magnets[dragIdx].x = Math.max(30, Math.min(W - 30, p.x));
+      magnets[dragIdx].y = Math.max(24, Math.min(H - 24, p.y));
+    }
+    draw();
+  });
+  cv.addEventListener('pointerleave', () => { hoverPos.inside = false; draw(); });
+  window.addEventListener('pointerup', () => { dragIdx = -1; });
+  cv.addEventListener('dblclick', (e) => {
+    const p = pos(e);
+    for (const m of magnets) {
+      if (Math.hypot(p.x - m.x, p.y - m.y) < 28) {
+        m.ang += Math.PI * 0.5;
+        draw();
+        break;
+      }
+    }
+  });
+
+  btnAttract.addEventListener('click', () => setPreset('Attracting Pair'));
+  btnRepel.addEventListener('click', () => setPreset('Repelling Pair'));
+  btnQuad.addEventListener('click', () => setPreset('Quadrupole Trap'));
+  btnHalbach.addEventListener('click', () => setPreset('Halbach Array'));
+  btnLines.addEventListener('click', () => {
+    showLines = !showLines;
+    btnLines.classList.toggle('active', showLines);
+    draw();
+  });
+
+  setPreset('Attracting Pair');
+})();
+</script>
+</body>
+</html>

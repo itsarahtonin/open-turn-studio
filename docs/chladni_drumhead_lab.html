@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Chladni Plate &amp; Circular Bessel Drumhead Lab — Act CCCXLI</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #080c15; color: #e6edf3;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 12px;
+  }
+  header { text-align: center; max-width: 960px; }
+  h1 { font-size: 1.42rem; color: #f8fafc; }
+  .sub { font-size: 0.84rem; color: #94a3b8; margin-top: 3px; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center;
+    background: #111827; border: 1px solid #24324a; border-radius: 10px; padding: 10px 14px;
+    max-width: 960px; width: 100%;
+  }
+  button, select {
+    background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
+    border-radius: 6px; padding: 6px 12px; font-size: 0.82rem; cursor: pointer;
+  }
+  button:hover, select:hover { background: #293852; border-color: #fbbf24; }
+  button.primary { background: #d97706; border-color: #f59e0b; color: #fff; font-weight: 600; }
+  label { font-size: 0.8rem; color: #cbd5e1; display: flex; align-items: center; gap: 6px; }
+  input[type=range] { accent-color: #fbbf24; width: 95px; }
+  canvas {
+    background: #0b101d; border: 1px solid #24324a; border-radius: 12px;
+    max-width: 960px; width: 100%; display: block;
+  }
+  .info { font-size: 0.8rem; color: #94a3b8; text-align: center; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Chladni Sand-Grain Plate &amp; Circular Bessel Drumhead Lab</h1>
+  <div class="sub">Act CCCXLI &middot; Watch 2,400 bouncing salt crystals flee antinodes and crystallize along exact Dirichlet &amp; Neumann nodal curves</div>
+</header>
+
+<div class="controls">
+  <select id="selShape">
+    <option value="square">Square Chladni Plate (m, n)</option>
+    <option value="deg50">Degenerate Square λ = 50π² ((1,7) + (5,5) Mixer!)</option>
+    <option value="circle">Circular Bessel Drumhead J_m(j_{m,k} r)</option>
+  </select>
+  <label>m = <strong id="lblM" style="color:#fbbf24">3</strong>
+    <input type="range" id="rngM" min="0" max="8" step="1" value="3">
+  </label>
+  <label>n/k = <strong id="lblN" style="color:#38bdf8">5</strong>
+    <input type="range" id="rngN" min="1" max="8" step="1" value="5">
+  </label>
+  <label>Mix &theta; <strong id="lblMix" style="color:#34d399">45°</strong>
+    <input type="range" id="rngMix" min="0" max="180" step="3" value="45">
+  </label>
+  <button id="btnShake" class="primary">Shake Sand</button>
+  <button id="btnField">Wave Heatmap: ON</button>
+</div>
+
+<canvas id="cv" width="960" height="470"></canvas>
+<div class="info" id="infoBar">Mode info</div>
+
+<script>
+// Exact Bessel J_m zeros j_{m, k} for m = 0..8, k = 1..5
+const BESSEL_ZEROS = [
+  [2.4048, 5.5201, 8.6537, 11.7915, 14.9309],
+  [3.8317, 7.0156, 10.1735, 13.3237, 16.4706],
+  [5.1356, 8.4172, 11.6198, 14.7960, 17.9598],
+  [6.3802, 9.7610, 13.0152, 16.2235, 19.4094],
+  [7.5883, 11.0647, 14.3725, 17.6160, 20.8269],
+  [8.7715, 12.3386, 15.7002, 18.9801, 22.2178],
+  [9.9361, 13.5893, 17.0038, 20.3208, 23.5861],
+  [11.0864, 14.8213, 18.2876, 21.6415, 24.9349],
+  [12.2251, 16.0378, 19.5545, 22.9452, 26.2668]
+];
+
+// Fast accurate Bessel J_m(z) via 36-point periodic midpoint integral (exact for z <= 27)
+const NQ = 36;
+const THS = Array.from({ length: NQ }, (_, k) => Math.PI * (k + 0.5) / NQ);
+const STHS = THS.map(Math.sin);
+function besselJ(m, z) {
+  let s = 0;
+  for (let i = 0; i < NQ; i++) s += Math.cos(m * THS[i] - z * STHS[i]);
+  return s / NQ;
+}
+
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+let shape = 'square';
+let modeM = 3, modeN = 5, mixDeg = 45;
+let showField = true;
+let phaseT = 0;
+
+// 2,400 physical sand grains in normalized [-1, 1]^2 plate coords
+const N_GRAINS = 2400;
+const grains = new Float32Array(N_GRAINS * 2);
+
+function shakeSand() {
+  for (let i = 0; i < N_GRAINS; i++) {
+    if (shape === 'circle') {
+      const r = Math.sqrt(Math.random()) * 0.97;
+      const a = Math.random() * Math.PI * 2;
+      grains[2 * i] = r * Math.cos(a);
+      grains[2 * i + 1] = r * Math.sin(a);
+    } else {
+      grains[2 * i] = (Math.random() * 2 - 1) * 0.98;
+      grains[2 * i + 1] = (Math.random() * 2 - 1) * 0.98;
+    }
+  }
+}
+
+function evalWave(x, y) {
+  const th = (mixDeg * Math.PI) / 180;
+  const ca = Math.cos(th), sa = Math.sin(th);
+  if (shape === 'square') {
+    const u = (x + 1) * 0.5, v = (y + 1) * 0.5;
+    const m = Math.max(1, modeM), n = Math.max(1, modeN);
+    return ca * Math.cos(m * Math.PI * u) * Math.cos(n * Math.PI * v)
+         + sa * Math.cos(n * Math.PI * u) * Math.cos(m * Math.PI * v);
+  } else if (shape === 'deg50') {
+    // Three degenerate modes all with EXACT identical eigenvalue 50 * pi^2!
+    const u = (x + 1) * 0.5, v = (y + 1) * 0.5;
+    const p1 = Math.sin(1 * Math.PI * u) * Math.sin(7 * Math.PI * v);
+    const p2 = Math.sin(7 * Math.PI * u) * Math.sin(1 * Math.PI * v);
+    const p3 = Math.sin(5 * Math.PI * u) * Math.sin(5 * Math.PI * v);
+    return ca * (p1 + p2) * 0.65 + sa * p3;
+  } else {
+    const r = Math.hypot(x, y);
+    if (r > 1.0) return 0;
+    const ang = Math.atan2(y, x);
+    const kIdx = Math.min(4, Math.max(0, modeN - 1));
+    const root = BESSEL_ZEROS[modeM][kIdx];
+    return besselJ(modeM, root * r) * Math.cos(modeM * ang + th);
+  }
+}
+
+// Pre-rendered wave field texture (updated on parameter change)
+const FRES = 160;
+const fieldCv = document.createElement('canvas');
+fieldCv.width = FRES; fieldCv.height = FRES;
+const fieldCtx = fieldCv.getContext('2d');
+const fieldImg = fieldCtx.createImageData(FRES, FRES);
+
+function rebuildField() {
+  const d = fieldImg.data;
+  let ptr = 0;
+  for (let iy = 0; iy < FRES; iy++) {
+    const y = 1 - 2 * (iy + 0.5) / FRES;
+    for (let ix = 0; ix < FRES; ix++) {
+      const x = 2 * (ix + 0.5) / FRES - 1;
+      if (shape === 'circle' && x * x + y * y > 1.0) {
+        d[ptr++] = 11; d[ptr++] = 16; d[ptr++] = 29; d[ptr++] = 255;
+        continue;
+      }
+      const w = evalWave(x, y);
+      const a = Math.min(1, Math.abs(w) * 1.15);
+      if (w >= 0) {
+        d[ptr++] = 14 + 30 * a; d[ptr++] = 26 + 105 * a; d[ptr++] = 46 + 145 * a; d[ptr++] = 255;
+      } else {
+        d[ptr++] = 14 + 130 * a; d[ptr++] = 20 + 38 * a; d[ptr++] = 42 + 88 * a; d[ptr++] = 255;
+      }
+    }
+  }
+  fieldCtx.putImageData(fieldImg, 0, 0);
+
+  const info = document.getElementById('infoBar');
+  if (shape === 'square') {
+    const m = Math.max(1, modeM), n = Math.max(1, modeN);
+    info.textContent = `Square Chladni Mode (${m}, ${n}) · Eigenvalue λ/π² = ${m*m + n*n} · Relative Pitch f/f₁ = ${Math.sqrt((m*m+n*n)/2).toFixed(3)}×`;
+  } else if (shape === 'deg50') {
+    info.textContent = `Degenerate Square Eigenspace λ = 50π² · Superposing (1,7)+(7,1) and (5,5) at angle θ = ${mixDeg}° — SAME pitch, radically different nodal mandalas!`;
+  } else {
+    const kIdx = Math.min(4, Math.max(0, modeN - 1));
+    const root = BESSEL_ZEROS[modeM][kIdx];
+    info.textContent = `Circular Drumhead J_${modeM}(j_{${modeM},${kIdx+1}} r) · Zero j = ${root.toFixed(4)} · Pitch Ratio f/f₀,₁ = ${(root / 2.4048).toFixed(3)}× (inharmonic timpani overtones!)`;
+  }
+}
+
+function stepGrains() {
+  for (let i = 0; i < N_GRAINS; i++) {
+    let x = grains[2 * i], y = grains[2 * i + 1];
+    const amp = Math.abs(evalWave(x, y));
+    // Stochastic kick proportional to local vibration amplitude!
+    const kick = 0.0012 + 0.042 * amp;
+    x += (Math.random() * 2 - 1) * kick;
+    y += (Math.random() * 2 - 1) * kick;
+    if (shape === 'circle') {
+      const r = Math.hypot(x, y);
+      if (r > 0.985) { x *= 0.96 / r; y *= 0.96 / r; }
+    } else {
+      if (x < -0.985) x = -0.985; else if (x > 0.985) x = 0.985;
+      if (y < -0.985) y = -0.985; else if (y > 0.985) y = 0.985;
+    }
+    grains[2 * i] = x;
+    grains[2 * i + 1] = y;
+  }
+}
+
+function draw() {
+  phaseT += 0.06;
+  stepGrains();
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+
+  // Left Plate (420 x 420): Vibrating Sand-Grain Chladni Plate
+  const size = 410;
+  const px = 38, py = 30;
+  if (showField) {
+    ctx.drawImage(fieldCv, px, py, size, size);
+  } else {
+    ctx.fillStyle = '#0f172a';
+    if (shape === 'circle') {
+      ctx.beginPath(); ctx.arc(px + size / 2, py + size / 2, size / 2, 0, Math.PI * 2); ctx.fill();
+    } else {
+      ctx.fillRect(px, py, size, size);
+    }
+  }
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 2;
+  if (shape === 'circle') {
+    ctx.beginPath(); ctx.arc(px + size / 2, py + size / 2, size / 2, 0, Math.PI * 2); ctx.stroke();
+  } else {
+    ctx.strokeRect(px, py, size, size);
+  }
+
+  // Draw 2,400 glowing sand crystals!
+  ctx.fillStyle = '#fde68a';
+  for (let i = 0; i < N_GRAINS; i++) {
+    const sx = px + (grains[2 * i] + 1) * 0.5 * size;
+    const sy = py + (1 - grains[2 * i + 1]) * 0.5 * size;
+    ctx.fillRect(sx - 1, sy - 1, 2.1, 2.1);
+  }
+
+  // Right Pane: Animated 3D Wireframe Membrane Vibration!
+  const rx0 = 490, ry0 = 30, rw = 440, rh = 410;
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(rx0, ry0, rw, rh);
+  ctx.strokeStyle = '#1e293b';
+  ctx.strokeRect(rx0, ry0, rw, rh);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = '600 12px system-ui';
+  ctx.fillText('Live 3D Standing-Wave Membrane Oscillation u(x, y) · cos(ωt)', rx0 + 14, ry0 + 22);
+
+  const cx = rx0 + rw * 0.5, cy = ry0 + rh * 0.56;
+  const osc = Math.cos(phaseT);
+  const G = 26;
+  const proj = (x, y, z) => {
+    // Isometric tilted projection
+    const isoX = (x - y) * 0.78;
+    const isoY = (x + y) * 0.36 - z * 0.42;
+    return [cx + isoX * 140, cy + isoY * 140];
+  };
+
+  ctx.lineWidth = 1.1;
+  for (let i = 0; i <= G; i++) {
+    const x = -1 + 2 * i / G;
+    ctx.beginPath();
+    let started = false;
+    for (let j = 0; j <= G; j++) {
+      const y = -1 + 2 * j / G;
+      if (shape === 'circle' && x * x + y * y > 1.02) { started = false; continue; }
+      const z = evalWave(x, y) * osc;
+      const [sx, sy] = proj(x, y, z);
+      if (!started) { ctx.moveTo(sx, sy); started = true; } else ctx.lineTo(sx, sy);
+    }
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.58)';
+    ctx.stroke();
+  }
+  for (let j = 0; j <= G; j++) {
+    const y = -1 + 2 * j / G;
+    ctx.beginPath();
+    let started = false;
+    for (let i = 0; i <= G; i++) {
+      const x = -1 + 2 * i / G;
+      if (shape === 'circle' && x * x + y * y > 1.02) { started = false; continue; }
+      const z = evalWave(x, y) * osc;
+      const [sx, sy] = proj(x, y, z);
+      if (!started) { ctx.moveTo(sx, sy); started = true; } else ctx.lineTo(sx, sy);
+    }
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.45)';
+    ctx.stroke();
+  }
+
+  requestAnimationFrame(draw);
+}
+
+document.getElementById('selShape').onchange = (e) => { shape = e.target.value; rebuildField(); shakeSand(); };
+document.getElementById('rngM').oninput = (e) => {
+  modeM = parseInt(e.target.value, 10);
+  document.getElementById('lblM').textContent = modeM;
+  rebuildField();
+};
+document.getElementById('rngN').oninput = (e) => {
+  modeN = parseInt(e.target.value, 10);
+  document.getElementById('lblN').textContent = modeN;
+  rebuildField();
+};
+document.getElementById('rngMix').oninput = (e) => {
+  mixDeg = parseInt(e.target.value, 10);
+  document.getElementById('lblMix').textContent = mixDeg + '°';
+  rebuildField();
+};
+document.getElementById('btnShake').onclick = shakeSand;
+document.getElementById('btnField').onclick = (e) => {
+  showField = !showField;
+  e.target.textContent = 'Wave Heatmap: ' + (showField ? 'ON' : 'OFF');
+};
+
+rebuildField();
+shakeSand();
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Act 2,120 - Marching Squares Iso-Contour, Cassini Bifurcation &amp; Metaballs Studio</title>
+<style>
+:root { --bg:#080c15; --panel:#101829; --border:#243554; --gold:#f2c96b; --cyan:#38bdf8; --emerald:#34d399; --rose:#f4727c; --text:#eef4ff; --muted:#95a8c9; }
+* { box-sizing:border-box; }
+body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:radial-gradient(circle at top,#142340 0%,var(--bg) 68%); color:var(--text); }
+.wrap { max-width:1080px; margin:0 auto; padding:20px 18px 42px; }
+h1 { margin:0 0 4px; font-family:Georgia,serif; font-size:clamp(22px,3vw,30px); color:#fff5dc; }
+.sub { color:var(--muted); font-size:13px; margin-bottom:14px; }
+.bar { display:flex; flex-wrap:wrap; gap:12px; align-items:center; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:10px 14px; margin-bottom:14px; font-size:13px; }
+select, button { background:#182742; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:6px 11px; font-weight:700; cursor:pointer; }
+button:hover, select:hover { border-color:var(--gold); }
+button.primary { background:linear-gradient(135deg,#c98a3b,#f2c96b); color:#090d16; border-color:var(--gold); }
+.grid { display:grid; grid-template-columns:1.45fr 1fr; gap:14px; }
+@media(max-width:840px){ .grid { grid-template-columns:1fr; } }
+.card { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:14px; }
+canvas { width:100%; display:block; border-radius:10px; border:1px solid var(--border); background:#070b13; }
+.kpi { background:#0b1220; border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin-bottom:9px; }
+.kpi .lbl { font-size:11px; text-transform:uppercase; color:var(--muted); letter-spacing:0.08em; }
+.kpi .val { font-size:20px; font-weight:800; color:var(--gold); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Marching Squares Iso-Contour &amp; Cassini Topology Studio</h1>
+  <div class="sub">Act 2,120 - Watch Marching Squares with Asymptotic-Decider saddle resolution split Cassini ovals at a = c (Bernoulli lemniscate!) or trace live animated Metaballs!</div>
+
+  <div class="bar">
+    <label>Field:
+      <select id="modeSel" onchange="switchMode()">
+        <option value="cassini">Cassini Oval Bifurcation (a/c around 1.00)</option>
+        <option value="metaballs">Animated Floating Metaballs</option>
+        <option value="rose">Harmonic 4-Petal Implicit Curve</option>
+      </select>
+    </label>
+    <label id="paramLbl">a/c = <strong id="paramVal">1.06</strong>
+      <input id="paramSlider" type="range" min="0.78" max="1.35" step="0.01" value="1.06" oninput="updateParam()">
+    </label>
+    <label>Grid: <strong id="gridVal">40</strong>
+      <input id="gridSlider" type="range" min="16" max="80" step="4" value="40" oninput="updateParam()">
+    </label>
+    <label><input id="chkGrid" type="checkbox" checked onchange="draw()"> Show Cells</label>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <canvas id="cv" width="640" height="460"></canvas>
+    </div>
+    <div class="card">
+      <div class="kpi"><div class="lbl">Extracted Connected Loops</div><div class="val" id="kLoops">1</div></div>
+      <div class="kpi"><div class="lbl">Shoelace Enclosed Area</div><div class="val" id="kArea">0.000</div></div>
+      <div class="kpi"><div class="lbl">Iso-Contour Total Perimeter</div><div class="val" id="kPerim">0.000</div></div>
+      <div class="kpi"><div class="lbl">Saddle Cases (5 &amp; 10) Resolved</div><div class="val" id="kSaddles">0</div></div>
+      <div class="sub" id="topoNote" style="margin-top:10px;">For Cassini ovals (x^2+y^2)^2 - 2(x^2-y^2) = a^4 - 1: a &gt; 1 gives a single peanut loop; a = 1 hits Bernoulli's Lemniscate; a &lt; 1 splits into 2 symmetric lobes!</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const BASE_TBL = {
+  0:[], 15:[], 1:[[3,0]], 14:[[0,3]], 2:[[0,1]], 13:[[1,0]], 3:[[3,1]], 12:[[1,3]],
+  4:[[1,2]], 11:[[2,1]], 6:[[0,2]], 9:[[2,0]], 7:[[3,2]], 8:[[2,3]]
+};
+
+let animId = null, tAnim = 0;
+const balls = [
+  {x:-0.7, y:0.2, vx:0.015, vy:0.011, r:0.55},
+  {x:0.65, y:-0.15, vx:-0.013, vy:0.014, r:0.52},
+  {x:0.0, y:0.45, vx:0.011, vy:-0.016, r:0.46}
+];
+
+function evalField(x, y) {
+  const mode = document.getElementById('modeSel').value;
+  const a = parseFloat(document.getElementById('paramSlider').value);
+  if (mode === 'cassini') {
+    const r2 = x*x + y*y;
+    return r2*r2 - 2*(x*x - y*y) - (a**4 - 1);
+  }
+  if (mode === 'rose') {
+    const r = Math.hypot(x, y), th = Math.atan2(y, x);
+    return r - (0.85 + (a - 0.78) * Math.cos(4*th));
+  }
+  let s = 0;
+  for (const b of balls) {
+    const d2 = (x - b.x)**2 + (y - b.y)**2 + 0.04;
+    s += (b.r * b.r) / d2;
+  }
+  return 1.25 - s; // inside where <= 0
+}
+
+function draw() {
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  const nx = parseInt(document.getElementById('gridSlider').value, 10);
+  const ny = Math.round(nx * cv.height / cv.width);
+  const x0 = -2.0, x1 = 2.0, y0 = -1.44, y1 = 1.44;
+  const dx = (x1 - x0) / nx, dy = (y1 - y0) / ny;
+  const showCells = document.getElementById('chkGrid').checked;
+
+  const grid = Array.from({length: ny+1}, (_, j) =>
+    Array.from({length: nx+1}, (_, i) => evalField(x0 + i*dx, y0 + j*dy))
+  );
+
+  ctx.fillStyle = '#070b13';
+  ctx.fillRect(0, 0, cv.width, cv.height);
+
+  const toPx = (x, y) => [(x - x0)/(x1 - x0)*cv.width, (y1 - y)/(y1 - y0)*cv.height];
+
+  // Subtle signed scalar field shading
+  const cw = cv.width / nx, ch = cv.height / ny;
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      const vc = 0.25*(grid[j][i] + grid[j][i+1] + grid[j+1][i+1] + grid[j+1][i]);
+      if (vc <= 0) {
+        ctx.fillStyle = 'rgba(56,189,248,0.16)';
+        ctx.fillRect(i*cw, (ny-1-j)*ch, cw+0.5, ch+0.5);
+      }
+      if (showCells) {
+        ctx.strokeStyle = 'rgba(255,255,255,0.055)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(i*cw, (ny-1-j)*ch, cw, ch);
+      }
+    }
+  }
+
+  function edgePt(i, j, e) {
+    const v00=grid[j][i], v10=grid[j][i+1], v11=grid[j+1][i+1], v01=grid[j+1][i];
+    if (e===0) return [x0 + (i + v00/(v00-v10))*dx, y0 + j*dy];
+    if (e===1) return [x0 + (i+1)*dx, y0 + (j + v10/(v10-v11))*dy];
+    if (e===2) return [x0 + (i + v01/(v01-v11))*dx, y0 + (j+1)*dy];
+    return [x0 + i*dx, y0 + (j + v00/(v00-v01))*dy];
+  }
+
+  const segs = [];
+  let saddles = 0;
+  for (let j = 0; j < ny; j++) {
+    for (let i = 0; i < nx; i++) {
+      const v00=grid[j][i], v10=grid[j][i+1], v11=grid[j+1][i+1], v01=grid[j+1][i];
+      const mask = (v00<=0?1:0) | (v10<=0?2:0) | (v11<=0?4:0) | (v01<=0?8:0);
+      if (mask===0 || mask===15) continue;
+      let pairs;
+      if (mask===5 || mask===10) {
+        saddles++;
+        const vc = 0.25*(v00+v10+v11+v01);
+        pairs = mask===5 ? (vc<=0 ? [[3,2],[1,0]] : [[3,0],[1,2]]) : (vc<=0 ? [[0,1],[2,3]] : [[0,3],[2,1]]);
+        const [sx, sy] = toPx(x0+(i+0.5)*dx, y0+(j+0.5)*dy);
+        ctx.fillStyle = '#f4727c';
+        ctx.beginPath(); ctx.arc(sx, sy, 4, 0, Math.PI*2); ctx.fill();
+      } else {
+        pairs = BASE_TBL[mask];
+      }
+      for (const [ea, eb] of pairs) segs.push([edgePt(i,j,ea), edgePt(i,j,eb)]);
+    }
+  }
+
+  // Stitch closed loops
+  const qk = p => `${Math.round(p[0]*1e5)},${Math.round(p[1]*1e5)}`;
+  const adj = new Map(), pmap = new Map();
+  for (const [a, b] of segs) {
+    const ka = qk(a), kb = qk(b);
+    if (ka===kb) continue;
+    pmap.set(ka, a); pmap.set(kb, b);
+    if (!adj.has(ka)) adj.set(ka, []);
+    if (!adj.has(kb)) adj.set(kb, []);
+    adj.get(ka).push(kb); adj.get(kb).push(ka);
+  }
+  const vis = new Set(), loops = [];
+  for (const st of adj.keys()) {
+    if (vis.has(st)) continue;
+    const lp = []; let cur = st, prev = null;
+    while (true) {
+      vis.add(cur); lp.push(pmap.get(cur));
+      const nbrs = adj.get(cur).filter(k => k !== prev);
+      if (!nbrs.length || nbrs[0]===st || vis.has(nbrs[0])) break;
+      prev = cur; cur = nbrs[0];
+    }
+    if (lp.length >= 3) loops.push(lp);
+  }
+
+  const colors = ['#f2c96b', '#34d399', '#38bdf8', '#f4727c'];
+  let totA = 0, totP = 0;
+  loops.forEach((lp, idx) => {
+    let a2 = 0, p = 0;
+    ctx.beginPath();
+    lp.forEach((pt, k) => {
+      const [px, py] = toPx(pt[0], pt[1]);
+      if (k===0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      const nxPt = lp[(k+1)%lp.length];
+      a2 += pt[0]*nxPt[1] - nxPt[0]*pt[1];
+      p += Math.hypot(nxPt[0]-pt[0], nxPt[1]-pt[1]);
+    });
+    ctx.closePath();
+    ctx.strokeStyle = colors[idx % colors.length];
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+    totA += 0.5*Math.abs(a2);
+    totP += p;
+  });
+
+  document.getElementById('kLoops').textContent = loops.length;
+  document.getElementById('kArea').textContent = totA.toFixed(4);
+  document.getElementById('kPerim').textContent = totP.toFixed(4);
+  document.getElementById('kSaddles').textContent = saddles;
+}
+
+function updateParam() {
+  document.getElementById('paramVal').textContent = parseFloat(document.getElementById('paramSlider').value).toFixed(2);
+  document.getElementById('gridVal').textContent = document.getElementById('gridSlider').value;
+  if (document.getElementById('modeSel').value !== 'metaballs') draw();
+}
+
+function switchMode() {
+  if (animId) { cancelAnimationFrame(animId); animId = null; }
+  const mode = document.getElementById('modeSel').value;
+  if (mode === 'metaballs') {
+    const step = () => {
+      for (const b of balls) {
+        b.x += b.vx; b.y += b.vy;
+        if (b.x < -1.35 || b.x > 1.35) b.vx *= -1;
+        if (b.y < -0.9 || b.y > 0.9) b.vy *= -1;
+      }
+      draw();
+      animId = requestAnimationFrame(step);
+    };
+    step();
+  } else {
+    draw();
+  }
+}
+
+draw();
+</script>
+</body>
+</html>

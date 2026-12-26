@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Act 1,980 - Adaptive Dormand-Prince RK45 vs Fixed RK4 Comet Orbit Studio</title>
+<style>
+:root{--bg:#070a14;--panel:#111728;--border:#2c3a58;--gold:#f3c669;--cyan:#38bdf8;--rose:#fb7185;--ok:#4ade80;--text:#eef3ff;--muted:#9aa9c7;}
+*{box-sizing:border-box;}
+body{margin:0;background:radial-gradient(circle at top,#141e3c,var(--bg) 68%);color:var(--text);font-family:"Segoe UI",system-ui,sans-serif;padding:18px;}
+.wrap{max-width:980px;margin:0 auto;}
+h1{margin:0 0 6px;font-family:Georgia,serif;color:#fff4dc;font-size:25px;}
+.sub{color:var(--muted);font-size:13px;margin:0 0 14px;}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:10px 14px;margin-bottom:14px;}
+button{background:#1f2a46;color:var(--text);border:1px solid var(--border);padding:6px 11px;border-radius:8px;cursor:pointer;font-weight:700;font-size:12px;}
+button:hover{border-color:var(--gold);}
+button.primary{background:linear-gradient(135deg,#0284c7,#d97706);color:#070a14;border-color:var(--gold);}
+canvas{width:100%;height:auto;display:block;background:#080c19;border:1px solid var(--border);border-radius:12px;}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin-top:12px;}
+.kpi{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:10px 12px;}
+.kpi .l{font-size:11px;text-transform:uppercase;color:var(--muted);}
+.kpi .v{font-size:17px;font-weight:800;color:var(--gold);margin-top:2px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Adaptive Dormand-Prince RK45 vs Fixed-Step RK4 Kepler Comet Orbit</h1>
+  <p class="sub">Slide eccentricity e toward 0.90: watch Adaptive DP-RK45 (cyan) automatically compress its step size by 40x at blistering perihelion to close the exact Kepler ellipse, while Equal-Budget Fixed RK4 (rose) slingshots off into energy-drifting chaos!</p>
+  <div class="bar">
+    <label style="font-size:12.5px;color:var(--muted);">Eccentricity e: <strong id="eVal" style="color:var(--gold);">0.86</strong>
+      <input type="range" id="eRange" min="0.20" max="0.91" step="0.01" value="0.86" style="vertical-align:middle;accent-color:var(--gold);">
+    </label>
+    <button class="primary" id="btnRun">Re-Run 2 Full Orbits</button>
+    <button id="btnDots">Toggle Adaptive Step Nodes</button>
+  </div>
+  <canvas id="cv" width="920" height="440"></canvas>
+  <div class="kpis">
+    <div class="kpi"><div class="l">DP-RK45 Orbit Closure Err</div><div class="v" id="kDpErr" style="color:var(--cyan);">-</div></div>
+    <div class="kpi"><div class="l">Fixed RK4 Equal-Eval Err</div><div class="v" id="kRkErr" style="color:var(--rose);">-</div></div>
+    <div class="kpi"><div class="l">Perihelion Step Compression</div><div class="v" id="kRatio" style="color:var(--ok);">-</div></div>
+    <div class="kpi"><div class="l">Equal RHS Budget</div><div class="v" id="kEval">-</div></div>
+  </div>
+</div>
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+let showDots = true;
+
+function rhs(y) {
+  const r2 = y[0]*y[0] + y[1]*y[1];
+  const inv = 1 / (r2 * Math.sqrt(r2));
+  return [y[2], y[3], -y[0]*inv, -y[1]*inv];
+}
+function addScaled(y, k, s) { return [y[0]+s*k[0], y[1]+s*k[1], y[2]+s*k[2], y[3]+s*k[3]]; }
+
+function runDP(y0, tEnd, tol) {
+  let y = y0.slice(), t = 0, h = 0.02, hMin = 1e9, hMax = 0, evals = 0;
+  let k1 = rhs(y); evals++;
+  const pts = [[y[0], y[1]]];
+  while (t < tEnd - 1e-12 && evals < 25000) {
+    if (t + h > tEnd) h = tEnd - t;
+    const k2 = rhs(addScaled(y, k1, h/5));
+    const k3 = rhs([0,1,2,3].map(i => y[i] + h*(3/40*k1[i] + 9/40*k2[i])));
+    const k4 = rhs([0,1,2,3].map(i => y[i] + h*(44/45*k1[i] - 56/15*k2[i] + 32/9*k3[i])));
+    const k5 = rhs([0,1,2,3].map(i => y[i] + h*(19372/6561*k1[i] - 25360/2187*k2[i] + 64448/6561*k3[i] - 212/729*k4[i])));
+    const k6 = rhs([0,1,2,3].map(i => y[i] + h*(9017/3168*k1[i] - 355/33*k2[i] + 46732/5247*k3[i] + 49/176*k4[i] - 5103/18656*k5[i])));
+    const y5 = [0,1,2,3].map(i => y[i] + h*(35/384*k1[i] + 500/1113*k3[i] + 125/192*k4[i] - 2187/6784*k5[i] + 11/84*k6[i]));
+    const k7 = rhs(y5); evals += 6;
+    let err2 = 0;
+    for (let i = 0; i < 4; i++) {
+      const e = h*((35/384 - 5179/57600)*k1[i] + (500/1113 - 7571/16695)*k3[i] + (125/192 - 393/640)*k4[i] + (-2187/6784 + 92097/339200)*k5[i] + (11/84 - 187/2100)*k6[i] - (1/40)*k7[i]);
+      const sc = tol + tol * Math.max(Math.abs(y[i]), Math.abs(y5[i]));
+      err2 += (e / sc) * (e / sc);
+    }
+    const err = Math.sqrt(err2 / 4);
+    if (err <= 1) {
+      t += h; y = y5; k1 = k7;
+      pts.push([y[0], y[1]]);
+      if (t < tEnd - 1e-9) { hMin = Math.min(hMin, h); hMax = Math.max(hMax, h); }
+      h *= err === 0 ? 5 : Math.min(5, Math.max(0.2, 0.9 * Math.pow(err, -0.2)));
+    } else {
+      h *= Math.max(0.1, 0.9 * Math.pow(err, -0.25));
+    }
+  }
+  return { y, pts, evals, ratio: hMax / Math.max(hMin, 1e-12) };
+}
+
+function runRK4(y0, tEnd, nSteps) {
+  let y = y0.slice();
+  const h = tEnd / nSteps;
+  const pts = [[y[0], y[1]]];
+  for (let s = 0; s < nSteps; s++) {
+    const k1 = rhs(y);
+    const k2 = rhs(addScaled(y, k1, 0.5*h));
+    const k3 = rhs(addScaled(y, k2, 0.5*h));
+    const k4 = rhs(addScaled(y, k3, h));
+    y = [0,1,2,3].map(i => y[i] + (h/6)*(k1[i] + 2*k2[i] + 2*k3[i] + k4[i]));
+    if (Math.hypot(y[0], y[1]) < 40) pts.push([y[0], y[1]]);
+  }
+  return { y, pts };
+}
+
+function draw() {
+  const e = parseFloat(document.getElementById('eRange').value);
+  document.getElementById('eVal').textContent = e.toFixed(2);
+  const y0 = [1 + e, 0, 0, Math.sqrt((1 - e) / (1 + e))];
+  const T = 4 * Math.PI; // 2 full orbits!
+  const dp = runDP(y0, T, 1e-8);
+  const nRk = Math.max(10, Math.floor(dp.evals / 4));
+  const rk = runRK4(y0, T, nRk);
+
+  const W = cv.width, H = cv.height;
+  ctx.fillStyle = '#080c19';
+  ctx.fillRect(0, 0, W, H);
+  const scale = 175, ox = W * 0.34, oy = H * 0.5;
+  const toX = x => ox + x * scale, toY = y => oy - y * scale;
+
+  // True analytic ellipse
+  ctx.strokeStyle = 'rgba(243,198,105,0.22)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  for (let a = 0; a <= 360; a++) {
+    const th = a * Math.PI / 180;
+    const x = Math.cos(th) + e, y = Math.sqrt(1 - e*e) * Math.sin(th);
+    if (a === 0) ctx.moveTo(toX(x), toY(y)); else ctx.lineTo(toX(x), toY(y));
+  }
+  ctx.stroke();
+
+  // Fixed RK4 path (rose)
+  ctx.strokeStyle = '#fb7185';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  rk.pts.forEach((p, idx) => { if (idx === 0) ctx.moveTo(toX(p[0]), toY(p[1])); else ctx.lineTo(toX(p[0]), toY(p[1])); });
+  ctx.stroke();
+
+  // DP-RK45 path (cyan)
+  ctx.strokeStyle = '#38bdf8';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  dp.pts.forEach((p, idx) => { if (idx === 0) ctx.moveTo(toX(p[0]), toY(p[1])); else ctx.lineTo(toX(p[0]), toY(p[1])); });
+  ctx.stroke();
+
+  if (showDots) {
+    ctx.fillStyle = '#ffffff';
+    for (const p of dp.pts) {
+      ctx.beginPath(); ctx.arc(toX(p[0]), toY(p[1]), 2.1, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  // Sun at origin
+  ctx.beginPath(); ctx.arc(toX(0), toY(0), 8, 0, Math.PI * 2);
+  ctx.fillStyle = '#f3c669'; ctx.fill();
+
+  const dpErr = Math.hypot(dp.y[0] - y0[0], dp.y[1] - y0[1]);
+  const rkErr = Math.hypot(rk.y[0] - y0[0], rk.y[1] - y0[1]);
+  document.getElementById('kDpErr').textContent = dpErr.toExponential(2);
+  document.getElementById('kRkErr').textContent = rkErr.toExponential(2);
+  document.getElementById('kRatio').textContent = dp.ratio.toFixed(1) + 'x';
+  document.getElementById('kEval').textContent = dp.evals + ' RHS calls';
+}
+
+document.getElementById('eRange').oninput = draw;
+document.getElementById('btnRun').onclick = draw;
+document.getElementById('btnDots').onclick = () => { showDots = !showDots; draw(); };
+draw();
+</script>
+</body>
+</html>

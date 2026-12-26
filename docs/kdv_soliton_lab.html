@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Act CCX — Korteweg–de Vries (KdV) Soliton Collision &amp; Hirota Phase Shift</title>
+<style>
+  :root {
+    --bg: #070c18; --panel: #10172b; --border: #233256;
+    --text: #e6eefc; --muted: #8fa3c6; --accent: #38bdf8;
+    --gold: #fbbf24; --green: #34d399; --coral: #fb7185;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f4f7fb; --panel: #ffffff; --border: #d5dfee;
+      --text: #0f172a; --muted: #475569; --accent: #0284c7;
+      --gold: #d97706; --green: #059669; --coral: #e11d48;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 10px 12px; max-width: 900px; margin: 0 auto;
+    content-visibility: auto;
+  }
+  .hdr { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  h1 { font-size: 15px; font-weight: 700; }
+  .sub { font-size: 11.5px; color: var(--muted); }
+  .wrap { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 8px; }
+  canvas { width: 100%; height: 270px; display: block; border-radius: 6px; }
+  .controls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    margin-top: 8px; padding: 7px 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  }
+  button {
+    background: transparent; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 9px; font-size: 11.5px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  label { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--muted); margin-left: 4px; }
+  input[type=range] { width: 76px; accent-color: var(--accent); }
+  .stats {
+    display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .stats b { color: var(--text); font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="hdr">
+  <h1>Act CCX — Korteweg–de Vries (KdV) Soliton Collisions &amp; Hirota Phase Shift</h1>
+  <div class="sub"><em>u<sub>t</sub> + 6uu<sub>x</sub> + u<sub>xxx</sub> = 0</em> &middot; Exact Hirota tau-function <em>u = 2 &part;&sup2;<sub>x</sub> ln &tau;</em></div>
+</div>
+
+<div class="wrap">
+  <canvas id="cv" width="840" height="270"></canvas>
+</div>
+
+<div class="controls">
+  <button id="mTwo" class="active">2-Soliton Overtake</button>
+  <button id="mThree">3-Soliton Triple Fusion</button>
+  <button id="btnGhost" class="active">Free-Ghost Overlay</button>
+  <button id="btnPlay" class="active">Pause</button>
+  <label>Time <em>t</em>: <b id="tVal">-2.00</b><input id="tSlider" type="range" min="-2.6" max="2.6" step="0.02" value="-2.0"></label>
+  <label>Tall <em>k<sub>1</sub></em>: <b id="k1Val">1.25</b><input id="k1Slider" type="range" min="0.95" max="1.55" step="0.05" value="1.25"></label>
+  <label>Short <em>k<sub>2</sub></em>: <b id="k2Val">0.75</b><input id="k2Slider" type="range" min="0.45" max="0.90" step="0.05" value="0.75"></label>
+</div>
+
+<div class="stats">
+  <span>Tall Jump &Delta;x<sub>1</sub>: <b id="stS1" style="color:var(--green)">+0.000</b></span>
+  <span>Short Recoil &Delta;x<sub>2</sub>: <b id="stS2" style="color:var(--coral)">-0.000</b></span>
+  <span>Speed Ratio c<sub>1</sub>/c<sub>2</sub>: <b id="stSpd">2.78x</b></span>
+  <span>Exact Hirota Identity: <b>&Delta;x<sub>1</sub> = +ln((k<sub>1</sub>+k<sub>2</sub>)/(k<sub>1</sub>&minus;k<sub>2</sub>))/k<sub>1</sub></b></span>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+
+  let mode = 'two';
+  let showGhost = true;
+  let playing = true;
+  let visible = true;
+  let t = -2.2;
+  let k1 = 1.25, k2 = 0.75;
+  const k3 = 0.48;
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function sech2(z) {
+    if (Math.abs(z) > 22) return 0;
+    const c = Math.cosh(z);
+    return 1 / (c * c);
+  }
+
+  // Exact Hirota N-soliton tau function (centered so collision occurs cleanly at x=0, t=0!)
+  // For u_t + 6 u u_x + u_xxx = 0: eta_i = 2 k_i (x - 4 k_i^2 t) + delta_i
+  // A_ij = ((k_i - k_j) / (k_i + k_j))^2
+  function uHirota(x, time) {
+    if (mode === 'two') {
+      const a1 = 2 * k1, a2 = 2 * k2;
+      const A12 = ((k1 - k2) / (k1 + k2)) ** 2;
+      const phi = -0.5 * Math.log(A12); // Symmetry shift so collision peaks at (0, 0)
+      const e1 = a1 * (x - 4 * k1 * k1 * time) - phi * 0.5;
+      const e2 = a2 * (x - 4 * k2 * k2 * time) - phi * 0.5;
+      // Compute u = 2 d^2/dx^2 ln(tau) analytically (overflow-safe via log-sum-exp shift!)
+      const m = Math.max(0, e1, e2, e1 + e2 + Math.log(A12));
+      const w0 = Math.exp(-m);
+      const w1 = Math.exp(e1 - m);
+      const w2 = Math.exp(e2 - m);
+      const w12 = Math.exp(e1 + e2 + Math.log(A12) - m);
+      const tau = w0 + w1 + w2 + w12;
+      const d1 = a1 * w1 + a2 * w2 + (a1 + a2) * w12;
+      const d2 = a1 * a1 * w1 + a2 * a2 * w2 + (a1 + a2) * (a1 + a2) * w12;
+      return 2 * (tau * d2 - d1 * d1) / (tau * tau);
+    } else {
+      const ks = [k1, k2, k3];
+      const as = ks.map((k) => 2 * k);
+      const A = (i, j) => ((ks[i] - ks[j]) / (ks[i] + ks[j])) ** 2;
+      const lnA01 = Math.log(A(0, 1)), lnA02 = Math.log(A(0, 2)), lnA12 = Math.log(A(1, 2));
+      // Slight offset so all 3 kiss cleanly near t=0!
+      const es = [
+        as[0] * (x - 4 * ks[0] * ks[0] * time) + 0.5 * (lnA01 + lnA02),
+        as[1] * (x - 4 * ks[1] * ks[1] * time) + 0.5 * (lnA01 + lnA12),
+        as[2] * (x - 4 * ks[2] * ks[2] * time) + 0.5 * (lnA02 + lnA12),
+      ];
+      const terms = [
+        [0, 0],
+        [es[0], as[0]],
+        [es[1], as[1]],
+        [es[2], as[2]],
+        [es[0] + es[1] + lnA01, as[0] + as[1]],
+        [es[0] + es[2] + lnA02, as[0] + as[2]],
+        [es[1] + es[2] + lnA12, as[1] + as[2]],
+        [es[0] + es[1] + es[2] + lnA01 + lnA02 + lnA12, as[0] + as[1] + as[2]],
+      ];
+      let m = -Infinity;
+      for (const [le] of terms) if (le > m) m = le;
+      let tau = 0, d1 = 0, d2 = 0;
+      for (const [le, c] of terms) {
+        const w = Math.exp(le - m);
+        tau += w;
+        d1 += c * w;
+        d2 += c * c * w;
+      }
+      return 2 * (tau * d2 - d1 * d1) / (tau * tau);
+    }
+  }
+
+  // Unshifted incoming free solitons (matched to t -> -infinity incoming wave positions!)
+  function uGhost(x, time) {
+    const lnA12 = Math.log(((k1 - k2) / (k1 + k2)) ** 2);
+    if (mode === 'two') {
+      // As t -> -inf: tall soliton (k1) is at e1 = 0 -> x1_in = 4 k1^2 t + (-0.25*lnA12)/(2 k1) ...
+      // Wait: check exact incoming centers from e1=0 (where e2 -> +inf? Wait: for x < 0, t < 0:
+      // tall is to the LEFT of short -> at tall's location x_1, e2 = 2 k2 (x1 - 4 k2^2 t) < 0 so exp(e2) -> 0!
+      // Wait: e2 = 2 k2 * (4*(k1^2 - k2^2)*t) < 0 for t < 0! So incoming tall sits at e1 = 0 -> x_in1 = 4 k1^2 t + phi / (4 k1)
+      // And at short's location x_2 (to the right), e1 = 2 k1 * (4*(k2^2 - k1^2)*t) > 0 for t < 0! So incoming short sits where w1 == w12 -> e2 + lnA12 = 0!
+      const phi = -0.5 * lnA12;
+      const x1In = 4 * k1 * k1 * time + (0.5 * phi) / (2 * k1);
+      const x2In = 4 * k2 * k2 * time + (0.5 * phi - lnA12) / (2 * k2);
+      return 2 * k1 * k1 * sech2(k1 * (x - x1In)) + 2 * k2 * k2 * sech2(k2 * (x - x2In));
+    } else {
+      const ks = [k1, k2, k3];
+      const lnA01 = Math.log(((k1 - k2) / (k1 + k2)) ** 2);
+      const lnA02 = Math.log(((k1 - k3) / (k1 + k3)) ** 2);
+      const lnA12 = Math.log(((k2 - k3) / (k2 + k3)) ** 2);
+      const x0In = 4 * k1 * k1 * time - 0.5 * (lnA01 + lnA02) / (2 * k1);
+      const x1In = 4 * k2 * k2 * time - (0.5 * (lnA01 + lnA12) + lnA01) / (2 * k2);
+      const x2In = 4 * k3 * k3 * time - (0.5 * (lnA02 + lnA12) + lnA02 + lnA12) / (2 * k3);
+      return 2 * k1 * k1 * sech2(k1 * (x - x0In))
+           + 2 * k2 * k2 * sech2(k2 * (x - x1In))
+           + 2 * k3 * k3 * sech2(k3 * (x - x2In));
+    }
+  }
+
+  function draw() {
+    const dark = !window.matchMedia('(prefers-color-scheme: light)').matches;
+    ctx.fillStyle = dark ? '#050914' : '#f1f5f9';
+    ctx.fillRect(0, 0, W, H);
+
+    const xMin = -18, xMax = 18;
+    const baseY = H - 30;
+    const scaleY = (H - 64) / 5.1;
+
+    // Subtle horizontal grid
+    ctx.strokeStyle = dark ? 'rgba(56,189,248,0.09)' : 'rgba(15,23,42,0.08)';
+    ctx.lineWidth = 1;
+    for (let u = 1; u <= 4; u++) {
+      const y = baseY - u * scaleY;
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+    }
+    ctx.strokeStyle = dark ? '#2a3a63' : '#94a3b8';
+    ctx.beginPath(); ctx.moveTo(0, baseY); ctx.lineTo(W, baseY); ctx.stroke();
+
+    // Free-propagating ghost overlay (shows exact phase shift after t > 0!)
+    if (showGhost) {
+      ctx.strokeStyle = dark ? 'rgba(251,191,36,0.68)' : 'rgba(217,119,6,0.75)';
+      ctx.lineWidth = 1.7;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      for (let px = 0; px <= W; px += 2) {
+        const x = xMin + (px / W) * (xMax - xMin);
+        const y = baseY - uGhost(x, t) * scaleY;
+        if (px === 0) ctx.moveTo(px, y); else ctx.lineTo(px, y);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Exact nonlinear KdV soliton wave with luminous gradient fill
+    const grad = ctx.createLinearGradient(0, 20, 0, baseY);
+    grad.addColorStop(0, 'rgba(56,189,248,0.52)');
+    grad.addColorStop(1, 'rgba(56,189,248,0.04)');
+    ctx.beginPath();
+    ctx.moveTo(0, baseY);
+    for (let px = 0; px <= W; px += 2) {
+      const x = xMin + (px / W) * (xMax - xMin);
+      const y = baseY - uHirota(x, t) * scaleY;
+      ctx.lineTo(px, y);
+    }
+    ctx.lineTo(W, baseY);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    ctx.strokeStyle = dark ? '#38bdf8' : '#0284c7';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    for (let px = 0; px <= W; px += 2) {
+      const x = xMin + (px / W) * (xMax - xMin);
+      const y = baseY - uHirota(x, t) * scaleY;
+      if (px === 0) ctx.moveTo(px, y); else ctx.lineTo(px, y);
+    }
+    ctx.stroke();
+
+    // Phase banner
+    ctx.font = '600 11px system-ui, sans-serif';
+    ctx.fillStyle = dark ? '#38bdf8' : '#0284c7';
+    ctx.fillText('\u2014 Exact Nonlinear KdV Soliton', 14, 18);
+    if (showGhost) {
+      ctx.fillStyle = dark ? '#fbbf24' : '#b45309';
+      ctx.fillText('--- Unshifted Free Ghost (Notice jump AFTER t > 0!)', 205, 18);
+    }
+    ctx.fillStyle = t > 0.65 ? '#34d399' : (Math.abs(t) <= 0.65 ? '#fb7185' : '#93a4c8');
+    const stageTxt = t < -0.65 ? 'APPROACHING (Aligned with Ghosts)' : (t <= 0.65 ? 'NONLINEAR FUSION!' : 'EMERGED INTACT + PHASE-SHIFTED!');
+    ctx.fillText(stageTxt, W - 235, 18);
+
+    // Telemetry
+    const lnF = Math.log((k1 + k2) / Math.max(0.01, k1 - k2));
+    document.getElementById('tVal').textContent = t.toFixed(2);
+    document.getElementById('tSlider').value = t.toFixed(2);
+    document.getElementById('stS1').textContent = '+' + (lnF / k1).toFixed(3);
+    document.getElementById('stS2').textContent = '-' + (lnF / k2).toFixed(3);
+    document.getElementById('stSpd').textContent = ((k1 * k1) / (k2 * k2)).toFixed(2) + 'x';
+  }
+
+  document.getElementById('mTwo').onclick = () => {
+    mode = 'two';
+    document.getElementById('mTwo').classList.add('active');
+    document.getElementById('mThree').classList.remove('active');
+    t = -2.2; draw();
+  };
+  document.getElementById('mThree').onclick = () => {
+    mode = 'three';
+    document.getElementById('mThree').classList.add('active');
+    document.getElementById('mTwo').classList.remove('active');
+    t = -2.2; draw();
+  };
+  document.getElementById('btnGhost').onclick = (e) => {
+    showGhost = !showGhost;
+    e.target.classList.toggle('active', showGhost);
+    draw();
+  };
+  document.getElementById('btnPlay').onclick = (e) => {
+    playing = !playing;
+    e.target.textContent = playing ? 'Pause' : 'Play';
+    e.target.classList.toggle('active', playing);
+  };
+  document.getElementById('tSlider').oninput = (e) => {
+    playing = false;
+    document.getElementById('btnPlay').textContent = 'Play';
+    document.getElementById('btnPlay').classList.remove('active');
+    t = parseFloat(e.target.value);
+    draw();
+  };
+  document.getElementById('k1Slider').oninput = (e) => {
+    k1 = parseFloat(e.target.value);
+    document.getElementById('k1Val').textContent = k1.toFixed(2);
+    draw();
+  };
+  document.getElementById('k2Slider').oninput = (e) => {
+    k2 = parseFloat(e.target.value);
+    document.getElementById('k2Val').textContent = k2.toFixed(2);
+    draw();
+  };
+
+  const io = new IntersectionObserver((entries) => {
+    visible = entries[0].isIntersecting;
+  }, { threshold: 0.05 });
+  io.observe(cv);
+
+  draw();
+  function tick() {
+    if (visible && playing && !reducedMotion) {
+      t += 0.014;
+      if (t > 2.6) t = -2.6;
+      draw();
+    }
+    requestAnimationFrame(tick);
+  }
+  tick();
+})();
+</script>
+</body>
+</html>

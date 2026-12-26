@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Interactive Ray Optics Bench</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #38bdf8;
+    --gold: #f6ad55;
+    --good: #34d399;
+    --pink: #f472b6;
+    --canvas-bg: #080b10;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #0284c7;
+      --gold: #d97706;
+      --good: #059669;
+      --pink: #db2777;
+      --canvas-bg: #0e131e;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  canvas {
+    width: 100%;
+    height: 274px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    cursor: grab;
+    touch-action: none;
+  }
+  canvas:active { cursor: grabbing; }
+  .footer {
+    margin-top: 7px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">Interactive Ray Optics Bench (1/dₒ + 1/dᵢ = 1/f)</div>
+      <div class="sub">Drag the gold Object arrow (tip or base) or drag the cyan Focus F · watch Real Inverted flip to Magnified Virtual!</div>
+    </div>
+    <div class="btns">
+      <button id="btnConv" class="active">Converging Lens</button>
+      <button id="btnDiv">Diverging Lens</button>
+      <button id="btnMirror">Concave Mirror</button>
+      <button id="btnFan" class="active">7-Ray Fan</button>
+    </div>
+  </div>
+
+  <canvas id="cv" width="756" height="274" aria-label="Interactive thin lens and concave mirror ray optics bench"></canvas>
+
+  <div class="footer">
+    <span>Gold = Object · Emerald = Real Image (inverted) · Pink Dashed = Virtual Image (upright magnifying glass!)</span>
+    <span class="badge" id="stats">dₒ = 180 · f = 100 · dᵢ = +225 · M = −1.25× (Real)</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const btnConv = document.getElementById('btnConv');
+  const btnDiv = document.getElementById('btnDiv');
+  const btnMirror = document.getElementById('btnMirror');
+  const btnFan = document.getElementById('btnFan');
+  const stats = document.getElementById('stats');
+
+  const W = cv.width, H = cv.height;
+  const AXIS_Y = H * 0.54;
+
+  let mode = 'conv'; // 'conv' | 'div' | 'mirror'
+  let showFan = true;
+  let objDist = 175; // positive distance to left of optic
+  let objH = 52;     // height above optical axis
+  let focal = 100;   // positive magnitude of f
+  let dragTarget = null; // 'obj' | 'focus'
+
+  function opticX() {
+    return mode === 'mirror' ? W * 0.72 : W * 0.50;
+  }
+
+  function signedF() {
+    return mode === 'div' ? -focal : focal;
+  }
+
+  function drawArrow(x, yBase, height, color, dashed, label) {
+    ctx.save();
+    if (dashed) ctx.setLineDash([5, 4]);
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(x, yBase);
+    ctx.lineTo(x, yBase - height);
+    ctx.stroke();
+
+    const dir = height >= 0 ? -1 : 1;
+    const tipY = yBase - height;
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(x, tipY);
+    ctx.lineTo(x - 6, tipY - dir * 10);
+    ctx.lineTo(x + 6, tipY - dir * 10);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.font = 'bold 10.5px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, x, tipY + dir * 13);
+    ctx.restore();
+  }
+
+  function draw() {
+    ctx.fillStyle = '#080b10';
+    ctx.fillRect(0, 0, W, H);
+
+    const ox = opticX();
+    const fVal = signedF();
+    const objX = ox - objDist;
+    const objTipY = AXIS_Y - objH;
+
+    // Optical axis & subtle ruler ticks
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(12, AXIS_Y); ctx.lineTo(W - 12, AXIS_Y); ctx.stroke();
+
+    // Draw lens or concave mirror
+    const lensH = 112;
+    ctx.save();
+    if (mode === 'conv') {
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(ox, AXIS_Y - lensH);
+      ctx.quadraticCurveTo(ox + 18, AXIS_Y, ox, AXIS_Y + lensH);
+      ctx.quadraticCurveTo(ox - 18, AXIS_Y, ox, AXIS_Y - lensH);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+    } else if (mode === 'div') {
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(ox - 12, AXIS_Y - lensH);
+      ctx.lineTo(ox + 12, AXIS_Y - lensH);
+      ctx.quadraticCurveTo(ox + 2, AXIS_Y, ox + 12, AXIS_Y + lensH);
+      ctx.lineTo(ox - 12, AXIS_Y + lensH);
+      ctx.quadraticCurveTo(ox - 2, AXIS_Y, ox - 12, AXIS_Y - lensH);
+      ctx.closePath();
+      ctx.fill(); ctx.stroke();
+    } else {
+      // Concave spherical-style parabolic mirror facing left
+      ctx.strokeStyle = '#93c5fd';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(ox - 12, AXIS_Y - lensH);
+      ctx.quadraticCurveTo(ox + 16, AXIS_Y, ox - 12, AXIS_Y + lensH);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Focal points F & 2F markers
+    const drawDot = (x, lbl, col) => {
+      if (x < 10 || x > W - 10) return;
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(x, AXIS_Y, 4.5, 0, Math.PI * 2); ctx.fill();
+      ctx.font = 'bold 10px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(lbl, x, AXIS_Y + 16);
+    };
+    drawDot(ox - focal, 'F', '#38bdf8');
+    drawDot(ox - 2 * focal, '2F', '#64748b');
+    if (mode !== 'mirror') {
+      drawDot(ox + focal, "F'", '#38bdf8');
+      drawDot(ox + 2 * focal, "2F'", '#64748b');
+    }
+
+    // Thin-lens / Mirror equation: 1/di = 1/f - 1/do
+    const invDi = (1 / fVal) - (1 / objDist);
+    const atInfinity = Math.abs(invDi) < 1e-4;
+    const di = atInfinity ? Infinity : (1 / invDi);
+    const mag = atInfinity ? Infinity : (-di / objDist);
+    const imgH = atInfinity ? 0 : (objH * mag);
+    const imgX = mode === 'mirror' ? (ox - di) : (ox + di);
+    const imgTipY = AXIS_Y - imgH;
+    const isVirtual = di < 0;
+
+    // Trace rays hitting the optic at heights yHit
+    const hitYs = showFan
+      ? [-88, -56, -24, 0, 24, 56, 88].map(dy => AXIS_Y + dy)
+      : [objTipY, AXIS_Y, AXIS_Y + (objTipY - AXIS_Y) * -0.5];
+
+    for (let idx = 0; idx < hitYs.length; idx++) {
+      const hy = hitYs[idx];
+      const isPrincipal = !showFan || idx === 1 || idx === 3 || idx === 5;
+      // Incident ray from object tip to optic (ox, hy)
+      ctx.strokeStyle = isPrincipal ? 'rgba(250, 204, 21, 0.72)' : 'rgba(250, 204, 21, 0.28)';
+      ctx.lineWidth = isPrincipal ? 1.7 : 1.0;
+      ctx.beginPath();
+      ctx.moveTo(objX, objTipY);
+      ctx.lineTo(ox, hy);
+      ctx.stroke();
+
+      // Outgoing direction vector from (ox, hy)
+      let dirX, dirY;
+      if (atInfinity) {
+        // Parallel bundle leaving at slope (0 - objTipY) / objDist -> through center
+        const slope = (AXIS_Y - objTipY) / objDist;
+        dirX = mode === 'mirror' ? -1 : 1;
+        dirY = mode === 'mirror' ? -slope : slope;
+      } else {
+        const vx = imgX - ox, vy = imgTipY - hy;
+        const forwardSign = mode === 'mirror' ? -1 : 1;
+        // If real image, outgoing ray goes TOWARD (imgX, imgTipY); if virtual, AWAY from it!
+        const s = isVirtual ? -1 : 1;
+        dirX = vx * s;
+        dirY = vy * s;
+        if (dirX * forwardSign < 0) { dirX = -dirX; dirY = -dirY; }
+      }
+      const nrm = Math.hypot(dirX, dirY) || 1;
+      dirX /= nrm; dirY /= nrm;
+
+      // Forward physical ray
+      ctx.strokeStyle = isPrincipal ? 'rgba(56, 189, 248, 0.80)' : 'rgba(56, 189, 248, 0.30)';
+      ctx.lineWidth = isPrincipal ? 1.7 : 1.0;
+      ctx.beginPath();
+      ctx.moveTo(ox, hy);
+      ctx.lineTo(ox + dirX * 900, hy + dirY * 900);
+      ctx.stroke();
+
+      // Virtual back-extension dashed rays
+      if (isVirtual && !atInfinity && isPrincipal) {
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = 'rgba(244, 114, 182, 0.55)';
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.moveTo(ox, hy);
+        ctx.lineTo(imgX, imgTipY);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Object arrow (gold)
+    drawArrow(objX, AXIS_Y, objH, '#f6ad55', false, 'Object');
+
+    // Image arrow (emerald if real, dashed pink if virtual)
+    if (!atInfinity && imgX > -40 && imgX < W + 40 && Math.abs(imgH) < 260) {
+      drawArrow(imgX, AXIS_Y, imgH, isVirtual ? '#f472b6' : '#34d399', isVirtual, isVirtual ? 'Virtual' : 'Real');
+    }
+
+    if (atInfinity) {
+      stats.textContent = `dₒ = ${objDist.toFixed(0)} · f = ${fVal > 0 ? '+' : ''}${fVal.toFixed(0)} · Image at ∞ (Parallel Rays!)`;
+    } else {
+      const kind = isVirtual ? 'Virtual, Upright' : 'Real, Inverted';
+      stats.textContent = `dₒ = ${objDist.toFixed(0)} · f = ${fVal > 0 ? '+' : ''}${fVal.toFixed(0)} · dᵢ = ${di > 0 ? '+' : ''}${di.toFixed(0)} · M = ${mag >= 0 ? '+' : ''}${mag.toFixed(2)}× (${kind})`;
+    }
+  }
+
+  function pos(e) {
+    const r = cv.getBoundingClientRect();
+    return {
+      x: (e.clientX - r.left) * (W / r.width),
+      y: (e.clientY - r.top) * (H / r.height)
+    };
+  }
+
+  cv.addEventListener('pointerdown', (e) => {
+    const p = pos(e);
+    const ox = opticX();
+    const objX = ox - objDist;
+    const fX = ox - focal;
+    if (Math.hypot(p.x - fX, p.y - AXIS_Y) < 16 || (mode !== 'mirror' && Math.hypot(p.x - (ox + focal), p.y - AXIS_Y) < 16)) {
+      dragTarget = 'focus';
+    } else if (Math.abs(p.x - objX) < 24) {
+      dragTarget = 'obj';
+    } else if (p.x < ox - 18) {
+      dragTarget = 'obj';
+      objDist = Math.max(22, Math.min(ox - 24, ox - p.x));
+      objH = Math.max(18, Math.min(96, AXIS_Y - p.y));
+      draw();
+    }
+    if (dragTarget) cv.setPointerCapture(e.pointerId);
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!dragTarget) return;
+    const p = pos(e);
+    const ox = opticX();
+    if (dragTarget === 'obj') {
+      objDist = Math.max(22, Math.min(ox - 24, ox - p.x));
+      objH = Math.max(18, Math.min(96, AXIS_Y - p.y));
+    } else {
+      focal = Math.max(40, Math.min(180, Math.abs(ox - p.x)));
+    }
+    draw();
+  });
+  window.addEventListener('pointerup', () => { dragTarget = null; });
+
+  function setMode(m) {
+    mode = m;
+    btnConv.classList.toggle('active', m === 'conv');
+    btnDiv.classList.toggle('active', m === 'div');
+    btnMirror.classList.toggle('active', m === 'mirror');
+    objDist = Math.min(objDist, opticX() - 36);
+    draw();
+  }
+  btnConv.addEventListener('click', () => setMode('conv'));
+  btnDiv.addEventListener('click', () => setMode('div'));
+  btnMirror.addEventListener('click', () => setMode('mirror'));
+  btnFan.addEventListener('click', () => {
+    showFan = !showFan;
+    btnFan.classList.toggle('active', showFan);
+    draw();
+  });
+
+  draw();
+})();
+</script>
+</body>
+</html>

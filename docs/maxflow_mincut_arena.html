@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Interactive Max-Flow / Min-Cut Pipeline Router</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #38bdf8;
+    --gold: #f6ad55;
+    --good: #34d399;
+    --bad: #f87171;
+    --canvas-bg: #080b10;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #0284c7;
+      --gold: #d97706;
+      --good: #059669;
+      --bad: #dc2626;
+      --canvas-bg: #0d121c;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active {
+    background: color-mix(in srgb, var(--accent) 20%, transparent);
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  canvas {
+    width: 100%;
+    height: 274px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    cursor: pointer;
+  }
+  .footer {
+    margin-top: 7px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">Interactive Max-Flow / Min-Cut Pipeline Router (Edmonds–Karp)</div>
+      <div class="sub">Click any pipe to edit capacity · coral edges form the exact Minimum Cut bottleneck separating gold S-nodes from cyan T-nodes!</div>
+    </div>
+    <div class="btns">
+      <button id="btnMode" class="active">Click: +3 Capacity</button>
+      <button id="btnCut" class="active">Highlight Min-Cut</button>
+      <button id="btnReset">Reset Network</button>
+    </div>
+  </div>
+
+  <canvas id="cv" width="756" height="274" aria-label="Interactive Max-Flow Min-Cut pipeline network"></canvas>
+
+  <div class="footer">
+    <span>Try expanding a non-coral pipe: Max Flow stays stuck! Only widening a coral Min-Cut edge breaks the bottleneck!</span>
+    <span class="badge" id="stats">Max Flow = 0 · Min-Cut Capacity = 0 (Exact Match!)</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const btnMode = document.getElementById('btnMode');
+  const btnCut = document.getElementById('btnCut');
+  const btnReset = document.getElementById('btnReset');
+  const stats = document.getElementById('stats');
+
+  const W = cv.width, H = cv.height;
+  const NODES = [
+    { id: 0, label: 'S', x: 76,  y: 137 },
+    { id: 1, label: 'A', x: 235, y: 58  },
+    { id: 2, label: 'B', x: 235, y: 137 },
+    { id: 3, label: 'C', x: 235, y: 216 },
+    { id: 4, label: 'D', x: 480, y: 58  },
+    { id: 5, label: 'E', x: 480, y: 137 },
+    { id: 6, label: 'F', x: 480, y: 216 },
+    { id: 7, label: 'T', x: 678, y: 137 }
+  ];
+
+  const INIT_EDGES = [
+    [0, 1, 12], [0, 2, 10], [0, 3, 14],
+    [1, 4, 7],  [1, 5, 5],  [2, 1, 4],
+    [2, 5, 8],  [2, 6, 4],  [3, 5, 3],
+    [3, 6, 9],  [4, 5, 4],  [5, 6, 5],
+    [4, 7, 13], [5, 7, 9],  [6, 7, 11]
+  ];
+
+  let edges = [];
+  let maxFlow = 0;
+  let minCutCap = 0;
+  let sSide = [];
+  let deltaSign = 3; // +3 or -3
+  let showCut = true;
+  let animPhase = 0;
+  let visible = true;
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function resetNet() {
+    edges = INIT_EDGES.map(([u, v, cap]) => ({ u, v, cap, flow: 0, onCut: false }));
+    solveFlow();
+  }
+
+  function solveFlow() {
+    const n = NODES.length;
+    const capMat = Array.from({ length: n }, () => Array(n).fill(0));
+    const resMat = Array.from({ length: n }, () => Array(n).fill(0));
+    for (const e of edges) {
+      capMat[e.u][e.v] = e.cap;
+      resMat[e.u][e.v] = e.cap;
+    }
+
+    let total = 0;
+    const SRC = 0, SINK = n - 1;
+    while (true) {
+      const parent = Array(n).fill(-1);
+      parent[SRC] = SRC;
+      const q = [SRC];
+      let head = 0;
+      while (head < q.length && parent[SINK] === -1) {
+        const u = q[head++];
+        for (let v = 0; v < n; v++) {
+          if (parent[v] === -1 && resMat[u][v] > 0) {
+            parent[v] = u;
+            q.push(v);
+          }
+        }
+      }
+      if (parent[SINK] === -1) break;
+      let push = Infinity;
+      for (let v = SINK; v !== SRC; v = parent[v]) {
+        push = Math.min(push, resMat[parent[v]][v]);
+      }
+      for (let v = SINK; v !== SRC; v = parent[v]) {
+        const u = parent[v];
+        resMat[u][v] -= push;
+        resMat[v][u] += push;
+      }
+      total += push;
+    }
+
+    // Reachable set S-side in residual graph
+    sSide = Array(n).fill(false);
+    sSide[SRC] = true;
+    const q2 = [SRC];
+    while (q2.length) {
+      const u = q2.pop();
+      for (let v = 0; v < n; v++) {
+        if (!sSide[v] && resMat[u][v] > 0) { sSide[v] = true; q2.push(v); }
+      }
+    }
+
+    maxFlow = total;
+    minCutCap = 0;
+    for (const e of edges) {
+      e.flow = Math.max(0, capMat[e.u][e.v] - resMat[e.u][e.v]);
+      e.onCut = sSide[e.u] && !sSide[e.v] && e.cap > 0;
+      if (e.onCut) minCutCap += e.cap;
+    }
+    stats.textContent = `Max Flow = ${maxFlow} · Min-Cut Capacity = ${minCutCap} (Exact Match!)`;
+  }
+
+  function render() {
+    ctx.fillStyle = '#080b10';
+    ctx.fillRect(0, 0, W, H);
+
+    // Draw pipes + animated flow droplets + capacity badges
+    for (const e of edges) {
+      const a = NODES[e.u], b = NODES[e.v];
+      const dx = b.x - a.x, dy = b.y - a.y;
+      const len = Math.hypot(dx, dy) || 1;
+      const ux = dx / len, uy = dy / len;
+      const sx = a.x + ux * 20, sy = a.y + uy * 20;
+      const ex = b.x - ux * 22, ey = b.y - uy * 22;
+
+      const isCut = showCut && e.onCut;
+      const saturated = e.cap > 0 && e.flow === e.cap;
+
+      // Outer pipe casing
+      ctx.strokeStyle = isCut ? '#f87171' : (e.cap === 0 ? '#1e293b' : (saturated ? '#f6ad55' : '#2d3b52'));
+      ctx.lineWidth = Math.max(2, Math.min(11, 2 + e.cap * 0.45));
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
+
+      // Inner active flow stream
+      if (e.flow > 0) {
+        ctx.strokeStyle = isCut ? 'rgba(254, 202, 202, 0.85)' : 'rgba(56, 189, 248, 0.72)';
+        ctx.lineWidth = Math.max(1.5, Math.min(7, 1.2 + e.flow * 0.35));
+        ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
+
+        // Animated flow beads moving along pipe
+        const nBeads = Math.max(1, Math.min(5, Math.ceil(e.flow / 3)));
+        ctx.fillStyle = '#e0f2fe';
+        for (let k = 0; k < nBeads; k++) {
+          const frac = ((animPhase + k / nBeads) % 1);
+          const bx = sx + (ex - sx) * frac;
+          const by = sy + (ey - sy) * frac;
+          ctx.beginPath(); ctx.arc(bx, by, 2.4, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+
+      // Arrowhead near target
+      const ah = 8;
+      ctx.fillStyle = isCut ? '#f87171' : '#64748b';
+      ctx.beginPath();
+      ctx.moveTo(ex + ux * 4, ey + uy * 4);
+      ctx.lineTo(ex - ux * ah - uy * 4.5, ey - uy * ah + ux * 4.5);
+      ctx.lineTo(ex - ux * ah + uy * 4.5, ey - uy * ah - ux * 4.5);
+      ctx.closePath();
+      ctx.fill();
+
+      // Flow/Cap pill at midpoint (slightly offset for clean readability)
+      const mx = (sx + ex) * 0.5, my = (sy + ey) * 0.5;
+      ctx.fillStyle = isCut ? '#451218' : '#0f172a';
+      ctx.strokeStyle = isCut ? '#f87171' : '#334155';
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.roundRect(mx - 19, my - 9, 38, 18, 5);
+      ctx.fill(); ctx.stroke();
+
+      ctx.fillStyle = isCut ? '#fecaca' : (e.flow > 0 ? '#bae6fd' : '#64748b');
+      ctx.font = 'bold 10px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${e.flow}/${e.cap}`, mx, my + 0.5);
+    }
+
+    // Draw nodes colored by Min-Cut partition (Gold = S-side, Cyan = T-side)
+    for (const nd of NODES) {
+      const inS = sSide[nd.id];
+      ctx.fillStyle = inS ? '#d97706' : '#0284c7';
+      ctx.beginPath(); ctx.arc(nd.x, nd.y, 17, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 12px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(nd.label, nd.x, nd.y + 0.5);
+    }
+  }
+
+  cv.addEventListener('click', (e) => {
+    const r = cv.getBoundingClientRect();
+    const mx = (e.clientX - r.left) * (W / r.width);
+    const my = (e.clientY - r.top) * (H / r.height);
+    let best = null, bestD = 26;
+    for (const ed of edges) {
+      const a = NODES[ed.u], b = NODES[ed.v];
+      const cx = (a.x + b.x) * 0.5, cy = (a.y + b.y) * 0.5;
+      const d = Math.hypot(mx - cx, my - cy);
+      if (d < bestD) { bestD = d; best = ed; }
+    }
+    if (best) {
+      const delta = e.shiftKey ? -deltaSign : deltaSign;
+      best.cap = Math.max(0, Math.min(25, best.cap + delta));
+      solveFlow();
+      render();
+    }
+  });
+
+  btnMode.addEventListener('click', () => {
+    deltaSign *= -1;
+    btnMode.textContent = deltaSign > 0 ? 'Click: +3 Capacity' : 'Click: −3 Capacity';
+  });
+  btnCut.addEventListener('click', () => {
+    showCut = !showCut;
+    btnCut.classList.toggle('active', showCut);
+    render();
+  });
+  btnReset.addEventListener('click', () => { resetNet(); render(); });
+
+  let lastT = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.05, (now - lastT) / 1000);
+    lastT = now;
+    if (visible && !reducedMotion) {
+      animPhase = (animPhase + dt * 0.45) % 1.0;
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; }).observe(cv);
+  }
+
+  resetNet();
+  render();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

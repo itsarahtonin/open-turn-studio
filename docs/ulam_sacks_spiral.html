@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Act CCI — Ulam &amp; Sacks Prime Spiral Observatory</title>
+<style>
+  :root {
+    --bg: #070b15; --panel: #101729; --border: #233154;
+    --text: #e6eefc; --muted: #8fa3c6; --accent: #38bdf8;
+    --gold: #fbbf24; --coral: #fb7185;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f3f6fb; --panel: #ffffff; --border: #d5dfee;
+      --text: #0f172a; --muted: #475569; --accent: #0284c7;
+      --gold: #d97706; --coral: #e11d48;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 10px 12px; max-width: 900px; margin: 0 auto;
+    content-visibility: auto;
+  }
+  .hdr { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  h1 { font-size: 15px; font-weight: 700; }
+  .sub { font-size: 11.5px; color: var(--muted); }
+  .layout { display: grid; grid-template-columns: 335px 1fr; gap: 10px; align-items: start; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 9px;
+  }
+  canvas { width: 315px; height: 315px; display: block; border-radius: 6px; margin: 0 auto; cursor: crosshair; }
+  .side { display: flex; flex-direction: column; gap: 8px; }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  button {
+    background: transparent; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 9px; font-size: 11.5px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  label { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 11.5px; color: var(--muted); }
+  input[type=range] { flex: 1; accent-color: var(--accent); }
+  .box {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11.5px; padding: 8px 10px; border-radius: 7px;
+    background: rgba(56,189,248,0.10); border: 1px solid var(--border);
+    line-height: 1.5;
+  }
+  .box b { color: var(--gold); }
+  .legend { font-size: 11px; color: var(--muted); line-height: 1.48; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+  @media (max-width: 680px) { .layout { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="hdr">
+  <h1>Act CCI — Ulam &amp; Sacks Prime Spiral Observatory</h1>
+  <div class="sub">Why seemingly random primes align into luminous quadratic diagonals &amp; curved Archimedean arms</div>
+</div>
+
+<div class="layout">
+  <div class="card">
+    <canvas id="cv" width="360" height="360"></canvas>
+  </div>
+  <div class="card side">
+    <div class="btn-row">
+      <button id="mSacks" class="active">Sacks Archimedean</button>
+      <button id="mUlam">Ulam Square Spiral</button>
+    </div>
+    <div class="btn-row">
+      <button id="btnEuler" class="active">Euler n&sup2;+n+41</button>
+      <button id="btnTwins">Twin Primes</button>
+      <button id="btnOrigin41">Start at 41</button>
+    </div>
+    <label><span>Integers <b>N</b>: <b id="nVal">12,000</b></span><input id="nSlider" type="range" min="1500" max="16000" step="500" value="12000"></label>
+    <div class="box" id="infoBox">Hover any spiral point to inspect its primality or exact prime factorization.</div>
+    <div class="legend">
+      <div><span class="dot" style="background:#38bdf8"></span>Prime number</div>
+      <div><span class="dot" style="background:#fbbf24"></span>Euler's Heegner-163 streak <code>n&sup2; + n + 41</code> (40/40 consecutive primes!)</div>
+      <div><span class="dot" style="background:#fb7185"></span>Twin prime pair <code>(p, p+2)</code></div>
+      <div style="margin-top:5px;"><b>Tip:</b> Click <b>Start at 41</b> in Ulam mode to watch Euler's diagonal blaze straight through the center!</div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const S = cv.width;
+
+  const MAX_N = 16200;
+  const isPrime = new Uint8Array(MAX_N + 5);
+  isPrime.fill(1);
+  isPrime[0] = isPrime[1] = 0;
+  for (let i = 2; i * i <= MAX_N + 4; i++) {
+    if (isPrime[i]) {
+      for (let j = i * i; j <= MAX_N + 4; j += i) isPrime[j] = 0;
+    }
+  }
+
+  const eulerSet = new Set();
+  for (let n = 0; n < 140; n++) {
+    const v = n * n + n + 41;
+    if (v <= MAX_N + 4) eulerSet.add(v);
+  }
+
+  let mode = 'sacks';
+  let N = 12000;
+  let showEuler = true;
+  let showTwins = false;
+  let startVal = 1;
+  let coords = []; // [{x, y, val}]
+
+  function factorize(n) {
+    if (n < 2) return String(n);
+    if (isPrime[n]) return 'PRIME';
+    const f = [];
+    let x = n;
+    for (let d = 2; d * d <= x; d++) {
+      let c = 0;
+      while (x % d === 0) { x /= d; c++; }
+      if (c) f.push(c > 1 ? `${d}^${c}` : `${d}`);
+    }
+    if (x > 1) f.push(`${x}`);
+    return f.join(' \u00D7 ');
+  }
+
+  function render() {
+    const dark = !window.matchMedia('(prefers-color-scheme: light)').matches;
+    ctx.fillStyle = dark ? '#050812' : '#f1f5f9';
+    ctx.fillRect(0, 0, S, S);
+
+    coords = [];
+    const cx = S * 0.5, cy = S * 0.5;
+    let primeCount = 0, twinCount = 0, eulerPrimes = 0;
+
+    if (mode === 'sacks') {
+      const maxR = Math.sqrt(N + startVal);
+      const scale = (S * 0.47) / maxR;
+      const dotR = N > 10000 ? 1.25 : N > 5000 ? 1.55 : 1.95;
+
+      // Subtle spiral reference rays for perfect squares
+      ctx.strokeStyle = dark ? 'rgba(148,163,184,0.12)' : 'rgba(15,23,42,0.1)';
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + S * 0.47, cy); ctx.stroke();
+
+      for (let i = 0; i < N; i++) {
+        const v = i + startVal;
+        const r = Math.sqrt(v);
+        const theta = 2 * Math.PI * r;
+        const x = cx + Math.cos(theta) * r * scale;
+        const y = cy - Math.sin(theta) * r * scale;
+        coords.push({ x, y, val: v });
+        if (!isPrime[v]) continue;
+        primeCount++;
+        const isTwin = (v + 2 <= MAX_N + 4 && isPrime[v + 2]) || (v >= 2 && isPrime[v - 2]);
+        if (isTwin) twinCount++;
+        const isEu = showEuler && eulerSet.has(v);
+        if (isEu) eulerPrimes++;
+
+        if (isEu) {
+          ctx.fillStyle = '#fbbf24';
+          ctx.beginPath(); ctx.arc(x, y, dotR * 1.6, 0, Math.PI * 2); ctx.fill();
+        } else if (showTwins && isTwin) {
+          ctx.fillStyle = '#fb7185';
+          ctx.fillRect(x - dotR * 0.85, y - dotR * 0.85, dotR * 1.7, dotR * 1.7);
+        } else {
+          ctx.fillStyle = dark ? '#38bdf8' : '#0284c7';
+          ctx.fillRect(x - dotR * 0.65, y - dotR * 0.65, dotR * 1.3, dotR * 1.3);
+        }
+      }
+    } else {
+      // Ulam Square Spiral
+      const side = Math.ceil(Math.sqrt(N));
+      const step = (S * 0.92) / side;
+      const dotR = Math.max(1.2, step * 0.44);
+      let gx = 0, gy = 0, dx = 1, dy = 0, segLen = 1, segPass = 0, turns = 0;
+      for (let i = 0; i < N; i++) {
+        const v = i + startVal;
+        const x = cx + gx * step;
+        const y = cy - gy * step;
+        coords.push({ x, y, val: v });
+        if (isPrime[v]) {
+          primeCount++;
+          const isTwin = (v + 2 <= MAX_N + 4 && isPrime[v + 2]) || (v >= 2 && isPrime[v - 2]);
+          if (isTwin) twinCount++;
+          const isEu = showEuler && eulerSet.has(v);
+          if (isEu) eulerPrimes++;
+
+          if (isEu) {
+            ctx.fillStyle = '#fbbf24';
+            ctx.fillRect(x - dotR * 1.15, y - dotR * 1.15, dotR * 2.3, dotR * 2.3);
+          } else if (showTwins && isTwin) {
+            ctx.fillStyle = '#fb7185';
+            ctx.fillRect(x - dotR * 0.9, y - dotR * 0.9, dotR * 1.8, dotR * 1.8);
+          } else {
+            ctx.fillStyle = dark ? '#38bdf8' : '#0284c7';
+            ctx.fillRect(x - dotR * 0.75, y - dotR * 0.75, dotR * 1.5, dotR * 1.5);
+          }
+        }
+        gx += dx; gy += dy;
+        segPass++;
+        if (segPass === segLen) {
+          segPass = 0;
+          const tmp = dx; dx = -dy; dy = tmp;
+          turns++;
+          if (turns % 2 === 0) segLen++;
+        }
+      }
+    }
+
+    document.getElementById('infoBox').innerHTML =
+      `Range: <b>${startVal.toLocaleString()}..${(startVal + N - 1).toLocaleString()}</b> &middot; Primes: <b>${primeCount.toLocaleString()}</b><br>` +
+      `Euler streak primes visible: <b>${eulerPrimes}</b> &middot; Twin-prime members: <b>${twinCount.toLocaleString()}</b>`;
+  }
+
+  cv.addEventListener('pointermove', (e) => {
+    const r = cv.getBoundingClientRect();
+    const mx = ((e.clientX - r.left) / r.width) * S;
+    const my = ((e.clientY - r.top) / r.height) * S;
+    let best = null, bestD2 = 100;
+    for (let i = 0; i < coords.length; i++) {
+      const dx = coords[i].x - mx, dy = coords[i].y - my;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestD2) { bestD2 = d2; best = coords[i]; }
+    }
+    if (best) {
+      const v = best.val;
+      const euTag = eulerSet.has(v) ? ' [Euler n\u00B2+n+41!]' : '';
+      document.getElementById('infoBox').innerHTML =
+        `Integer <b>${v.toLocaleString()}</b>${euTag}<br>` +
+        `Factorization: <b>${factorize(v)}</b>`;
+    }
+  });
+
+  document.getElementById('mSacks').onclick = () => {
+    mode = 'sacks';
+    document.getElementById('mSacks').classList.add('active');
+    document.getElementById('mUlam').classList.remove('active');
+    render();
+  };
+  document.getElementById('mUlam').onclick = () => {
+    mode = 'ulam';
+    document.getElementById('mUlam').classList.add('active');
+    document.getElementById('mSacks').classList.remove('active');
+    render();
+  };
+  document.getElementById('btnEuler').onclick = (e) => {
+    showEuler = !showEuler;
+    e.target.classList.toggle('active', showEuler);
+    render();
+  };
+  document.getElementById('btnTwins').onclick = (e) => {
+    showTwins = !showTwins;
+    e.target.classList.toggle('active', showTwins);
+    render();
+  };
+  document.getElementById('btnOrigin41').onclick = (e) => {
+    startVal = startVal === 1 ? 41 : 1;
+    e.target.classList.toggle('active', startVal === 41);
+    render();
+  };
+  document.getElementById('nSlider').oninput = (e) => {
+    N = parseInt(e.target.value, 10);
+    document.getElementById('nVal').textContent = N.toLocaleString();
+    render();
+  };
+
+  render();
+})();
+</script>
+</body>
+</html>

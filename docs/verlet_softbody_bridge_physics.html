@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act DCXXXVI (636) — Verlet Soft-Body Jelly &amp; Breakable Bridge Playground</title>
+<style>
+  :root {
+    --bg: #080c15;
+    --panel: #111829;
+    --border: #243252;
+    --text: #e6eefc;
+    --muted: #8fa3c4;
+    --cyan: #38bdf8;
+    --gold: #fbbf24;
+    --rose: #fb7185;
+    --mint: #34d399;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    display: flex;
+    flex-direction: column;
+    min-height: 100vh;
+  }
+  header {
+    padding: 12px 20px;
+    background: #0e1423;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  header h1 { margin: 0; font-size: 1.12rem; }
+  header span { color: var(--muted); font-size: 0.84rem; }
+  .bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    padding: 9px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    font-size: 0.82rem;
+  }
+  button {
+    background: #1b2842;
+    color: var(--text);
+    border: 1px solid #30456e;
+    border-radius: 7px;
+    padding: 7px 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { background: #26385b; }
+  button.active { background: #1c3d5a; border-color: var(--cyan); color: #bae6fd; }
+  button.danger { background: #471929; border-color: var(--rose); color: #fecdd3; }
+  .ctrl { display: flex; align-items: center; gap: 6px; color: var(--muted); margin-left: 6px; }
+  .stage {
+    flex: 1;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+  }
+  .canvas-wrap {
+    flex: 1;
+    min-height: 540px;
+    background: radial-gradient(circle at 50% 25%, #111a30 0%, #060911 75%);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    position: relative;
+    overflow: hidden;
+  }
+  canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .hud {
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    background: rgba(14, 20, 35, 0.86);
+    border: 1px solid var(--border);
+    padding: 7px 11px;
+    border-radius: 8px;
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 0.78rem;
+    color: #cbd5e1;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act DCXXXVI (636) — Verlet Soft-Body Jelly, Pressurized Bubble &amp; Suspension Bridge</h1>
+  <span>Position-Based Verlet integration • Stress-colorized tearable cables • Boyle's-Law ideal-gas soft balloon</span>
+</header>
+
+<div class="bar">
+  <button id="m-grab" class="active" onclick="setMode('grab')">Grab &amp; Fling</button>
+  <button id="m-cut" onclick="setMode('cut')">Scissors (Cut)</button>
+  <button onclick="spawnJelly()">+ Drop Jelly Cube</button>
+  <button onclick="spawnBalloon()">+ Spawn Gas Balloon</button>
+  <button onclick="dropBoulder()">+ Drop Heavy Boulder</button>
+  <button onclick="resetScene()">Reset Bridge Scene</button>
+  <label class="ctrl"><input type="checkbox" id="chk-zerog" /> Zero-G</label>
+  <label class="ctrl"><input type="checkbox" id="chk-tear" checked /> Cables Can Snap</label>
+</div>
+
+<div class="stage">
+  <div class="canvas-wrap">
+    <canvas id="scene"></canvas>
+    <div class="hud" id="hud">—</div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('scene');
+const ctx = canvas.getContext('2d');
+
+let pts = [];
+let sticks = [];
+let balloons = []; // arrays of point indices forming closed ideal-gas loops
+let boulders = []; // { x, y, ox, oy, r, mass }
+let mode = 'grab';
+let dragPt = null;
+let dragBoulder = null;
+let pointer = { x: 0, y: 0, down: false, prevX: 0, prevY: 0 };
+let snappedCount = 0;
+
+function resize() {
+  const r = canvas.parentElement.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.max(320, Math.floor(r.width * dpr));
+  canvas.height = Math.max(320, Math.floor(r.height * dpr));
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener('resize', resize);
+
+function setMode(m) {
+  mode = m;
+  document.getElementById('m-grab').classList.toggle('active', m === 'grab');
+  document.getElementById('m-cut').classList.toggle('active', m === 'cut');
+  canvas.style.cursor = m === 'cut' ? 'crosshair' : 'grab';
+}
+
+function addPt(x, y, pinned = false, mass = 1) {
+  const p = { x, y, ox: x, oy: y, pinned, mass };
+  pts.push(p);
+  return pts.length - 1;
+}
+function addStick(a, b, stiffness = 1.0, tearRatio = 2.4, kind = 'bridge') {
+  const dx = pts[b].x - pts[a].x, dy = pts[b].y - pts[a].y;
+  sticks.push({ a, b, len: Math.hypot(dx, dy), stiffness, tearRatio, kind, stress: 0 });
+}
+
+function resetScene() {
+  pts = []; sticks = []; balloons = []; boulders = []; snappedCount = 0;
+  const w = canvas.clientWidth || 860, h = canvas.clientHeight || 540;
+
+  // Suspension Bridge spanning left pylon to right pylon
+  const segs = 16;
+  const x0 = w * 0.10, x1 = w * 0.90;
+  const deckY = h * 0.62, topY = h * 0.25;
+  const deckIdx = [], topIdx = [];
+  for (let i = 0; i <= segs; i++) {
+    const t = i / segs;
+    const x = x0 + (x1 - x0) * t;
+    const dip = 4 * t * (1 - t) * (h * 0.22);
+    const pinEnd = (i === 0 || i === segs);
+    deckIdx.push(addPt(x, deckY, pinEnd, 1.2));
+    topIdx.push(addPt(x, topY + dip, pinEnd, 0.9));
+  }
+  for (let i = 0; i < segs; i++) {
+    addStick(deckIdx[i], deckIdx[i + 1], 1.0, 2.25, 'deck');
+    addStick(topIdx[i], topIdx[i + 1], 1.0, 2.35, 'cable');
+    if (i > 0 && i < segs) addStick(deckIdx[i], topIdx[i], 0.95, 2.2, 'hanger');
+    if (i < segs - 1 && i > 0) addStick(deckIdx[i], topIdx[i + 1], 0.35, 2.5, 'brace');
+  }
+
+  // Spawn 1 jelly cube + 1 gas balloon on the bridge!
+  spawnJellyAt(w * 0.36, h * 0.36);
+  spawnBalloonAt(w * 0.64, h * 0.34);
+}
+
+function spawnJellyAt(cx, cy) {
+  const cols = 4, rows = 4, sp = 24;
+  const grid = [];
+  for (let r = 0; r < rows; r++) {
+    const row = [];
+    for (let c = 0; c < cols; c++) {
+      row.push(addPt(cx + (c - 1.5) * sp, cy + (r - 1.5) * sp, false, 1.0));
+    }
+    grid.push(row);
+  }
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      if (c + 1 < cols) addStick(grid[r][c], grid[r][c + 1], 0.72, 99, 'jelly');
+      if (r + 1 < rows) addStick(grid[r][c], grid[r + 1][c], 0.72, 99, 'jelly');
+      if (r + 1 < rows && c + 1 < cols) {
+        addStick(grid[r][c], grid[r + 1][c + 1], 0.55, 99, 'jelly');
+        addStick(grid[r + 1][c], grid[r][c + 1], 0.55, 99, 'jelly');
+      }
+    }
+  }
+}
+
+function spawnJelly() {
+  const w = canvas.clientWidth || 860;
+  spawnJellyAt(w * (0.28 + Math.random() * 0.44), 95);
+}
+
+function spawnBalloonAt(cx, cy) {
+  const N = 18, R = 42;
+  const loop = [];
+  for (let i = 0; i < N; i++) {
+    const ang = (i * 2 * Math.PI) / N;
+    loop.push(addPt(cx + R * Math.cos(ang), cy + R * Math.sin(ang), false, 0.7));
+  }
+  for (let i = 0; i < N; i++) {
+    addStick(loop[i], loop[(i + 1) % N], 0.85, 99, 'balloon');
+  }
+  const targetArea = Math.PI * R * R * 1.15;
+  balloons.push({ loop, targetArea });
+}
+
+function spawnBalloon() {
+  const w = canvas.clientWidth || 860;
+  spawnBalloonAt(w * (0.28 + Math.random() * 0.44), 95);
+}
+
+function dropBoulder() {
+  const w = canvas.clientWidth || 860;
+  const x = w * (0.30 + Math.random() * 0.40);
+  boulders.push({ x, y: 75, ox: x, oy: 75, r: 26, mass: 14 });
+}
+
+function segIntersect(ax, ay, bx, by, cx, cy, dx, dy) {
+  const ccw = (p1x, p1y, p2x, p2y, p3x, p3y) => (p3y - p1y) * (p2x - p1x) > (p2y - p1y) * (p3x - p1x);
+  return ccw(ax, ay, cx, cy, dx, dy) !== ccw(bx, by, cx, cy, dx, dy) &&
+         ccw(ax, ay, bx, by, cx, cy) !== ccw(ax, ay, bx, by, dx, dy);
+}
+
+function stepPhysics() {
+  const w = canvas.clientWidth || 860, h = canvas.clientHeight || 540;
+  const grav = document.getElementById('chk-zerog').checked ? 0.0 : 0.34;
+  const canTear = document.getElementById('chk-tear').checked;
+  const damp = 0.993;
+
+  // 1. Verlet point integration
+  for (const p of pts) {
+    if (p.pinned) continue;
+    const vx = (p.x - p.ox) * damp;
+    const vy = (p.y - p.oy) * damp;
+    p.ox = p.x; p.oy = p.y;
+    p.x += vx;
+    p.y += vy + grav;
+  }
+  for (const b of boulders) {
+    const vx = (b.x - b.ox) * 0.996;
+    const vy = (b.y - b.oy) * 0.996;
+    b.ox = b.x; b.oy = b.y;
+    b.x += vx;
+    b.y += vy + grav * 1.15;
+  }
+
+  // Dragging interaction
+  if (pointer.down && mode === 'grab') {
+    if (dragPt) { dragPt.x = pointer.x; dragPt.y = pointer.y; }
+    if (dragBoulder) { dragBoulder.x = pointer.x; dragBoulder.y = pointer.y; }
+  }
+
+  // 2. Ideal-Gas Balloon Pressure (Boyle's Law P ~ (A0 - A)/A pushed outward along edge normals!)
+  for (const bal of balloons) {
+    const lp = bal.loop;
+    let area = 0;
+    for (let i = 0; i < lp.length; i++) {
+      const p1 = pts[lp[i]], p2 = pts[lp[(i + 1) % lp.length]];
+      area += p1.x * p2.y - p2.x * p1.y;
+    }
+    area = Math.max(80, Math.abs(area) * 0.5);
+    const pressure = Math.max(-0.5, Math.min(2.2, (bal.targetArea - area) / area)) * 0.28;
+    for (let i = 0; i < lp.length; i++) {
+      const p1 = pts[lp[i]], p2 = pts[lp[(i + 1) % lp.length]];
+      const dx = p2.x - p1.x, dy = p2.y - p1.y;
+      const nx = dy, ny = -dx; // outward normal for CCW loop
+      const fx = nx * pressure * 0.04, fy = ny * pressure * 0.04;
+      if (!p1.pinned) { p1.x += fx; p1.y += fy; }
+      if (!p2.pinned) { p2.x += fx; p2.y += fy; }
+    }
+  }
+
+  // 3. Constraint Relaxation + Boulder/Deck Collisions (8 solver iterations)
+  for (let iter = 0; iter < 8; iter++) {
+    for (let i = sticks.length - 1; i >= 0; i--) {
+      const s = sticks[i];
+      const p1 = pts[s.a], p2 = pts[s.b];
+      const dx = p2.x - p1.x, dy = p2.y - p1.y;
+      const dist = Math.hypot(dx, dy) || 1e-6;
+      const ratio = dist / s.len;
+      s.stress = Math.max(0, ratio - 1);
+      if (canTear && s.tearRatio < 50 && ratio > s.tearRatio) {
+        sticks.splice(i, 1);
+        snappedCount++;
+        continue;
+      }
+      const diff = ((s.len - dist) / dist) * 0.5 * s.stiffness;
+      const ox = dx * diff, oy = dy * diff;
+      if (!p1.pinned && !p2.pinned) {
+        p1.x -= ox; p1.y -= oy;
+        p2.x += ox; p2.y += oy;
+      } else if (!p1.pinned) {
+        p1.x -= 2 * ox; p1.y -= 2 * oy;
+      } else if (!p2.pinned) {
+        p2.x += 2 * ox; p2.y += 2 * oy;
+      }
+    }
+
+    // Boulder vs Soft-body & Bridge deck collisions
+    for (const b of boulders) {
+      for (const p of pts) {
+        const dx = p.x - b.x, dy = p.y - b.y;
+        const d = Math.hypot(dx, dy);
+        if (d < b.r + 4 && d > 1e-5) {
+          const pen = b.r + 4 - d;
+          const nx = dx / d, ny = dy / d;
+          if (p.pinned) {
+            b.x -= nx * pen; b.y -= ny * pen;
+          } else {
+            const wB = p.mass / (p.mass + b.mass);
+            const wP = b.mass / (p.mass + b.mass);
+            p.x += nx * pen * wP; p.y += ny * pen * wP;
+            b.x -= nx * pen * wB; b.y -= ny * pen * wB;
+          }
+        }
+      }
+    }
+
+    // Wall bounds
+    for (const p of pts) {
+      if (p.pinned) continue;
+      if (p.x < 10) p.x = 10;
+      if (p.x > w - 10) p.x = w - 10;
+      if (p.y < 10) p.y = 10;
+      if (p.y > h - 10) { p.y = h - 10; p.ox = p.x - (p.x - p.ox) * 0.85; }
+    }
+    for (const b of boulders) {
+      if (b.x < b.r + 4) b.x = b.r + 4;
+      if (b.x > w - b.r - 4) b.x = w - b.r - 4;
+      if (b.y < b.r + 4) b.y = b.r + 4;
+      if (b.y > h - b.r - 4) { b.y = h - b.r - 4; b.ox = b.x - (b.x - b.ox) * 0.92; }
+    }
+  }
+}
+
+function render() {
+  const w = canvas.clientWidth || 860, h = canvas.clientHeight || 540;
+  ctx.clearRect(0, 0, w, h);
+
+  // Fill pressurized balloons softly
+  for (const bal of balloons) {
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+    ctx.beginPath();
+    bal.loop.forEach((idx, i) => {
+      const p = pts[idx];
+      if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+    });
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Draw sticks with live stress glow
+  for (const s of sticks) {
+    const p1 = pts[s.a], p2 = pts[s.b];
+    if (s.kind === 'jelly') {
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.85)';
+      ctx.lineWidth = 2.0;
+    } else if (s.kind === 'balloon') {
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.3;
+    } else {
+      const t = Math.min(1, s.stress * 2.4);
+      const r = Math.floor(148 + 107 * t);
+      const g = Math.floor(197 - 140 * t);
+      const b = Math.floor(253 - 180 * t);
+      ctx.strokeStyle = `rgb(${r},${g},${b})`;
+      ctx.lineWidth = s.kind === 'deck' ? 3.2 : 1.9;
+    }
+    ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+  }
+
+  // Pinned anchors
+  for (const p of pts) {
+    if (p.pinned) {
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath(); ctx.arc(p.x, p.y, 5.5, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  // Heavy boulders
+  for (const b of boulders) {
+    const grad = ctx.createRadialGradient(b.x - 7, b.y - 7, 3, b.x, b.y, b.r);
+    grad.addColorStop(0, '#94a3b8');
+    grad.addColorStop(1, '#334155');
+    ctx.fillStyle = grad;
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+
+  document.getElementById('hud').textContent =
+    `Nodes: ${pts.length}  |  Constraints: ${sticks.length}  |  Boulders: ${boulders.length}  |  Snapped Cables: ${snappedCount}`;
+}
+
+function getPos(e) {
+  const r = canvas.getBoundingClientRect();
+  return { x: e.clientX - r.left, y: e.clientY - r.top };
+}
+
+canvas.addEventListener('pointerdown', (e) => {
+  const pos = getPos(e);
+  pointer.x = pointer.prevX = pos.x;
+  pointer.y = pointer.prevY = pos.y;
+  pointer.down = true;
+  if (mode === 'grab') {
+    for (const b of boulders) {
+      if (Math.hypot(b.x - pos.x, b.y - pos.y) < b.r + 8) { dragBoulder = b; return; }
+    }
+    let best = null, bestD = 26;
+    for (const p of pts) {
+      const d = Math.hypot(p.x - pos.x, p.y - pos.y);
+      if (d < bestD) { bestD = d; best = p; }
+    }
+    dragPt = best;
+  }
+});
+
+canvas.addEventListener('pointermove', (e) => {
+  const pos = getPos(e);
+  pointer.prevX = pointer.x; pointer.prevY = pointer.y;
+  pointer.x = pos.x; pointer.y = pos.y;
+  if (pointer.down && mode === 'cut') {
+    for (let i = sticks.length - 1; i >= 0; i--) {
+      const s = sticks[i];
+      const p1 = pts[s.a], p2 = pts[s.b];
+      if (segIntersect(pointer.prevX, pointer.prevY, pointer.x, pointer.y, p1.x, p1.y, p2.x, p2.y)) {
+        sticks.splice(i, 1);
+        snappedCount++;
+      }
+    }
+  }
+});
+
+window.addEventListener('pointerup', () => { pointer.down = false; dragPt = null; dragBoulder = null; });
+
+function tick() {
+  stepPhysics();
+  render();
+  requestAnimationFrame(tick);
+}
+
+resize();
+resetScene();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>3D Dzhanibekov Effect &amp; Quaternion Dynamics Studio (Act 1,208)</title>
+<style>
+  :root { --bg: #080a12; --panel: #121626; --border: #28324f; --cyan: #38bdf8; --gold: #fbbf24; --rose: #fb7185; --mint: #34d399; --ink: #edf4ff; --muted: #91a4c4; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--ink); padding: 16px; }
+  header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px; }
+  h1 { margin: 0; font-size: 1.35rem; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 0.85rem; }
+  .grid { display: grid; grid-template-columns: 1.45fr 1fr; gap: 14px; max-width: 1020px; margin: 0 auto; }
+  @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  canvas { width: 100%; height: auto; display: block; border-radius: 8px; background: radial-gradient(circle at center, #141a30, #060810 85%); }
+  .ctrls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+  button { background: #1d263e; color: var(--ink); border: 1px solid var(--border); padding: 7px 12px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 0.83rem; }
+  button:hover { border-color: var(--gold); color: var(--gold); }
+  button.primary { background: linear-gradient(135deg, #d97706, #b45309); border: none; color: #fff; }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 10px; }
+  .sbox { background: #0a0e1a; border: 1px solid #1f2a45; border-radius: 8px; padding: 8px; }
+  .slbl { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; }
+  .sval { font-size: 0.96rem; font-weight: 700; color: var(--cyan); margin-top: 2px; font-family: monospace; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>3D Dzhanibekov Tennis-Racket Effect &amp; Quaternion Studio (Act 1,208)</h1>
+    <div class="sub">Zero-gravity RK4 Euler + unit-quaternion dynamics (I = diag(1, 2, 4)) · Intermediate axis spontaneously flips 180° while conserving T &amp; L!</div>
+  </div>
+  <div class="ctrls" style="margin:0;">
+    <button class="primary" id="btnInter">Spin Intermediate Axis (Flip!)</button>
+    <button id="btnMinor">Spin Minor Axis (Stable)</button>
+    <button id="btnMajor">Spin Major Axis (Stable)</button>
+  </div>
+</header>
+
+<div class="grid">
+  <div class="card">
+    <canvas id="thCanvas" width="580" height="420"></canvas>
+    <div style="font-size:0.8rem;color:var(--muted);margin-top:8px;">Gold arrow = conserved lab-frame Angular Momentum <strong>L</strong> · Cyan trail tracks the T-handle stem tip in 3D space!</div>
+  </div>
+  <div class="card">
+    <div style="font-weight:700;color:var(--gold);margin-bottom:6px;">Body-Frame Angular Velocity ω = (ωₓ, ωᵧ, ω_z)</div>
+    <canvas id="wCanvas" width="380" height="230"></canvas>
+    <div class="stats">
+      <div class="sbox"><div class="slbl">Active Mode</div><div class="sval" id="stMode">Intermediate</div></div>
+      <div class="sbox"><div class="slbl">180° Flips Counted</div><div class="sval" id="stFlips" style="color:var(--rose);">0</div></div>
+      <div class="sbox"><div class="slbl">Energy Drift |ΔT|/T₀</div><div class="sval" id="stEn" style="color:var(--mint);">0.0e+0</div></div>
+      <div class="sbox"><div class="slbl">Lab |ΔL|/|L₀|</div><div class="sval" id="stMom" style="color:var(--mint);">0.0e+0</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const I = [1.0, 2.0, 4.0];
+let q = [1, 0, 0, 0], w = [0.02, 3.2, 0.02];
+let T0 = 0, L0 = [0, 0, 0], flips = 0, prevWy = 1;
+let tipTrail = [], wHist = [];
+
+function qMul(a, b) {
+  return [
+    a[0]*b[0] - a[1]*b[1] - a[2]*b[2] - a[3]*b[3],
+    a[0]*b[1] + a[1]*b[0] + a[2]*b[3] - a[3]*b[2],
+    a[0]*b[2] - a[1]*b[3] + a[2]*b[0] + a[3]*b[1],
+    a[0]*b[3] + a[1]*b[2] - a[2]*b[1] + a[3]*b[0]
+  ];
+}
+function qRotVec(qt, v) {
+  const [w0, x, y, z] = qt;
+  const r00 = 1-2*(y*y+z*z), r01 = 2*(x*y-w0*z), r02 = 2*(x*z+w0*y);
+  const r10 = 2*(x*y+w0*z), r11 = 1-2*(x*x+z*z), r12 = 2*(y*z-w0*x);
+  const r20 = 2*(x*z-w0*y), r21 = 2*(y*z+w0*x), r22 = 1-2*(x*x+y*y);
+  return [r00*v[0]+r01*v[1]+r02*v[2], r10*v[0]+r11*v[1]+r12*v[2], r20*v[0]+r21*v[1]+r22*v[2]];
+}
+function deriv(st) {
+  const qt = st.slice(0, 4), om = st.slice(4);
+  const qd = qMul(qt, [0, om[0], om[1], om[2]]).map(v => 0.5 * v);
+  const wd = [
+    ((I[1] - I[2]) / I[0]) * om[1] * om[2],
+    ((I[2] - I[0]) / I[1]) * om[2] * om[0],
+    ((I[0] - I[1]) / I[2]) * om[0] * om[1]
+  ];
+  return qd.concat(wd);
+}
+
+function setMode(mode) {
+  q = [1, 0, 0, 0]; tipTrail = []; wHist = []; flips = 0;
+  if (mode === "inter") { w = [0.025, 3.2, 0.025]; document.getElementById("stMode").textContent = "Intermediate (Flip!)"; }
+  else if (mode === "minor") { w = [3.2, 0.05, 0.05]; document.getElementById("stMode").textContent = "Minor Axis (Stable)"; }
+  else { w = [0.05, 0.05, 3.2]; document.getElementById("stMode").textContent = "Major Axis (Stable)"; }
+  prevWy = Math.sign(w[1] || 1);
+  T0 = 0.5 * (I[0]*w[0]*w[0] + I[1]*w[1]*w[1] + I[2]*w[2]*w[2]);
+  L0 = qRotVec(q, [I[0]*w[0], I[1]*w[1], I[2]*w[2]]);
+}
+
+function stepRK4(dt) {
+  let st = q.concat(w);
+  const k1 = deriv(st);
+  const k2 = deriv(st.map((v,i) => v + 0.5*dt*k1[i]));
+  const k3 = deriv(st.map((v,i) => v + 0.5*dt*k2[i]));
+  const k4 = deriv(st.map((v,i) => v + dt*k3[i]));
+  st = st.map((v,i) => v + (dt/6)*(k1[i] + 2*k2[i] + 2*k3[i] + k4[i]));
+  const qn = Math.hypot(st[0], st[1], st[2], st[3]);
+  q = [st[0]/qn, st[1]/qn, st[2]/qn, st[3]/qn];
+  w = [st[4], st[5], st[6]];
+  if (w[1] * prevWy < 0 && Math.abs(w[1]) > 0.2) { flips++; prevWy = Math.sign(w[1]); }
+}
+
+function proj(v, cw, ch) {
+  // Subtle tilted camera view
+  const c = 0.94, s = 0.34;
+  const x = v[0], y = c*v[1] - s*v[2], z = s*v[1] + c*v[2];
+  const sc = 340 / (4.4 - z);
+  return [cw * 0.5 + x * sc, ch * 0.5 - y * sc, z];
+}
+
+function draw() {
+  for (let k = 0; k < 4; k++) stepRK4(0.005);
+  const tip = qRotVec(q, [0, 1.25, 0]);
+  tipTrail.push(tip);
+  if (tipTrail.length > 220) tipTrail.shift();
+  wHist.push([w[0], w[1], w[2]]);
+  if (wHist.length > 220) wHist.shift();
+
+  const cv = document.getElementById("thCanvas");
+  const ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+
+  // Trail
+  for (let i = 1; i < tipTrail.length; i++) {
+    const a = proj(tipTrail[i-1], cv.width, cv.height);
+    const b = proj(tipTrail[i], cv.width, cv.height);
+    ctx.strokeStyle = "#38bdf8"; ctx.globalAlpha = (i / tipTrail.length) * 0.7; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+
+  // Conserved Lab Angular Momentum vector L (gold)
+  const lNorm = Math.hypot(L0[0], L0[1], L0[2]) || 1;
+  const lTip = proj([1.5*L0[0]/lNorm, 1.5*L0[1]/lNorm, 1.5*L0[2]/lNorm], cv.width, cv.height);
+  const orig = proj([0, 0, 0], cv.width, cv.height);
+  ctx.strokeStyle = "#fbbf24"; ctx.lineWidth = 2.5; ctx.setLineDash([5, 4]);
+  ctx.beginPath(); ctx.moveTo(orig[0], orig[1]); ctx.lineTo(lTip[0], lTip[1]); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // T-Handle Geometry: Crossbar along X (-1.05..1.05), Stem along +Y (0..1.25)
+  const pL = proj(qRotVec(q, [-1.05, 0, 0]), cv.width, cv.height);
+  const pR = proj(qRotVec(q, [1.05, 0, 0]), cv.width, cv.height);
+  const pT = proj(tip, cv.width, cv.height);
+
+  ctx.lineCap = "round";
+  ctx.strokeStyle = "#94a3b8"; ctx.lineWidth = 11;
+  ctx.beginPath(); ctx.moveTo(pL[0], pL[1]); ctx.lineTo(pR[0], pR[1]); ctx.stroke();
+  ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 9;
+  ctx.beginPath(); ctx.moveTo(orig[0], orig[1]); ctx.lineTo(pT[0], pT[1]); ctx.stroke();
+  ctx.fillStyle = "#fb7185"; ctx.beginPath(); ctx.arc(pT[0], pT[1], 8, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = "#34d399"; ctx.beginPath(); ctx.arc(pL[0], pL[1], 7, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = "#fbbf24"; ctx.beginPath(); ctx.arc(pR[0], pR[1], 7, 0, Math.PI*2); ctx.fill();
+
+  // Plot w_x, w_y, w_z history
+  const wc = document.getElementById("wCanvas");
+  const wctx = wc.getContext("2d");
+  wctx.clearRect(0, 0, wc.width, wc.height);
+  wctx.strokeStyle = "#1e293b"; wctx.beginPath(); wctx.moveTo(0, wc.height/2); wctx.lineTo(wc.width, wc.height/2); wctx.stroke();
+  const cols = ["#34d399", "#fb7185", "#38bdf8"];
+  for (let c = 0; c < 3; c++) {
+    wctx.strokeStyle = cols[c]; wctx.lineWidth = c === 1 ? 2.5 : 1.5;
+    wctx.beginPath();
+    wHist.forEach((row, i) => {
+      const px = (i / 220) * wc.width;
+      const py = wc.height / 2 - (row[c] / 3.8) * (wc.height * 0.44);
+      if (i === 0) wctx.moveTo(px, py); else wctx.lineTo(px, py);
+    });
+    wctx.stroke();
+  }
+
+  // Conservation metrics
+  const T = 0.5 * (I[0]*w[0]*w[0] + I[1]*w[1]*w[1] + I[2]*w[2]*w[2]);
+  const Lcur = qRotVec(q, [I[0]*w[0], I[1]*w[1], I[2]*w[2]]);
+  const dL = Math.hypot(Lcur[0]-L0[0], Lcur[1]-L0[1], Lcur[2]-L0[2]) / lNorm;
+  document.getElementById("stFlips").textContent = String(flips);
+  document.getElementById("stEn").textContent = (Math.abs(T - T0) / T0).toExponential(2);
+  document.getElementById("stMom").textContent = dL.toExponential(2);
+
+  requestAnimationFrame(draw);
+}
+
+document.getElementById("btnInter").addEventListener("click", () => setMode("inter"));
+document.getElementById("btnMinor").addEventListener("click", () => setMode("minor"));
+document.getElementById("btnMajor").addEventListener("click", () => setMode("major"));
+setMode("inter");
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

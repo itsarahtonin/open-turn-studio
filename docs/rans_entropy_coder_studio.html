@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act CMLXIV (964) — Jarek Duda's rANS Asymmetric Numeral Systems Studio</title>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --gold:#f0b94a; --cyan:#58a6ff; --green:#3fb950; --pink:#f778ba; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; }
+  body { background:var(--bg); color:var(--text); padding:18px; }
+  h1 { font-size:1.22rem; color:var(--gold); margin-bottom:4px; }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .bar { display:flex; gap:12px; flex-wrap:wrap; align-items:center; background:var(--card); border:1px solid var(--border); padding:12px; border-radius:10px; margin-bottom:14px; }
+  input[type=text] { background:#0d1117; color:var(--text); border:1px solid var(--border); padding:7px 10px; border-radius:6px; font-family:monospace; font-size:0.9rem; width:240px; }
+  button { background:#238636; color:#fff; border:1px solid #2ea043; padding:7px 12px; border-radius:6px; font-size:0.82rem; font-weight:600; cursor:pointer; }
+  .grid { display:grid; grid-template-columns: 1fr 1.15fr; gap:14px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; }
+  .card h2 { font-size:0.82rem; text-transform:uppercase; letter-spacing:0.07em; color:var(--muted); margin-bottom:10px; }
+  .sliders { display:flex; flex-direction:column; gap:10px; margin-bottom:12px; }
+  .srow { display:grid; grid-template-columns: 44px 1fr 64px; gap:10px; align-items:center; font-size:0.85rem; }
+  canvas { width:100%; height:240px; display:block; background:#090d12; border-radius:8px; border:1px solid #21262d; }
+  table { width:100%; border-collapse:collapse; font-family:monospace; font-size:0.78rem; margin-top:8px; }
+  th, td { padding:5px 8px; border-bottom:1px solid #21262d; text-align:left; }
+  th { color:var(--muted); }
+  .badge { display:inline-block; padding:2px 7px; border-radius:4px; font-weight:700; color:#0d1117; }
+</style>
+</head>
+<body>
+<h1>Act CMLXIV (964) — Jarek Duda's rANS Asymmetric Numeral Systems Studio</h1>
+<div class="sub">See how a single BigInt integer state x packs fractional bits per symbol via C(s, x) = M·⌊x/f_s⌋ + c_s + (x mod f_s) — shattering Huffman's 1-bit-per-symbol floor!</div>
+<div class="bar">
+  <label style="font-size:0.83rem;color:var(--muted)">Message over {A, B, C}:
+    <input id="msgIn" type="text" value="AAAAABAAACAAAAABAAAA">
+  </label>
+  <button id="btnPresetSkew">Preset: 90% A Skew</button>
+  <button id="btnPresetBal" style="background:#1f6feb;border-color:#388bfd">Preset: Non-Dyadic [55/30/15]</button>
+</div>
+<div class="grid">
+  <div class="card">
+    <h2>Symbol Frequency Model (M = 64 Slots)</h2>
+    <div class="sliders">
+      <div class="srow"><span class="badge" style="background:#58a6ff">A</span><input id="sA" type="range" min="1" max="60" value="54"><span id="vA">54/64</span></div>
+      <div class="srow"><span class="badge" style="background:#3fb950">B</span><input id="sB" type="range" min="1" max="60" value="7"><span id="vB">7/64</span></div>
+      <div class="srow"><span class="badge" style="background:#f778ba">C</span><input id="sC" type="range" min="1" max="60" value="3"><span id="vC">3/64</span></div>
+    </div>
+    <canvas id="barCanvas" width="440" height="240"></canvas>
+    <div id="summary" style="margin-top:10px;font-size:0.83rem;line-height:1.5;color:var(--muted)"></div>
+  </div>
+  <div class="card">
+    <h2>Exact Integer State x Evolution (Encode → LIFO Decode)</h2>
+    <div style="max-height:360px;overflow-y:auto;">
+      <table>
+        <thead><tr><th>Step</th><th>Sym</th><th>Slot (x mod M)</th><th>BigInt State x</th><th>log₂(x) Bits</th></tr></thead>
+        <tbody id="traceBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+const M = 64n;
+
+function getFreqs() {
+  let a = Number(document.getElementById("sA").value);
+  let b = Number(document.getElementById("sB").value);
+  let c = Number(document.getElementById("sC").value);
+  const tot = a + b + c;
+  let fa = Math.max(1, Math.round(64 * a / tot));
+  let fb = Math.max(1, Math.round(64 * b / tot));
+  let fc = Math.max(1, 64 - fa - fb);
+  if (fc < 1) { fa = Math.max(1, fa - (1 - fc)); fc = 1; }
+  while (fa + fb + fc > 64) { if (fa > 1) fa--; else fb--; }
+  while (fa + fb + fc < 64) fa++;
+  document.getElementById("vA").textContent = fa + "/64";
+  document.getElementById("vB").textContent = fb + "/64";
+  document.getElementById("vC").textContent = fc + "/64";
+  return { f: [BigInt(fa), BigInt(fb), BigInt(fc)], c: [0n, BigInt(fa), BigInt(fa + fb)], num: [fa, fb, fc] };
+}
+
+function update() {
+  const raw = document.getElementById("msgIn").value.toUpperCase().replace(/[^ABC]/g, "") || "AAAABAC";
+  const syms = [...raw].map(ch => ch === "A" ? 0 : (ch === "B" ? 1 : 2));
+  const { f, c, num } = getFreqs();
+
+  // Exact BigInt rANS encode (no renormalization needed for short messages -> pure single integer!)
+  let x = 1n;
+  const rows = [];
+  for (let i = syms.length - 1; i >= 0; i--) {
+    const s = syms[i];
+    const fs = f[s], cs = c[s];
+    x = (x / fs) * M + cs + (x % fs);
+    const bits = x.toString(2).length - 1 + Math.log2(Number(x >> BigInt(Math.max(0, x.toString(2).length - 30))) / Math.pow(2, Math.min(29, x.toString(2).length - 1)));
+    rows.push({ step: syms.length - i, sym: "ABC"[s], slot: Number(x % M), xStr: x.toString(), bits: Math.log2(Number(x > 1000000000000n ? (x >> BigInt(x.toString(2).length - 40)) : x)) + Math.max(0, x.toString(2).length - 40) });
+  }
+  const finalBits = rows.length ? rows[rows.length - 1].bits : 0;
+
+  // Verify exact LIFO decode back to original string!
+  let xd = x;
+  let dec = "";
+  for (let i = 0; i < syms.length; i++) {
+    const slot = xd % M;
+    const s = slot < c[1] ? 0 : (slot < c[2] ? 1 : 2);
+    dec += "ABC"[s];
+    xd = f[s] * (xd / M) + (slot - c[s]);
+  }
+  const ok = (dec === raw && xd === 1n);
+
+  // Compute Shannon Entropy H(X) & Huffman average bits/sym under model probs
+  const ps = num.map(v => v / 64);
+  const H = -ps.reduce((acc, p) => acc + p * Math.log2(p), 0);
+  // Optimal static Huffman on 3 symbols ALWAYS assigns lengths [1, 2, 2] to sorted probs!
+  const sortedP = [...ps].sort((a, b) => b - a);
+  const huff = sortedP[0] * 1 + sortedP[1] * 2 + sortedP[2] * 2;
+  const ransBps = finalBits / syms.length;
+
+  document.getElementById("summary").innerHTML =
+    `Encoded <strong>${syms.length}</strong> symbols into 1 integer (<strong>${finalBits.toFixed(2)} bits</strong> = <strong style="color:#3fb950">${ransBps.toFixed(3)} bits/sym</strong>)<br>` +
+    `Model Shannon H(X): <strong style="color:#58a6ff">${H.toFixed(3)} b/s</strong> | Static Huffman: <strong style="color:#f778ba">${huff.toFixed(3)} b/s</strong><br>` +
+    `Exact LIFO Decode Check: <strong style="color:${ok ? '#3fb950' : '#f85149'}">${ok ? 'PASSED (0 errors!)' : 'MISMATCH'}</strong> → <code>${dec.slice(0,28)}${dec.length>28?'…':''}</code>`;
+
+  // Populate table
+  const tb = document.getElementById("traceBody");
+  tb.innerHTML = rows.slice(-18).map(r =>
+    `<tr><td>#${r.step}</td><td><strong>${r.sym}</strong></td><td>${r.slot}</td><td>${r.xStr.length > 18 ? r.xStr.slice(0,15)+'…' : r.xStr}</td><td>${r.bits.toFixed(2)}</td></tr>`
+  ).join("");
+
+  // Bar Chart: Shannon vs rANS vs Huffman vs Fixed 2-bit
+  const cv = document.getElementById("barCanvas"), ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const items = [
+    { lbl: "Shannon H(X)", val: H, col: "#58a6ff" },
+    { lbl: "rANS Actual", val: ransBps, col: "#3fb950" },
+    { lbl: "Static Huffman", val: huff, col: "#f778ba" },
+    { lbl: "Fixed 2-bit", val: 2.0, col: "#8b949e" }
+  ];
+  const padL = 36, padB = 34, padT = 24, W = cv.width - padL - 20, Hh = cv.height - padB - padT;
+  const bw = W / items.length * 0.56;
+  items.forEach((it, i) => {
+    const cx = padL + (i + 0.5) * (W / items.length);
+    const bh = Math.min(1, it.val / 2.2) * Hh;
+    ctx.fillStyle = it.col;
+    ctx.fillRect(cx - bw/2, padT + Hh - bh, bw, bh);
+    ctx.fillStyle = "#e6edf3"; ctx.font = "bold 12px monospace"; ctx.textAlign = "center";
+    ctx.fillText(it.val.toFixed(3), cx, padT + Hh - bh - 6);
+    ctx.fillStyle = "#8b949e"; ctx.font = "11px sans-serif";
+    ctx.fillText(it.lbl, cx, cv.height - 12);
+  });
+}
+
+["sA","sB","sC"].forEach(id => document.getElementById(id).oninput = update);
+document.getElementById("msgIn").oninput = update;
+document.getElementById("btnPresetSkew").onclick = () => {
+  document.getElementById("sA").value = 57; document.getElementById("sB").value = 5; document.getElementById("sC").value = 2;
+  document.getElementById("msgIn").value = "AAAAAAAAABAAAAAAAACAAAAAAAAABAAAAAAA";
+  update();
+};
+document.getElementById("btnPresetBal").onclick = () => {
+  document.getElementById("sA").value = 35; document.getElementById("sB").value = 19; document.getElementById("sC").value = 10;
+  document.getElementById("msgIn").value = "AABACAABABCAABACAAABBCAA";
+  update();
+};
+update();
+</script>
+</body>
+</html>

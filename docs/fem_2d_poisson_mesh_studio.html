@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act CMLXII (962) — 2D Triangular Finite Element Method (FEM) Poisson Studio</title>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --gold:#f0b94a; --cyan:#58a6ff; --green:#3fb950; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; }
+  body { background:var(--bg); color:var(--text); padding:18px; }
+  h1 { font-size:1.22rem; color:var(--gold); margin-bottom:4px; }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .bar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; background:var(--card); border:1px solid var(--border); padding:12px; border-radius:10px; margin-bottom:14px; }
+  select, button { background:#21262d; color:var(--text); border:1px solid var(--border); padding:7px 11px; border-radius:6px; font-size:0.82rem; cursor:pointer; }
+  button:hover { border-color:var(--gold); }
+  button.primary { background:#1f6feb; border-color:#388bfd; font-weight:600; }
+  label { font-size:0.82rem; color:var(--muted); display:flex; align-items:center; gap:6px; }
+  .grid { display:grid; grid-template-columns: 1.35fr 1fr; gap:14px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; }
+  .card h2 { font-size:0.82rem; text-transform:uppercase; letter-spacing:0.07em; color:var(--muted); margin-bottom:10px; }
+  canvas { width:100%; height:460px; display:block; background:#090d12; border-radius:8px; border:1px solid #21262d; cursor:crosshair; }
+  .kv { display:flex; justify-content:space-between; padding:8px 0; border-bottom:1px solid #21262d; font-size:0.85rem; }
+  .kv span:last-child { font-family:monospace; color:var(--cyan); font-weight:600; }
+  .hint { margin-top:12px; font-size:0.8rem; color:var(--muted); line-height:1.5; }
+</style>
+</head>
+<body>
+<h1>Act CMLXII (962) — 2D Triangular Finite Element Method (FEM) Poisson Studio</h1>
+<div class="sub">Real-time P1 Hat-Function Galerkin FEM solver for −Δu = f on Square, L-Shaped Re-Entrant Corner, and Slit Domains — click inside the mesh to drop point heat/force loads!</div>
+<div class="bar">
+  <label>Domain:
+    <select id="domain">
+      <option value="lshape">L-Shaped Re-Entrant Corner (Singularity!)</option>
+      <option value="square">Unit Square [0,1]²</option>
+      <option value="hole">Plate with Central Square Cutout</option>
+    </select>
+  </label>
+  <label>Mesh Resolution:
+    <select id="res">
+      <option value="10">Coarse (nx=10)</option>
+      <option value="14" selected>Medium (nx=14)</option>
+      <option value="18">Fine (nx=18)</option>
+    </select>
+  </label>
+  <label><input type="checkbox" id="chkMesh" checked> Wireframe Mesh</label>
+  <label><input type="checkbox" id="chkGrad" checked> Flux Arrows (−∇u)</label>
+  <button id="btnClear" class="primary">Reset to Uniform Load f = 1</button>
+</div>
+<div class="grid">
+  <div class="card">
+    <h2>P1 Finite Element Solution Field u_h(x, y) &amp; Flux −∇u_h</h2>
+    <canvas id="femCanvas" width="560" height="460"></canvas>
+  </div>
+  <div class="card">
+    <h2>Galerkin Stiffness &amp; Energy Telemetry</h2>
+    <div class="kv"><span>Mesh Nodes / Interior DOFs</span><span id="vNodes">—</span></div>
+    <div class="kv"><span>P1 Triangular Elements</span><span id="vTris">—</span></div>
+    <div class="kv"><span>Peak Potential max(u_h)</span><span id="vMax" style="color:var(--gold)">—</span></div>
+    <div class="kv"><span>Peak Gradient |∇u_h| (Stress!)</span><span id="vGrad" style="color:#f778ba">—</span></div>
+    <div class="kv"><span>Dirichlet Energy ½ uᵀ K u</span><span id="vEng" style="color:var(--green)">—</span></div>
+    <div class="kv"><span>Custom Point Sources</span><span id="vPts">0 (Uniform f=1)</span></div>
+    <div class="hint">
+      <strong>Try this:</strong> Switch to <strong>L-Shaped Re-Entrant Corner</strong> and watch the gradient arrows spike right around the sharp inner 270° corner (the famous r<sup>2/3</sup> elliptic corner singularity!). Click anywhere inside the domain to place concentrated Gaussian heat sources and watch the stiffness matrix re-solve instantaneously!
+    </div>
+  </div>
+</div>
+<script>
+let nodes = [], tris = [], isBnd = [], u = [], grads = [];
+let pointLoads = [];
+
+function buildMesh(domain, nx) {
+  nodes = []; tris = []; isBnd = [];
+  const idx = new Map();
+  const inDom = (x, y) => {
+    if (domain === "lshape") return !(x > 0.5 + 1e-9 && y > 0.5 + 1e-9);
+    if (domain === "hole") return !(x > 0.35 + 1e-9 && x < 0.65 - 1e-9 && y > 0.35 + 1e-9 && y < 0.65 - 1e-9);
+    return true;
+  };
+  for (let j = 0; j <= nx; j++) {
+    for (let i = 0; i <= nx; i++) {
+      const x = i / nx, y = j / nx;
+      if (!inDom(x, y)) continue;
+      idx.set(i + "," + j, nodes.length);
+      nodes.push([x, y]);
+    }
+  }
+  const edgeCount = new Map();
+  const addTri = (a, b, c) => {
+    tris.push([a, b, c]);
+    for (const [p, q] of [[a,b],[b,c],[c,a]]) {
+      const k = Math.min(p, q) + "," + Math.max(p, q);
+      edgeCount.set(k, (edgeCount.get(k) || 0) + 1);
+    }
+  };
+  for (let j = 0; j < nx; j++) {
+    for (let i = 0; i < nx; i++) {
+      const k00 = idx.get(i+","+j), k10 = idx.get((i+1)+","+j);
+      const k01 = idx.get(i+","+(j+1)), k11 = idx.get((i+1)+","+(j+1));
+      if (k00 !== undefined && k10 !== undefined && k01 !== undefined && k11 !== undefined) {
+        if ((i + j) % 2 === 0) { addTri(k00, k10, k11); addTri(k00, k11, k01); }
+        else { addTri(k00, k10, k01); addTri(k10, k11, k01); }
+      }
+    }
+  }
+  isBnd = new Array(nodes.length).fill(false);
+  for (const [k, cnt] of edgeCount.entries()) {
+    if (cnt === 1) {
+      const [p, q] = k.split(",").map(Number);
+      isBnd[p] = true; isBnd[q] = true;
+    }
+  }
+}
+
+function evalLoad(x, y) {
+  if (pointLoads.length === 0) return 1.0;
+  let val = 0.25;
+  for (const [px, py] of pointLoads) {
+    const r2 = (x - px)*(x - px) + (y - py)*(y - py);
+    val += 18.0 * Math.exp(-r2 / 0.008);
+  }
+  return val;
+}
+
+function solveFEM() {
+  const N = nodes.length;
+  // Build sparse adjacency + diagonal for blazing-fast Conjugate Gradient on SPD K_ii!
+  const Kmap = Array.from({length: N}, () => new Map());
+  const F = new Float64Array(N);
+  const addK = (i, j, v) => Kmap[i].set(j, (Kmap[i].get(j) || 0) + v);
+
+  for (const [i0, i1, i2] of tris) {
+    const [x0, y0] = nodes[i0], [x1, y1] = nodes[i1], [x2, y2] = nodes[i2];
+    const twoA = (x1 - x0)*(y2 - y0) - (x2 - x0)*(y1 - y0);
+    const area = 0.5 * Math.abs(twoA);
+    const b = [y1 - y2, y2 - y0, y0 - y1];
+    const c = [x2 - x1, x0 - x2, x1 - x0];
+    const ids = [i0, i1, i2];
+    for (let a = 0; a < 3; a++) {
+      for (let bb = 0; bb < 3; bb++) {
+        addK(ids[a], ids[bb], (b[a]*b[bb] + c[a]*c[bb]) / (4 * area));
+      }
+    }
+    const cx = (x0 + x1 + x2) / 3, cy = (y0 + y1 + y2) / 3;
+    const fVal = evalLoad(cx, cy) * area / 3;
+    F[i0] += fVal; F[i1] += fVal; F[i2] += fVal;
+  }
+
+  // Conjugate Gradient on interior DOFs (exact SPD convergence in ~40 iterations!)
+  u = new Float64Array(N);
+  const r = new Float64Array(N), p = new Float64Array(N), Ap = new Float64Array(N);
+  let rr = 0;
+  for (let i = 0; i < N; i++) {
+    if (!isBnd[i]) { r[i] = F[i]; p[i] = F[i]; rr += r[i] * r[i]; }
+  }
+  for (let it = 0; it < 220 && rr > 1e-18; it++) {
+    let pAp = 0;
+    for (let i = 0; i < N; i++) {
+      if (isBnd[i]) { Ap[i] = 0; continue; }
+      let s = 0;
+      for (const [j, v] of Kmap[i].entries()) if (!isBnd[j]) s += v * p[j];
+      Ap[i] = s;
+      pAp += p[i] * s;
+    }
+    const alpha = rr / (pAp + 1e-30);
+    let rrNew = 0;
+    for (let i = 0; i < N; i++) {
+      if (isBnd[i]) continue;
+      u[i] += alpha * p[i];
+      r[i] -= alpha * Ap[i];
+      rrNew += r[i] * r[i];
+    }
+    const beta = rrNew / (rr + 1e-30);
+    for (let i = 0; i < N; i++) if (!isBnd[i]) p[i] = r[i] + beta * p[i];
+    rr = rrNew;
+  }
+
+  // Element gradients & energy
+  grads = [];
+  let maxG = 0, maxU = 0, energy = 0;
+  for (let i = 0; i < N; i++) {
+    if (u[i] > maxU) maxU = u[i];
+    if (!isBnd[i]) energy += 0.5 * u[i] * F[i];
+  }
+  for (const [i0, i1, i2] of tris) {
+    const [x0, y0] = nodes[i0], [x1, y1] = nodes[i1], [x2, y2] = nodes[i2];
+    const twoA = (x1 - x0)*(y2 - y0) - (x2 - x0)*(y1 - y0);
+    const b = [y1 - y2, y2 - y0, y0 - y1];
+    const c = [x2 - x1, x0 - x2, x1 - x0];
+    const gx = (b[0]*u[i0] + b[1]*u[i1] + b[2]*u[i2]) / twoA;
+    const gy = (c[0]*u[i0] + c[1]*u[i1] + c[2]*u[i2]) / twoA;
+    const mag = Math.hypot(gx, gy);
+    if (mag > maxG) maxG = mag;
+    grads.push({cx:(x0+x1+x2)/3, cy:(y0+y1+y2)/3, gx, gy, mag});
+  }
+
+  const nInt = isBnd.filter(v => !v).length;
+  document.getElementById("vNodes").textContent = `${N} (${nInt} interior)`;
+  document.getElementById("vTris").textContent = tris.length;
+  document.getElementById("vMax").textContent = maxU.toFixed(5);
+  document.getElementById("vGrad").textContent = maxG.toFixed(4);
+  document.getElementById("vEng").textContent = energy.toFixed(5);
+  document.getElementById("vPts").textContent = pointLoads.length ? pointLoads.length + " custom loads" : "0 (Uniform f=1)";
+  render(maxU, maxG);
+}
+
+function plasmaColor(t) {
+  const c = Math.max(0, Math.min(1, t));
+  const r = Math.round(25 + 230 * Math.pow(c, 0.72));
+  const g = Math.round(18 + 195 * Math.pow(c, 1.45));
+  const b = Math.round(75 + 150 * Math.sin(Math.PI * c) * (1 - 0.5*c));
+  return `rgb(${r},${g},${b})`;
+}
+
+function render(maxU, maxG) {
+  const cv = document.getElementById("femCanvas"), ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const pad = 34, S = Math.min(cv.width - 2*pad, cv.height - 2*pad);
+  const ox = (cv.width - S)/2, oy = (cv.height + S)/2;
+  const toPx = (x, y) => [ox + x * S, oy - y * S];
+  const showMesh = document.getElementById("chkMesh").checked;
+  const showGrad = document.getElementById("chkGrad").checked;
+
+  for (const [i0, i1, i2] of tris) {
+    const p0 = toPx(nodes[i0][0], nodes[i0][1]);
+    const p1 = toPx(nodes[i1][0], nodes[i1][1]);
+    const p2 = toPx(nodes[i2][0], nodes[i2][1]);
+    const uAvg = (u[i0] + u[i1] + u[i2]) / (3 * (maxU + 1e-12));
+    ctx.fillStyle = plasmaColor(uAvg);
+    ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.closePath();
+    ctx.fill();
+    if (showMesh) {
+      ctx.strokeStyle = "rgba(13,17,23,0.42)"; ctx.lineWidth = 0.8; ctx.stroke();
+    }
+  }
+
+  if (showGrad) {
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.72)"; ctx.lineWidth = 1.2;
+    const step = tris.length > 450 ? 2 : 1;
+    for (let k = 0; k < grads.length; k += step) {
+      const g = grads[k];
+      if (g.mag < 1e-5) continue;
+      const [px, py] = toPx(g.cx, g.cy);
+      const len = 14 * (g.mag / (maxG + 1e-9));
+      const dx = (-g.gx / g.mag) * len, dy = (g.gy / g.mag) * len;
+      ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px + dx, py + dy); ctx.stroke();
+    }
+  }
+
+  for (const [lx, ly] of pointLoads) {
+    const [px, py] = toPx(lx, ly);
+    ctx.fillStyle = "#ffffff"; ctx.strokeStyle = "#f0b94a"; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(px, py, 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+}
+
+function rebuild() {
+  buildMesh(document.getElementById("domain").value, Number(document.getElementById("res").value));
+  solveFEM();
+}
+
+document.getElementById("femCanvas").addEventListener("click", e => {
+  const cv = e.currentTarget, rect = cv.getBoundingClientRect();
+  const mx = (e.clientX - rect.left) * (cv.width / rect.width);
+  const my = (e.clientY - rect.top) * (cv.height / rect.height);
+  const pad = 34, S = Math.min(cv.width - 2*pad, cv.height - 2*pad);
+  const ox = (cv.width - S)/2, oy = (cv.height + S)/2;
+  const x = (mx - ox) / S, y = (oy - my) / S;
+  if (x > 0.02 && x < 0.98 && y > 0.02 && y < 0.98) {
+    pointLoads.push([x, y]);
+    solveFEM();
+  }
+});
+document.getElementById("domain").onchange = () => { pointLoads = []; rebuild(); };
+document.getElementById("res").onchange = rebuild;
+document.getElementById("chkMesh").onchange = solveFEM;
+document.getElementById("chkGrad").onchange = solveFEM;
+document.getElementById("btnClear").onclick = () => { pointLoads = []; solveFEM(); };
+rebuild();
+</script>
+</body>
+</html>

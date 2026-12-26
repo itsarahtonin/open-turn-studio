@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>EM Gaussian Mixture vs. K-Means++ Visual Arena — Act CCCXXVIII</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: #090e18; color: #e6edf3;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 12px;
+  }
+  header { text-align: center; max-width: 980px; }
+  h1 { font-size: 1.4rem; color: #f8fafc; }
+  .sub { font-size: 0.84rem; color: #94a3b8; margin-top: 3px; }
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: center;
+    background: #111827; border: 1px solid #24324a; border-radius: 10px; padding: 10px 14px;
+    max-width: 980px; width: 100%;
+  }
+  button, select {
+    background: #1e293b; color: #e2e8f0; border: 1px solid #334155;
+    border-radius: 6px; padding: 6px 12px; font-size: 0.82rem; cursor: pointer;
+  }
+  button:hover, select:hover { background: #293852; border-color: #38bdf8; }
+  button.primary { background: #2563eb; border-color: #3b82f6; color: #fff; font-weight: 600; }
+  .stats {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;
+    max-width: 980px; width: 100%;
+  }
+  .card {
+    background: #111827; border: 1px solid #1f2937; border-radius: 8px;
+    padding: 8px 10px; text-align: center;
+  }
+  .card .k { font-size: 0.71rem; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.04em; }
+  .card .v { font-size: 1.02rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  canvas {
+    background: #0d1322; border: 1px solid #23314d; border-radius: 10px;
+    max-width: 980px; width: 100%; display: block;
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Expectation&ndash;Maximization (EM) GMM vs. Spherical K-Means++</h1>
+  <div class="sub">Act CCCXXVIII &middot; Watch full-covariance EM rotate &amp; stretch 2&sigma; ellipses onto crossed anisotropic filaments while K-Means++ Voronoi walls slice right through them</div>
+</header>
+
+<div class="controls">
+  <button id="btnPlay" class="primary">Run EM / K-Means</button>
+  <button id="btnStep">+1 EM Iteration</button>
+  <button id="btnReset">Resample Data</button>
+  <select id="selScene">
+    <option value="cross">Crossed X-Needles + Satellite (K=3)</option>
+    <option value="parallel">Parallel Stretched Stripes (K=3)</option>
+    <option value="halo">Dense Core inside Diffuse Halo (K=2)</option>
+  </select>
+</div>
+
+<div class="stats">
+  <div class="card"><div class="k">EM Iteration</div><div class="v" id="stIter">0</div></div>
+  <div class="card"><div class="k" style="color:#f87171">K-Means++ Accuracy</div><div class="v" style="color:#f87171" id="stKmAcc">-</div></div>
+  <div class="card"><div class="k" style="color:#34d399">EM GMM Accuracy</div><div class="v" style="color:#34d399" id="stEmAcc">-</div></div>
+  <div class="card"><div class="k" style="color:#38bdf8">EM Log-Likelihood</div><div class="v" style="color:#38bdf8" id="stLL">-</div></div>
+</div>
+
+<canvas id="cv" width="980" height="520"></canvas>
+
+<script>
+const COLS = ['#34d399', '#38bdf8', '#fb7185', '#fbbf24'];
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+
+let sceneKey = 'cross';
+let K = 3;
+let pts = [];
+let trueLabels = [];
+let em = null;
+let km = null;
+let llHist = [];
+let running = false;
+let animTick = 0;
+
+function randNorm() {
+  let u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+function sample2D(mu, cov, n) {
+  const a = Math.sqrt(cov[0][0]);
+  const b = cov[0][1] / a;
+  const c = Math.sqrt(Math.max(cov[1][1] - b * b, 1e-9));
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const z0 = randNorm(), z1 = randNorm();
+    out.push([mu[0] + a * z0, mu[1] + b * z0 + c * z1]);
+  }
+  return out;
+}
+
+function pdf2D(x, y, mu, cov) {
+  const dx = x - mu[0], dy = y - mu[1];
+  const s00 = cov[0][0], s01 = cov[0][1], s11 = cov[1][1];
+  const det = s00 * s11 - s01 * s01;
+  if (det <= 1e-12) return 1e-300;
+  const quad = (dx * dx * s11 - 2 * dx * dy * s01 + dy * dy * s00) / det;
+  return Math.max(Math.exp(-0.5 * quad) / (2 * Math.PI * Math.sqrt(det)), 1e-300);
+}
+
+function bestPermAcc(truth, pred, k) {
+  const perms = k === 2
+    ? [[0,1],[1,0]]
+    : [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+  let best = 0;
+  for (const p of perms) {
+    let ok = 0;
+    for (let i = 0; i < truth.length; i++) if (p[pred[i]] === truth[i]) ok++;
+    if (ok > best) best = ok;
+  }
+  return best / truth.length;
+}
+
+function initData() {
+  pts = []; trueLabels = [];
+  let specs = [];
+  if (sceneKey === 'cross') {
+    K = 3;
+    specs = [
+      { mu: [0.0, 0.0],   cov: [[4.5, 4.1], [4.1, 4.0]], n: 220 },
+      { mu: [0.3, -0.2],  cov: [[4.5, -4.1], [-4.1, 4.0]], n: 220 },
+      { mu: [-3.6, 2.3],  cov: [[0.42, 0.1], [0.1, 0.38]], n: 120 }
+    ];
+  } else if (sceneKey === 'parallel') {
+    K = 3;
+    specs = [
+      { mu: [0.0, -2.0], cov: [[6.0, 1.4], [1.4, 0.45]], n: 190 },
+      { mu: [0.0, 0.0],  cov: [[6.0, 1.4], [1.4, 0.45]], n: 190 },
+      { mu: [0.0, 2.0],  cov: [[6.0, 1.4], [1.4, 0.45]], n: 190 }
+    ];
+  } else {
+    K = 2;
+    specs = [
+      { mu: [0.0, 0.0], cov: [[0.25, 0.0], [0.0, 0.25]], n: 220 },
+      { mu: [0.2, 0.1], cov: [[7.5, 2.0], [2.0, 6.5]], n: 320 }
+    ];
+  }
+  specs.forEach((sp, c) => {
+    const s = sample2D(sp.mu, sp.cov, sp.n);
+    for (const p of s) { pts.push(p); trueLabels.push(c); }
+  });
+
+  // Run K-Means++ to convergence on the left pane
+  const centers = [pts[Math.floor(Math.random() * pts.length)].slice()];
+  for (let c = 1; c < K; c++) {
+    const d2 = pts.map(p => Math.min(...centers.map(m => (p[0]-m[0])**2 + (p[1]-m[1])**2)));
+    const tot = d2.reduce((a, b) => a + b, 0);
+    let r = Math.random() * tot, acc = 0, pick = 0;
+    for (let i = 0; i < d2.length; i++) { acc += d2[i]; if (acc >= r) { pick = i; break; } }
+    centers.push(pts[pick].slice());
+  }
+  const assign = new Array(pts.length).fill(0);
+  for (let it = 0; it < 40; it++) {
+    for (let i = 0; i < pts.length; i++) {
+      let best = 0, bd = Infinity;
+      for (let c = 0; c < K; c++) {
+        const d = (pts[i][0]-centers[c][0])**2 + (pts[i][1]-centers[c][1])**2;
+        if (d < bd) { bd = d; best = c; }
+      }
+      assign[i] = best;
+    }
+    for (let c = 0; c < K; c++) {
+      let sx = 0, sy = 0, cnt = 0;
+      for (let i = 0; i < pts.length; i++) if (assign[i] === c) { sx += pts[i][0]; sy += pts[i][1]; cnt++; }
+      if (cnt > 0) centers[c] = [sx / cnt, sy / cnt];
+    }
+  }
+  km = { centers, assign, acc: bestPermAcc(trueLabels, assign, K) };
+
+  // Initialize EM GMM (spread out isotropic initial ellipses)
+  const mus = [];
+  for (let c = 0; c < K; c++) {
+    const ang = (2 * Math.PI * c) / K + 0.4;
+    mus.push([1.8 * Math.cos(ang), 1.8 * Math.sin(ang)]);
+  }
+  em = {
+    iter: 0,
+    pis: Array(K).fill(1 / K),
+    mus,
+    covs: Array.from({ length: K }, () => [[2.2, 0.2 * (Math.random() - 0.5)], [0.0, 2.2]]),
+    gamma: Array.from({ length: pts.length }, () => Array(K).fill(1 / K)),
+    preds: new Array(pts.length).fill(0),
+    ll: -Infinity,
+    acc: 0
+  };
+  for (let c = 0; c < K; c++) em.covs[c][1][0] = em.covs[c][0][1];
+  llHist = [];
+  eStep();
+  updateStats();
+  draw();
+}
+
+function eStep() {
+  let ll = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [x, y] = pts[i];
+    let s = 0;
+    for (let c = 0; c < K; c++) {
+      const v = em.pis[c] * pdf2D(x, y, em.mus[c], em.covs[c]);
+      em.gamma[i][c] = v;
+      s += v;
+    }
+    ll += Math.log(Math.max(s, 1e-300));
+    let bestC = 0, bestP = -1;
+    for (let c = 0; c < K; c++) {
+      em.gamma[i][c] /= Math.max(s, 1e-300);
+      if (em.gamma[i][c] > bestP) { bestP = em.gamma[i][c]; bestC = c; }
+    }
+    em.preds[i] = bestC;
+  }
+  em.ll = ll;
+  em.acc = bestPermAcc(trueLabels, em.preds, K);
+  llHist.push(ll);
+}
+
+function emStep() {
+  const n = pts.length;
+  for (let c = 0; c < K; c++) {
+    let nk = 0, mx = 0, my = 0;
+    for (let i = 0; i < n; i++) {
+      const g = em.gamma[i][c];
+      nk += g; mx += g * pts[i][0]; my += g * pts[i][1];
+    }
+    if (nk < 1e-5) continue;
+    mx /= nk; my /= nk;
+    em.pis[c] = nk / n;
+    em.mus[c] = [mx, my];
+    let s00 = 0, s01 = 0, s11 = 0;
+    for (let i = 0; i < n; i++) {
+      const g = em.gamma[i][c];
+      const dx = pts[i][0] - mx, dy = pts[i][1] - my;
+      s00 += g * dx * dx; s01 += g * dx * dy; s11 += g * dy * dy;
+    }
+    em.covs[c] = [[s00 / nk + 0.02, s01 / nk], [s01 / nk, s11 / nk + 0.02]];
+  }
+  em.iter++;
+  eStep();
+  updateStats();
+  draw();
+}
+
+function updateStats() {
+  document.getElementById('stIter').textContent = em.iter;
+  document.getElementById('stKmAcc').textContent = (km.acc * 100).toFixed(1) + '%';
+  document.getElementById('stEmAcc').textContent = (em.acc * 100).toFixed(1) + '%';
+  document.getElementById('stLL').textContent = em.ll.toFixed(1);
+}
+
+function drawEllipse2Sigma(cx, cy, cov, toX, toY, scale, color) {
+  const a = cov[0][0], b = cov[0][1], d = cov[1][1];
+  const tr = a + d, det = a * d - b * b;
+  const disc = Math.sqrt(Math.max(0, tr * tr / 4 - det));
+  const l1 = Math.max(0.01, tr / 2 + disc);
+  const l2 = Math.max(0.01, tr / 2 - disc);
+  const ang = 0.5 * Math.atan2(2 * b, a - d);
+  const r1 = 2 * Math.sqrt(l1) * scale;
+  const r2 = 2 * Math.sqrt(l2) * scale;
+
+  ctx.save();
+  ctx.translate(toX(cx), toY(cy));
+  ctx.rotate(-ang);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, r1, r2, 0, 0, Math.PI * 2);
+  ctx.fillStyle = color + '1a';
+  ctx.fill();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawPane(x0, y0, w, h, title, isEM) {
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(x0, y0, w, h);
+  ctx.strokeStyle = '#1e293b';
+  ctx.strokeRect(x0, y0, w, h);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = '600 12px system-ui';
+  ctx.fillText(title, x0 + 12, y0 + 22);
+
+  const scale = 25;
+  const ox = x0 + w * 0.52, oy = y0 + h * 0.54;
+  const toX = x => ox + x * scale;
+  const toY = y => oy - y * scale;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(x0 + 2, y0 + 30, w - 4, h - 32);
+  ctx.clip();
+
+  // Points colored by assigned cluster
+  for (let i = 0; i < pts.length; i++) {
+    const c = isEM ? em.preds[i] : km.assign[i];
+    ctx.fillStyle = COLS[c % COLS.length] + 'cc';
+    ctx.beginPath();
+    ctx.arc(toX(pts[i][0]), toY(pts[i][1]), 2.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  if (isEM) {
+    for (let c = 0; c < K; c++) {
+      drawEllipse2Sigma(em.mus[c][0], em.mus[c][1], em.covs[c], toX, toY, scale, COLS[c % COLS.length]);
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(toX(em.mus[c][0]), toY(em.mus[c][1]), 4.2, 0, Math.PI * 2); ctx.fill();
+    }
+  } else {
+    // Draw equal-radius guide circles + centroids for K-Means++
+    for (let c = 0; c < K; c++) {
+      const [cx, cy] = km.centers[c];
+      ctx.strokeStyle = COLS[c % COLS.length] + '88';
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(toX(cx), toY(cy), 54, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(toX(cx), toY(cy), 5, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+function draw() {
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+
+  drawPane(16, 14, 466, 360, `Spherical K-Means++ (Converged: ${(km.acc*100).toFixed(1)}%)`, false);
+  drawPane(498, 14, 466, 360, `Full-Covariance EM GMM (Iter ${em.iter}: ${(em.acc*100).toFixed(1)}%)`, true);
+
+  // Bottom Strip: Monotonic Log-Likelihood Curve (Jensen's Inequality!)
+  const bx = 16, by = 386, bw = W - 32, bh = 120;
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(bx, by, bw, bh);
+  ctx.strokeStyle = '#1e293b';
+  ctx.strokeRect(bx, by, bw, bh);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = '600 12px system-ui';
+  ctx.fillText('EM Monotonic Log-Likelihood Climb L(θ) — Guaranteed Non-Decreasing by Jensen\'s Inequality', bx + 12, by + 20);
+
+  if (llHist.length >= 2) {
+    const minL = Math.min(...llHist);
+    const maxL = Math.max(...llHist);
+    const span = Math.max(1e-3, maxL - minL);
+    const x0 = bx + 54, x1 = bx + bw - 24, y0 = by + 32, y1 = by + bh - 18;
+    ctx.beginPath();
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2.4;
+    for (let i = 0; i < llHist.length; i++) {
+      const sx = x0 + (i / Math.max(1, llHist.length - 1)) * (x1 - x0);
+      const sy = y1 - ((llHist[i] - minL) / span) * (y1 - y0);
+      if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+    }
+    ctx.stroke();
+    ctx.fillStyle = '#64748b';
+    ctx.font = '10px monospace';
+    ctx.fillText(maxL.toFixed(0), bx + 10, y0 + 5);
+    ctx.fillText(minL.toFixed(0), bx + 10, y1 + 3);
+  }
+}
+
+function loop() {
+  if (running) {
+    animTick++;
+    if (animTick % 7 === 0) {
+      if (em.iter < 60 && (llHist.length < 3 || Math.abs(llHist[llHist.length-1] - llHist[llHist.length-2]) > 0.02)) {
+        emStep();
+      } else {
+        running = false;
+        document.getElementById('btnPlay').textContent = 'Run EM / K-Means';
+      }
+    }
+  }
+  requestAnimationFrame(loop);
+}
+
+document.getElementById('btnPlay').onclick = (e) => {
+  running = !running;
+  e.target.textContent = running ? 'Pause' : 'Run EM / K-Means';
+};
+document.getElementById('btnStep').onclick = emStep;
+document.getElementById('btnReset').onclick = () => {
+  running = false;
+  document.getElementById('btnPlay').textContent = 'Run EM / K-Means';
+  initData();
+};
+document.getElementById('selScene').onchange = (e) => {
+  sceneKey = e.target.value;
+  running = false;
+  document.getElementById('btnPlay').textContent = 'Run EM / K-Means';
+  initData();
+};
+
+initData();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

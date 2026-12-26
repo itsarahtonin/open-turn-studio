@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,085 — Arithmetic Coding Interval Subdivision &amp; Shannon Entropy Studio</title>
+<style>
+  :root { --bg:#070b14; --panel:#101729; --line:#213050; --ink:#eef2ff; --muted:#92a4c9; --cyan:#38bdf8; --emerald:#34d399; --amber:#fbbf24; --violet:#a78bfa; --rose:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); padding:18px; display:flex; justify-content:center; }
+  .wrap { width:min(1080px,100%); display:flex; flex-direction:column; gap:14px; }
+  header { background:linear-gradient(135deg,#131e38,#0b1121); border:1px solid var(--line); border-radius:14px; padding:16px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+  h1 { margin:0; font-size:1.22rem; }
+  .sub { color:var(--muted); font-size:0.86rem; margin-top:4px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:15px; display:flex; flex-direction:column; gap:12px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  input[type=text] { flex:1; min-width:220px; background:#090f1d; color:var(--ink); border:1px solid #324a78; border-radius:9px; padding:9px 12px; font-size:0.95rem; font-family:ui-monospace,Consolas,monospace; letter-spacing:0.08em; }
+  button { background:#182646; color:var(--ink); border:1px solid #324a78; border-radius:8px; padding:8px 12px; font-size:0.8rem; font-weight:600; cursor:pointer; }
+  button:hover { background:#233864; }
+  canvas { width:100%; height:370px; background:#050811; border:1px solid #1d2b49; border-radius:10px; display:block; }
+  .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; }
+  @media (max-width:740px) { .kpis { grid-template-columns:repeat(2,1fr); } }
+  .kpi { background:#090f1e; border:1px solid #1e2d4d; border-radius:10px; padding:10px 12px; }
+  .kpi .k { font-size:0.71rem; color:var(--muted); text-transform:uppercase; }
+  .kpi .v { font-size:1.08rem; font-weight:700; margin-top:3px; font-variant-numeric:tabular-nums; }
+  .codebox { background:#060a14; border:1px solid #1d2b49; border-radius:9px; padding:10px 12px; font-family:ui-monospace,Consolas,monospace; font-size:0.83rem; color:var(--cyan); word-break:break-all; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,085 — Arithmetic Coding Interval Subdivision &amp; Shannon Entropy Studio</h1>
+      <div class="sub">Watch a message collapse to a single dyadic interval inside <b>[0, 1)</b> — approaching Shannon's entropy limit <i>H(X)</i></div>
+    </div>
+    <div class="row">
+      <button id="p1">AAAAABAA</button>
+      <button id="p2">BANANA</button>
+      <button id="p3">TIGRIS</button>
+      <button id="p4">000010000</button>
+    </div>
+  </header>
+
+  <div class="card">
+    <div class="row">
+      <input id="msgIn" type="text" maxlength="14" value="AAAAABAA" placeholder="Type 2-14 symbols..." />
+      <span style="font-size:0.82rem;color:var(--muted);">Uses empirical symbol probabilities of your message</span>
+    </div>
+
+    <div class="kpis">
+      <div class="kpi"><div class="k">Shannon Bound &minus;log&#8322; P(msg)</div><div class="v" id="kSh" style="color:var(--emerald)">0.00 bits</div></div>
+      <div class="kpi"><div class="k">Arithmetic Code Bits</div><div class="v" id="kAr" style="color:var(--cyan)">0 bits</div></div>
+      <div class="kpi"><div class="k">Optimal Huffman Bits</div><div class="v" id="kHu" style="color:var(--amber)">0 bits</div></div>
+      <div class="kpi"><div class="k">Final Interval Width</div><div class="v" id="kWi" style="color:var(--violet)">1.00</div></div>
+    </div>
+
+    <canvas id="cv" width="1020" height="370"></canvas>
+    <div class="codebox" id="codeBox"></div>
+  </div>
+</div>
+
+<script>
+const COLORS = ['#38bdf8','#34d399','#fbbf24','#a78bfa','#fb7185','#2dd4bf','#f97316','#818cf8'];
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const msgIn = document.getElementById('msgIn');
+
+function huffmanBits(counts) {
+  const arr = counts.map((c, i) => ({ c, leaves: [i] }));
+  if (arr.length <= 1) return counts[0] || 0;
+  const lens = new Array(counts.length).fill(0);
+  while (arr.length > 1) {
+    arr.sort((a, b) => a.c - b.c);
+    const a = arr.shift(), b = arr.shift();
+    a.leaves.forEach(l => lens[l]++);
+    b.leaves.forEach(l => lens[l]++);
+    arr.push({ c: a.c + b.c, leaves: a.leaves.concat(b.leaves) });
+  }
+  return counts.reduce((acc, c, i) => acc + c * lens[i], 0);
+}
+
+function findShortestBinary(lo, hi) {
+  // Shortest dyadic fraction m / 2^k inside [lo, hi)
+  for (let k = 1; k <= 52; k++) {
+    const scale = Math.pow(2, k);
+    const m = Math.ceil(lo * scale);
+    if (m / scale < hi) {
+      let bits = m.toString(2).padStart(k, '0');
+      return { bits, val: m / scale };
+    }
+  }
+  return { bits: '0', val: 0.5 * (lo + hi) };
+}
+
+function render() {
+  const raw = (msgIn.value || 'AB').toUpperCase().slice(0, 14);
+  const chars = [...raw];
+  const uniq = [];
+  const counts = [];
+  for (const ch of chars) {
+    let idx = uniq.indexOf(ch);
+    if (idx === -1) { uniq.push(ch); counts.push(0); idx = uniq.length - 1; }
+    counts[idx]++;
+  }
+  const N = chars.length;
+  const probs = counts.map(c => c / N);
+  const cum = [0];
+  probs.forEach(p => cum.push(cum[cum.length - 1] + p));
+
+  // Trace interval steps
+  const steps = [];
+  let lo = 0, hi = 1;
+  for (let i = 0; i < N; i++) {
+    const sym = uniq.indexOf(chars[i]);
+    const w = hi - lo;
+    const nLo = lo + w * cum[sym];
+    const nHi = lo + w * cum[sym + 1];
+    steps.push({ ch: chars[i], sym, prevLo: lo, prevHi: hi, lo: nLo, hi: nHi });
+    lo = nLo; hi = nHi;
+  }
+
+  const width = hi - lo;
+  const shannonBits = -Math.log2(Math.max(width, 1e-300));
+  const dyadic = findShortestBinary(lo, hi);
+  const hBits = huffmanBits(counts);
+
+  document.getElementById('kSh').textContent = shannonBits.toFixed(2) + ' bits';
+  document.getElementById('kAr').textContent = dyadic.bits.length + ' bits';
+  document.getElementById('kHu').textContent = hBits + ' bits';
+  document.getElementById('kWi').textContent = width.toExponential(2);
+  document.getElementById('codeBox').textContent =
+    `Encoded Dyadic Point: 0.${dyadic.bits}₂ = ${dyadic.val.toPrecision(12)}  ∈  [${lo.toPrecision(10)}, ${hi.toPrecision(10)})  |  Saved ${hBits - dyadic.bits.length >= 0 ? (hBits - dyadic.bits.length) + ' bits vs Huffman!' : Math.abs(hBits - dyadic.bits.length) + ' bits overhead on short block'}`;
+
+  // Draw vertical interval cascade columns
+  const W = cv.width, H = cv.height;
+  ctx.fillStyle = '#050811';
+  ctx.fillRect(0, 0, W, H);
+
+  const cols = N + 1;
+  const padX = 36, padY = 34;
+  const colW = Math.min(44, (W - 2 * padX) / (cols * 1.9));
+  const gap = (W - 2 * padX - colW) / Math.max(1, cols - 1);
+  const barH = H - 2 * padY;
+
+  for (let c = 0; c < cols; c++) {
+    const x = padX + c * gap;
+    // Draw full bar divided into alphabet intervals
+    for (let s = 0; s < uniq.length; s++) {
+      const y0 = padY + (1 - cum[s + 1]) * barH;
+      const y1 = padY + (1 - cum[s]) * barH;
+      const col = COLORS[s % COLORS.length];
+      ctx.fillStyle = (c < N && steps[c].sym === s) ? col : col + '33';
+      ctx.fillRect(x, y0, colW, Math.max(1, y1 - y0));
+      ctx.strokeStyle = '#0b1120';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(x, y0, colW, Math.max(1, y1 - y0));
+      if (y1 - y0 > 14 && colW >= 24) {
+        ctx.fillStyle = (c < N && steps[c].sym === s) ? '#04070f' : '#cbd5e1';
+        ctx.font = 'bold 11px ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillText(uniq[s], x + colW / 2, (y0 + y1) / 2 + 4);
+      }
+    }
+
+    // Zoom trapezoid connecting selected subinterval to next column
+    if (c < N) {
+      const s = steps[c].sym;
+      const yTop = padY + (1 - cum[s + 1]) * barH;
+      const yBot = padY + (1 - cum[s]) * barH;
+      const nx = padX + (c + 1) * gap;
+      ctx.fillStyle = COLORS[s % COLORS.length] + '24';
+      ctx.beginPath();
+      ctx.moveTo(x + colW, yTop);
+      ctx.lineTo(nx, padY);
+      ctx.lineTo(nx, padY + barH);
+      ctx.lineTo(x + colW, yBot);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = COLORS[s % COLORS.length] + '99';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(x + colW, yTop); ctx.lineTo(nx, padY);
+      ctx.moveTo(x + colW, yBot); ctx.lineTo(nx, padY + barH);
+      ctx.stroke();
+    }
+
+    // Labels top & bottom
+    const curLo = c === 0 ? 0 : steps[c - 1].lo;
+    const curHi = c === 0 ? 1 : steps[c - 1].hi;
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '10px ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(curHi.toFixed(c > 3 ? 4 : 2), x + colW / 2, padY - 8);
+    ctx.fillText(curLo.toFixed(c > 3 ? 4 : 2), x + colW / 2, H - 12);
+  }
+}
+
+document.getElementById('p1').onclick = () => { msgIn.value = 'AAAAABAA'; render(); };
+document.getElementById('p2').onclick = () => { msgIn.value = 'BANANA'; render(); };
+document.getElementById('p3').onclick = () => { msgIn.value = 'TIGRIS'; render(); };
+document.getElementById('p4').onclick = () => { msgIn.value = '000010000'; render(); };
+msgIn.oninput = render;
+render();
+</script>
+</body>
+</html>

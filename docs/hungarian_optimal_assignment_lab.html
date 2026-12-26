@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 818 — Kuhn–Munkres Hungarian Optimal Assignment vs. Greedy Studio</title>
+<style>
+  :root { --bg:#070c14; --panel:#101929; --ink:#e2e8f0; --muted:#94a3b8; --cyan:#38bdf8; --gold:#fbbf24; --green:#34d399; --rose:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; padding:18px; }
+  h1 { margin:0 0 4px; font-size:1.3rem; color:var(--cyan); }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .grid { display:grid; grid-template-columns:1fr 315px; gap:14px; max-width:1120px; }
+  .card { background:var(--panel); border:1px solid #1e293b; border-radius:12px; padding:14px; }
+  canvas { display:block; width:100%; border-radius:8px; background:#050810; border:1px solid #1e293b; cursor:grab; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:8px 0; font-size:0.83rem; }
+  input[type=range] { width:145px; accent-color:var(--cyan); }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:8px 0; }
+  button { background:#1e293b; color:var(--ink); border:1px solid #334155; border-radius:8px; padding:8px; font-size:0.8rem; font-weight:700; cursor:pointer; }
+  button.active { background:#0284c7; border-color:#38bdf8; color:#fff; }
+  .stats { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }
+  .stat { background:#09101d; border:1px solid #1e293b; border-radius:8px; padding:8px; }
+  .stat .k { color:var(--muted); font-size:0.68rem; text-transform:uppercase; }
+  .stat .v { font-size:0.98rem; font-weight:800; margin-top:2px; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<h1>Act DCCCXVIII (818) — Kuhn–Munkres Hungarian Assignment vs. Greedy Studio</h1>
+<div class="sub">Drag any <b>cyan robot</b> or <b>gold target</b>! By the Euclidean triangle inequality, the exact <code>O(n³)</code> Hungarian optimal matching NEVER has two crossing segments — while Greedy Nearest-Neighbor gets trapped in costly tangles!</div>
+
+<div class="grid">
+  <div class="card">
+    <canvas id="cv" width="740" height="500"></canvas>
+  </div>
+  <div class="card">
+    <div class="row"><span>Pairs N</span><input id="nPts" type="range" min="4" max="32" step="1" value="18"><span id="nV">18</span></div>
+    <div class="btns">
+      <button id="tOpt" class="active">Show Hungarian (Green)</button>
+      <button id="tGrd" class="active">Show Greedy (Dashed Rose)</button>
+      <button id="btnRand">New Random Cloud</button>
+      <button id="btnRing">Antipodal Trap Layout</button>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="k">Hungarian Total Dist</div><div class="v" id="stOpt" style="color:var(--green)">—</div></div>
+      <div class="stat"><div class="k">Greedy Total Dist</div><div class="v" id="stGrd" style="color:var(--rose)">—</div></div>
+      <div class="stat"><div class="k">Distance Saved</div><div class="v" id="stSav" style="color:var(--gold)">—</div></div>
+      <div class="stat"><div class="k">LP Duality Gap</div><div class="v" id="stGap" style="color:var(--cyan)">0.00e+0</div></div>
+      <div class="stat"><div class="k">Hungarian Crossings</div><div class="v" id="stXOpt" style="color:var(--green)">0</div></div>
+      <div class="stat"><div class="k">Greedy Crossings</div><div class="v" id="stXGrd" style="color:var(--rose)">0</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+let A = [], B = [], showOpt = true, showGrd = true, drag = null;
+
+function hungarian(C) {
+  const n = C.length;
+  const u = new Float64Array(n+1), v = new Float64Array(n+1), p = new Int32Array(n+1), way = new Int32Array(n+1);
+  for (let i = 1; i <= n; i++) {
+    p[0] = i; let j0 = 0;
+    const minv = new Float64Array(n+1).fill(Infinity), used = new Uint8Array(n+1);
+    do {
+      used[j0] = 1;
+      const i0 = p[j0]; let delta = Infinity, j1 = 0;
+      for (let j = 1; j <= n; j++) if (!used[j]) {
+        const cur = C[i0-1][j-1] - u[i0] - v[j];
+        if (cur < minv[j]) { minv[j] = cur; way[j] = j0; }
+        if (minv[j] < delta) { delta = minv[j]; j1 = j; }
+      }
+      for (let j = 0; j <= n; j++) {
+        if (used[j]) { u[p[j]] += delta; v[j] -= delta; }
+        else minv[j] -= delta;
+      }
+      j0 = j1;
+    } while (p[j0] !== 0);
+    do { const j1 = way[j0]; p[j0] = p[j1]; j0 = j1; } while (j0 !== 0);
+  }
+  const m = new Int32Array(n);
+  for (let j = 1; j <= n; j++) m[p[j]-1] = j-1;
+  let primal = 0, dual = 0;
+  for (let i = 0; i < n; i++) { primal += C[i][m[i]]; dual += u[i+1] + v[i+1]; }
+  return {m, primal, dual};
+}
+
+function greedy(C) {
+  const n = C.length, pairs = [];
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) pairs.push([C[i][j], i, j]);
+  pairs.sort((a, b) => a[0] - b[0]);
+  const ur = new Uint8Array(n), uc = new Uint8Array(n), m = new Int32Array(n);
+  let tot = 0, cnt = 0;
+  for (const [d, i, j] of pairs) if (!ur[i] && !uc[j]) {
+    ur[i] = uc[j] = 1; m[i] = j; tot += d; if (++cnt === n) break;
+  }
+  return {m, tot};
+}
+
+function segCross(a, b, c, d) {
+  const ccw = (p, q, r) => (r[1]-p[1])*(q[0]-p[0]) > (q[1]-p[1])*(r[0]-p[0]);
+  return (ccw(a,c,d) !== ccw(b,c,d)) && (ccw(a,b,c) !== ccw(a,b,d));
+}
+function countCrossings(m) {
+  let x = 0;
+  for (let i = 0; i < A.length; i++) for (let j = i+1; j < A.length; j++) {
+    if (segCross(A[i], B[m[i]], A[j], B[m[j]])) x++;
+  }
+  return x;
+}
+
+function genRandom(n) {
+  A = []; B = [];
+  for (let i = 0; i < n; i++) {
+    A.push([50 + Math.random()*640, 45 + Math.random()*410]);
+    B.push([50 + Math.random()*640, 45 + Math.random()*410]);
+  }
+  render();
+}
+function genTrap(n) {
+  A = []; B = [];
+  for (let i = 0; i < n; i++) {
+    const x = 60 + (620 * i) / Math.max(1, n - 1);
+    A.push([x, 175 + 25*Math.sin(i*0.9)]);
+    B.push([x + 28, 325 - 25*Math.sin(i*0.9)]);
+  }
+  // One outlier robot on left + target on right triggers greedy domino cascade!
+  B[n-1] = [690, 170]; A[0] = [50, 330];
+  render();
+}
+
+function render() {
+  const n = A.length;
+  const C = A.map(a => B.map(b => Math.hypot(a[0]-b[0], a[1]-b[1])));
+  const opt = hungarian(C), grd = greedy(C);
+
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  if (showGrd) {
+    ctx.strokeStyle = 'rgba(251,113,133,0.65)'; ctx.lineWidth = 2; ctx.setLineDash([5, 5]);
+    for (let i = 0; i < n; i++) {
+      ctx.beginPath(); ctx.moveTo(A[i][0], A[i][1]); ctx.lineTo(B[grd.m[i]][0], B[grd.m[i]][1]); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+  if (showOpt) {
+    ctx.strokeStyle = '#34d399'; ctx.lineWidth = 2.6;
+    for (let i = 0; i < n; i++) {
+      ctx.beginPath(); ctx.moveTo(A[i][0], A[i][1]); ctx.lineTo(B[opt.m[i]][0], B[opt.m[i]][1]); ctx.stroke();
+    }
+  }
+  for (const [x, y] of A) {
+    ctx.fillStyle = '#38bdf8'; ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI*2); ctx.fill();
+    ctx.strokeStyle = '#070c14'; ctx.lineWidth = 1.5; ctx.stroke();
+  }
+  for (const [x, y] of B) {
+    ctx.fillStyle = '#fbbf24'; ctx.beginPath(); ctx.rect(x-6, y-6, 12, 12); ctx.fill();
+    ctx.strokeStyle = '#070c14'; ctx.lineWidth = 1.5; ctx.stroke();
+  }
+
+  document.getElementById('stOpt').textContent = opt.primal.toFixed(1) + ' px';
+  document.getElementById('stGrd').textContent = grd.tot.toFixed(1) + ' px';
+  document.getElementById('stSav').textContent = ((1 - opt.primal/grd.tot)*100).toFixed(1) + '%';
+  document.getElementById('stGap').textContent = Math.abs(opt.primal - opt.dual).toExponential(2);
+  document.getElementById('stXOpt').textContent = String(countCrossings(opt.m));
+  document.getElementById('stXGrd').textContent = String(countCrossings(grd.m));
+}
+
+cv.addEventListener('pointerdown', e => {
+  const r = cv.getBoundingClientRect(), x = (e.clientX-r.left)*(cv.width/r.width), y = (e.clientY-r.top)*(cv.height/r.height);
+  for (let i = 0; i < A.length; i++) if (Math.hypot(A[i][0]-x, A[i][1]-y) < 12) { drag = {arr:A, i}; return; }
+  for (let i = 0; i < B.length; i++) if (Math.hypot(B[i][0]-x, B[i][1]-y) < 12) { drag = {arr:B, i}; return; }
+});
+cv.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const r = cv.getBoundingClientRect();
+  drag.arr[drag.i] = [(e.clientX-r.left)*(cv.width/r.width), (e.clientY-r.top)*(cv.height/r.height)];
+  render();
+});
+window.addEventListener('pointerup', () => { drag = null; });
+
+document.getElementById('nPts').oninput = e => { document.getElementById('nV').textContent = e.target.value; genRandom(+e.target.value); };
+document.getElementById('btnRand').onclick = () => genRandom(+document.getElementById('nPts').value);
+document.getElementById('btnRing').onclick = () => genTrap(+document.getElementById('nPts').value);
+document.getElementById('tOpt').onclick = e => { showOpt = !showOpt; e.target.className = showOpt ? 'active' : ''; render(); };
+document.getElementById('tGrd').onclick = e => { showGrd = !showGrd; e.target.className = showGrd ? 'active' : ''; render(); };
+genRandom(18);
+</script>
+</body>
+</html>

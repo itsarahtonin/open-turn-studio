@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act DCCVI (706) — Inverted Pendulum Energy-Shaping Swing-Up &amp; LQR Lab</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --panel: #111828;
+    --cyan: #38bdf8;
+    --gold: #fbbf24;
+    --emerald: #34d399;
+    --rose: #fb7185;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --border: rgba(56,189,248,0.22);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 25% 0%, #15213d 0%, var(--bg) 70%);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    min-height: 100vh;
+    padding: 16px;
+  }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 18px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    margin-bottom: 14px;
+  }
+  header h1 { font-size: 1.24rem; color: var(--cyan); }
+  header p { font-size: 0.82rem; color: var(--muted); margin-top: 2px; }
+  .layout { display: grid; grid-template-columns: 1fr 315px; gap: 14px; }
+  @media (max-width: 920px) { .layout { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 14px;
+    padding: 14px;
+  }
+  canvas {
+    width: 100%;
+    border-radius: 10px;
+    background: #060912;
+    border: 1px solid rgba(255,255,255,0.1);
+    display: block;
+  }
+  .sub-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+  .side { display: flex; flex-direction: column; gap: 12px; }
+  h2 { font-size: 0.82rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--cyan); margin-bottom: 9px; }
+  .ctrl { margin-bottom: 10px; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 0.8rem; color: var(--muted); margin-bottom: 4px; }
+  select, input[type=range] {
+    width: 100%;
+    background: #0c1322;
+    color: var(--text);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 8px;
+    padding: 6px 8px;
+    font-size: 0.83rem;
+  }
+  input[type=range] { padding: 0; border: none; accent-color: var(--cyan); }
+  .btns { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+  button {
+    cursor: pointer;
+    background: #1e293b;
+    color: var(--text);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+  button:hover { background: #2b3b54; border-color: var(--cyan); }
+  button.primary { background: #0284c7; border-color: #7dd3fc; color: #fff; }
+  button.emerald { background: #059669; border-color: #6ee7b7; color: #fff; }
+  button.danger { background: #b91c1c; border-color: #fca5a5; color: #fff; }
+  .metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+  .m { background: rgba(255,255,255,0.04); border-radius: 9px; padding: 8px; text-align: center; }
+  .m .k { font-size: 0.68rem; color: var(--muted); text-transform: uppercase; }
+  .m .v { font-size: 0.98rem; font-weight: 700; color: var(--gold); margin-top: 2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act DCCVI (706) — Inverted Pendulum Energy-Shaping Swing-Up &amp; LQR Lab</h1>
+      <p>Nonlinear Coupled Cart-Pole RK4 · Åström–Furuta Energy Pumping + Exact Riccati LQR Catch · Click anywhere on the track to set target x*</p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button id="swingBtn" class="emerald">↻ Hang-Down 180° Swing-Up</button>
+      <button id="pokeLBtn" class="danger">← Poke Left</button>
+      <button id="pokeRBtn" class="danger">Poke Right →</button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <div class="card">
+      <canvas id="simCanvas" width="760" height="330"></canvas>
+      <div class="sub-row">
+        <canvas id="phaseCanvas" width="375" height="200"></canvas>
+        <canvas id="uCanvas" width="375" height="200"></canvas>
+      </div>
+    </div>
+
+    <div class="side">
+      <div class="card">
+        <h2>Controller &amp; Disturbances</h2>
+        <div class="ctrl">
+          <label><span>Control Law</span></label>
+          <select id="modeSelect">
+            <option value="hybrid" selected>Energy Swing-Up + Exact LQR Catch</option>
+            <option value="lqr">Pure LQR (Small-Angle Linear)</option>
+            <option value="off">Uncontrolled Free Fall (u = 0)</option>
+          </select>
+        </div>
+        <div class="ctrl">
+          <label><span>LQR Gain Stiffness</span><span id="stiffVal">1.0×</span></label>
+          <input type="range" id="stiffSlider" min="0.5" max="1.8" step="0.1" value="1.0">
+        </div>
+        <div class="btns">
+          <button id="tilt30Btn" class="primary">Drop at 32° Tilt</button>
+          <button id="resetUpBtn">Center Upright</button>
+        </div>
+        <div class="metrics">
+          <div class="m"><div class="k">Mode Active</div><div class="v" id="stMode">LQR</div></div>
+          <div class="m"><div class="k">Pole Angle θ</div><div class="v" id="stTh">0.0°</div></div>
+          <div class="m"><div class="k">Cart Pos x</div><div class="v" id="stX">0.00 m</div></div>
+          <div class="m"><div class="k">Force u(t)</div><div class="v" id="stU">0.0 N</div></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Nonlinear Hybrid Control</h2>
+        <p style="font-size:0.77rem;color:#94a3b8;line-height:1.5;">
+          From hanging straight down (<b style="color:#e2e8f0">θ = 180°</b>), linear LQR is blind because the dynamics are inverted. First, <b style="color:#fbbf24">Åström–Furuta energy shaping</b> pumps kinetic energy until the homoclinic separatrix matches the upright potential energy <b style="color:#e2e8f0">E* = mgL</b>; the instant the pole swings inside <b style="color:#34d399">|θ| &lt; 22°</b>, exact Riccati LQR snaps it upright!
+        </p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const M = 1.0, m = 0.2, L = 0.6, G = 9.81;
+  // Exact 8x8 Hamiltonian Riccati CARE gains for Q = diag(2, 0.5, 18, 2), R = 0.35
+  const K_BASE = [-2.3905, -3.9163, -40.4316, -9.6423];
+
+  const simCanvas = document.getElementById('simCanvas');
+  const sctx = simCanvas.getContext('2d');
+  const phaseCanvas = document.getElementById('phaseCanvas');
+  const pctx = phaseCanvas.getContext('2d');
+  const uCanvas = document.getElementById('uCanvas');
+  const uctx = uCanvas.getContext('2d');
+
+  let state = [0, 0, Math.PI - 0.04, 0]; // [x, xd, th, thd]
+  let targetX = 0.0;
+  let mode = 'hybrid';
+  let stiff = 1.0;
+  let activeRegime = 'SWING-UP';
+  let lastU = 0;
+
+  let phaseTrail = [];
+  let uHist = [];
+
+  const wrap = a => ((a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+
+  function deriv(s, u) {
+    const [, xd, th, thd] = s;
+    const sn = Math.sin(th), cs = Math.cos(th);
+    const den = M + m * sn * sn;
+    const xdd = (u + m * sn * (L * thd * thd - G * cs)) / den;
+    const thdd = (-u * cs - m * L * thd * thd * cs * sn + (M + m) * G * sn) / (L * den);
+    return [xd, xdd, thd, thdd];
+  }
+
+  function rk4(s, u, dt) {
+    const k1 = deriv(s, u);
+    const k2 = deriv(s.map((v, i) => v + 0.5 * dt * k1[i]), u);
+    const k3 = deriv(s.map((v, i) => v + 0.5 * dt * k2[i]), u);
+    const k4 = deriv(s.map((v, i) => v + dt * k3[i]), u);
+    return s.map((v, i) => v + (dt / 6) * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]));
+  }
+
+  function computeControl(s) {
+    const [x, xd, th, thd] = s;
+    const tw = wrap(th);
+    if (mode === 'off') { activeRegime = 'FREE FALL'; return 0; }
+    const inCatch = Math.abs(tw) < 0.38 && Math.abs(thd) < 3.4;
+    if (mode === 'lqr' || inCatch) {
+      activeRegime = 'LQR LOCK';
+      const ex = x - targetX;
+      const u = -(K_BASE[0]*ex + K_BASE[1]*xd + K_BASE[2]*tw + K_BASE[3]*thd) * stiff;
+      return Math.max(-45, Math.min(45, u));
+    }
+    activeRegime = 'SWING-UP';
+    const Eup = m * G * L;
+    const Ecur = 0.5 * m * (L * thd) ** 2 + m * G * L * Math.cos(tw);
+    let u = 22.0 * (Ecur - Eup) * (thd * Math.cos(tw));
+    if (Math.abs(thd) < 0.12 && Math.abs(tw) > 2.75) u += 5.5;
+    u += -1.3 * (x - targetX) - 1.5 * xd;
+    return Math.max(-28, Math.min(28, u));
+  }
+
+  function stepSim() {
+    const dt = 0.005;
+    for (let k = 0; k < 3; k++) {
+      lastU = computeControl(state);
+      state = rk4(state, lastU, dt);
+      // Soft track bumpers at ±2.6 m
+      if (state[0] > 2.6) { state[0] = 2.6; state[1] *= -0.4; }
+      if (state[0] < -2.6) { state[0] = -2.6; state[1] *= -0.4; }
+    }
+    phaseTrail.push([wrap(state[2]), state[3]]);
+    if (phaseTrail.length > 260) phaseTrail.shift();
+    uHist.push(lastU);
+    if (uHist.length > 180) uHist.shift();
+  }
+
+  function render() {
+    const W = simCanvas.width, H = simCanvas.height;
+    sctx.clearRect(0, 0, W, H);
+    const trackY = H * 0.62;
+    const pxPerM = 120;
+    const cx = W / 2 + state[0] * pxPerM;
+    const tx = W / 2 + targetX * pxPerM;
+
+    // Rail
+    sctx.strokeStyle = 'rgba(148,163,184,0.28)';
+    sctx.lineWidth = 4;
+    sctx.beginPath(); sctx.moveTo(40, trackY); sctx.lineTo(W - 40, trackY); sctx.stroke();
+
+    // Target marker
+    sctx.strokeStyle = 'rgba(52,211,153,0.65)';
+    sctx.setLineDash([4, 4]);
+    sctx.beginPath(); sctx.moveTo(tx, 30); sctx.lineTo(tx, trackY + 26); sctx.stroke();
+    sctx.setLineDash([]);
+
+    // Force arrow
+    if (Math.abs(lastU) > 0.4) {
+      const flen = Math.max(-90, Math.min(90, lastU * 2.4));
+      sctx.strokeStyle = '#fbbf24';
+      sctx.lineWidth = 3.5;
+      sctx.beginPath(); sctx.moveTo(cx, trackY); sctx.lineTo(cx + flen, trackY); sctx.stroke();
+    }
+
+    // Cart
+    sctx.fillStyle = activeRegime === 'LQR LOCK' ? '#0284c7' : (activeRegime === 'SWING-UP' ? '#d97706' : '#475569');
+    sctx.strokeStyle = '#e2e8f0';
+    sctx.lineWidth = 1.6;
+    sctx.fillRect(cx - 32, trackY - 16, 64, 32);
+    sctx.strokeRect(cx - 32, trackY - 16, 64, 32);
+
+    // Pole (theta = 0 is straight UP!)
+    const polePx = L * 195;
+    const bx = cx + polePx * Math.sin(state[2]);
+    const by = trackY - polePx * Math.cos(state[2]);
+    sctx.strokeStyle = '#f8fafc';
+    sctx.lineWidth = 5;
+    sctx.lineCap = 'round';
+    sctx.beginPath(); sctx.moveTo(cx, trackY); sctx.lineTo(bx, by); sctx.stroke();
+
+    // Bob
+    sctx.fillStyle = activeRegime === 'LQR LOCK' ? '#34d399' : '#fb7185';
+    sctx.beginPath(); sctx.arc(bx, by, 12, 0, Math.PI * 2); sctx.fill();
+    sctx.fillStyle = '#0f172a';
+    sctx.beginPath(); sctx.arc(cx, trackY, 4.5, 0, Math.PI * 2); sctx.fill();
+
+    // Phase portrait (theta vs theta_dot)
+    const PW = phaseCanvas.width, PH = phaseCanvas.height;
+    pctx.clearRect(0, 0, PW, PH);
+    pctx.strokeStyle = 'rgba(255,255,255,0.1)';
+    pctx.beginPath(); pctx.moveTo(PW/2, 18); pctx.lineTo(PW/2, PH-14); pctx.moveTo(14, PH/2); pctx.lineTo(PW-14, PH/2); pctx.stroke();
+    pctx.fillStyle = '#94a3b8'; pctx.font = '10.5px Segoe UI, sans-serif';
+    pctx.fillText('Phase Portrait (θ vs θ̇) — Center = Upright Equilibrium', 10, 14);
+    if (phaseTrail.length > 1) {
+      pctx.strokeStyle = '#38bdf8'; pctx.lineWidth = 1.8;
+      pctx.beginPath();
+      phaseTrail.forEach(([t, td], i) => {
+        const px = PW/2 + (t / Math.PI) * (PW/2 - 16);
+        const py = PH/2 - Math.max(-1, Math.min(1, td / 11)) * (PH/2 - 22);
+        if (i === 0) pctx.moveTo(px, py); else pctx.lineTo(px, py);
+      });
+      pctx.stroke();
+      const [lt, ltd] = phaseTrail[phaseTrail.length - 1];
+      pctx.fillStyle = '#34d399';
+      pctx.beginPath();
+      pctx.arc(PW/2 + (lt / Math.PI) * (PW/2 - 16), PH/2 - Math.max(-1, Math.min(1, ltd / 11)) * (PH/2 - 22), 4, 0, Math.PI*2);
+      pctx.fill();
+    }
+
+    // Control Force u(t) trace
+    const UW = uCanvas.width, UH = uCanvas.height;
+    uctx.clearRect(0, 0, UW, UH);
+    uctx.strokeStyle = 'rgba(255,255,255,0.1)';
+    uctx.beginPath(); uctx.moveTo(14, UH/2); uctx.lineTo(UW-14, UH/2); uctx.stroke();
+    uctx.fillStyle = '#94a3b8'; uctx.font = '10.5px Segoe UI, sans-serif';
+    uctx.fillText('Control Force u(t) [N]', 10, 14);
+    if (uHist.length > 1) {
+      uctx.strokeStyle = '#fbbf24'; uctx.lineWidth = 2;
+      uctx.beginPath();
+      uHist.forEach((uv, i) => {
+        const px = 14 + (i / 179) * (UW - 28);
+        const py = UH/2 - (uv / 48) * (UH/2 - 22);
+        if (i === 0) uctx.moveTo(px, py); else uctx.lineTo(px, py);
+      });
+      uctx.stroke();
+    }
+
+    document.getElementById('stMode').textContent = activeRegime;
+    document.getElementById('stTh').textContent = `${(wrap(state[2]) * 180 / Math.PI).toFixed(1)}°`;
+    document.getElementById('stX').textContent = `${state[0].toFixed(2)} m`;
+    document.getElementById('stU').textContent = `${lastU.toFixed(1)} N`;
+  }
+
+  simCanvas.addEventListener('click', e => {
+    const rect = simCanvas.getBoundingClientRect();
+    const px = ((e.clientX - rect.left) / rect.width) * simCanvas.width;
+    targetX = Math.max(-2.0, Math.min(2.0, (px - simCanvas.width / 2) / 120));
+  });
+
+  document.getElementById('swingBtn').onclick = () => { state = [0, 0, Math.PI - 0.03, 0]; phaseTrail = []; };
+  document.getElementById('tilt30Btn').onclick = () => { state = [0, 0, 32 * Math.PI / 180, 0.2]; phaseTrail = []; };
+  document.getElementById('resetUpBtn').onclick = () => { targetX = 0; state = [0, 0, 0.04, 0]; phaseTrail = []; };
+  document.getElementById('pokeLBtn').onclick = () => { state[3] -= 2.6; };
+  document.getElementById('pokeRBtn').onclick = () => { state[3] += 2.6; };
+  document.getElementById('modeSelect').onchange = e => { mode = e.target.value; };
+  document.getElementById('stiffSlider').oninput = e => {
+    stiff = Number(e.target.value);
+    document.getElementById('stiffVal').textContent = `${stiff.toFixed(1)}×`;
+  };
+
+  function loop() {
+    stepSim();
+    render();
+    requestAnimationFrame(loop);
+  }
+  loop();
+})();
+</script>
+</body>
+</html>

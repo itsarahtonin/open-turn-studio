@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,143 — Interactive 2D GJK Collision &amp; Minkowski Difference Studio</title>
+<style>
+  :root { --bg:#070b14; --panel:#101729; --line:#213152; --ink:#eef2ff; --muted:#93a5c9; --cyan:#38bdf8; --emerald:#34d399; --amber:#fbbf24; --rose:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); padding:18px; display:flex; justify-content:center; }
+  .wrap { width:min(1100px,100%); display:flex; flex-direction:column; gap:14px; }
+  header { background:linear-gradient(135deg,#131e38,#0b1121); border:1px solid var(--line); border-radius:14px; padding:16px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+  h1 { margin:0; font-size:1.22rem; }
+  .sub { color:var(--muted); font-size:0.86rem; margin-top:4px; }
+  .dual { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  @media (max-width:840px) { .dual { grid-template-columns:1fr; } }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px; display:flex; flex-direction:column; gap:10px; }
+  .card h3 { margin:0; font-size:0.95rem; color:var(--cyan); }
+  canvas { width:100%; height:400px; background:#050811; border:1px solid #1e2c4d; border-radius:10px; display:block; }
+  #cvWorld { cursor:grab; }
+  #cvWorld:active { cursor:grabbing; }
+  .status { font-weight:700; padding:10px 14px; border-radius:10px; font-size:0.92rem; }
+  .hit { background:#330c18; border:1px solid #fb7185; color:#fda4af; }
+  .sep { background:#072a20; border:1px solid #34d399; color:#6ee7b7; }
+  button { background:#182646; color:var(--ink); border:1px solid #324a78; border-radius:8px; padding:7px 12px; font-size:0.8rem; font-weight:600; cursor:pointer; }
+  button:hover { background:#233864; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,143 — Interactive 2D GJK Collision &amp; Minkowski Difference (<i>A &ominus; B</i>) Studio</h1>
+      <div class="sub">Drag the <b>Amber Polygon B</b> in World Space &mdash; watch <i>A &ominus; B</i> swallow the Origin <b>(0, 0)</b> at the exact instant of collision!</div>
+    </div>
+    <button id="btnRot">Rotate Polygon B (+15&deg;)</button>
+  </header>
+
+  <div id="statusBar" class="status sep">SEPARATED</div>
+
+  <div class="dual">
+    <div class="card">
+      <h3>World Space (Drag Polygon B)</h3>
+      <canvas id="cvWorld" width="500" height="400"></canvas>
+    </div>
+    <div class="card">
+      <h3>Minkowski Difference Space: A &ominus; B = { a &minus; b }</h3>
+      <canvas id="cvMink" width="500" height="400"></canvas>
+    </div>
+  </div>
+</div>
+
+<script>
+const polyA = [[165, 140], [265, 115], [305, 195], [250, 275], [150, 245]];
+let bx = 335, by = 225, bAng = 0.25;
+const baseB = [[-62, -36], [42, -52], [68, 12], [18, 56], [-56, 38]];
+
+function getPolyB() {
+  const c = Math.cos(bAng), s = Math.sin(bAng);
+  return baseB.map(([x, y]) => [bx + x * c - y * s, by + x * s + y * c]);
+}
+
+function convexHull2D(pts) {
+  const p = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo = [];
+  for (const pt of p) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], pt) <= 0) lo.pop(); lo.push(pt); }
+  const hi = [];
+  for (let i = p.length - 1; i >= 0; i--) { const pt = p[i]; while (hi.length >= 2 && cross(hi[hi.length - 2], hi[hi.length - 1], pt) <= 0) hi.pop(); hi.push(pt); }
+  lo.pop(); hi.pop();
+  return lo.concat(hi);
+}
+
+function dot(a, b) { return a[0] * b[0] + a[1] * b[1]; }
+function sub(a, b) { return [a[0] - b[0], a[1] - b[1]]; }
+function triple(a, b, c) { const ac = dot(a, c), bc = dot(b, c); return [b[0] * ac - a[0] * bc, b[1] * ac - a[1] * bc]; }
+function sup(poly, d) {
+  let best = poly[0], bv = dot(best, d);
+  for (let i = 1; i < poly.length; i++) { const v = dot(poly[i], d); if (v > bv) { bv = v; best = poly[i]; } }
+  return best;
+}
+function supDiff(A, B, d) { return sub(sup(A, d), sup(B, [-d[0], -d[1]])); }
+
+function gjk(A, B) {
+  let d = [1, 0];
+  let simp = [supDiff(A, B, d)];
+  d = [-simp[0][0], -simp[0][1]];
+  for (let it = 0; it < 48; it++) {
+    if (dot(d, d) < 1e-12) return { hit: true, simp };
+    const a = supDiff(A, B, d);
+    if (dot(a, d) < 0) return { hit: false, simp };
+    simp.push(a);
+    if (simp.length === 2) {
+      const b = simp[0], ab = sub(b, a), ao = [-a[0], -a[1]];
+      if (dot(ab, ao) > 0) d = triple(ab, ao, ab);
+      else { simp = [a]; d = ao; }
+    } else {
+      const c = simp[0], b = simp[1], ab = sub(b, a), ac = sub(c, a), ao = [-a[0], -a[1]];
+      const abP = triple(ac, ab, ab), acP = triple(ab, ac, ac);
+      if (dot(abP, ao) > 0) { simp = [b, a]; d = abP; }
+      else if (dot(acP, ao) > 0) { simp = [c, a]; d = acP; }
+      else return { hit: true, simp };
+    }
+  }
+  return { hit: false, simp };
+}
+
+function closestDistToOrigin(hull) {
+  let best = Infinity, bestPt = [0, 0];
+  for (let i = 0; i < hull.length; i++) {
+    const u = hull[i], v = hull[(i + 1) % hull.length];
+    const e = sub(v, u);
+    const t = Math.max(0, Math.min(1, -dot(u, e) / Math.max(dot(e, e), 1e-12)));
+    const pt = [u[0] + t * e[0], u[1] + t * e[1]];
+    const d = Math.hypot(pt[0], pt[1]);
+    if (d < best) { best = d; bestPt = pt; }
+  }
+  return { dist: best, pt: bestPt };
+}
+
+const cvW = document.getElementById('cvWorld'), ctxW = cvW.getContext('2d');
+const cvM = document.getElementById('cvMink'), ctxM = cvM.getContext('2d');
+
+function drawPoly(ctx, pts, fill, stroke, lw = 2.2) {
+  ctx.fillStyle = fill; ctx.strokeStyle = stroke; ctx.lineWidth = lw;
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+}
+
+function render() {
+  const polyB = getPolyB();
+  const res = gjk(polyA, polyB);
+
+  // Minkowski Difference A - B
+  const diffPts = [];
+  for (const a of polyA) for (const b of polyB) diffPts.push([a[0] - b[0], a[1] - b[1]]);
+  const mHull = convexHull2D(diffPts);
+  const cd = closestDistToOrigin(mHull);
+
+  // World canvas
+  ctxW.fillStyle = '#050811'; ctxW.fillRect(0, 0, 500, 400);
+  drawPoly(ctxW, polyA, 'rgba(56,189,248,0.24)', '#38bdf8');
+  drawPoly(ctxW, polyB, res.hit ? 'rgba(251,113,133,0.32)' : 'rgba(251,191,36,0.24)', res.hit ? '#fb7185' : '#fbbf24');
+  ctxW.fillStyle = '#bae6fd'; ctxW.font = 'bold 13px system-ui'; ctxW.fillText('Polygon A', 195, 195);
+  ctxW.fillStyle = '#fef08a'; ctxW.fillText('Polygon B (Drag)', bx - 48, by + 4);
+
+  // Minkowski canvas (origin at center 250, 200, scale 0.65)
+  ctxM.fillStyle = '#050811'; ctxM.fillRect(0, 0, 500, 400);
+  ctxM.strokeStyle = '#1b2948'; ctxM.lineWidth = 1;
+  ctxM.beginPath(); ctxM.moveTo(0, 200); ctxM.lineTo(500, 200); ctxM.moveTo(250, 0); ctxM.lineTo(250, 400); ctxM.stroke();
+  const toM = ([x, y]) => [250 + x * 0.65, 200 + y * 0.65];
+
+  drawPoly(ctxM, mHull.map(toM), res.hit ? 'rgba(251,113,133,0.22)' : 'rgba(52,211,153,0.18)', res.hit ? '#fb7185' : '#34d399');
+  if (res.simp.length >= 2) {
+    drawPoly(ctxM, res.simp.map(toM), 'rgba(251,191,36,0.22)', '#fbbf24', 2);
+  }
+  // Closest distance / EPA penetration vector from Origin (0,0)
+  const [px, py] = toM(cd.pt);
+  ctxM.strokeStyle = '#ffffff'; ctxM.lineWidth = 2.2;
+  ctxM.beginPath(); ctxM.moveTo(250, 200); ctxM.lineTo(px, py); ctxM.stroke();
+  ctxM.fillStyle = '#ffffff';
+  ctxM.beginPath(); ctxM.arc(250, 200, 5.5, 0, Math.PI * 2); ctxM.fill();
+  ctxM.font = '11px ui-monospace, monospace'; ctxM.fillText('(0,0)', 258, 194);
+
+  const st = document.getElementById('statusBar');
+  st.className = 'status ' + (res.hit ? 'hit' : 'sep');
+  st.textContent = res.hit
+    ? `COLLISION DETECTED! Origin (0,0) lies INSIDE A ⊖ B — Exact EPA Penetration Depth = ${cd.dist.toFixed(1)} px`
+    : `SEPARATED — Origin (0,0) lies OUTSIDE A ⊖ B — Exact GJK Separation Distance = ${cd.dist.toFixed(1)} px`;
+}
+
+let dragging = false, offX = 0, offY = 0;
+cvW.onmousedown = e => {
+  const r = cvW.getBoundingClientRect();
+  const mx = (e.clientX - r.left) * (500 / r.width), my = (e.clientY - r.top) * (400 / r.height);
+  if (Math.hypot(mx - bx, my - by) < 85) { dragging = true; offX = mx - bx; offY = my - by; }
+};
+window.onmousemove = e => {
+  if (!dragging) return;
+  const r = cvW.getBoundingClientRect();
+  bx = Math.max(60, Math.min(440, (e.clientX - r.left) * (500 / r.width) - offX));
+  by = Math.max(60, Math.min(340, (e.clientY - r.top) * (400 / r.height) - offY));
+  render();
+};
+window.onmouseup = () => { dragging = false; };
+document.getElementById('btnRot').onclick = () => { bAng += Math.PI / 12; render(); };
+render();
+</script>
+</body>
+</html>

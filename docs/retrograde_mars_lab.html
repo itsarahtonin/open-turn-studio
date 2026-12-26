@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Heliocentric vs. Geocentric Retrograde Observatory</title>
+<style>
+  :root {
+    --bg: #0f1117;
+    --panel: #171b24;
+    --border: #283042;
+    --text: #e6ebf5;
+    --muted: #93a0b8;
+    --accent: #63b3ed;
+    --gold: #f6ad55;
+    --planet: #f87171;
+    --canvas-bg: #070a10;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f7fb;
+      --panel: #ffffff;
+      --border: #d8e0ec;
+      --text: #1a2233;
+      --muted: #5a677d;
+      --accent: #2563eb;
+      --gold: #d97706;
+      --planet: #dc2626;
+      --canvas-bg: #0c111b;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 10px 12px;
+    content-visibility: auto;
+  }
+  .wrap {
+    max-width: 780px;
+    margin: 0 auto;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+  }
+  .hdr {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .title { font-size: 14px; font-weight: 700; }
+  .sub { font-size: 11px; color: var(--muted); }
+  .btns { display: flex; gap: 5px; flex-wrap: wrap; }
+  button {
+    background: transparent;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active {
+    background: color-mix(in srgb, var(--gold) 20%, transparent);
+    border-color: var(--gold);
+    color: var(--gold);
+  }
+  .stage {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  @media (max-width: 560px) { .stage { grid-template-columns: 1fr; } }
+  canvas {
+    width: 100%;
+    height: 274px;
+    display: block;
+    background: var(--canvas-bg);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+  }
+  .footer {
+    margin-top: 7px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-variant-numeric: tabular-nums;
+    color: var(--text);
+    background: color-mix(in srgb, var(--border) 45%, transparent);
+    padding: 2px 8px;
+    border-radius: 99px;
+    font-weight: 600;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hdr">
+    <div>
+      <div class="title">Copernicus vs. Ptolemy — Retrograde &amp; Planetary Rosettes</div>
+      <div class="sub">Left: Sun-centered circular orbits · Right: exact Earth-centered sky trace (gold = retrograde reversal!)</div>
+    </div>
+    <div class="btns">
+      <button id="btnVenus" class="active">Venus (5-Petal)</button>
+      <button id="btnMars">Mars (Retrograde)</button>
+      <button id="btnJup">Jupiter (11-Crown)</button>
+      <button id="btnSpeed">Speed: 1×</button>
+      <button id="btnPause">Pause</button>
+    </div>
+  </div>
+
+  <div class="stage">
+    <canvas id="cvHelio" width="372" height="274" aria-label="Heliocentric solar system orbits"></canvas>
+    <canvas id="cvGeo" width="372" height="274" aria-label="Geocentric Ptolemaic rosette and retrograde loops"></canvas>
+  </div>
+
+  <div class="footer">
+    <span id="meta">Venus: 8 Earth yrs ≈ 13 Venus yrs (Fibonacci 5, 8, 13!) → traces a glowing 5-pointed Pentagram in Earth's sky!</span>
+    <span class="badge" id="stats">Year 0.00 · Motion: Prograde →</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cvH = document.getElementById('cvHelio');
+  const ctxH = cvH.getContext('2d');
+  const cvG = document.getElementById('cvGeo');
+  const ctxG = cvG.getContext('2d');
+  const btnVenus = document.getElementById('btnVenus');
+  const btnMars = document.getElementById('btnMars');
+  const btnJup = document.getElementById('btnJup');
+  const btnSpeed = document.getElementById('btnSpeed');
+  const btnPause = document.getElementById('btnPause');
+  const meta = document.getElementById('meta');
+  const stats = document.getElementById('stats');
+
+  const W = cvH.width, H = cvH.height;
+  const CX = W * 0.5, CY = H * 0.5;
+
+  const PLANETS = {
+    venus: {
+      name: 'Venus', rE: 98, rP: 71, period: 8 / 13, color: '#f59e0b',
+      geoScale: 0.62, maxTrail: 950, dtScale: 0.012,
+      blurb: 'Venus: 8 Earth yrs ≈ 13 Venus yrs (Fibonacci 5, 8, 13!) → traces a glowing 5-pointed Pentagram around Earth!'
+    },
+    mars: {
+      name: 'Mars', rE: 64, rP: 98, period: 1.8808, color: '#f87171',
+      geoScale: 0.68, maxTrail: 1100, dtScale: 0.016,
+      blurb: 'Mars: every 2.14 yrs Earth overtakes Mars on the inside lane, flipping Mars backward in a dramatic retrograde loop!'
+    },
+    jupiter: {
+      name: 'Jupiter', rE: 34, rP: 108, period: 11.862, color: '#a78bfa',
+      geoScale: 0.78, maxTrail: 1400, dtScale: 0.022,
+      blurb: 'Jupiter: 11.86-yr orbit produces a majestic 11-loop crown around Earth every complete Jovian revolution!'
+    }
+  };
+
+  let curKey = 'venus';
+  let tYears = 0;
+  let geoTrail = [];
+  let speedMult = 1;
+  let paused = false;
+  let visible = true;
+  let lastAng = null;
+  let isRetro = false;
+  const reducedMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function selectPlanet(key) {
+    curKey = key;
+    tYears = 0;
+    geoTrail = [];
+    lastAng = null;
+    btnVenus.classList.toggle('active', key === 'venus');
+    btnMars.classList.toggle('active', key === 'mars');
+    btnJup.classList.toggle('active', key === 'jupiter');
+    meta.textContent = PLANETS[key].blurb;
+    // Warm-start a short arc so the canvas looks alive immediately
+    for (let i = 0; i < 160; i++) stepSim(0.008);
+    render();
+  }
+
+  function stepSim(dtBase) {
+    const P = PLANETS[curKey];
+    tYears += dtBase * speedMult;
+    const aE = tYears * Math.PI * 2;
+    const aP = (tYears / P.period) * Math.PI * 2;
+    const ex = Math.cos(aE) * P.rE, ey = Math.sin(aE) * P.rE;
+    const px = Math.cos(aP) * P.rP, py = Math.sin(aP) * P.rP;
+    const rx = (px - ex) * P.geoScale;
+    const ry = (py - ey) * P.geoScale;
+    const skyAng = Math.atan2(ry, rx);
+    if (lastAng !== null) {
+      let dAng = skyAng - lastAng;
+      while (dAng > Math.PI) dAng -= Math.PI * 2;
+      while (dAng < -Math.PI) dAng += Math.PI * 2;
+      isRetro = dAng < 0;
+    }
+    lastAng = skyAng;
+    geoTrail.push({ x: CX + rx, y: CY + ry, retro: isRetro });
+    if (geoTrail.length > P.maxTrail) geoTrail.shift();
+  }
+
+  function render() {
+    const P = PLANETS[curKey];
+    const aE = tYears * Math.PI * 2;
+    const aP = (tYears / P.period) * Math.PI * 2;
+    const ex = CX + Math.cos(aE) * P.rE;
+    const ey = CY + Math.sin(aE) * P.rE;
+    const px = CX + Math.cos(aP) * P.rP;
+    const py = CY + Math.sin(aP) * P.rP;
+
+    // --- LEFT: Heliocentric ---
+    ctxH.fillStyle = '#070a10';
+    ctxH.fillRect(0, 0, W, H);
+
+    // Subtle orbit rings
+    ctxH.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+    ctxH.lineWidth = 1.2;
+    ctxH.beginPath(); ctxH.arc(CX, CY, P.rE, 0, Math.PI * 2); ctxH.stroke();
+
+    ctxH.strokeStyle = 'rgba(248, 113, 113, 0.25)';
+    ctxH.beginPath(); ctxH.arc(CX, CY, P.rP, 0, Math.PI * 2); ctxH.stroke();
+
+    // Sightline chord Earth -> Planet extended slightly
+    const dx = px - ex, dy = py - ey;
+    const dLen = Math.hypot(dx, dy) || 1;
+    ctxH.save();
+    ctxH.setLineDash([4, 4]);
+    ctxH.strokeStyle = isRetro ? 'rgba(250, 204, 21, 0.72)' : 'rgba(148, 163, 184, 0.40)';
+    ctxH.lineWidth = 1.5;
+    ctxH.beginPath();
+    ctxH.moveTo(ex, ey);
+    ctxH.lineTo(ex + (dx / dLen) * 185, ey + (dy / dLen) * 185);
+    ctxH.stroke();
+    ctxH.restore();
+
+    // Sun
+    const sunG = ctxH.createRadialGradient(CX, CY, 2, CX, CY, 18);
+    sunG.addColorStop(0, '#fef08a'); sunG.addColorStop(0.5, '#f59e0b'); sunG.addColorStop(1, 'rgba(245,158,11,0)');
+    ctxH.fillStyle = sunG;
+    ctxH.beginPath(); ctxH.arc(CX, CY, 18, 0, Math.PI * 2); ctxH.fill();
+
+    // Earth & Target Planet
+    ctxH.fillStyle = '#38bdf8';
+    ctxH.beginPath(); ctxH.arc(ex, ey, 5.2, 0, Math.PI * 2); ctxH.fill();
+    ctxH.fillStyle = P.color;
+    ctxH.beginPath(); ctxH.arc(px, py, 6.2, 0, Math.PI * 2); ctxH.fill();
+
+    ctxH.fillStyle = '#cbd5e1';
+    ctxH.font = 'bold 11px system-ui, sans-serif';
+    ctxH.fillText('Heliocentric (Sun Fixed)', 12, 18);
+    ctxH.font = '10px system-ui, sans-serif';
+    ctxH.fillStyle = '#38bdf8'; ctxH.fillText('● Earth', 12, H - 10);
+    ctxH.fillStyle = P.color; ctxH.fillText(`● ${P.name}`, 66, H - 10);
+
+    // --- RIGHT: Geocentric Ptolemaic Rosette ---
+    ctxG.fillStyle = '#070a10';
+    ctxG.fillRect(0, 0, W, H);
+
+    // Subtle zodiac ring
+    ctxG.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+    ctxG.lineWidth = 1;
+    ctxG.beginPath(); ctxG.arc(CX, CY, 122, 0, Math.PI * 2); ctxG.stroke();
+
+    // Draw trail colored by prograde vs retrograde!
+    if (geoTrail.length > 1) {
+      ctxG.lineWidth = 1.9;
+      for (let i = 1; i < geoTrail.length; i++) {
+        const a = geoTrail[i - 1], b = geoTrail[i];
+        const fade = 0.25 + 0.75 * (i / geoTrail.length);
+        ctxG.strokeStyle = b.retro
+          ? `rgba(250, 204, 21, ${fade.toFixed(2)})`
+          : `rgba(99, 179, 237, ${(fade * 0.85).toFixed(2)})`;
+        ctxG.beginPath();
+        ctxG.moveTo(a.x, a.y); ctxG.lineTo(b.x, b.y);
+        ctxG.stroke();
+      }
+      const cur = geoTrail[geoTrail.length - 1];
+      ctxG.fillStyle = P.color;
+      ctxG.beginPath(); ctxG.arc(cur.x, cur.y, 6.2, 0, Math.PI * 2); ctxG.fill();
+      ctxG.strokeStyle = '#fff'; ctxG.lineWidth = 1.2; ctxG.stroke();
+    }
+
+    // Earth fixed at center
+    ctxG.fillStyle = '#38bdf8';
+    ctxG.beginPath(); ctxG.arc(CX, CY, 6.5, 0, Math.PI * 2); ctxG.fill();
+    ctxG.strokeStyle = '#bae6fd'; ctxG.lineWidth = 1.4; ctxG.stroke();
+
+    ctxG.fillStyle = '#cbd5e1';
+    ctxG.font = 'bold 11px system-ui, sans-serif';
+    ctxG.fillText('Geocentric (Earth Fixed)', 12, 18);
+    ctxG.font = '10px system-ui, sans-serif';
+    ctxG.fillStyle = '#63b3ed'; ctxG.fillText('— Prograde', 12, H - 10);
+    ctxG.fillStyle = '#facc15'; ctxG.fillText('— Retrograde Loop!', 84, H - 10);
+
+    stats.textContent = `Year ${tYears.toFixed(2)} · ${P.name}: ${isRetro ? 'RETROGRADE ↺' : 'Prograde →'}`;
+  }
+
+  btnVenus.addEventListener('click', () => selectPlanet('venus'));
+  btnMars.addEventListener('click', () => selectPlanet('mars'));
+  btnJup.addEventListener('click', () => selectPlanet('jupiter'));
+  btnSpeed.addEventListener('click', () => {
+    speedMult = speedMult === 1 ? 2.5 : (speedMult === 2.5 ? 0.4 : 1);
+    btnSpeed.textContent = `Speed: ${speedMult}×`;
+  });
+  btnPause.addEventListener('click', () => {
+    paused = !paused;
+    btnPause.textContent = paused ? 'Resume' : 'Pause';
+    btnPause.classList.toggle('active', paused);
+  });
+
+  function loop() {
+    if (visible && !paused && !reducedMotion) {
+      stepSim(PLANETS[curKey].dtScale);
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+  if ('IntersectionObserver' in window) {
+    new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; }).observe(cvH);
+  }
+
+  selectPlanet('venus');
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

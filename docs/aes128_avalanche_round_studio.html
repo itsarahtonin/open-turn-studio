@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,118 — Exact AES-128 (FIPS 197) Round-by-Round &amp; Avalanche Studio</title>
+<style>
+  :root { --bg:#070a13; --panel:#101729; --line:#223153; --ink:#eef2ff; --muted:#93a5c9; --cyan:#38bdf8; --emerald:#34d399; --amber:#fbbf24; --rose:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); padding:18px; display:flex; justify-content:center; }
+  .wrap { width:min(1100px,100%); display:flex; flex-direction:column; gap:14px; }
+  header { background:linear-gradient(135deg,#131e38,#0b1121); border:1px solid var(--line); border-radius:14px; padding:16px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+  h1 { margin:0; font-size:1.22rem; }
+  .sub { color:var(--muted); font-size:0.86rem; margin-top:4px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:15px; display:flex; flex-direction:column; gap:12px; }
+  .inputs { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  @media (max-width:740px) { .inputs { grid-template-columns:1fr; } }
+  label { display:block; font-size:0.76rem; color:var(--muted); margin-bottom:4px; text-transform:uppercase; }
+  input[type=text] { width:100%; background:#090f1d; color:var(--cyan); border:1px solid #324a78; border-radius:8px; padding:8px 10px; font-family:ui-monospace,Consolas,monospace; font-size:0.88rem; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  button { background:#182646; color:var(--ink); border:1px solid #324a78; border-radius:8px; padding:7px 12px; font-size:0.8rem; font-weight:600; cursor:pointer; }
+  button:hover { background:#233864; }
+  button.active { background:#0284c7; border-color:#38bdf8; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  @media (max-width:820px) { .grid2 { grid-template-columns:1fr; } }
+  .mat { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; max-width:340px; }
+  .bcell { background:#080e1d; border:1px solid #223256; border-radius:8px; padding:10px 6px; text-align:center; font-family:ui-monospace,Consolas,monospace; }
+  .bcell.diff { background:#2e0f1c; border-color:var(--rose); }
+  .bcell .hx { font-size:1.05rem; font-weight:800; }
+  .bcell .df { font-size:0.68rem; color:var(--amber); margin-top:3px; }
+  canvas { width:100%; height:220px; background:#050811; border:1px solid #1e2d4d; border-radius:10px; display:block; }
+  .mono { font-family:ui-monospace,Consolas,monospace; font-size:0.84rem; color:var(--emerald); background:#070c18; border:1px solid #1e2d4d; border-radius:8px; padding:9px 12px; word-break:break-all; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,118 — Exact AES-128 (FIPS 197) Round-by-Round &amp; Avalanche Studio</h1>
+      <div class="sub">100% from-scratch algebraic GF(2&sup8;)/0x11B Rijndael cipher &mdash; inspect exact 4&times;4 state rounds and watch a <b>1-bit plaintext flip</b> explode to ~50% bit diffusion!</div>
+    </div>
+    <div class="row">
+      <button id="vB" class="active">FIPS 197 App. B</button>
+      <button id="vC">FIPS 197 App. C.1</button>
+    </div>
+  </header>
+
+  <div class="card">
+    <div class="inputs">
+      <div><label>128-Bit Plaintext (32 hex chars)</label><input id="inPt" type="text" value="3243f6a8885a308d313198a2e0370734" /></div>
+      <div><label>128-Bit Key (32 hex chars)</label><input id="inKey" type="text" value="2b7e151628aed2a6abf7158809cf4f3c" /></div>
+    </div>
+
+    <div class="row">
+      <span style="font-size:0.82rem;color:var(--muted);">Inspect Round: <b id="lblR" style="color:var(--cyan)">Round 10 (Final)</b></span>
+      <input id="slR" type="range" min="0" max="10" step="1" value="10" style="flex:1;min-width:180px;accent-color:#38bdf8;" />
+      <span style="font-size:0.82rem;color:var(--muted);">Flip Bit #<b id="lblBit" style="color:var(--rose)">0</b></span>
+      <input id="slBit" type="range" min="0" max="127" step="1" value="0" style="width:150px;accent-color:#fb7185;" />
+    </div>
+
+    <div class="grid2">
+      <div>
+        <div style="font-size:0.82rem;color:var(--muted);font-weight:700;margin-bottom:8px;">4&times;4 State Matrix (Red = Changed by 1-Bit Flip)</div>
+        <div class="mat" id="matGrid"></div>
+      </div>
+      <div>
+        <div style="font-size:0.82rem;color:var(--muted);font-weight:700;margin-bottom:8px;">Avalanche Curve: Differing Bits / 128 across Rounds 0..10</div>
+        <canvas id="cv" width="500" height="220"></canvas>
+      </div>
+    </div>
+
+    <div class="mono" id="outBox"></div>
+  </div>
+</div>
+
+<script>
+function gfMul(a, b) {
+  let r = 0;
+  for (let i = 0; i < 8; i++) {
+    if (b & 1) r ^= a;
+    const hi = a & 0x80;
+    a = (a << 1) & 0xFF;
+    if (hi) a ^= 0x1B;
+    b >>= 1;
+  }
+  return r;
+}
+function gfInv(a) {
+  if (!a) return 0;
+  let r = 1, b = a, e = 254;
+  while (e) { if (e & 1) r = gfMul(r, b); b = gfMul(b, b); e >>= 1; }
+  return r;
+}
+const rotl8 = (x, s) => ((x << s) | (x >> (8 - s))) & 0xFF;
+const SBOX = new Uint8Array(256);
+for (let x = 0; x < 256; x++) {
+  const iv = gfInv(x);
+  SBOX[x] = iv ^ rotl8(iv, 1) ^ rotl8(iv, 2) ^ rotl8(iv, 3) ^ rotl8(iv, 4) ^ 0x63;
+}
+
+function expandKey(key) {
+  const w = [];
+  for (let i = 0; i < 4; i++) w.push([key[4*i], key[4*i+1], key[4*i+2], key[4*i+3]]);
+  let rcon = 1;
+  for (let i = 4; i < 44; i++) {
+    let t = w[i - 1].slice();
+    if (i % 4 === 0) {
+      t = [SBOX[t[1]] ^ rcon, SBOX[t[2]], SBOX[t[3]], SBOX[t[0]]];
+      rcon = gfMul(rcon, 2);
+    }
+    w.push([w[i-4][0]^t[0], w[i-4][1]^t[1], w[i-4][2]^t[2], w[i-4][3]^t[3]]);
+  }
+  const rks = [];
+  for (let r = 0; r <= 10; r++) rks.push([].concat(w[4*r], w[4*r+1], w[4*r+2], w[4*r+3]));
+  return rks;
+}
+
+function encryptTrace(pt, key) {
+  const rks = expandKey(key);
+  const st = pt.slice();
+  for (let i = 0; i < 16; i++) st[i] ^= rks[0][i];
+  const trace = [st.slice()];
+  for (let r = 1; r <= 10; r++) {
+    for (let i = 0; i < 16; i++) st[i] = SBOX[st[i]];
+    // ShiftRows
+    let t = st[1]; st[1] = st[5]; st[5] = st[9]; st[9] = st[13]; st[13] = t;
+    t = st[2]; st[2] = st[10]; st[10] = t; t = st[6]; st[6] = st[14]; st[14] = t;
+    t = st[15]; st[15] = st[11]; st[11] = st[7]; st[7] = st[3]; st[3] = t;
+    if (r < 10) {
+      for (let c = 0; c < 4; c++) {
+        const i = 4 * c, a0 = st[i], a1 = st[i+1], a2 = st[i+2], a3 = st[i+3];
+        st[i]   = gfMul(2, a0) ^ gfMul(3, a1) ^ a2 ^ a3;
+        st[i+1] = a0 ^ gfMul(2, a1) ^ gfMul(3, a2) ^ a3;
+        st[i+2] = a0 ^ a1 ^ gfMul(2, a2) ^ gfMul(3, a3);
+        st[i+3] = gfMul(3, a0) ^ a1 ^ a2 ^ gfMul(2, a3);
+      }
+    }
+    for (let i = 0; i < 16; i++) st[i] ^= rks[r][i];
+    trace.push(st.slice());
+  }
+  return trace;
+}
+
+function parseHex16(str) {
+  const clean = str.replace(/[^0-9a-fA-F]/g, '').padEnd(32, '0').slice(0, 32);
+  const out = [];
+  for (let i = 0; i < 16; i++) out.push(parseInt(clean.slice(2*i, 2*i+2), 16));
+  return out;
+}
+function popcnt8(x) { let c = 0; while (x) { c += x & 1; x >>= 1; } return c; }
+
+const inPt = document.getElementById('inPt'), inKey = document.getElementById('inKey');
+const slR = document.getElementById('slR'), slBit = document.getElementById('slBit');
+
+function render() {
+  const pt = parseHex16(inPt.value), key = parseHex16(inKey.value);
+  const bitIdx = parseInt(slBit.value, 10), rnd = parseInt(slR.value, 10);
+  document.getElementById('lblBit').textContent = String(bitIdx);
+  document.getElementById('lblR').textContent = rnd === 0 ? 'Round 0 (Init XOR)' : rnd === 10 ? 'Round 10 (Final CT)' : `Round ${rnd}`;
+
+  const pt2 = pt.slice();
+  pt2[bitIdx >> 3] ^= (1 << (7 - (bitIdx & 7)));
+
+  const tr1 = encryptTrace(pt, key);
+  const tr2 = encryptTrace(pt2, key);
+  const diffs = tr1.map((s1, r) => s1.reduce((acc, b, i) => acc + popcnt8(b ^ tr2[r][i]), 0));
+
+  // Render 4x4 column-major state matrix for selected round
+  const mg = document.getElementById('matGrid');
+  mg.innerHTML = '';
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 4; col++) {
+      const idx = 4 * col + row;
+      const b1 = tr1[rnd][idx], b2 = tr2[rnd][idx];
+      const db = popcnt8(b1 ^ b2);
+      const cell = document.createElement('div');
+      cell.className = 'bcell' + (db > 0 ? ' diff' : '');
+      cell.innerHTML = `<div class="hx">${b1.toString(16).toUpperCase().padStart(2,'0')}</div><div class="df">${db ? 'Δ' + db + 'b' : 'same'}</div>`;
+      mg.appendChild(cell);
+    }
+  }
+
+  // Draw Avalanche Curve
+  const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height, pad = 34;
+  ctx.fillStyle = '#050811'; ctx.fillRect(0, 0, W, H);
+  const y50 = H - pad - (64 / 128) * (H - 2 * pad);
+  ctx.strokeStyle = 'rgba(251,191,36,0.45)'; ctx.setLineDash([5, 4]); ctx.lineWidth = 1.4;
+  ctx.beginPath(); ctx.moveTo(pad, y50); ctx.lineTo(W - pad, y50); ctx.stroke(); ctx.setLineDash([]);
+
+  ctx.strokeStyle = '#fb7185'; ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  diffs.forEach((d, r) => {
+    const x = pad + (r / 10) * (W - 2 * pad);
+    const y = H - pad - (d / 128) * (H - 2 * pad);
+    r === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  diffs.forEach((d, r) => {
+    const x = pad + (r / 10) * (W - 2 * pad);
+    const y = H - pad - (d / 128) * (H - 2 * pad);
+    ctx.fillStyle = r === rnd ? '#38bdf8' : '#fb7185';
+    ctx.beginPath(); ctx.arc(x, y, r === rnd ? 5.5 : 3.5, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#cbd5e1'; ctx.font = '10px ui-monospace, monospace'; ctx.textAlign = 'center';
+    ctx.fillText(String(d), x, y - 9);
+    ctx.fillText('R' + r, x, H - 10);
+  });
+  ctx.fillStyle = '#fbbf24'; ctx.textAlign = 'left'; ctx.fillText('Ideal 50% (64 bits)', pad + 4, y50 - 6);
+
+  const hex1 = tr1[10].map(b => b.toString(16).padStart(2, '0')).join('');
+  document.getElementById('outBox').textContent =
+    `AES-128 Ciphertext : ${hex1}  |  Round ${rnd} Bit Diff : ${diffs[rnd]}/128 (${(100*diffs[rnd]/128).toFixed(1)}%)`;
+}
+
+document.getElementById('vB').onclick = () => {
+  inPt.value = '3243f6a8885a308d313198a2e0370734'; inKey.value = '2b7e151628aed2a6abf7158809cf4f3c';
+  document.getElementById('vB').classList.add('active'); document.getElementById('vC').classList.remove('active'); render();
+};
+document.getElementById('vC').onclick = () => {
+  inPt.value = '00112233445566778899aabbccddeeff'; inKey.value = '000102030405060708090a0b0c0d0e0f';
+  document.getElementById('vC').classList.add('active'); document.getElementById('vB').classList.remove('active'); render();
+};
+[inPt, inKey, slR, slBit].forEach(el => el.oninput = render);
+render();
+</script>
+</body>
+</html>

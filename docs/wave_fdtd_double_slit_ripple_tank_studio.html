@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 1,326 — Interactive 2D Wave FDTD Ripple-Tank &amp; Young's Double-Slit Studio</title>
+<style>
+  :root {
+    --bg: #050912; --panel: #0d1526; --border: #1e2f4f; --text: #e6effa; --muted: #8ea5c8;
+    --cyan: #38bdf8; --gold: #fbbf24; --emerald: #34d399; --violet: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: radial-gradient(circle at 25% 0%, #101f3d, var(--bg) 62%); color: var(--text); font-family: system-ui, -apple-system, Segoe UI, sans-serif; min-height: 100vh; padding: 16px; }
+  header { max-width: 1200px; margin: 0 auto 12px; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
+  h1 { font-size: 1.4rem; background: linear-gradient(90deg, var(--cyan), var(--emerald), var(--gold)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { color: var(--muted); font-size: 0.84rem; margin-top: 3px; }
+  main { max-width: 1200px; margin: 0 auto; display: grid; grid-template-columns: 290px 1fr 140px; gap: 14px; }
+  @media (max-width: 920px) { main { grid-template-columns: 1fr; } }
+  .card { background: rgba(13, 21, 38, 0.92); border: 1px solid var(--border); border-radius: 12px; padding: 13px; }
+  .card h2 { font-size: 0.84rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--cyan); margin-bottom: 10px; }
+  .ctrl { margin-bottom: 11px; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
+  .ctrl label span { color: var(--gold); font-family: ui-monospace, Consolas, monospace; font-weight: 600; }
+  input[type=range] { width: 100%; accent-color: var(--cyan); }
+  .btns { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  button.btn { background: #14223d; color: var(--text); border: 1px solid #2b4475; padding: 7px 10px; border-radius: 7px; cursor: pointer; font-size: 0.79rem; font-weight: 600; }
+  button.btn:hover { border-color: var(--cyan); }
+  button.btn.active { background: linear-gradient(135deg, #0284c7, #059669); border-color: var(--emerald); }
+  canvas { width: 100%; display: block; background: #040811; border: 1px solid #1d2e4e; border-radius: 8px; cursor: crosshair; }
+  .hint { font-size: 0.78rem; color: var(--muted); margin-top: 10px; line-height: 1.45; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act 1,326 — Interactive 2D Wave FDTD Ripple-Tank &amp; Young's Double-Slit Studio</h1>
+  <div class="sub">Real-Time Leapfrog FDTD (CFL = 0.5) • Click Tank to Drop Ripples • Watch Live Interference Fringes Accumulate on Right Detector Screen</div>
+</header>
+
+<main>
+  <section class="card">
+    <h2>Wave &amp; Optics Controls</h2>
+    <div class="btns">
+      <button class="btn active" id="mDouble">Double Slit</button>
+      <button class="btn" id="mSingle">Single Slit</button>
+      <button class="btn" id="mMirror">Parabolic Focus</button>
+      <button class="btn" id="mOpen">Open Tank</button>
+    </div>
+    <div class="ctrl">
+      <label>Wavelength λ <span id="lblLam">9.0</span></label>
+      <input type="range" id="slLam" min="5.5" max="16.0" step="0.5" value="9.0">
+    </div>
+    <div class="ctrl">
+      <label>Slit Separation d <span id="lblD">22</span></label>
+      <input type="range" id="slD" min="10" max="40" step="2" value="22">
+    </div>
+    <div class="btns">
+      <button class="btn" id="btnClear">Clear Tank</button>
+      <button class="btn" id="btnPause">Pause</button>
+    </div>
+    <div class="hint">
+      <strong>Interference Law:</strong> Bright maxima appear where path difference <code>d·sin θ = m·λ</code>. Decrease <code>d</code> or increase <code>λ</code> to watch the detector screen fringes spread wider in real time!
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>2D Wave Field u(x, y, t) — Click to Drop Pulse</h2>
+    <canvas id="cvTank" width="520" height="520"></canvas>
+  </section>
+
+  <section class="card">
+    <h2>Screen I(y)</h2>
+    <canvas id="cvScreen" width="110" height="520"></canvas>
+  </section>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const cv = $('cvTank'), ctx = cv.getContext('2d');
+  const cs = $('cvScreen'), sctx = cs.getContext('2d');
+  const N = 136, r2 = 0.25; // c*dt/dx = 0.5 => r2 = 0.25 (exact CFL-stable!)
+  let mode = 'double', lam = 9.0, slitD = 22, paused = false, stepNum = 0;
+
+  let uPrev = new Float32Array(N * N);
+  let uCur = new Float32Array(N * N);
+  let uNext = new Float32Array(N * N);
+  const wall = new Uint8Array(N * N);
+  const screenI = new Float32Array(N);
+
+  const off = document.createElement('canvas');
+  off.width = off.height = N;
+  const octx = off.getContext('2d');
+  const img = octx.createImageData(N, N);
+
+  function buildGeometry() {
+    wall.fill(0);
+    const cy = N >> 1;
+    if (mode === 'double') {
+      const bx = 46, half = slitD >> 1;
+      for (let y = 0; y < N; y++) wall[y * N + bx] = 1;
+      for (let dy = -2; dy <= 2; dy++) {
+        wall[(cy - half + dy) * N + bx] = 0;
+        wall[(cy + half + dy) * N + bx] = 0;
+      }
+    } else if (mode === 'single') {
+      const bx = 46;
+      for (let y = 0; y < N; y++) wall[y * N + bx] = 1;
+      for (let dy = -5; dy <= 5; dy++) wall[(cy + dy) * N + bx] = 0;
+    } else if (mode === 'mirror') {
+      // Parabolic reflecting dish on right focusing plane wave at focal point x = 78!
+      for (let y = 18; y < N - 18; y++) {
+        const dy = y - cy;
+        const bx = Math.round(116 - (dy * dy) / 72);
+        if (bx >= 30 && bx < N - 8) {
+          wall[y * N + bx] = 1;
+          wall[y * N + bx + 1] = 1;
+        }
+      }
+    }
+    screenI.fill(0);
+  }
+
+  function clearTank() {
+    uPrev.fill(0); uCur.fill(0); uNext.fill(0); screenI.fill(0); stepNum = 0;
+    buildGeometry();
+  }
+
+  function stepPDE() {
+    stepNum++;
+    const omega = (2 * Math.PI) / lam;
+    for (let y = 1; y < N - 1; y++) {
+      const row = y * N;
+      // Gentle absorbing sponge near borders (10 cells)
+      const dyEdge = Math.min(y, N - 1 - y);
+      for (let x = 1; x < N - 1; x++) {
+        const k = row + x;
+        if (wall[k]) { uNext[k] = 0; continue; }
+        const lap = uCur[k - 1] + uCur[k + 1] + uCur[k - N] + uCur[k + N] - 4 * uCur[k];
+        let val = 2 * uCur[k] - uPrev[k] + r2 * lap;
+        const dEdge = Math.min(dyEdge, x, N - 1 - x);
+        if (dEdge < 10) val *= (0.94 + 0.006 * dEdge);
+        uNext[k] = val;
+      }
+    }
+    if (mode !== 'open') {
+      const src = Math.sin(omega * stepNum * 0.5);
+      for (let y = 14; y < N - 14; y++) uNext[y * N + 16] = src;
+    }
+    const tmp = uPrev; uPrev = uCur; uCur = uNext; uNext = tmp;
+
+    // Update exponential moving average of intensity at detector screen x = 112
+    const sx = mode === 'mirror' ? 84 : 112;
+    for (let y = 0; y < N; y++) {
+      const v = uCur[y * N + sx];
+      screenI[y] = screenI[y] * 0.985 + (v * v) * 0.015;
+    }
+  }
+
+  function render() {
+    if (!paused) { for (let s = 0; s < 2; s++) stepPDE(); }
+
+    const sx = mode === 'mirror' ? 84 : 112;
+    for (let i = 0; i < N * N; i++) {
+      const o = i * 4;
+      if (wall[i]) {
+        img.data[o] = 245; img.data[o + 1] = 185; img.data[o + 2] = 66; img.data[o + 3] = 255;
+      } else {
+        const v = Math.max(-1, Math.min(1, uCur[i] * 1.45));
+        if (v >= 0) {
+          img.data[o] = (10 + 50 * v) | 0;
+          img.data[o + 1] = (20 + 185 * v) | 0;
+          img.data[o + 2] = (42 + 210 * v) | 0;
+        } else {
+          const a = -v;
+          img.data[o] = (10 + 195 * a) | 0;
+          img.data[o + 1] = (20 + 45 * a) | 0;
+          img.data[o + 2] = (42 + 165 * a) | 0;
+        }
+        img.data[o + 3] = 255;
+      }
+    }
+    octx.putImageData(img, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(off, 0, 0, cv.width, cv.height);
+
+    // Draw detector screen dashed line
+    const lx = (sx / N) * cv.width;
+    ctx.strokeStyle = 'rgba(52, 211, 153, 0.55)'; ctx.setLineDash([4, 4]); ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(lx, 0); ctx.lineTo(lx, cv.height); ctx.stroke(); ctx.setLineDash([]);
+
+    // Draw side intensity profile I(y)
+    sctx.clearRect(0, 0, cs.width, cs.height);
+    let maxI = 1e-4;
+    for (let y = 10; y < N - 10; y++) if (screenI[y] > maxI) maxI = screenI[y];
+    sctx.fillStyle = 'rgba(52, 211, 153, 0.25)';
+    sctx.strokeStyle = '#34d399'; sctx.lineWidth = 2;
+    sctx.beginPath(); sctx.moveTo(4, 0);
+    for (let y = 0; y < N; y++) {
+      const px = 4 + (screenI[y] / maxI) * (cs.width - 12);
+      const py = (y / (N - 1)) * cs.height;
+      sctx.lineTo(px, py);
+    }
+    sctx.lineTo(4, cs.height); sctx.closePath(); sctx.fill(); sctx.stroke();
+
+    requestAnimationFrame(render);
+  }
+
+  cv.onclick = e => {
+    const r = cv.getBoundingClientRect();
+    const gx = Math.floor(((e.clientX - r.left) / r.width) * N);
+    const gy = Math.floor(((e.clientY - r.top) / r.height) * N);
+    for (let dy = -5; dy <= 5; dy++) {
+      for (let dx = -5; dx <= 5; dx++) {
+        const x = gx + dx, y = gy + dy;
+        if (x > 2 && x < N - 2 && y > 2 && y < N - 2 && !wall[y * N + x]) {
+          uCur[y * N + x] += 1.6 * Math.exp(-(dx * dx + dy * dy) / 6.0);
+        }
+      }
+    }
+  };
+
+  function setMode(m) {
+    mode = m;
+    $('mDouble').classList.toggle('active', m === 'double');
+    $('mSingle').classList.toggle('active', m === 'single');
+    $('mMirror').classList.toggle('active', m === 'mirror');
+    $('mOpen').classList.toggle('active', m === 'open');
+    clearTank();
+  }
+  $('mDouble').onclick = () => setMode('double');
+  $('mSingle').onclick = () => setMode('single');
+  $('mMirror').onclick = () => setMode('mirror');
+  $('mOpen').onclick = () => setMode('open');
+  $('slLam').oninput = e => { lam = +e.target.value; $('lblLam').textContent = lam.toFixed(1); screenI.fill(0); };
+  $('slD').oninput = e => { slitD = +e.target.value; $('lblD').textContent = String(slitD); buildGeometry(); };
+  $('btnClear').onclick = clearTank;
+  $('btnPause').onclick = () => { paused = !paused; $('btnPause').textContent = paused ? 'Resume' : 'Pause'; };
+
+  clearTank();
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>

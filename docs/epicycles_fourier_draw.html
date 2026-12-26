@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Act CCLIV — Freehand Complex Fourier Epicycle Painter</title>
+<style>
+  :root {
+    --bg: #070b15; --panel: #101729; --border: #233154;
+    --text: #e6eefc; --muted: #8fa3c6; --accent: #38bdf8;
+    --gold: #fbbf24; --green: #34d399; --coral: #fb7185;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f4f7fb; --panel: #ffffff; --border: #d5dfee;
+      --text: #0f172a; --muted: #475569; --accent: #0284c7;
+      --gold: #d97706; --green: #059669; --coral: #e11d48;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 10px 12px; max-width: 900px; margin: 0 auto;
+    content-visibility: auto;
+  }
+  .hdr { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  h1 { font-size: 15px; font-weight: 700; }
+  .sub { font-size: 11.5px; color: var(--muted); }
+  .wrap { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 8px; }
+  canvas { width: 100%; height: 295px; display: block; border-radius: 6px; cursor: crosshair; touch-action: none; }
+  .controls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    margin-top: 8px; padding: 7px 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  }
+  button {
+    background: transparent; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 9px; font-size: 11.5px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  label { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--muted); margin-left: 4px; }
+  input[type=range] { width: 92px; accent-color: var(--accent); }
+  .stats {
+    display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .stats b { color: var(--text); font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="hdr">
+  <h1>Act CCLIV — Freehand Complex Fourier Epicycle Painter</h1>
+  <div class="sub"><b>Draw any shape on the canvas!</b> Complex DFT <em>z(t) = &Sigma; c<sub>k</sub> e<sup>2&pi;ikt</sup></em> turns your sketch into rotating epicycles</div>
+</div>
+
+<div class="wrap">
+  <canvas id="cv" width="840" height="295"></canvas>
+</div>
+
+<div class="controls">
+  <button id="pStar" class="active">5-Point Star</button>
+  <button id="pHeart">Cardioid Heart</button>
+  <button id="pPi">Greek &pi;</button>
+  <button id="pLemn">Infinity &infin;</button>
+  <button id="btnCircles" class="active">Show Circles</button>
+  <label>Epicycles <b>K</b>: <b id="kVal">28</b><input id="kSlider" type="range" min="2" max="90" step="1" value="28"></label>
+  <label>Speed: <b id="sVal">1.0x</b><input id="sSlider" type="range" min="0.3" max="2.5" step="0.1" value="1.0"></label>
+</div>
+
+<div class="stats">
+  <span>Mode: <b id="stMode">Tracing Preset (Drag mouse on canvas to draw your own!)</b></span>
+  <span>Energy Captured (Parseval): <b id="stEng" style="color:var(--green)">99.8%</b></span>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+  const CX = W * 0.5, CY = H * 0.5;
+
+  let coeffs = []; // [{freq, re, im, amp, phase}]
+  let totalEnergy = 1;
+  let K = 28;
+  let speed = 1.0;
+  let showCircles = true;
+  let visible = true;
+
+  let drawing = false;
+  let rawStroke = [];
+  let tracePts = [];
+  let t = 0;
+
+  function resampleClosed(pts, M) {
+    if (pts.length < 3) return pts;
+    const closed = pts.concat([pts[0]]);
+    const cum = [0];
+    for (let i = 1; i < closed.length; i++) {
+      cum.push(cum[i - 1] + Math.hypot(closed[i][0] - closed[i - 1][0], closed[i][1] - closed[i - 1][1]));
+    }
+    const total = cum[cum.length - 1] || 1;
+    const out = [];
+    let j = 0;
+    for (let k = 0; k < M; k++) {
+      const target = (k / M) * total;
+      while (j < cum.length - 2 && cum[j + 1] < target) j++;
+      const seg = Math.max(1e-9, cum[j + 1] - cum[j]);
+      const f = (target - cum[j]) / seg;
+      out.push([
+        closed[j][0] + f * (closed[j + 1][0] - closed[j][0]),
+        closed[j][1] + f * (closed[j + 1][1] - closed[j][1]),
+      ]);
+    }
+    return out;
+  }
+
+  function computeDFT(pts) {
+    const N = pts.length;
+    const out = [];
+    const half = Math.floor(N / 2);
+    totalEnergy = 0;
+    for (let k = -half; k < N - half; k++) {
+      let re = 0, im = 0;
+      const wBase = (-2 * Math.PI * k) / N;
+      for (let n = 0; n < N; n++) {
+        const phi = wBase * n;
+        const c = Math.cos(phi), s = Math.sin(phi);
+        const x = pts[n][0], y = pts[n][1];
+        re += x * c - y * s;
+        im += x * s + y * c;
+      }
+      re /= N; im /= N;
+      const amp = Math.hypot(re, im);
+      if (k !== 0) totalEnergy += amp * amp;
+      out.push({ freq: k, re, im, amp, phase: Math.atan2(im, re) });
+    }
+    // Keep DC term first, then sort remaining epicycles by descending amplitude!
+    const dc = out.find((c) => c.freq === 0);
+    const rest = out.filter((c) => c.freq !== 0).sort((a, b) => b.amp - a.amp);
+    coeffs = [dc, ...rest];
+    tracePts = [];
+    t = 0;
+    updateEnergyReadout();
+  }
+
+  function updateEnergyReadout() {
+    let kept = 0;
+    const lim = Math.min(K, coeffs.length - 1);
+    for (let i = 1; i <= lim; i++) kept += coeffs[i].amp * coeffs[i].amp;
+    const pct = totalEnergy > 1e-9 ? (100 * kept) / totalEnergy : 100;
+    document.getElementById('stEng').textContent = Math.min(100, pct).toFixed(2) + '%';
+  }
+
+  function loadPreset(kind) {
+    ['pStar', 'pHeart', 'pPi', 'pLemn'].forEach((id) => {
+      document.getElementById(id).classList.toggle('active', id.toLowerCase().slice(1) === kind);
+    });
+    let pts = [];
+    if (kind === 'star') {
+      for (let i = 0; i < 10; i++) {
+        const ang = (i * Math.PI) / 5 - Math.PI / 2;
+        const r = i % 2 === 0 ? 115 : 46;
+        pts.push([Math.cos(ang) * r, Math.sin(ang) * r]);
+      }
+      pts = resampleClosed(pts, 128);
+    } else if (kind === 'heart') {
+      for (let i = 0; i < 128; i++) {
+        const a = (2 * Math.PI * i) / 128;
+        const x = 16 * Math.pow(Math.sin(a), 3) * 6.8;
+        const y = -(13 * Math.cos(a) - 5 * Math.cos(2 * a) - 2 * Math.cos(3 * a) - Math.cos(4 * a)) * 6.8;
+        pts.push([x, y]);
+      }
+    } else if (kind === 'pi') {
+      // Crisp hand-outlined Greek Pi closed polygon!
+      const poly = [
+        [-105, -75], [105, -75], [105, -48], [52, -48],
+        [52, 65], [75, 80], [68, 98], [32, 92], [22, 62],
+        [22, -48], [-25, -48], [-25, 68], [-45, 96], [-72, 92],
+        [-54, 58], [-54, -48], [-105, -48]
+      ];
+      pts = resampleClosed(poly, 140);
+    } else {
+      // Lemniscate of Bernoulli infinity figure-8
+      for (let i = 0; i < 128; i++) {
+        const a = (2 * Math.PI * i) / 128;
+        const den = 1 + Math.sin(a) * Math.sin(a);
+        pts.push([(165 * Math.cos(a)) / den, (165 * Math.sin(a) * Math.cos(a)) / den]);
+      }
+    }
+    document.getElementById('stMode').textContent = 'Tracing Preset (Drag anywhere on canvas to draw your own!)';
+    computeDFT(pts);
+  }
+
+  function draw() {
+    const dark = !window.matchMedia('(prefers-color-scheme: light)').matches;
+    ctx.fillStyle = dark ? '#050812' : '#f1f5f9';
+    ctx.fillRect(0, 0, W, H);
+
+    if (drawing) {
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      rawStroke.forEach(([x, y], i) => {
+        if (i === 0) ctx.moveTo(CX + x, CY + y); else ctx.lineTo(CX + x, CY + y);
+      });
+      ctx.stroke();
+      return;
+    }
+
+    if (!coeffs.length) return;
+    let x = CX + coeffs[0].re;
+    let y = CY + coeffs[0].im;
+    const lim = Math.min(K, coeffs.length - 1);
+
+    for (let i = 1; i <= lim; i++) {
+      const c = coeffs[i];
+      const ang = c.phase + 2 * Math.PI * c.freq * t;
+      const nx = x + c.amp * Math.cos(ang);
+      const ny = y + c.amp * Math.sin(ang);
+      if (showCircles && c.amp > 1.2) {
+        ctx.strokeStyle = dark ? 'rgba(56,189,248,0.22)' : 'rgba(2,132,199,0.20)';
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(x, y, c.amp, 0, Math.PI * 2); ctx.stroke();
+      }
+      ctx.strokeStyle = dark ? 'rgba(251,191,36,0.58)' : 'rgba(217,119,6,0.58)';
+      ctx.lineWidth = i < 6 ? 1.5 : 1.0;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(nx, ny); ctx.stroke();
+      x = nx; y = ny;
+    }
+
+    tracePts.push([x, y]);
+    if (tracePts.length > 420) tracePts.shift();
+
+    // Glowing reconstructed curve
+    if (tracePts.length > 1) {
+      ctx.lineWidth = 2.5;
+      for (let i = 1; i < tracePts.length; i++) {
+        const a = i / tracePts.length;
+        ctx.strokeStyle = dark
+          ? `rgba(52, 211, 153, ${(0.14 + 0.86 * a).toFixed(2)})`
+          : `rgba(5, 150, 105, ${(0.18 + 0.82 * a).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.moveTo(tracePts[i - 1][0], tracePts[i - 1][1]);
+        ctx.lineTo(tracePts[i][0], tracePts[i][1]);
+        ctx.stroke();
+      }
+    }
+
+    // Pen tip glow
+    ctx.fillStyle = '#fb7185';
+    ctx.beginPath(); ctx.arc(x, y, 4.2, 0, Math.PI * 2); ctx.fill();
+  }
+
+  function pointerXY(e) {
+    const r = cv.getBoundingClientRect();
+    return [((e.clientX - r.left) / r.width) * W - CX, ((e.clientY - r.top) / r.height) * H - CY];
+  }
+
+  cv.addEventListener('pointerdown', (e) => {
+    drawing = true;
+    rawStroke = [pointerXY(e)];
+    ['pStar', 'pHeart', 'pPi', 'pLemn'].forEach((id) => document.getElementById(id).classList.remove('active'));
+    document.getElementById('stMode').textContent = 'Drawing freehand curve...';
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!drawing) return;
+    const pt = pointerXY(e);
+    const last = rawStroke[rawStroke.length - 1];
+    if (Math.hypot(pt[0] - last[0], pt[1] - last[1]) > 3) rawStroke.push(pt);
+    draw();
+  });
+  window.addEventListener('pointerup', () => {
+    if (!drawing) return;
+    drawing = false;
+    if (rawStroke.length >= 6) {
+      const resampled = resampleClosed(rawStroke, 140);
+      document.getElementById('stMode').textContent = `Custom Freehand Sketch (${rawStroke.length} pts -> DFT Epicycles!)`;
+      computeDFT(resampled);
+    }
+  });
+
+  document.getElementById('pStar').onclick = () => loadPreset('star');
+  document.getElementById('pHeart').onclick = () => loadPreset('heart');
+  document.getElementById('pPi').onclick = () => loadPreset('pi');
+  document.getElementById('pLemn').onclick = () => loadPreset('lemn');
+  document.getElementById('btnCircles').onclick = (e) => { showCircles = !showCircles; e.target.classList.toggle('active', showCircles); };
+  document.getElementById('kSlider').oninput = (e) => {
+    K = parseInt(e.target.value, 10);
+    document.getElementById('kVal').textContent = K;
+    tracePts = [];
+    updateEnergyReadout();
+  };
+  document.getElementById('sSlider').oninput = (e) => {
+    speed = parseFloat(e.target.value);
+    document.getElementById('sVal').textContent = speed.toFixed(1) + 'x';
+  };
+
+  const io = new IntersectionObserver((entries) => { visible = entries[0].isIntersecting; }, { threshold: 0.05 });
+  io.observe(cv);
+
+  loadPreset('star');
+  function tick() {
+    if (visible && !drawing) {
+      t = (t + 0.004 * speed) % 1.0;
+      draw();
+    }
+    requestAnimationFrame(tick);
+  }
+  tick();
+})();
+</script>
+</body>
+</html>

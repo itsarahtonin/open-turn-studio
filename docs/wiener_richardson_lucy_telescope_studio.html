@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act MLX (1,060) — Telescope Richardson–Lucy Deconvolution Studio</title>
+<style>
+  :root {
+    --bg: #080c15;
+    --panel: #131b2b;
+    --border: #2a3752;
+    --ink: #eef4ff;
+    --muted: #93a4c3;
+    --gold: #f5bf4f;
+    --cyan: #48d6ce;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at top, #17233a 0%, var(--bg) 72%);
+    color: var(--ink);
+    padding: 20px;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 1.5rem; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 0.9rem; margin-bottom: 16px; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+    margin-bottom: 16px;
+  }
+  .trio { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+  @media (max-width: 780px) { .trio { grid-template-columns: 1fr; } }
+  .frame { text-align: center; }
+  .frame h3 { margin: 0 0 8px; font-size: 0.92rem; color: var(--cyan); }
+  canvas {
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: 10px;
+    border: 1px solid #2e3e5d;
+    image-rendering: pixelated;
+    display: block;
+  }
+  .controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-top: 14px; align-items: end; }
+  @media (max-width: 760px) { .controls { grid-template-columns: 1fr; } }
+  label { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); margin-bottom: 4px; }
+  label strong { color: var(--ink); }
+  input[type="range"] { width: 100%; accent-color: var(--gold); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  button {
+    background: #1d283d;
+    color: var(--ink);
+    border: 1px solid #394d72;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+  button.primary { background: var(--gold); color: #111622; font-weight: 700; border-color: var(--gold); }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+  @media (max-width: 720px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stat { background: #0d1320; border: 1px solid #24314a; border-radius: 10px; padding: 10px; }
+  .stat .k { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .stat .v { font-size: 1rem; font-weight: 700; color: var(--cyan); margin-top: 2px; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act MLX (1,060) — Telescope Optics Richardson–Lucy Deconvolution Studio</h1>
+  <div class="sub">Poisson Maximum-Likelihood EM deconvolution resolving an optically blurred close binary star &amp; ringed nebula with exact photon-flux conservation!</div>
+
+  <div class="card">
+    <div class="trio">
+      <div class="frame"><h3>1. Ground Truth Sky</h3><canvas id="cTruth" width="56" height="56"></canvas></div>
+      <div class="frame"><h3>2. Blurred Telescope Frame</h3><canvas id="cBlur" width="56" height="56"></canvas></div>
+      <div class="frame"><h3>3. Richardson–Lucy Restored</h3><canvas id="cRest" width="56" height="56"></canvas></div>
+    </div>
+
+    <div class="controls">
+      <div>
+        <label><span>Telescope PSF Blur &sigma; (px)</span><strong id="sigVal">1.9</strong></label>
+        <input id="sigS" type="range" min="1.0" max="2.8" step="0.1" value="1.9" />
+      </div>
+      <div>
+        <label><span>Richardson–Lucy EM Iterations</span><strong id="itVal">25</strong></label>
+        <input id="itS" type="range" min="0" max="60" step="1" value="25" />
+      </div>
+      <div class="row">
+        <button id="step5Btn" class="primary">+5 EM Steps</button>
+        <button id="reNoiseBtn">New Photon Noise</button>
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="k">Blurred PSNR</div><div class="v" id="bPsnr">0.0 dB</div></div>
+      <div class="stat"><div class="k">Restored PSNR</div><div class="v" id="rPsnr">0.0 dB</div></div>
+      <div class="stat"><div class="k">PSNR Improvement</div><div class="v" id="gPsnr" style="color:#f5bf4f;">+0.0 dB</div></div>
+      <div class="stat"><div class="k">Photon Flux Conserved</div><div class="v" id="fluxStat">100.000%</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const N = 56, SIZE = N * N;
+const cTruth = document.getElementById("cTruth").getContext("2d");
+const cBlur = document.getElementById("cBlur").getContext("2d");
+const cRest = document.getElementById("cRest").getContext("2d");
+const sigS = document.getElementById("sigS");
+const itS = document.getElementById("itS");
+
+const truth = new Float64Array(SIZE);
+for (let y = 0; y < N; y++) {
+  for (let x = 0; x < N; x++) {
+    let v = 0.02;
+    v += 1.0 * Math.exp(-((x - 18) ** 2 + (y - 20) ** 2) / 1.3);
+    v += 0.92 * Math.exp(-((x - 23) ** 2 + (y - 20) ** 2) / 1.3);
+    const rad = Math.hypot(x - 37, y - 36);
+    v += 0.72 * Math.exp(-((rad - 7.2) ** 2) / 1.5);
+    v += 0.85 * Math.exp(-(rad * rad) / 3.0);
+    truth[y * N + x] = v;
+  }
+}
+
+let noiseSeed = 1060;
+function makeKernel1D(sigma) {
+  const rad = Math.ceil(sigma * 3);
+  const k = [];
+  let sum = 0;
+  for (let i = -rad; i <= rad; i++) {
+    const val = Math.exp(-(i * i) / (2 * sigma * sigma));
+    k.push(val);
+    sum += val;
+  }
+  return { k: k.map((x) => x / sum), rad };
+}
+
+function convolveSep(img, kern) {
+  const { k, rad } = kern;
+  const tmp = new Float64Array(SIZE);
+  const out = new Float64Array(SIZE);
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      let s = 0;
+      for (let d = -rad; d <= rad; d++) {
+        const xx = (x + d + N) % N;
+        s += img[y * N + xx] * k[d + rad];
+      }
+      tmp[y * N + x] = s;
+    }
+  }
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      let s = 0;
+      for (let d = -rad; d <= rad; d++) {
+        const yy = (y + d + N) % N;
+        s += tmp[yy * N + x] * k[d + rad];
+      }
+      out[y * N + x] = s;
+    }
+  }
+  return out;
+}
+
+function psnr(ref, est) {
+  let mse = 0;
+  for (let i = 0; i < SIZE; i++) { const d = ref[i] - est[i]; mse += d * d; }
+  mse /= SIZE;
+  return 10 * Math.log10(1.0 / Math.max(mse, 1e-12));
+}
+
+function drawImg(ctx, arr) {
+  const im = ctx.createImageData(N, N);
+  const d = im.data;
+  for (let i = 0; i < SIZE; i++) {
+    const u = Math.max(0, Math.min(1, Math.pow(arr[i] / 1.05, 0.72)));
+    const p = i * 4;
+    d[p] = Math.round(12 + 243 * Math.pow(u, 0.9));
+    d[p + 1] = Math.round(16 + 205 * Math.pow(u, 1.15));
+    d[p + 2] = Math.round(32 + 220 * Math.pow(u, 0.65));
+    d[p + 3] = 255;
+  }
+  ctx.putImageData(im, 0, 0);
+}
+
+function runAll() {
+  const sigma = Number(sigS.value);
+  const iters = Number(itS.value);
+  document.getElementById("sigVal").textContent = sigma.toFixed(1);
+  document.getElementById("itVal").textContent = String(iters);
+
+  const kern = makeKernel1D(sigma);
+  const cleanBlur = convolveSep(truth, kern);
+  const obs = new Float64Array(SIZE);
+  let s = noiseSeed;
+  const rand = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+  let flux0 = 0;
+  for (let i = 0; i < SIZE; i++) {
+    const n = (rand() + rand() - 1) * 0.005;
+    obs[i] = Math.max(1e-4, cleanBlur[i] + n);
+    flux0 += obs[i];
+  }
+
+  let est = new Float64Array(obs);
+  for (let it = 0; it < iters; it++) {
+    const pred = convolveSep(est, kern);
+    const ratio = new Float64Array(SIZE);
+    for (let i = 0; i < SIZE; i++) ratio[i] = obs[i] / Math.max(1e-8, pred[i]);
+    const corr = convolveSep(ratio, kern);
+    for (let i = 0; i < SIZE; i++) est[i] = Math.max(0, est[i] * corr[i]);
+  }
+  let flux1 = 0;
+  for (let i = 0; i < SIZE; i++) flux1 += est[i];
+
+  drawImg(cTruth, truth);
+  drawImg(cBlur, obs);
+  drawImg(cRest, est);
+
+  const pb = psnr(truth, obs), pr = psnr(truth, est);
+  document.getElementById("bPsnr").textContent = pb.toFixed(2) + " dB";
+  document.getElementById("rPsnr").textContent = pr.toFixed(2) + " dB";
+  document.getElementById("gPsnr").textContent = (pr - pb >= 0 ? "+" : "") + (pr - pb).toFixed(2) + " dB";
+  document.getElementById("fluxStat").textContent = ((100 * flux1) / flux0).toFixed(3) + "%";
+}
+
+sigS.addEventListener("input", runAll);
+itS.addEventListener("input", runAll);
+document.getElementById("step5Btn").addEventListener("click", () => {
+  itS.value = String(Math.min(60, Number(itS.value) + 5));
+  runAll();
+});
+document.getElementById("reNoiseBtn").addEventListener("click", () => {
+  noiseSeed += 137;
+  runAll();
+});
+
+runAll();
+</script>
+</body>
+</html>

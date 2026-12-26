@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Act CXCVIII — 3D Strange Attractor &amp; Butterfly-Effect Gallery</title>
+<style>
+  :root {
+    --bg: #070b16; --panel: #10172a; --border: #233154;
+    --text: #e6eefc; --muted: #8fa3c6; --accent: #38bdf8;
+    --gold: #fbbf24; --coral: #fb7185;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f3f6fb; --panel: #ffffff; --border: #d5dfee;
+      --text: #0f172a; --muted: #475569; --accent: #0284c7;
+      --gold: #d97706; --coral: #e11d48;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 10px 12px; max-width: 900px; margin: 0 auto;
+    content-visibility: auto;
+  }
+  .hdr { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  h1 { font-size: 15px; font-weight: 700; }
+  .sub { font-size: 11.5px; color: var(--muted); }
+  .wrap { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 8px; }
+  canvas { width: 100%; height: 295px; display: block; border-radius: 6px; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .controls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    margin-top: 8px; padding: 7px 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  }
+  button {
+    background: transparent; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 9px; font-size: 11.5px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  .stats {
+    display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .stats b { color: var(--text); font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="hdr">
+  <h1>Act CXCVIII — 3D Strange Attractor &amp; Butterfly-Effect Gallery</h1>
+  <div class="sub">Drag to orbit in 3D &middot; RK4 twin trajectories start separated by <em>&delta;<sub>0</sub> = 10<sup>&minus;4</sup></em></div>
+</div>
+
+<div class="wrap">
+  <canvas id="cv" width="840" height="295"></canvas>
+</div>
+
+<div class="controls">
+  <button id="bLorenz" class="active">Lorenz Butterfly</button>
+  <button id="bRossler">R&ouml;ssler Ribbon</button>
+  <button id="bAizawa">Aizawa Sphere</button>
+  <button id="bThomas">Thomas Cyclical</button>
+  <button id="btnSpin" class="active">Auto-Orbit</button>
+  <button id="btnTwin">Re-Sync Twins (&delta;<sub>0</sub>=10<sup>&minus;4</sup>)</button>
+</div>
+
+<div class="stats">
+  <span>Attractor: <b id="stName">Lorenz (&sigma;=10, &rho;=28, &beta;=8/3)</b></span>
+  <span>Twin Separation |&Delta;r|: <b id="stSep">0.0001</b></span>
+  <span>Growth Ratio: <b id="stRatio">1.0x</b></span>
+  <span>Elapsed <em>t</em>: <b id="stTime">0.00</b></span>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+
+  const PRESETS = {
+    lorenz: {
+      label: 'Lorenz (\u03C3=10, \u03C1=28, \u03B2=8/3)',
+      dt: 0.007, stepsPerFrame: 4, scale: 6.2, center: [0, 0, 25],
+      init: [1.0, 1.0, 1.0], eps: 1e-4,
+      deriv: ([x, y, z]) => [10 * (y - x), x * (28 - z) - y, x * y - (8 / 3) * z]
+    },
+    rossler: {
+      label: 'R\u00F6ssler (a=0.2, b=0.2, c=5.7)',
+      dt: 0.035, stepsPerFrame: 4, scale: 11.2, center: [0, 0, 5],
+      init: [0.1, 0.1, 0.1], eps: 1e-4,
+      deriv: ([x, y, z]) => [-y - z, x + 0.2 * y, 0.2 + z * (x - 5.7)]
+    },
+    aizawa: {
+      label: 'Aizawa Torus-Sphere (a=0.95, b=0.7, e=0.25)',
+      dt: 0.015, stepsPerFrame: 4, scale: 82.0, center: [0, 0, 0.2],
+      init: [0.1, 0.0, 0.0], eps: 1e-4,
+      deriv: ([x, y, z]) => [
+        (z - 0.7) * x - 3.5 * y,
+        3.5 * x + (z - 0.7) * y,
+        0.6 + 0.95 * z - (z * z * z) / 3.0 - (x * x + y * y) * (1 + 0.25 * z) + 0.1 * z * x * x * x
+      ]
+    },
+    thomas: {
+      label: 'Thomas Cyclically Symmetric (b=0.19)',
+      dt: 0.08, stepsPerFrame: 4, scale: 34.0, center: [0, 0, 0],
+      init: [1.1, 1.1, -0.01], eps: 1e-4,
+      deriv: ([x, y, z]) => [Math.sin(y) - 0.19 * x, Math.sin(z) - 0.19 * y, Math.sin(x) - 0.19 * z]
+    }
+  };
+
+  let curKey = 'lorenz';
+  let yaw = 0.65, pitch = 0.38;
+  let autoSpin = true;
+  let dragging = false, lastX = 0, lastY = 0;
+  let visible = true;
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  let pA = [0, 0, 0], pB = [0, 0, 0];
+  let trailA = [], trailB = [];
+  let elapsed = 0;
+  const MAX_TRAIL = 1100;
+
+  function rk4(pt, dt, f) {
+    const k1 = f(pt);
+    const k2 = f([pt[0] + 0.5 * dt * k1[0], pt[1] + 0.5 * dt * k1[1], pt[2] + 0.5 * dt * k1[2]]);
+    const k3 = f([pt[0] + 0.5 * dt * k2[0], pt[1] + 0.5 * dt * k2[1], pt[2] + 0.5 * dt * k2[2]]);
+    const k4 = f([pt[0] + dt * k3[0], pt[1] + dt * k3[1], pt[2] + dt * k3[2]]);
+    return [
+      pt[0] + (dt / 6) * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]),
+      pt[1] + (dt / 6) * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1]),
+      pt[2] + (dt / 6) * (k1[2] + 2 * k2[2] + 2 * k3[2] + k4[2]),
+    ];
+  }
+
+  function initAttractor(key) {
+    curKey = key;
+    const cfg = PRESETS[key];
+    // Burn-in onto attractor before splitting twins
+    let s = cfg.init.slice();
+    for (let i = 0; i < 600; i++) s = rk4(s, cfg.dt, cfg.deriv);
+    pA = s.slice();
+    pB = [s[0] + cfg.eps, s[1], s[2]];
+    trailA = [pA.slice()];
+    trailB = [pB.slice()];
+    elapsed = 0;
+    // Pre-populate a short ribbon so the attractor is immediately visible
+    for (let i = 0; i < 160; i++) {
+      pA = rk4(pA, cfg.dt, cfg.deriv);
+      pB = rk4(pB, cfg.dt, cfg.deriv);
+      trailA.push(pA.slice());
+      trailB.push(pB.slice());
+      elapsed += cfg.dt;
+    }
+    document.getElementById('stName').textContent = cfg.label;
+    ['bLorenz', 'bRossler', 'bAizawa', 'bThomas'].forEach((id) => {
+      document.getElementById(id).classList.toggle('active', id.toLowerCase().slice(1) === key);
+    });
+  }
+
+  function project(pt, cfg) {
+    const x = pt[0] - cfg.center[0];
+    const y = pt[1] - cfg.center[1];
+    const z = pt[2] - cfg.center[2];
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const x1 = x * cy - y * sy;
+    const y1 = x * sy + y * cy;
+    const z2 = z * cp - y1 * sp;
+    const y2 = z * sp + y1 * cp;
+    const persp = 460 / (460 + y2 * cfg.scale * 0.28);
+    return [W * 0.5 + x1 * cfg.scale * persp, H * 0.52 - z2 * cfg.scale * persp, y2];
+  }
+
+  function draw() {
+    const dark = !window.matchMedia('(prefers-color-scheme: light)').matches;
+    const cfg = PRESETS[curKey];
+    ctx.fillStyle = dark ? '#050814' : '#f1f5f9';
+    ctx.fillRect(0, 0, W, H);
+
+    // Draw cyan Twin A trail with smooth age fade
+    const nA = trailA.length;
+    ctx.lineWidth = 1.65;
+    for (let i = 1; i < nA; i += 2) {
+      const a = i / nA;
+      const q0 = project(trailA[i - 1], cfg);
+      const q1 = project(trailA[i], cfg);
+      const q2 = i + 1 < nA ? project(trailA[i + 1], cfg) : q1;
+      ctx.strokeStyle = dark
+        ? `rgba(56, 189, 248, ${(0.08 + 0.78 * a * a).toFixed(3)})`
+        : `rgba(2, 132, 199, ${(0.08 + 0.78 * a * a).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.moveTo(q0[0], q0[1]);
+      ctx.lineTo(q1[0], q1[1]);
+      ctx.lineTo(q2[0], q2[1]);
+      ctx.stroke();
+    }
+
+    // Draw coral Twin B trail (only visible as it separates!)
+    const nB = trailB.length;
+    ctx.lineWidth = 1.45;
+    for (let i = Math.max(1, nB - 380); i < nB; i += 2) {
+      const a = (i - Math.max(0, nB - 380)) / 380;
+      const q0 = project(trailB[i - 1], cfg);
+      const q1 = project(trailB[i], cfg);
+      const q2 = i + 1 < nB ? project(trailB[i + 1], cfg) : q1;
+      ctx.strokeStyle = `rgba(251, 113, 133, ${(0.06 + 0.85 * a * a).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.moveTo(q0[0], q0[1]);
+      ctx.lineTo(q1[0], q1[1]);
+      ctx.lineTo(q2[0], q2[1]);
+      ctx.stroke();
+    }
+
+    // Leading heads
+    const hA = project(pA, cfg);
+    const hB = project(pB, cfg);
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath(); ctx.arc(hA[0], hA[1], 4.2, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fb7185';
+    ctx.beginPath(); ctx.arc(hB[0], hB[1], 4.2, 0, Math.PI * 2); ctx.fill();
+
+    // Separation chord
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.65)';
+    ctx.lineWidth = 1.1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath(); ctx.moveTo(hA[0], hA[1]); ctx.lineTo(hB[0], hB[1]); ctx.stroke();
+    ctx.setLineDash([]);
+
+    const sep = Math.hypot(pA[0] - pB[0], pA[1] - pB[1], pA[2] - pB[2]);
+    document.getElementById('stSep').textContent = sep < 0.01 ? sep.toExponential(2) : sep.toFixed(3);
+    const ratio = sep / cfg.eps;
+    document.getElementById('stRatio').textContent = ratio > 1e4 ? ratio.toExponential(1) + 'x' : ratio.toFixed(1) + 'x';
+    document.getElementById('stTime').textContent = elapsed.toFixed(2);
+  }
+
+  cv.addEventListener('pointerdown', (e) => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
+  window.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    yaw += (e.clientX - lastX) * 0.008;
+    pitch = Math.max(-1.4, Math.min(1.4, pitch + (e.clientY - lastY) * 0.008));
+    lastX = e.clientX; lastY = e.clientY;
+  });
+  window.addEventListener('pointerup', () => { dragging = false; });
+
+  document.getElementById('bLorenz').onclick = () => initAttractor('lorenz');
+  document.getElementById('bRossler').onclick = () => initAttractor('rossler');
+  document.getElementById('bAizawa').onclick = () => initAttractor('aizawa');
+  document.getElementById('bThomas').onclick = () => initAttractor('thomas');
+  document.getElementById('btnSpin').onclick = (e) => {
+    autoSpin = !autoSpin;
+    e.target.classList.toggle('active', autoSpin);
+  };
+  document.getElementById('btnTwin').onclick = () => {
+    const cfg = PRESETS[curKey];
+    pB = [pA[0] + cfg.eps, pA[1], pA[2]];
+    trailB = [pB.slice()];
+    elapsed = 0;
+  };
+
+  const io = new IntersectionObserver((entries) => {
+    visible = entries[0].isIntersecting;
+  }, { threshold: 0.05 });
+  io.observe(cv);
+
+  initAttractor('lorenz');
+  function loop() {
+    if (visible) {
+      const cfg = PRESETS[curKey];
+      const steps = reducedMotion ? 1 : cfg.stepsPerFrame;
+      for (let s = 0; s < steps; s++) {
+        pA = rk4(pA, cfg.dt, cfg.deriv);
+        pB = rk4(pB, cfg.dt, cfg.deriv);
+        trailA.push(pA.slice());
+        trailB.push(pB.slice());
+        elapsed += cfg.dt;
+        if (trailA.length > MAX_TRAIL) trailA.shift();
+        if (trailB.length > MAX_TRAIL) trailB.shift();
+      }
+      if (autoSpin && !dragging && !reducedMotion) yaw += 0.0045;
+      draw();
+    }
+    requestAnimationFrame(loop);
+  }
+  loop();
+})();
+</script>
+</body>
+</html>

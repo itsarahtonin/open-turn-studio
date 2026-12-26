@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,344 — Interactive XPBD Cloth & Constraint Physics Studio</title>
+<style>
+  :root {
+    --bg: #0b0e15; --panel: #141b28; --border: #25334a;
+    --text: #e6edf7; --muted: #93a4be; --gold: #f5c542;
+    --cyan: #38bdf8; --mint: #34d399; --rose: #fb7185;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; }
+  .wrap { max-width: 1060px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px; }
+  h1 { font-size: 1.32rem; color: var(--gold); }
+  .sub { font-size: 0.88rem; color: var(--muted); }
+  .bar {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 14px; margin-bottom: 14px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+  }
+  button {
+    background: #1d283b; color: var(--text); border: 1px solid var(--border);
+    padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 0.84rem;
+  }
+  button:hover { border-color: var(--gold); color: var(--gold); }
+  button.active { border-color: var(--rose); color: var(--rose); background: #2c1822; }
+  button.drag-on { border-color: var(--cyan); color: var(--cyan); background: #15293c; }
+  .ctrl { display: flex; align-items: center; gap: 6px; font-size: 0.85rem; }
+  input[type=range] { width: 115px; accent-color: var(--gold); }
+  canvas {
+    width: 100%; height: 550px; display: block; background: #070b12;
+    border: 1px solid var(--border); border-radius: 10px; cursor: grab;
+  }
+  .foot { display: flex; justify-content: space-between; flex-wrap: wrap; margin-top: 10px; font-size: 0.83rem; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,344 — Interactive XPBD Cloth Curtain & Constraint Physics Studio</h1>
+      <div class="sub">24×15 substepped XPBD mesh · Drag fabric directly or switch to Scissors mode to slice constraints live · Color = tensile strain</div>
+    </div>
+    <div class="sub">Zero-Blowup Position-Based Dynamics</div>
+  </header>
+
+  <div class="bar">
+    <button id="btnDrag" class="drag-on">Mode: Grab & Drag</button>
+    <button id="btnCut">Mode: Scissors (Cut)</button>
+    <div class="ctrl">Wind <input id="sWind" type="range" min="0" max="120" value="28"><b id="vWind">28</b></div>
+    <div class="ctrl">Gravity <input id="sGrav" type="range" min="0" max="1600" value="880"><b id="vGrav">880</b></div>
+    <button id="btnUnpin">Drop Middle Pins</button>
+    <button id="btnReset">Reset Curtain</button>
+  </div>
+
+  <canvas id="cv" width="980" height="550"></canvas>
+  <div class="foot">
+    <span id="statusTxt">Constraints active: 0 | Max strain: 0.0%</span>
+    <span>Cyan = Relaxed · Gold = Moderate Tension · Rose = High Tensile Strain</span>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const COLS = 24, ROWS = 15, SPACING = 28;
+let nodes = [], links = [];
+let mode = 'drag';
+let windAmp = 28, gravity = 880;
+let pointerDown = false, grabIdx = -1;
+let mx = 0, my = 0, pmx = 0, pmy = 0;
+let simTime = 0;
+
+function resetCloth() {
+  nodes = []; links = [];
+  const startX = (cv.width - (COLS - 1) * SPACING) / 2;
+  const startY = 42;
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const pinned = r === 0 && (c === 0 || c === 6 || c === 12 || c === 17 || c === COLS - 1);
+      const x = startX + c * SPACING, y = startY + r * SPACING;
+      nodes.push({ x, y, vx: 0, vy: 0, ox: x, oy: y, invM: pinned ? 0 : 1 });
+    }
+  }
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const i = r * COLS + c;
+      if (c + 1 < COLS) links.push({ a: i, b: i + 1, rest: SPACING, alive: true });
+      if (r + 1 < ROWS) links.push({ a: i, b: i + COLS, rest: SPACING, alive: true });
+    }
+  }
+}
+
+function segIntersect(ax, ay, bx, by, cx, cy, dx, dy) {
+  function ccw(p1x, p1y, p2x, p2y, p3x, p3y) {
+    return (p3y - p1y) * (p2x - p1x) > (p2y - p1y) * (p3x - p1x);
+  }
+  return ccw(ax, ay, cx, cy, dx, dy) !== ccw(bx, by, cx, cy, dx, dy) &&
+         ccw(ax, ay, bx, by, cx, cy) !== ccw(ax, ay, bx, by, dx, dy);
+}
+
+function stepPhysics() {
+  const dt = 1 / 60;
+  const sub = 6;
+  const sdt = dt / sub;
+  simTime += dt;
+
+  for (let s = 0; s < sub; s++) {
+    const gust = windAmp * (1.0 + 0.65 * Math.sin(simTime * 2.3) + 0.35 * Math.cos(simTime * 5.1));
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      n.ox = n.x; n.oy = n.y;
+      if (n.invM === 0) continue;
+      if (mode === 'drag' && pointerDown && i === grabIdx) {
+        n.x = mx; n.y = my; n.vx = 0; n.vy = 0;
+        continue;
+      }
+      const wLocal = gust * (0.7 + 0.3 * Math.sin(simTime * 3.1 + n.y * 0.02));
+      n.vx = n.vx * 0.996 + wLocal * 6.0 * sdt;
+      n.vy = n.vy * 0.996 + gravity * sdt;
+      n.x += n.vx * sdt;
+      n.y += n.vy * sdt;
+      if (n.y > cv.height - 10) { n.y = cv.height - 10; n.vy *= -0.15; }
+      if (n.x < 10) n.x = 10;
+      if (n.x > cv.width - 10) n.x = cv.width - 10;
+    }
+
+    for (let it = 0; it < 2; it++) {
+      for (let k = 0; k < links.length; k++) {
+        const l = links[k];
+        if (!l.alive) continue;
+        const a = nodes[l.a], b = nodes[l.b];
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 1e-6) continue;
+        const w = a.invM + b.invM;
+        if (w === 0) continue;
+        const diff = (dist - l.rest) / (dist * w);
+        a.x += dx * diff * a.invM;
+        a.y += dy * diff * a.invM;
+        b.x -= dx * diff * b.invM;
+        b.y -= dy * diff * b.invM;
+      }
+    }
+
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (n.invM === 0 || (mode === 'drag' && pointerDown && i === grabIdx)) continue;
+      n.vx = (n.x - n.ox) / sdt;
+      n.vy = (n.y - n.oy) / sdt;
+    }
+  }
+}
+
+function render() {
+  stepPhysics();
+  ctx.fillStyle = '#070b12';
+  ctx.fillRect(0, 0, cv.width, cv.height);
+
+  let active = 0, maxStrain = 0;
+  ctx.lineWidth = 1.6;
+  for (let k = 0; k < links.length; k++) {
+    const l = links[k];
+    if (!l.alive) continue;
+    active++;
+    const a = nodes[l.a], b = nodes[l.b];
+    const dist = Math.hypot(b.x - a.x, b.y - a.y);
+    const strain = Math.abs(dist - l.rest) / l.rest;
+    if (strain > maxStrain) maxStrain = strain;
+    if (strain > 0.09) ctx.strokeStyle = '#fb7185';
+    else if (strain > 0.03) ctx.strokeStyle = '#f5c542';
+    else ctx.strokeStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    ctx.stroke();
+  }
+
+  for (let i = 0; i < nodes.length; i++) {
+    const n = nodes[i];
+    if (n.invM === 0) {
+      ctx.fillStyle = '#f5c542';
+      ctx.beginPath(); ctx.arc(n.x, n.y, 5, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  document.getElementById('statusTxt').textContent =
+    'Constraints active: ' + active + ' / ' + links.length + ' | Max strain: ' + (maxStrain * 100).toFixed(2) + '%';
+  requestAnimationFrame(render);
+}
+
+function getPos(e) {
+  const r = cv.getBoundingClientRect();
+  return [(e.clientX - r.left) * (cv.width / r.width), (e.clientY - r.top) * (cv.height / r.height)];
+}
+
+cv.addEventListener('mousedown', (e) => {
+  pointerDown = true;
+  [mx, my] = getPos(e);
+  pmx = mx; pmy = my;
+  if (mode === 'drag') {
+    let bestD = 26, bestI = -1;
+    for (let i = 0; i < nodes.length; i++) {
+      if (nodes[i].invM === 0) continue;
+      const d = Math.hypot(nodes[i].x - mx, nodes[i].y - my);
+      if (d < bestD) { bestD = d; bestI = i; }
+    }
+    grabIdx = bestI;
+  }
+});
+cv.addEventListener('mousemove', (e) => {
+  [mx, my] = getPos(e);
+  if (pointerDown && mode === 'cut') {
+    for (let k = 0; k < links.length; k++) {
+      const l = links[k];
+      if (!l.alive) continue;
+      const a = nodes[l.a], b = nodes[l.b];
+      if (segIntersect(pmx, pmy, mx, my, a.x, a.y, b.x, b.y)) l.alive = false;
+    }
+  }
+  pmx = mx; pmy = my;
+});
+window.addEventListener('mouseup', () => { pointerDown = false; grabIdx = -1; });
+
+document.getElementById('btnDrag').addEventListener('click', () => {
+  mode = 'drag';
+  document.getElementById('btnDrag').classList.add('drag-on');
+  document.getElementById('btnCut').classList.remove('active');
+  cv.style.cursor = 'grab';
+});
+document.getElementById('btnCut').addEventListener('click', () => {
+  mode = 'cut';
+  document.getElementById('btnCut').classList.add('active');
+  document.getElementById('btnDrag').classList.remove('drag-on');
+  cv.style.cursor = 'crosshair';
+});
+document.getElementById('sWind').addEventListener('input', (e) => {
+  windAmp = parseFloat(e.target.value);
+  document.getElementById('vWind').textContent = String(windAmp);
+});
+document.getElementById('sGrav').addEventListener('input', (e) => {
+  gravity = parseFloat(e.target.value);
+  document.getElementById('vGrav').textContent = String(gravity);
+});
+document.getElementById('btnUnpin').addEventListener('click', () => {
+  for (let c = 1; c < COLS - 1; c++) nodes[c].invM = 1;
+});
+document.getElementById('btnReset').addEventListener('click', resetCloth);
+
+resetCloth();
+requestAnimationFrame(render);
+</script>
+</body>
+</html>

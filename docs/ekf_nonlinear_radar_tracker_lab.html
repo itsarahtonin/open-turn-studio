@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 847 — Nonlinear Polar-Radar Extended Kalman Filter (EKF) Studio</title>
+<style>
+  :root { --bg:#050912; --panel:#0f172a; --ink:#e2e8f0; --muted:#94a3b8; --cyan:#38bdf8; --gold:#fbbf24; --green:#34d399; --rose:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; padding:18px; }
+  h1 { margin:0 0 4px; font-size:1.3rem; color:var(--cyan); }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .grid { display:grid; grid-template-columns:1fr 310px; gap:14px; max-width:1120px; }
+  .card { background:var(--panel); border:1px solid #1e293b; border-radius:12px; padding:14px; }
+  canvas { display:block; width:100%; border-radius:8px; background:radial-gradient(circle at 8% 92%, #0e1c2e 0%, #04070f 75%); border:1px solid #1e293b; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:8px 0; font-size:0.82rem; }
+  input[type=range] { width:135px; accent-color:var(--cyan); }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:10px 0; }
+  button { background:#1e293b; color:var(--ink); border:1px solid #334155; border-radius:8px; padding:8px; font-size:0.8rem; font-weight:700; cursor:pointer; }
+  button.primary { background:#0284c7; border-color:#38bdf8; color:#fff; }
+  .stats { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }
+  .stat { background:#080e1c; border:1px solid #1e293b; border-radius:8px; padding:8px; }
+  .stat .k { color:var(--muted); font-size:0.68rem; text-transform:uppercase; }
+  .stat .v { font-size:0.96rem; font-weight:800; margin-top:2px; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<h1>Act DCCCXLVII (847) — Nonlinear Polar-Radar Extended Kalman Filter (EKF)</h1>
+<div class="sub">Tracks a projectile under gravity + quadratic aerodynamic drag observed ONLY via noisy polar radar <code>(r, θ)</code> from the origin! Live <b>Joseph-form EKF</b> shrinks <code>2σ</code> covariance ellipses and infers hidden velocity <code>(vₓ, vᵧ)</code>.</div>
+
+<div class="grid">
+  <div class="card"><canvas id="cv" width="750" height="490"></canvas></div>
+  <div class="card">
+    <div class="row"><span>Range Noise σ<sub>r</sub></span><input id="sr" type="range" min="0.4" max="5.0" step="0.2" value="2.0"><span id="srV">2.0 m</span></div>
+    <div class="row"><span>Bearing Noise σ<sub>θ</sub></span><input id="st" type="range" min="0.004" max="0.045" step="0.002" value="0.020"><span id="stV">0.020 rad</span></div>
+    <div class="row"><span>Air Drag k</span><input id="dr" type="range" min="0.000" max="0.030" step="0.002" value="0.012"><span id="drV">0.012</span></div>
+    <div class="btns">
+      <button id="btnRun" class="primary">Launch New Radar Track</button>
+      <button id="btnEll">2σ Ellipses: ON</button>
+    </div>
+    <div class="stats">
+      <div class="stat"><div class="k">Raw Radar RMSE</div><div class="v" id="stRaw" style="color:var(--rose)">—</div></div>
+      <div class="stat"><div class="k">EKF Pos RMSE</div><div class="v" id="stEkf" style="color:var(--green)">—</div></div>
+      <div class="stat"><div class="k">Filtering Gain</div><div class="v" id="stGain" style="color:var(--gold)">—</div></div>
+      <div class="stat"><div class="k">Inferred Vel RMSE</div><div class="v" id="stVel" style="color:var(--cyan)">—</div></div>
+    </div>
+    <div style="margin-top:12px;font-size:0.76rem;color:var(--muted);line-height:1.5">
+      <span style="color:#94a3b8">━ Dashed Slate:</span> True Drag Trajectory<br>
+      <span style="color:#fb7185">● Rose Pings:</span> Raw Polar→XY Radar Returns<br>
+      <span style="color:#34d399">━ Emerald Curve:</span> EKF Filtered State Track<br>
+      <span style="color:#38bdf8">◯ Cyan Ellipses:</span> Live 2σ Covariance Contours
+    </div>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+let showEll = true;
+
+const mm = (A, B) => A.map(r => B[0].map((_, j) => r.reduce((s, v, k) => s + v*B[k][j], 0)));
+const mt = A => A[0].map((_, j) => A.map(r => r[j]));
+const inv2 = M => { const d = M[0][0]*M[1][1] - M[0][1]*M[1][0]; return [[M[1][1]/d, -M[0][1]/d], [-M[1][0]/d, M[0][0]/d]]; };
+const randn = () => Math.sqrt(-2*Math.log(Math.max(1e-9, Math.random()))) * Math.cos(2*Math.PI*Math.random());
+const wrap = a => { let x = (a + Math.PI) % (2*Math.PI); if (x < 0) x += 2*Math.PI; return x - Math.PI; };
+
+function fStep(x, dt, k) {
+  const spd = Math.hypot(x[2], x[3]);
+  const ax = -k*spd*x[2], ay = -9.81 - k*spd*x[3];
+  return [x[0]+x[2]*dt+0.5*ax*dt*dt, x[1]+x[3]*dt+0.5*ay*dt*dt, x[2]+ax*dt, x[3]+ay*dt];
+}
+function jacF(x, dt, k) {
+  const vx = x[2], vy = x[3], s = Math.max(1e-9, Math.hypot(vx, vy)), h2 = 0.5*dt*dt;
+  const axx = -k*(s + vx*vx/s), axy = -k*(vx*vy/s), ayy = -k*(s + vy*vy/s);
+  return [[1,0,dt+h2*axx,h2*axy],[0,1,h2*axy,dt+h2*ayy],[0,0,1+dt*axx,dt*axy],[0,0,dt*axy,1+dt*ayy]];
+}
+function jacH(x) {
+  const r2 = Math.max(1e-9, x[0]*x[0]+x[1]*x[1]), r = Math.sqrt(r2);
+  return [[x[0]/r, x[1]/r, 0, 0], [-x[1]/r2, x[0]/r2, 0, 0]];
+}
+
+function simulate() {
+  const sr = +document.getElementById('sr').value, st = +document.getElementById('st').value, k = +document.getElementById('dr').value;
+  document.getElementById('srV').textContent = sr.toFixed(1) + ' m';
+  document.getElementById('stV').textContent = st.toFixed(3) + ' rad';
+  document.getElementById('drV').textContent = k.toFixed(3);
+
+  const dt = 0.06, N = 95, R = [[sr*sr, 0],[0, st*st]];
+  const Q = [[1e-4,0,0,0],[0,1e-4,0,0],[0,0,0.08*dt,0],[0,0,0,0.08*dt]];
+  const I4 = [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]];
+
+  let xt = [10, 8, 48, 44];
+  let xh = [xt[0]+randn()*2.5, xt[1]+randn()*2.5, xt[2]+randn()*4, xt[3]+randn()*4];
+  let P = [[6,0,0,0],[0,6,0,0],[0,0,18,0],[0,0,0,18]];
+
+  const trPts = [], rawPts = [], ekfPts = [], ells = [];
+  let rSq = 0, eSq = 0, vSq = 0;
+
+  for (let i = 0; i < N; i++) {
+    xt = fStep(xt, dt, k);
+    xt[2] += randn()*Math.sqrt(0.08*dt); xt[3] += randn()*Math.sqrt(0.08*dt);
+    if (xt[1] < 0) break;
+
+    const zr = Math.hypot(xt[0], xt[1]) + randn()*sr;
+    const zt = wrap(Math.atan2(xt[1], xt[0]) + randn()*st);
+    const rx = zr*Math.cos(zt), ry = zr*Math.sin(zt);
+
+    const F = jacF(xh, dt, k), xp = fStep(xh, dt, k);
+    const FP = mm(mm(F, P), mt(F));
+    const Pp = FP.map((row, a) => row.map((v, b) => v + Q[a][b]));
+
+    const H = jacH(xp);
+    const inn = [zr - Math.hypot(xp[0], xp[1]), wrap(zt - Math.atan2(xp[1], xp[0]))];
+    const S = mm(mm(H, Pp), mt(H)); S[0][0] += R[0][0]; S[1][1] += R[1][1];
+    const K = mm(mm(Pp, mt(H)), inv2(S));
+    xh = xp.map((v, a) => v + K[a][0]*inn[0] + K[a][1]*inn[1]);
+    const KH = mm(K, H), IKH = I4.map((row, a) => row.map((v, b) => v - KH[a][b]));
+    const P1 = mm(mm(IKH, Pp), mt(IKH)), P2 = mm(mm(K, R), mt(K));
+    P = P1.map((row, a) => row.map((v, b) => 0.5*(v + P2[a][b] + P1[b][a] + P2[b][a])));
+
+    trPts.push([xt[0], xt[1]]); rawPts.push([rx, ry]); ekfPts.push([xh[0], xh[1]]);
+    if (i % 7 === 0) ells.push({x:xh[0], y:xh[1], p00:P[0][0], p01:P[0][1], p11:P[1][1]});
+    rSq += (rx-xt[0])**2 + (ry-xt[1])**2;
+    eSq += (xh[0]-xt[0])**2 + (xh[1]-xt[1])**2;
+    vSq += (xh[2]-xt[2])**2 + (xh[3]-xt[3])**2;
+  }
+
+  const cnt = Math.max(1, trPts.length);
+  const rRms = Math.sqrt(rSq/cnt), eRms = Math.sqrt(eSq/cnt), vRms = Math.sqrt(vSq/cnt);
+  document.getElementById('stRaw').textContent = rRms.toFixed(2) + ' m';
+  document.getElementById('stEkf').textContent = eRms.toFixed(2) + ' m';
+  document.getElementById('stGain').textContent = (rRms/eRms).toFixed(2) + '×';
+  document.getElementById('stVel').textContent = vRms.toFixed(2) + ' m/s';
+
+  // Render
+  const W = cv.width, Hh = cv.height;
+  ctx.clearRect(0, 0, W, Hh);
+  const maxX = Math.max(120, ...trPts.map(p => p[0] + 15)), maxY = Math.max(85, ...trPts.map(p => p[1] + 15));
+  const sc = Math.min((W - 70)/maxX, (Hh - 60)/maxY);
+  const ox = 42, oy = Hh - 34;
+  const tx = x => ox + x*sc, ty = y => oy - y*sc;
+
+  // Radar range rings
+  ctx.strokeStyle = 'rgba(56,189,248,0.12)'; ctx.lineWidth = 1;
+  for (let rr = 30; rr <= 220; rr += 30) {
+    ctx.beginPath(); ctx.arc(ox, oy, rr*sc, -Math.PI/2, 0); ctx.stroke();
+  }
+  ctx.fillStyle = '#38bdf8'; ctx.beginPath(); ctx.arc(ox, oy, 5, 0, Math.PI*2); ctx.fill();
+
+  // Raw pings
+  ctx.fillStyle = 'rgba(251,113,133,0.65)';
+  for (const [x, y] of rawPts) { ctx.beginPath(); ctx.arc(tx(x), ty(y), 2.8, 0, Math.PI*2); ctx.fill(); }
+
+  // 2-sigma covariance ellipses
+  if (showEll) {
+    ctx.strokeStyle = 'rgba(56,189,248,0.75)'; ctx.lineWidth = 1.4;
+    for (const el of ells) {
+      const tr = el.p00 + el.p11, det = Math.max(1e-9, el.p00*el.p11 - el.p01*el.p01);
+      const disc = Math.sqrt(Math.max(0, tr*tr/4 - det));
+      const r1 = 2 * Math.sqrt(Math.max(1e-6, tr/2 + disc)) * sc;
+      const r2 = 2 * Math.sqrt(Math.max(1e-6, tr/2 - disc)) * sc;
+      const ang = 0.5 * Math.atan2(2*el.p01, el.p00 - el.p11);
+      ctx.save(); ctx.translate(tx(el.x), ty(el.y)); ctx.rotate(-ang);
+      ctx.beginPath(); ctx.ellipse(0, 0, r1, r2, 0, 0, Math.PI*2); ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  // True trajectory
+  ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 2; ctx.setLineDash([5, 5]);
+  ctx.beginPath(); trPts.forEach((p, i) => i ? ctx.lineTo(tx(p[0]), ty(p[1])) : ctx.moveTo(tx(p[0]), ty(p[1]))); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // EKF track
+  ctx.strokeStyle = '#34d399'; ctx.lineWidth = 2.8;
+  ctx.beginPath(); ekfPts.forEach((p, i) => i ? ctx.lineTo(tx(p[0]), ty(p[1])) : ctx.moveTo(tx(p[0]), ty(p[1]))); ctx.stroke();
+}
+
+document.getElementById('btnRun').onclick = simulate;
+document.getElementById('btnEll').onclick = e => { showEll = !showEll; e.target.textContent = `2σ Ellipses: ${showEll ? 'ON' : 'OFF'}`; simulate(); };
+for (const id of ['sr','st','dr']) document.getElementById(id).oninput = simulate;
+simulate();
+</script>
+</body>
+</html>

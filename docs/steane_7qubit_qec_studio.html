@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 902 — Steane [[7, 1, 3]] Quantum Error Correction Studio</title>
+<style>
+  :root { --bg: #070b14; --panel: #0f172a; --border: #1e293b; --text: #e2e8f0; --muted: #94a3b8; --cyan: #38bdf8; --emerald: #34d399; --gold: #fbbf24; --rose: #fb7185; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  header { text-align: center; max-width: 960px; }
+  h1 { font-size: 1.42rem; background: linear-gradient(90deg, #38bdf8, #a78bfa, #34d399); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+  .sub { color: var(--muted); font-size: 0.87rem; margin-top: 4px; }
+  .grid { display: grid; grid-template-columns: 490px 410px; gap: 16px; max-width: 920px; width: 100%; }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .card h2 { font-size: 0.9rem; color: var(--cyan); text-transform: uppercase; letter-spacing: 0.08em; }
+  canvas { width: 100%; background: #020617; border: 1px solid #1e293b; border-radius: 10px; display: block; cursor: pointer; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; }
+  button { background: #1e293b; color: var(--text); border: 1px solid #334155; padding: 6px 11px; border-radius: 8px; cursor: pointer; font-size: 0.81rem; font-weight: 600; }
+  button:hover { border-color: var(--cyan); }
+  button.active { background: #0284c7; border-color: #38bdf8; color: #fff; }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .stat { background: #020617; border: 1px solid #1e293b; border-radius: 9px; padding: 9px 10px; }
+  .stat .k { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; }
+  .stat .v { font-size: 0.98rem; font-weight: 700; font-family: Consolas, monospace; margin-top: 2px; }
+  .box { background: #020617; border: 1px solid #1e293b; border-radius: 10px; padding: 11px; font-family: Consolas, monospace; font-size: 0.8rem; line-height: 1.55; }
+  .hint { font-size: 0.78rem; color: var(--muted); line-height: 1.48; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act CMII (902) — Steane [[7, 1, 3]] CSS Quantum Error-Correction Studio</h1>
+  <div class="sub">Exact 128-Amplitude Statevector Engine · Click Any Qubit in the Venn Stabilizer Plaquettes to Inject X / Z / Y Pauli Noise · Heal Without Collapsing |ψ_L⟩!</div>
+</header>
+<div class="grid">
+  <div class="card">
+    <h2>7-Qubit Hamming Stabilizer Plaquettes (Click a Qubit!)</h2>
+    <canvas id="qecCanvas" width="460" height="410"></canvas>
+    <div class="controls">
+      <button id="err-x" class="active">Inject X (Bit-Flip)</button>
+      <button id="err-z">Inject Z (Phase-Flip)</button>
+      <button id="err-y">Inject Y (Both!)</button>
+      <button id="btn-heal" style="background:#059669;border-color:#34d399;color:#fff">Heal via Syndrome</button>
+      <button id="btn-clear">Reset Pure |ψ_L⟩</button>
+    </div>
+  </div>
+  <div class="card">
+    <h2>Live C¹²⁸ Syndrome &amp; Fidelity Telemetry</h2>
+    <div class="stats">
+      <div class="stat"><div class="k">Z-Syndrome (Bit)</div><div class="v" id="st-sz" style="color:#fb7185">000 (0)</div></div>
+      <div class="stat"><div class="k">X-Syndrome (Phase)</div><div class="v" id="st-sx" style="color:#fbbf24">000 (0)</div></div>
+      <div class="stat"><div class="k">Logical Fidelity |⟨ψ|ψ'⟩|²</div><div class="v" id="st-fid" style="color:#34d399">1.000000</div></div>
+      <div class="stat"><div class="k">Hamming Diagnosis</div><div class="v" id="st-diag" style="color:#38bdf8">CLEAN</div></div>
+    </div>
+    <div class="box" id="stab-box"></div>
+    <div class="hint">
+      <strong>How Steane [[7,1,3]] Protects Superpositions:</strong> Measuring the 3 weight-4 <code>Z</code>-plaquettes detects bit flips (<code>X</code>) without ever reading the logical qubit <code>α|0_L⟩ + β|1_L⟩</code>, while the 3 dual <code>X</code>-plaquettes detect phase flips (<code>Z</code>). Notice how the 3 binary syndrome bits literally spell the 1-indexed binary address <code>1..7</code> of the corrupted qubit!
+    </div>
+  </div>
+</div>
+<script>
+(() => {
+  const H_ROWS = [[3, 4, 5, 6], [1, 2, 5, 6], [0, 2, 4, 6]];
+  const H_MASKS = H_ROWS.map(r => r.reduce((m, q) => m | (1 << q), 0));
+
+  // Build exact 128-complex-amplitude |psi_L> = (0.6 - 0.2i)|0_L> + sqrt(0.6)e^{1.13i}|1_L>
+  const cPerp = [];
+  for (let b = 0; b < 8; b++) {
+    let cw = 0;
+    for (let r = 0; r < 3; r++) if (b & (1 << r)) cw ^= H_MASKS[r];
+    cPerp.push(cw);
+  }
+  const amp8 = 1 / Math.sqrt(8);
+  const psi0Re = new Float64Array(128), psi0Im = new Float64Array(128);
+  const aR = 0.6, aI = -0.2;
+  const bR = Math.sqrt(0.6) * Math.cos(1.13), bI = Math.sqrt(0.6) * Math.sin(1.13);
+  cPerp.forEach(cw => {
+    psi0Re[cw] = aR * amp8; psi0Im[cw] = aI * amp8;
+    psi0Re[cw ^ 0x7F] = bR * amp8; psi0Im[cw ^ 0x7F] = bI * amp8;
+  });
+
+  let curRe = psi0Re.slice(), curIm = psi0Im.slice();
+  let errKind = 'X';
+  let injected = new Array(7).fill('');
+
+  function applyX(re, im, mask) {
+    const oR = new Float64Array(128), oI = new Float64Array(128);
+    for (let i = 0; i < 128; i++) { oR[i ^ mask] = re[i]; oI[i ^ mask] = im[i]; }
+    return [oR, oI];
+  }
+  function popcnt(x) { let c = 0; while (x) { x &= x - 1; c++; } return c; }
+  function applyZ(re, im, mask) {
+    const oR = new Float64Array(128), oI = new Float64Array(128);
+    for (let i = 0; i < 128; i++) {
+      const s = (popcnt(i & mask) & 1) ? -1 : 1;
+      oR[i] = s * re[i]; oI[i] = s * im[i];
+    }
+    return [oR, oI];
+  }
+  function applyY(re, im, q) {
+    const bit = 1 << q;
+    const oR = new Float64Array(128), oI = new Float64Array(128);
+    for (let i = 0; i < 128; i++) {
+      // Y|0> = i|1>, Y|1> = -i|0>
+      const s = (i & bit) ? -1 : 1;
+      oR[i ^ bit] = -s * im[i];
+      oI[i ^ bit] = s * re[i];
+    }
+    return [oR, oI];
+  }
+  function innerReal(r1, i1, r2, i2) {
+    let r = 0, im = 0;
+    for (let k = 0; k < 128; k++) { r += r1[k] * r2[k] + i1[k] * i2[k]; im += r1[k] * i2[k] - i1[k] * r2[k]; }
+    return [r, im];
+  }
+
+  // Classic 3-circle Venn geometry for 7 qubits (1..7 mapped to non-empty Venn regions!)
+  // Circle 0 (bit 4 -> q 3,4,5,6): Top; Circle 1 (bit 2 -> q 1,2,5,6): Bottom-Left; Circle 2 (bit 1 -> q 0,2,4,6): Bottom-Right
+  const CIRCS = [
+    { x: 230, y: 155, r: 112, col: '#38bdf8', lbl: 'P₄ (4,5,6,7)' },
+    { x: 162, y: 262, r: 112, col: '#a78bfa', lbl: 'P₂ (2,3,6,7)' },
+    { x: 298, y: 262, r: 112, col: '#34d399', lbl: 'P₁ (1,3,5,7)' }
+  ];
+  const QPOS = [
+    [340, 290], // q0 (1 = 001): C2 only
+    [120, 290], // q1 (2 = 010): C1 only
+    [230, 308], // q2 (3 = 011): C1 & C2
+    [230, 102], // q3 (4 = 100): C0 only
+    [292, 194], // q4 (5 = 101): C0 & C2
+    [168, 194], // q5 (6 = 110): C0 & C1
+    [230, 224]  // q6 (7 = 111): ALL THREE
+  ];
+
+  const canvas = document.getElementById('qecCanvas');
+  const ctx = canvas.getContext('2d');
+
+  function measureSyndromes() {
+    let sz = 0, sx = 0;
+    const zVals = [], xVals = [];
+    for (let r = 0; r < 3; r++) {
+      const [zR, zI] = applyZ(curRe, curIm, H_MASKS[r]);
+      const [xR, xI] = applyX(curRe, curIm, H_MASKS[r]);
+      const ez = innerReal(curRe, curIm, zR, zI)[0];
+      const ex = innerReal(curRe, curIm, xR, xI)[0];
+      zVals.push(ez); xVals.push(ex);
+      if (ez < 0) sz |= (1 << (2 - r));
+      if (ex < 0) sx |= (1 << (2 - r));
+    }
+    return { sz, sx, zVals, xVals };
+  }
+
+  function render() {
+    const W = canvas.width, H = canvas.height;
+    ctx.fillStyle = '#020617'; ctx.fillRect(0, 0, W, H);
+    const { sz, sx, zVals, xVals } = measureSyndromes();
+
+    // Draw 3 Venn stabilizer circles
+    CIRCS.forEach((c, r) => {
+      const zTrig = zVals[r] < 0, xTrig = xVals[r] < 0;
+      ctx.beginPath(); ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2);
+      ctx.fillStyle = (zTrig || xTrig) ? 'rgba(251,113,133,0.16)' : 'rgba(56,189,248,0.06)';
+      ctx.fill();
+      ctx.strokeStyle = zTrig && xTrig ? '#f43f5e' : (zTrig ? '#fb7185' : (xTrig ? '#fbbf24' : c.col));
+      ctx.lineWidth = (zTrig || xTrig) ? 3.2 : 1.6;
+      ctx.stroke();
+      ctx.fillStyle = '#94a3b8'; ctx.font = '11px Consolas';
+      ctx.fillText(c.lbl, c.x - 38, r === 0 ? c.y - c.r - 8 : c.y + c.r + 18);
+    });
+
+    // Draw 7 qubits
+    QPOS.forEach(([x, y], q) => {
+      const tag = injected[q];
+      ctx.beginPath(); ctx.arc(x, y, 20, 0, Math.PI * 2);
+      ctx.fillStyle = tag === 'X' ? '#fb7185' : (tag === 'Z' ? '#fbbf24' : (tag === 'Y' ? '#e879f9' : '#0f172a'));
+      ctx.fill();
+      ctx.strokeStyle = tag ? '#fff' : '#38bdf8'; ctx.lineWidth = 2.2; ctx.stroke();
+      ctx.fillStyle = tag ? '#020617' : '#f8fafc'; ctx.font = 'bold 12px Consolas';
+      ctx.fillText(`q${q + 1}`, x - 7, y + (tag ? -2 : 4));
+      if (tag) { ctx.font = 'bold 11px Consolas'; ctx.fillText(tag, x - 3.5, y + 12); }
+    });
+
+    const [ir, ii] = innerReal(psi0Re, psi0Im, curRe, curIm);
+    const fid = ir * ir + ii * ii;
+    const b3 = v => v.toString(2).padStart(3, '0');
+    document.getElementById('st-sz').textContent = `${b3(sz)} (${sz})`;
+    document.getElementById('st-sx').textContent = `${b3(sx)} (${sx})`;
+    document.getElementById('st-fid').textContent = fid.toFixed(6);
+    document.getElementById('st-fid').style.color = fid > 0.999 ? '#34d399' : '#fb7185';
+    let diag = 'CLEAN';
+    if (sz && sx && sz === sx) diag = `Y on q${sz}`;
+    else if (sz && sx) diag = `X(q${sz}) + Z(q${sx})`;
+    else if (sz) diag = `X on q${sz}`;
+    else if (sx) diag = `Z on q${sx}`;
+    document.getElementById('st-diag').textContent = diag;
+
+    document.getElementById('stab-box').innerHTML =
+      `Z-Stabilizers (detect X): [ ${zVals.map(v => v > 0 ? '<span style="color:#34d399">+1</span>' : '<span style="color:#fb7185">-1</span>').join(' , ')} ]<br>` +
+      `X-Stabilizers (detect Z): [ ${xVals.map(v => v > 0 ? '<span style="color:#34d399">+1</span>' : '<span style="color:#fbbf24">-1</span>').join(' , ')} ]<br>` +
+      `Logical |ψ_L⟩ = (0.6-0.2i)|0_L⟩ + √0.6·e^{1.13i}|1_L⟩ (128 amps)`;
+  }
+
+  canvas.addEventListener('click', e => {
+    const r = canvas.getBoundingClientRect();
+    const x = (e.clientX - r.left) * (canvas.width / r.width);
+    const y = (e.clientY - r.top) * (canvas.height / r.height);
+    for (let q = 0; q < 7; q++) {
+      if (Math.hypot(QPOS[q][0] - x, QPOS[q][1] - y) <= 24) {
+        if (errKind === 'X') [curRe, curIm] = applyX(curRe, curIm, 1 << q);
+        else if (errKind === 'Z') [curRe, curIm] = applyZ(curRe, curIm, 1 << q);
+        else [curRe, curIm] = applyY(curRe, curIm, q);
+        injected[q] = injected[q] === errKind ? '' : errKind;
+        render(); return;
+      }
+    }
+  });
+
+  ['x', 'z', 'y'].forEach(k => {
+    document.getElementById('err-' + k).addEventListener('click', () => {
+      errKind = k.toUpperCase();
+      ['x', 'z', 'y'].forEach(o => document.getElementById('err-' + o).classList.toggle('active', o === k));
+    });
+  });
+  document.getElementById('btn-heal').addEventListener('click', () => {
+    const { sz, sx } = measureSyndromes();
+    if (sz > 0) [curRe, curIm] = applyX(curRe, curIm, 1 << (sz - 1));
+    if (sx > 0) [curRe, curIm] = applyZ(curRe, curIm, 1 << (sx - 1));
+    injected.fill('');
+    render();
+  });
+  document.getElementById('btn-clear').addEventListener('click', () => {
+    curRe = psi0Re.slice(); curIm = psi0Im.slice(); injected.fill(''); render();
+  });
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act CMLX (960) — 2D Gauss &amp; LLL Lattice Basis Reduction Studio</title>
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --gold:#f0b94a; --cyan:#58a6ff; --green:#3fb950; --pink:#f778ba; }
+  * { box-sizing:border-box; margin:0; padding:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; }
+  body { background:var(--bg); color:var(--text); padding:18px; }
+  h1 { font-size:1.25rem; color:var(--gold); margin-bottom:4px; }
+  .sub { color:var(--muted); font-size:0.85rem; margin-bottom:14px; }
+  .bar { display:flex; gap:10px; flex-wrap:wrap; align-items:center; background:var(--card); border:1px solid var(--border); padding:12px; border-radius:10px; margin-bottom:14px; }
+  button, select { background:#21262d; color:var(--text); border:1px solid var(--border); padding:7px 12px; border-radius:6px; font-size:0.83rem; cursor:pointer; }
+  button:hover { border-color:var(--gold); }
+  button.primary { background:#238636; border-color:#2ea043; font-weight:600; }
+  .layout { display:grid; grid-template-columns: 1.4fr 1fr; gap:14px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:10px; padding:14px; }
+  .card h2 { font-size:0.83rem; text-transform:uppercase; letter-spacing:0.07em; color:var(--muted); margin-bottom:10px; }
+  canvas { width:100%; height:440px; display:block; background:#090d12; border-radius:8px; border:1px solid #21262d; }
+  .kv { display:flex; justify-content:space-between; padding:7px 0; border-bottom:1px solid #21262d; font-size:0.85rem; }
+  .kv span:last-child { font-family:monospace; color:var(--cyan); font-weight:600; }
+  #stepsLog { margin-top:10px; font-size:0.79rem; font-family:monospace; color:var(--muted); max-height:200px; overflow-y:auto; line-height:1.5; }
+</style>
+</head>
+<body>
+<h1>Act CMLX (960) — 2D Gauss &amp; LLL Lattice Basis Reduction Studio</h1>
+<div class="sub">Step through Euclidean size-reduction and Lovász swaps on a sheared lattice — watch the fundamental parallelogram snap orthogonal while |det(B)| stays invariant!</div>
+<div class="bar">
+  <label>Sheared Basis Preset:
+    <select id="preset">
+      <option value="fib">Fibonacci Shear: b1=(13, 8), b2=(21, 13) [det=1]</option>
+      <option value="hex">Sheared Hexagonal: b1=(11, 4), b2=(14, 5) [det=1]</option>
+      <option value="rect">Sheared (3,2) Lattice: b1=(15, 8), b2=(24, 13) [det=3]</option>
+      <option value="crypto">Thin Razor Wedge: b1=(17, 12), b2=(24, 17) [det=1]</option>
+    </select>
+  </label>
+  <button id="btnStep" class="primary">Next Gauss/LLL Step</button>
+  <button id="btnAuto">Run to Reduced</button>
+  <button id="btnReset">Reset Basis</button>
+</div>
+<div class="layout">
+  <div class="card">
+    <h2>Live Lattice Points &amp; Fundamental Parallelogram</h2>
+    <canvas id="latCanvas" width="640" height="440"></canvas>
+  </div>
+  <div class="card">
+    <h2>Lattice Invariants &amp; Reduction Metrics</h2>
+    <div class="kv"><span>Vector b1</span><span id="vB1">—</span></div>
+    <div class="kv"><span>Vector b2</span><span id="vB2">—</span></div>
+    <div class="kv"><span>Area |det(B)| (Invariant!)</span><span id="vDet" style="color:var(--green)">—</span></div>
+    <div class="kv"><span>Gram–Schmidt μ = (b2·b1)/||b1||²</span><span id="vMu">—</span></div>
+    <div class="kv"><span>Basis Angle θ(b1, b2)</span><span id="vAng">—</span></div>
+    <div class="kv"><span>Orthogonality Defect ||b1||·||b2||/|det|</span><span id="vDef" style="color:var(--pink)">—</span></div>
+    <div class="kv"><span>Status</span><span id="vStat" style="color:var(--gold)">Unreduced</span></div>
+    <div id="stepsLog"></div>
+  </div>
+</div>
+<script>
+const PRESETS = {
+  fib:    { b1: [13, 8],  b2: [21, 13] },
+  hex:    { b1: [11, 4],  b2: [14, 5]  },
+  rect:   { b1: [15, 8],  b2: [24, 13] },
+  crypto: { b1: [17, 12], b2: [24, 17] }
+};
+let b1 = [13, 8], b2 = [21, 13], origB1 = [13, 8], origB2 = [21, 13], done = false, stepNum = 0;
+
+function dot(u, v) { return u[0]*v[0] + u[1]*v[1]; }
+function norm(u) { return Math.hypot(u[0], u[1]); }
+function det2(u, v) { return Math.abs(u[0]*v[1] - u[1]*v[0]); }
+
+function reset() {
+  const p = PRESETS[document.getElementById("preset").value];
+  b1 = [...p.b1]; b2 = [...p.b2]; origB1 = [...p.b1]; origB2 = [...p.b2];
+  done = false; stepNum = 0;
+  document.getElementById("stepsLog").innerHTML = "<div>Initialized sheared basis.</div>";
+  render();
+}
+
+function logStep(msg) {
+  const el = document.getElementById("stepsLog");
+  el.innerHTML = "<div>" + msg + "</div>" + el.innerHTML;
+}
+
+function stepLLL() {
+  if (done) return;
+  const mu = dot(b2, b1) / dot(b1, b1);
+  if (Math.abs(mu) > 0.5 + 1e-12) {
+    const q = Math.round(mu);
+    b2 = [b2[0] - q * b1[0], b2[1] - q * b1[1]];
+    stepNum++;
+    logStep(`Step ${stepNum}: Size-reduce b2 <- b2 - (${q})*b1 => (${b2[0]}, ${b2[1]})`);
+  } else if (dot(b2, b2) < dot(b1, b1) - 1e-12) {
+    [b1, b2] = [b2, b1];
+    stepNum++;
+    logStep(`Step ${stepNum}: Lovász SWAP b1 <-> b2 (||b1||=${norm(b1).toFixed(2)})`);
+  } else {
+    done = true;
+    logStep("CONVERGED! Exact Gauss/LLL Shortest-Vector Basis achieved.");
+  }
+  render();
+}
+
+function render() {
+  const n1 = norm(b1), n2 = norm(b2), dt = det2(b1, b2);
+  const mu = dot(b2, b1) / dot(b1, b1);
+  const cosT = Math.max(-1, Math.min(1, dot(b1, b2) / (n1 * n2)));
+  const ang = Math.acos(cosT) * 180 / Math.PI;
+  const def = (n1 * n2) / dt;
+  const isRed = Math.abs(mu) <= 0.5 + 1e-9 && n2 >= n1 - 1e-9;
+
+  document.getElementById("vB1").textContent = `(${b1[0]}, ${b1[1]})  |b1|=${n1.toFixed(2)}`;
+  document.getElementById("vB2").textContent = `(${b2[0]}, ${b2[1]})  |b2|=${n2.toFixed(2)}`;
+  document.getElementById("vDet").textContent = dt.toFixed(0);
+  document.getElementById("vMu").textContent = mu.toFixed(3);
+  document.getElementById("vAng").textContent = ang.toFixed(2) + "°";
+  document.getElementById("vDef").textContent = def.toFixed(2) + "×";
+  document.getElementById("vStat").textContent = isRed ? "LLL-REDUCED!" : "Sheared (Unreduced)";
+
+  const cv = document.getElementById("latCanvas"), ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const maxCoord = Math.max(8, Math.abs(b1[0])+Math.abs(b2[0]), Math.abs(b1[1])+Math.abs(b2[1]), 6);
+  const scale = Math.min(cv.width, cv.height) / (2.15 * Math.min(maxCoord, 28));
+  const ox = cv.width * 0.35, oy = cv.height * 0.68;
+  const toPx = (x, y) => [ox + x * scale, oy - y * scale];
+
+  // Axes
+  ctx.strokeStyle = "#1d2733"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, oy); ctx.lineTo(cv.width, oy); ctx.moveTo(ox, 0); ctx.lineTo(ox, cv.height); ctx.stroke();
+
+  // Compute reduced basis behind the scenes just to enumerate all lattice dots cleanly in view
+  let r1 = [...b1], r2 = [...b2];
+  for (let it = 0; it < 30; it++) {
+    const q = Math.round(dot(r2, r1) / dot(r1, r1));
+    r2 = [r2[0] - q * r1[0], r2[1] - q * r1[1]];
+    if (dot(r2, r2) < dot(r1, r1)) [r1, r2] = [r2, r1]; else break;
+  }
+  ctx.fillStyle = "rgba(139, 148, 158, 0.55)";
+  for (let i = -24; i <= 24; i++) {
+    for (let j = -24; j <= 24; j++) {
+      const lx = i * r1[0] + j * r2[0], ly = i * r1[1] + j * r2[1];
+      const [px, py] = toPx(lx, ly);
+      if (px >= -5 && px <= cv.width + 5 && py >= -5 && py <= cv.height + 5) {
+        ctx.beginPath(); ctx.arc(px, py, 2.2, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+  }
+
+  // Fundamental parallelogram
+  const p0 = toPx(0, 0), p1 = toPx(b1[0], b1[1]), p2 = toPx(b2[0], b2[1]), p12 = toPx(b1[0]+b2[0], b1[1]+b2[1]);
+  ctx.fillStyle = isRed ? "rgba(63, 185, 80, 0.24)" : "rgba(247, 120, 186, 0.18)";
+  ctx.strokeStyle = isRed ? "#3fb950" : "#f778ba";
+  ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.lineTo(p12[0], p12[1]); ctx.lineTo(p2[0], p2[1]); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+
+  // Basis arrows
+  const drawVec = (v, col, lbl) => {
+    const [ex, ey] = toPx(v[0], v[1]);
+    ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(ex, ey); ctx.stroke();
+    ctx.beginPath(); ctx.arc(ex, ey, 4.5, 0, Math.PI * 2); ctx.fill();
+    ctx.font = "bold 12px sans-serif"; ctx.fillText(lbl, ex + 8, ey - 6);
+  };
+  drawVec(b1, "#58a6ff", "b1");
+  drawVec(b2, "#f0b94a", "b2");
+}
+
+document.getElementById("btnStep").onclick = stepLLL;
+document.getElementById("btnReset").onclick = reset;
+document.getElementById("preset").onchange = reset;
+document.getElementById("btnAuto").onclick = () => {
+  let guard = 0;
+  while (!done && guard++ < 40) stepLLL();
+};
+reset();
+</script>
+</body>
+</html>

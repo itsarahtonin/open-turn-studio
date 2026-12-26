@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,360 — Interactive Poisson Gradient-Domain Seamless Cloning Studio</title>
+<style>
+  :root {
+    --bg: #0b0e16; --panel: #141b29; --border: #26344d;
+    --text: #e6edf7; --muted: #93a4be; --gold: #f5c542;
+    --cyan: #38bdf8; --mint: #34d399; --rose: #fb7185;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; }
+  .wrap { max-width: 1080px; margin: 0 auto; }
+  header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px; }
+  h1 { font-size: 1.32rem; color: var(--gold); }
+  .sub { font-size: 0.87rem; color: var(--muted); }
+  .bar {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 14px; margin-bottom: 14px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center;
+  }
+  button {
+    background: #1d283b; color: var(--text); border: 1px solid var(--border);
+    padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 0.84rem;
+  }
+  button:hover { border-color: var(--gold); color: var(--gold); }
+  button.active { border-color: var(--mint); color: var(--mint); background: #132d27; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }
+  .card h2 { font-size: 0.96rem; margin-bottom: 8px; display: flex; justify-content: space-between; }
+  canvas {
+    width: 100%; aspect-ratio: 4/3; image-rendering: auto; display: block;
+    border: 1px solid var(--border); border-radius: 8px; cursor: grab;
+  }
+  .note { margin-top: 10px; font-size: 0.83rem; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; }
+  @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,360 — Poisson Gradient-Domain Seamless Cloning Studio</h1>
+      <div class="sub">Drag the medallion anywhere across the sunset sky · Compare Raw Copy-Paste seam shock (left) vs. Live Δu = div(∇g) Poisson Blending (right)</div>
+    </div>
+    <div class="sub">Pérez, Gangnet &amp; Blake (2003)</div>
+  </header>
+
+  <div class="bar">
+    <button class="motif active" data-m="moon">Cratered Moon</button>
+    <button class="motif" data-m="ripple">Wave Medallion</button>
+    <button class="motif" data-m="prism">Crystal Star</button>
+    <button id="btnMix">Mode: Pure Source Gradient</button>
+    <button id="btnCenter">Recenter Patch</button>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2><span style="color:var(--rose);">Raw Copy-Paste (Harsh Ambient Seam)</span><span style="font-size:0.78rem;color:var(--muted);">u = g</span></h2>
+      <canvas id="cvRaw" width="240" height="180"></canvas>
+    </div>
+    <div class="card">
+      <h2><span style="color:var(--mint);">Poisson Seamless Cloning (Harmonic Membrane)</span><span style="font-size:0.78rem;color:var(--gold);">Δu = Δg, u|<sub>∂Ω</sub> = f*</span></h2>
+      <canvas id="cvPois" width="240" height="180"></canvas>
+    </div>
+  </div>
+  <div class="note">
+    <span id="iterInfo">SOR Gauss-Seidel iterations: 0</span>
+    <span>Notice how the moon automatically turns warm amber near the horizon and cool cobalt at the zenith while keeping every crater crisp!</span>
+  </div>
+</div>
+
+<script>
+const W = 240, H = 180;
+const P = 56; // 56x56 movable patch
+let px = 92, py = 54;
+let motif = 'moon', mixedMode = false, dragging = false;
+
+const ctxRaw = document.getElementById('cvRaw').getContext('2d');
+const ctxPois = document.getElementById('cvPois').getContext('2d');
+const bg = new Float32Array(W * H * 3);
+const src = new Float32Array(P * P * 3);
+const sol = new Float32Array(P * P * 3);
+const rhs = new Float32Array(P * P * 3);
+let sorIters = 0;
+
+function buildBackground() {
+  for (let y = 0; y < H; y++) {
+    const ty = y / (H - 1);
+    for (let x = 0; x < W; x++) {
+      const tx = x / (W - 1);
+      const idx = (y * W + x) * 3;
+      // Rich midnight-indigo zenith -> violet dusk -> fiery amber horizon -> dark sea
+      let r, g, b;
+      if (ty < 0.68) {
+        const u = ty / 0.68;
+        r = 16 + 225 * Math.pow(u, 2.3) + 20 * Math.sin(tx * 5);
+        g = 28 + 110 * Math.pow(u, 1.9) + 18 * Math.cos(tx * 3.5);
+        b = 76 + 90 * Math.sin(u * Math.PI) * (1 - 0.35 * tx);
+      } else {
+        const u = (ty - 0.68) / 0.32;
+        const wave = 14 * Math.sin(x * 0.25 + y * 0.6);
+        r = 140 * (1 - u * 0.7) + wave;
+        g = 75 * (1 - u * 0.6) + wave * 0.5;
+        b = 95 + 40 * u;
+      }
+      bg[idx] = Math.max(0, Math.min(255, r));
+      bg[idx + 1] = Math.max(0, Math.min(255, g));
+      bg[idx + 2] = Math.max(0, Math.min(255, b));
+    }
+  }
+}
+
+function buildSource() {
+  const cx = (P - 1) / 2, cy = (P - 1) / 2;
+  for (let y = 0; y < P; y++) {
+    for (let x = 0; x < P; x++) {
+      const dx = (x - cx) / (P * 0.42), dy = (y - cy) / (P * 0.42);
+      const r = Math.hypot(dx, dy);
+      const idx = (y * P + x) * 3;
+      let baseR = 215, baseG = 225, baseB = 238; // bright daylight box background!
+      let d = 0;
+      if (motif === 'moon') {
+        if (r < 0.78) {
+          const shade = Math.sqrt(Math.max(0, 1 - (dx - 0.15) ** 2 - (dy + 0.15) ** 2));
+          const c1 = Math.exp(-((dx + 0.22) ** 2 + (dy - 0.12) ** 2) * 28) * 36;
+          const c2 = Math.exp(-((dx - 0.18) ** 2 + (dy + 0.24) ** 2) * 45) * 28;
+          d = 65 * shade - c1 - c2;
+        }
+        baseR += d * 0.9; baseG += d * 0.85; baseB += d * 0.65;
+      } else if (motif === 'ripple') {
+        const env = Math.exp(-r * r * 3.8);
+        d = 75 * env * Math.cos(r * 16);
+        baseR += d * 0.4; baseG += d * 0.85; baseB += d * 1.1;
+      } else {
+        const ang = Math.atan2(dy, dx);
+        const star = Math.exp(-r * r * 3.2) * (0.6 + 0.4 * Math.cos(ang * 6));
+        d = 95 * star;
+        baseR += d * 1.05; baseG += d * 0.8; baseB -= d * 0.25;
+      }
+      src[idx] = Math.max(0, Math.min(255, baseR));
+      src[idx + 1] = Math.max(0, Math.min(255, baseG));
+      src[idx + 2] = Math.max(0, Math.min(255, baseB));
+    }
+  }
+  resetSolver();
+}
+
+function resetSolver() {
+  sorIters = 0;
+  for (let y = 0; y < P; y++) {
+    for (let x = 0; x < P; x++) {
+      const pi = (y * P + x) * 3;
+      const bi = ((py + y) * W + (px + x)) * 3;
+      for (let c = 0; c < 3; c++) {
+        sol[pi + c] = bg[bi + c];
+        if (x > 0 && x < P - 1 && y > 0 && y < P - 1) {
+          const dirs = [-3, 3, -P * 3, P * 3];
+          const bDirs = [-3, 3, -W * 3, W * 3];
+          let sum = 0;
+          for (let k = 0; k < 4; k++) {
+            const gs = src[pi + c] - src[pi + dirs[k] + c];
+            if (mixedMode) {
+              const gt = bg[bi + c] - bg[bi + bDirs[k] + c];
+              sum += Math.abs(gs) >= Math.abs(gt) ? gs : gt;
+            } else {
+              sum += gs;
+            }
+          }
+          rhs[pi + c] = sum;
+        }
+      }
+    }
+  }
+}
+
+function stepSOR(steps) {
+  const omega = 1.68;
+  for (let s = 0; s < steps; s++) {
+    for (let y = 1; y < P - 1; y++) {
+      for (let x = 1; x < P - 1; x++) {
+        const pi = (y * P + x) * 3;
+        for (let c = 0; c < 3; c++) {
+          const nb = sol[pi - 3 + c] + sol[pi + 3 + c] + sol[pi - P * 3 + c] + sol[pi + P * 3 + c];
+          const gs = 0.25 * (nb + rhs[pi + c]);
+          sol[pi + c] = sol[pi + c] + omega * (gs - sol[pi + c]);
+        }
+      }
+    }
+    sorIters++;
+  }
+}
+
+function drawBoth() {
+  if (sorIters < 140) stepSOR(8);
+  const imgRaw = ctxRaw.createImageData(W, H);
+  const imgPois = ctxPois.createImageData(W, H);
+  const dr = imgRaw.data, dp = imgPois.data;
+  for (let i = 0; i < W * H; i++) {
+    const s3 = i * 3, d4 = i * 4;
+    dr[d4] = dp[d4] = bg[s3];
+    dr[d4 + 1] = dp[d4 + 1] = bg[s3 + 1];
+    dr[d4 + 2] = dp[d4 + 2] = bg[s3 + 2];
+    dr[d4 + 3] = dp[d4 + 3] = 255;
+  }
+  for (let y = 0; y < P; y++) {
+    for (let x = 0; x < P; x++) {
+      const pi = (y * P + x) * 3;
+      const d4 = ((py + y) * W + (px + x)) * 4;
+      dr[d4] = src[pi]; dr[d4 + 1] = src[pi + 1]; dr[d4 + 2] = src[pi + 2];
+      dp[d4] = Math.max(0, Math.min(255, sol[pi]));
+      dp[d4 + 1] = Math.max(0, Math.min(255, sol[pi + 1]));
+      dp[d4 + 2] = Math.max(0, Math.min(255, sol[pi + 2]));
+    }
+  }
+  ctxRaw.putImageData(imgRaw, 0, 0);
+  ctxPois.putImageData(imgPois, 0, 0);
+  ctxRaw.strokeStyle = 'rgba(251,113,133,0.7)';
+  ctxRaw.strokeRect(px + 0.5, py + 0.5, P - 1, P - 1);
+  document.getElementById('iterInfo').textContent =
+    'SOR Gauss-Seidel iterations: ' + sorIters + ' | Patch position: (' + px + ', ' + py + ')';
+  requestAnimationFrame(drawBoth);
+}
+
+function moveTo(cv, e) {
+  const r = cv.getBoundingClientRect();
+  const x = Math.round((e.clientX - r.left) * (W / r.width) - P / 2);
+  const y = Math.round((e.clientY - r.top) * (H / r.height) - P / 2);
+  px = Math.max(2, Math.min(W - P - 2, x));
+  py = Math.max(2, Math.min(H - P - 2, y));
+  resetSolver();
+}
+
+for (const cv of [document.getElementById('cvRaw'), document.getElementById('cvPois')]) {
+  cv.addEventListener('mousedown', (e) => { dragging = true; moveTo(cv, e); });
+  cv.addEventListener('mousemove', (e) => { if (dragging) moveTo(cv, e); });
+}
+window.addEventListener('mouseup', () => { dragging = false; });
+
+document.querySelectorAll('.motif').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('.motif').forEach(x => x.classList.remove('active'));
+  b.classList.add('active');
+  motif = b.dataset.m;
+  buildSource();
+}));
+document.getElementById('btnMix').addEventListener('click', (e) => {
+  mixedMode = !mixedMode;
+  e.target.textContent = mixedMode ? 'Mode: Mixed Gradients' : 'Mode: Pure Source Gradient';
+  e.target.classList.toggle('active', mixedMode);
+  resetSolver();
+});
+document.getElementById('btnCenter').addEventListener('click', () => { px = 92; py = 54; resetSolver(); });
+
+buildBackground();
+buildSource();
+requestAnimationFrame(drawBoth);
+</script>
+</body>
+</html>

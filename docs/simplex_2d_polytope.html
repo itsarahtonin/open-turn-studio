@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Act CCXXVII — 2D Linear Programming Polytope &amp; Simplex Corner-Walker</title>
+<style>
+  :root {
+    --bg: #080d1a; --panel: #11182c; --border: #243356;
+    --text: #e6eefc; --muted: #8fa3c6; --accent: #38bdf8;
+    --gold: #fbbf24; --green: #34d399; --coral: #fb7185;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f4f7fb; --panel: #ffffff; --border: #d5dfee;
+      --text: #0f172a; --muted: #475569; --accent: #0284c7;
+      --gold: #d97706; --green: #059669; --coral: #e11d48;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 10px 12px; max-width: 920px; margin: 0 auto;
+    content-visibility: auto;
+  }
+  .hdr { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  h1 { font-size: 15px; font-weight: 700; }
+  .sub { font-size: 11.5px; color: var(--muted); }
+  .layout { display: grid; grid-template-columns: 1.55fr 1fr; gap: 10px; align-items: start; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px;
+  }
+  canvas { width: 100%; height: 285px; display: block; border-radius: 6px; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .side { display: flex; flex-direction: column; gap: 8px; }
+  .opt-box {
+    padding: 8px 10px; border-radius: 8px;
+    background: rgba(52,211,153,0.12); border: 1px solid var(--border);
+    font-size: 12px; line-height: 1.5;
+  }
+  .opt-box b { color: var(--green); }
+  .sliders { display: flex; flex-direction: column; gap: 6px; }
+  label { display: flex; justify-content: space-between; align-items: center; gap: 7px; font-size: 11.5px; color: var(--muted); }
+  input[type=range] { width: 115px; accent-color: var(--accent); }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 5px; }
+  button {
+    background: transparent; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 8px; font-size: 11px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  .dual-box {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px; line-height: 1.55; padding: 7px 9px; border-radius: 7px;
+    background: rgba(0,0,0,0.2); color: var(--muted);
+  }
+  @media (max-width: 680px) { .layout { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="hdr">
+  <h1>Act CCXXVII — 2D Linear Programming Polytope &amp; Dual Shadow Prices</h1>
+  <div class="sub">Drag the gold objective arrow <b>c</b> or tune constraint budgets <b>b<sub>1</sub>, b<sub>2</sub>, b<sub>3</sub></b> &middot; Optimal LP always lands on a corner!</div>
+</div>
+
+<div class="layout">
+  <div class="card">
+    <canvas id="cv" width="520" height="285"></canvas>
+  </div>
+  <div class="card side">
+    <div class="opt-box" id="optBox">Loading...</div>
+    <div class="sliders">
+      <label><span>Angle of <b>c</b>: <b id="angVal">36&deg;</b></span><input id="angSlider" type="range" min="-20" max="110" step="1" value="36"></label>
+      <label><span style="color:#38bdf8">Wall 1 (2x+y &le; <b id="b1Val">14</b>)</span><input id="b1Slider" type="range" min="6" max="22" step="0.5" value="14"></label>
+      <label><span style="color:#fb7185">Wall 2 (x+2y &le; <b id="b2Val">14</b>)</span><input id="b2Slider" type="range" min="6" max="22" step="0.5" value="14"></label>
+      <label><span style="color:#c084fc">Wall 3 (x+y &le; <b id="b3Val">9.5</b>)</span><input id="b3Slider" type="range" min="5" max="16" step="0.5" value="9.5"></label>
+    </div>
+    <div class="btn-row">
+      <button id="btnDegen">Degenerate Corner!</button>
+      <button id="btnReset">Reset Polytope</button>
+    </div>
+    <div class="dual-box" id="dualBox"></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+
+  const PAD_L = 42, PAD_B = 30, PAD_T = 18, PAD_R = 18;
+  const MAX_X = 12, MAX_Y = 10.5;
+  const toPx = (x, y) => [PAD_L + (x / MAX_X) * (W - PAD_L - PAD_R), H - PAD_B - (y / MAX_Y) * (H - PAD_T - PAD_B)];
+
+  let cAng = 36; // degrees
+  let b1 = 14.0, b2 = 14.0, b3 = 9.5;
+  let draggingC = false;
+
+  // Constraints a*x + b*y <= rhs (plus x >= 0, y >= 0)
+  function getConstraints() {
+    return [
+      { name: 'Steel  (2x+y)', a: 2, b: 1, rhs: b1, col: '#38bdf8' },
+      { name: 'Labor  (x+2y)', a: 1, b: 2, rhs: b2, col: '#fb7185' },
+      { name: 'Energy (x+y) ', a: 1, b: 1, rhs: b3, col: '#c084fc' },
+      { name: 'x >= 0', a: -1, b: 0, rhs: 0, col: '#64748b' },
+      { name: 'y >= 0', a: 0, b: -1, rhs: 0, col: '#64748b' },
+    ];
+  }
+
+  function feasiblePolygon(cons) {
+    // Sutherland-Hodgman half-plane clipping starting from large bounding box
+    let poly = [[0, 0], [MAX_X + 4, 0], [MAX_X + 4, MAX_Y + 4], [0, MAX_Y + 4]];
+    for (const c of cons) {
+      const nxt = [];
+      for (let i = 0; i < poly.length; i++) {
+        const A = poly[i], B = poly[(i + 1) % poly.length];
+        const da = c.a * A[0] + c.b * A[1] - c.rhs;
+        const db = c.a * B[0] + c.b * B[1] - c.rhs;
+        const inA = da <= 1e-9, inB = db <= 1e-9;
+        if (inA) nxt.push(A);
+        if (inA !== inB) {
+          const t = da / (da - db);
+          nxt.push([A[0] + t * (B[0] - A[0]), A[1] + t * (B[1] - A[1])]);
+        }
+      }
+      poly = nxt;
+      if (!poly.length) break;
+    }
+    return poly;
+  }
+
+  function computeShadowPrice(cons, idx, cVec, baseOpt) {
+    const eps = 0.05;
+    const mod = cons.map((c, i) => (i === idx ? { ...c, rhs: c.rhs + eps } : c));
+    const poly = feasiblePolygon(mod);
+    if (!poly.length) return 0;
+    let best = -Infinity;
+    for (const p of poly) best = Math.max(best, cVec[0] * p[0] + cVec[1] * p[1]);
+    return (best - baseOpt) / eps;
+  }
+
+  function render() {
+    const dark = !window.matchMedia('(prefers-color-scheme: light)').matches;
+    ctx.fillStyle = dark ? '#060b16' : '#f1f5f9';
+    ctx.fillRect(0, 0, W, H);
+
+    // Grid
+    ctx.strokeStyle = dark ? 'rgba(56,189,248,0.08)' : 'rgba(15,23,42,0.07)';
+    ctx.lineWidth = 1;
+    for (let x = 0; x <= MAX_X; x += 2) {
+      const [px] = toPx(x, 0);
+      ctx.beginPath(); ctx.moveTo(px, PAD_T); ctx.lineTo(px, H - PAD_B); ctx.stroke();
+    }
+    for (let y = 0; y <= MAX_Y; y += 2) {
+      const [, py] = toPx(0, y);
+      ctx.beginPath(); ctx.moveTo(PAD_L, py); ctx.lineTo(W - PAD_R, py); ctx.stroke();
+    }
+    // Axes
+    ctx.strokeStyle = dark ? '#334873' : '#94a3b8';
+    ctx.lineWidth = 1.4;
+    const [ox, oy] = toPx(0, 0);
+    ctx.beginPath(); ctx.moveTo(ox, PAD_T); ctx.lineTo(ox, oy); ctx.lineTo(W - PAD_R, oy); ctx.stroke();
+
+    const cons = getConstraints();
+    const poly = feasiblePolygon(cons);
+    const rad = (cAng * Math.PI) / 180;
+    const cVec = [Math.cos(rad) * 10, Math.sin(rad) * 10];
+
+    // Draw feasible convex polygon
+    if (poly.length >= 3) {
+      ctx.fillStyle = dark ? 'rgba(52,211,153,0.16)' : 'rgba(5,150,105,0.14)';
+      ctx.beginPath();
+      poly.forEach((p, i) => {
+        const [px, py] = toPx(p[0], p[1]);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Draw 3 linear constraint boundary walls
+    for (let i = 0; i < 3; i++) {
+      const c = cons[i];
+      // Segment from x=0 to y=0
+      const p1 = [0, c.rhs / c.b];
+      const p2 = [c.rhs / c.a, 0];
+      const [x1, y1] = toPx(p1[0], p1[1]);
+      const [x2, y2] = toPx(p2[0], p2[1]);
+      ctx.strokeStyle = c.col;
+      ctx.lineWidth = 2.0;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    }
+
+    // Find optimal vertex & trace Simplex path from origin (0,0) along polygon perimeter!
+    let bestIdx = 0, bestVal = -Infinity;
+    poly.forEach((p, i) => {
+      const v = cVec[0] * p[0] + cVec[1] * p[1];
+      if (v > bestVal) { bestVal = v; bestIdx = i; }
+    });
+    const optPt = poly[bestIdx] || [0, 0];
+
+    // Draw iso-profit contour line through optimal corner (perpendicular to cVec!)
+    const [optPx, optPy] = toPx(optPt[0], optPt[1]);
+    const nx = -Math.sin(rad), ny = Math.cos(rad);
+    const [iaX, iaY] = toPx(optPt[0] - nx * 8, optPt[1] - ny * 8);
+    const [ibX, ibY] = toPx(optPt[0] + nx * 8, optPt[1] + ny * 8);
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath(); ctx.moveTo(iaX, iaY); ctx.lineTo(ibX, ibY); ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Draw Simplex greedy edge-walk from (0,0) -> optPt
+    if (poly.length >= 3) {
+      let oIdx = 0;
+      for (let i = 0; i < poly.length; i++) if (Math.hypot(poly[i][0], poly[i][1]) < 1e-4) oIdx = i;
+      let cur = oIdx;
+      const walk = [poly[cur]];
+      for (let step = 0; step < poly.length; step++) {
+        const curV = cVec[0] * poly[cur][0] + cVec[1] * poly[cur][1];
+        const prev = (cur - 1 + poly.length) % poly.length;
+        const next = (cur + 1) % poly.length;
+        const vP = cVec[0] * poly[prev][0] + cVec[1] * poly[prev][1];
+        const vN = cVec[0] * poly[next][0] + cVec[1] * poly[next][1];
+        if (vP <= curV + 1e-7 && vN <= curV + 1e-7) break;
+        cur = vP > vN ? prev : next;
+        walk.push(poly[cur]);
+      }
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 3.0;
+      ctx.beginPath();
+      walk.forEach((p, i) => {
+        const [px, py] = toPx(p[0], p[1]);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+
+      // Vertices
+      poly.forEach((p, i) => {
+        const [px, py] = toPx(p[0], p[1]);
+        ctx.fillStyle = i === bestIdx ? '#fbbf24' : '#34d399';
+        ctx.beginPath(); ctx.arc(px, py, i === bestIdx ? 6.5 : 3.8, 0, Math.PI * 2); ctx.fill();
+      });
+    }
+
+    // Draggable gold objective arrow c from origin
+    const cTipX = Math.cos(rad) * 3.4, cTipY = Math.sin(rad) * 3.4;
+    const [tx, ty] = toPx(cTipX, cTipY);
+    ctx.strokeStyle = '#fbbf24'; ctx.fillStyle = '#fbbf24'; ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(tx, ty); ctx.stroke();
+    ctx.beginPath(); ctx.arc(tx, ty, 5.5, 0, Math.PI * 2); ctx.fill();
+    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.fillText('c (Drag)', tx + 8, ty - 4);
+
+    // Axis ticks
+    ctx.fillStyle = dark ? '#93a4c8' : '#475569';
+    ctx.font = '10px ui-monospace, monospace';
+    for (let x = 0; x <= MAX_X; x += 2) {
+      const [px] = toPx(x, 0);
+      ctx.fillText(String(x), px - 4, H - 12);
+    }
+    for (let y = 2; y <= MAX_Y; y += 2) {
+      const [, py] = toPx(0, y);
+      ctx.fillText(String(y), 14, py + 3);
+    }
+
+    // Update UI & Dual Shadow Prices (Complementary Slackness!)
+    document.getElementById('optBox').innerHTML =
+      `Objective: <code>max ${cVec[0].toFixed(1)}x + ${cVec[1].toFixed(1)}y</code><br>` +
+      `Optimal Corner: <b>(${optPt[0].toFixed(2)}, ${optPt[1].toFixed(2)})</b> &rarr; OPT = <b>${bestVal.toFixed(2)}</b>`;
+
+    let dualSum = 0;
+    let dTxt = 'Constraint      Slack   Shadow y*  Status\n';
+    for (let i = 0; i < 3; i++) {
+      const c = cons[i];
+      const slack = Math.max(0, c.rhs - (c.a * optPt[0] + c.b * optPt[1]));
+      const yDual = computeShadowPrice(cons, i, cVec, bestVal);
+      dualSum += c.rhs * yDual;
+      const status = slack < 0.03 ? 'BINDING' : 'SLACK  ';
+      dTxt += `${c.name}  ${slack.toFixed(2).padStart(5,' ')}    ${yDual.toFixed(2).padStart(5,' ')}    ${status}\n`;
+    }
+    dTxt += `-----------------------------------------\nDual b^T y* = ${dualSum.toFixed(2)}  (== Primal ${bestVal.toFixed(2)}!)`;
+    document.getElementById('dualBox').textContent = dTxt;
+  }
+
+  cv.addEventListener('pointerdown', () => { draggingC = true; });
+  window.addEventListener('pointermove', (e) => {
+    if (!draggingC) return;
+    const r = cv.getBoundingClientRect();
+    const mx = ((e.clientX - r.left) / r.width) * W;
+    const my = ((e.clientY - r.top) / r.height) * H;
+    const [ox, oy] = toPx(0, 0);
+    const deg = Math.round((Math.atan2(oy - my, mx - ox) * 180) / Math.PI);
+    cAng = Math.max(-20, Math.min(110, deg));
+    document.getElementById('angSlider').value = cAng;
+    document.getElementById('angVal').textContent = cAng + '\u00B0';
+    render();
+  });
+  window.addEventListener('pointerup', () => { draggingC = false; });
+
+  document.getElementById('angSlider').oninput = (e) => { cAng = parseInt(e.target.value, 10); document.getElementById('angVal').textContent = cAng + '\u00B0'; render(); };
+  document.getElementById('b1Slider').oninput = (e) => { b1 = parseFloat(e.target.value); document.getElementById('b1Val').textContent = b1; render(); };
+  document.getElementById('b2Slider').oninput = (e) => { b2 = parseFloat(e.target.value); document.getElementById('b2Val').textContent = b2; render(); };
+  document.getElementById('b3Slider').oninput = (e) => { b3 = parseFloat(e.target.value); document.getElementById('b3Val').textContent = b3; render(); };
+  document.getElementById('btnDegen').onclick = () => {
+    b1 = 14; b2 = 14; b3 = 9.3333;
+    document.getElementById('b1Slider').value = 14; document.getElementById('b1Val').textContent = '14';
+    document.getElementById('b2Slider').value = 14; document.getElementById('b2Val').textContent = '14';
+    document.getElementById('b3Slider').value = 9.5; document.getElementById('b3Val').textContent = '9.33';
+    render();
+  };
+  document.getElementById('btnReset').onclick = () => {
+    cAng = 36; b1 = 14; b2 = 14; b3 = 9.5;
+    document.getElementById('angSlider').value = 36; document.getElementById('angVal').textContent = '36\u00B0';
+    document.getElementById('b1Slider').value = 14; document.getElementById('b1Val').textContent = '14';
+    document.getElementById('b2Slider').value = 14; document.getElementById('b2Val').textContent = '14';
+    document.getElementById('b3Slider').value = 9.5; document.getElementById('b3Val').textContent = '9.5';
+    render();
+  };
+
+  render();
+})();
+</script>
+</body>
+</html>

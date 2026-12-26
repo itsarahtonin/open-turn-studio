@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 831 — Aho–Corasick Multi-Pattern Automaton Studio</title>
+<style>
+  :root { --bg:#060a14; --panel:#0f172a; --ink:#e2e8f0; --muted:#94a3b8; --cyan:#38bdf8; --gold:#fbbf24; --green:#34d399; --rose:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; padding:18px; }
+  h1 { margin:0 0 4px; font-size:1.3rem; color:var(--cyan); }
+  .sub { color:var(--muted); font-size:0.84rem; margin-bottom:14px; }
+  .grid { display:grid; grid-template-columns:1fr 320px; gap:14px; max-width:1140px; }
+  .card { background:var(--panel); border:1px solid #1e293b; border-radius:12px; padding:14px; }
+  canvas { display:block; width:100%; border-radius:8px; background:#050810; border:1px solid #1e293b; }
+  input[type=text] { width:100%; background:#080e1c; color:#fff; border:1px solid #334155; border-radius:8px; padding:7px 10px; font-family:monospace; font-size:0.88rem; margin:4px 0 9px; }
+  label { font-size:0.75rem; color:var(--muted); text-transform:uppercase; }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:8px 0; }
+  button { background:#1e293b; color:var(--ink); border:1px solid #334155; border-radius:8px; padding:8px; font-size:0.8rem; font-weight:700; cursor:pointer; }
+  button.primary { background:#0284c7; border-color:#38bdf8; color:#fff; }
+  button.go { background:#065f46; border-color:#34d399; color:#fff; }
+  .tape { font-family:monospace; font-size:1.08rem; letter-spacing:2px; background:#080e1c; border:1px solid #1e293b; border-radius:8px; padding:9px; margin-top:10px; word-break:break-all; }
+  .cur { background:#fbbf24; color:#060a14; font-weight:900; border-radius:3px; padding:0 2px; }
+  .log { background:#080e1c; border:1px solid #1e293b; border-radius:8px; padding:8px; height:170px; overflow-y:auto; font-family:monospace; font-size:0.77rem; margin-top:10px; line-height:1.45; }
+</style>
+</head>
+<body>
+<h1>Act DCCCXXXI (831) — Aho–Corasick Multi-Pattern Automaton Studio</h1>
+<div class="sub">Blue arrows = Trie goto edges; dashed crimson arcs = BFS failure links; emerald glow = dictionary output states. Step through the input stream in strict <code>O(N + Z)</code> time with zero backtracking!</div>
+
+<div class="grid">
+  <div class="card">
+    <canvas id="cv" width="760" height="470"></canvas>
+    <div class="tape" id="tape"></div>
+  </div>
+  <div class="card">
+    <label>Patterns (comma-separated)</label>
+    <input id="pats" type="text" value="he, she, his, hers, her">
+    <label>Stream Text</label>
+    <input id="txt" type="text" value="ushers and his hersheys">
+    <div class="btns">
+      <button id="btnStep" class="primary">Step 1 Char</button>
+      <button id="btnPlay" class="go">Play / Pause</button>
+      <button id="btnReset">Reset Cursor</button>
+      <button id="btnDna">Load DNA Preset</button>
+    </div>
+    <div style="font-size:0.78rem;color:var(--muted);margin-top:6px" id="meta"></div>
+    <div class="log" id="hits"></div>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+let nodes = [], pos = [], curNode = 0, cursor = -1, matches = [], timer = null, lastFailJump = null;
+
+function buildAC() {
+  if (timer) { clearInterval(timer); timer = null; }
+  const raw = document.getElementById('pats').value.split(',').map(s => s.trim()).filter(Boolean).slice(0, 12);
+  nodes = [{id:0, depth:0, ch:'', goto:{}, fail:0, out:[], parent:-1}];
+  for (const pat of raw) {
+    let u = 0;
+    for (const ch of pat) {
+      if (!(ch in nodes[u].goto)) {
+        const nid = nodes.length;
+        nodes[u].goto[ch] = nid;
+        nodes.push({id:nid, depth:nodes[u].depth+1, ch, goto:{}, fail:0, out:[], parent:u});
+      }
+      u = nodes[u].goto[ch];
+    }
+    if (!nodes[u].out.includes(pat)) nodes[u].out.push(pat);
+  }
+  const q = [];
+  for (const ch in nodes[0].goto) { const v = nodes[0].goto[ch]; nodes[v].fail = 0; q.push(v); }
+  while (q.length) {
+    const u = q.shift();
+    for (const ch in nodes[u].goto) {
+      const v = nodes[u].goto[ch];
+      let f = nodes[u].fail;
+      while (f !== 0 && !(ch in nodes[f].goto)) f = nodes[f].fail;
+      nodes[v].fail = (ch in nodes[f].goto) ? nodes[f].goto[ch] : 0;
+      for (const p of nodes[nodes[v].fail].out) if (!nodes[v].out.includes(p)) nodes[v].out.push(p);
+      q.push(v);
+    }
+  }
+  // Layered tree layout
+  const levels = {};
+  let maxD = 0;
+  for (const nd of nodes) { (levels[nd.depth] = levels[nd.depth] || []).push(nd.id); maxD = Math.max(maxD, nd.depth); }
+  pos = new Array(nodes.length);
+  for (let d = 0; d <= maxD; d++) {
+    const row = levels[d] || [];
+    const y = 48 + (cv.height - 96) * (maxD === 0 ? 0 : d / maxD);
+    row.forEach((id, idx) => {
+      const x = 60 + (cv.width - 120) * ((idx + 0.5) / row.length);
+      pos[id] = [x, y];
+    });
+  }
+  resetCursor();
+}
+
+function resetCursor() {
+  if (timer) { clearInterval(timer); timer = null; }
+  curNode = 0; cursor = -1; matches = []; lastFailJump = null;
+  document.getElementById('hits').innerHTML = '';
+  render();
+}
+
+function stepChar() {
+  const txt = document.getElementById('txt').value;
+  if (cursor + 1 >= txt.length) { if (timer) { clearInterval(timer); timer = null; } return; }
+  cursor++;
+  const ch = txt[cursor];
+  let u = curNode;
+  lastFailJump = null;
+  while (u !== 0 && !(ch in nodes[u].goto)) {
+    lastFailJump = [u, nodes[u].fail];
+    u = nodes[u].fail;
+  }
+  curNode = (ch in nodes[u].goto) ? nodes[u].goto[ch] : 0;
+  for (const pat of nodes[curNode].out) {
+    const start = cursor - pat.length + 1;
+    matches.push({start, end:cursor, pat});
+    const el = document.getElementById('hits');
+    el.innerHTML += `<div style="color:#34d399">[${start}..${cursor}] matched <b>"${pat}"</b> (state ${curNode})</div>`;
+    el.scrollTop = el.scrollHeight;
+  }
+  render();
+}
+
+function render() {
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  // Failure links (dashed crimson curves for fail != 0)
+  for (const nd of nodes) {
+    if (nd.id === 0 || nd.fail === 0) continue;
+    const [x1, y1] = pos[nd.id], [x2, y2] = pos[nd.fail];
+    const isActive = lastFailJump && lastFailJump[0] === nd.id;
+    ctx.strokeStyle = isActive ? '#fbbf24' : 'rgba(251,113,133,0.42)';
+    ctx.lineWidth = isActive ? 2.8 : 1.4;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath(); ctx.moveTo(x1, y1);
+    ctx.quadraticCurveTo((x1+x2)/2 + 26, (y1+y2)/2 - 18, x2, y2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  // Trie goto edges
+  for (const nd of nodes) {
+    for (const ch in nd.goto) {
+      const v = nd.goto[ch], [x1, y1] = pos[nd.id], [x2, y2] = pos[v];
+      ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.0;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      ctx.fillStyle = '#bae6fd'; ctx.font = 'bold 12px monospace';
+      ctx.fillText(ch, (x1+x2)/2 - 4, (y1+y2)/2 - 4);
+    }
+  }
+  // Nodes
+  for (const nd of nodes) {
+    const [x, y] = pos[nd.id];
+    const isCur = nd.id === curNode, isOut = nd.out.length > 0;
+    ctx.beginPath(); ctx.arc(x, y, isCur ? 18 : 14, 0, Math.PI*2);
+    ctx.fillStyle = isCur ? '#fbbf24' : (isOut ? '#065f46' : '#111c33');
+    ctx.fill();
+    ctx.strokeStyle = isCur ? '#fff' : (isOut ? '#34d399' : '#475569');
+    ctx.lineWidth = isCur ? 3 : 1.8; ctx.stroke();
+    ctx.fillStyle = isCur ? '#060a14' : '#e2e8f0';
+    ctx.font = 'bold 11px monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(String(nd.id), x, y);
+  }
+
+  const txt = document.getElementById('txt').value;
+  let html = '';
+  for (let i = 0; i < txt.length; i++) {
+    const ch = txt[i] === ' ' ? '&nbsp;' : txt[i];
+    html += (i === cursor) ? `<span class="cur">${ch}</span>` : ch;
+  }
+  document.getElementById('tape').innerHTML = html || '(empty)';
+  document.getElementById('meta').textContent = `States: ${nodes.length} | Active State: ${curNode} | Matches: ${matches.length}`;
+}
+
+document.getElementById('pats').onchange = buildAC;
+document.getElementById('txt').oninput = resetCursor;
+document.getElementById('btnStep').onclick = stepChar;
+document.getElementById('btnReset').onclick = resetCursor;
+document.getElementById('btnPlay').onclick = () => {
+  if (timer) { clearInterval(timer); timer = null; }
+  else timer = setInterval(stepChar, 320);
+};
+document.getElementById('btnDna').onclick = () => {
+  document.getElementById('pats').value = 'ATG, TGC, GCAT, CATG, TGCA';
+  document.getElementById('txt').value = 'CCATGCATGCATGCA';
+  buildAC();
+};
+buildAC();
+</script>
+</body>
+</html>

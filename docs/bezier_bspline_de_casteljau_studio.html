@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,567: De Casteljau Bezier &amp; Cox-de Boor B-Spline Studio</title>
+<style>
+  :root {
+    --bg: #070c15; --panel: #10192a; --border: #1e2d48;
+    --text: #e2e8f0; --muted: #94a3b8;
+    --curve: #38bdf8; --scaf: #fbbf24; --bs: #34d399; --pt: #f43f5e;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; padding: 18px; }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { font-size: 1.35rem; font-weight: 700; margin-bottom: 4px; color: #f8fafc; }
+  .sub { color: var(--muted); font-size: 0.88rem; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: 1fr 310px; gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  canvas { width: 100%; display: block; background: #050911; border-radius: 8px; border: 1px solid #162238; }
+  #curveC { height: 350px; margin-bottom: 10px; cursor: grab; }
+  #basisC { height: 150px; }
+  .ctrl { margin-bottom: 12px; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
+  input[type=range] { width: 100%; accent-color: var(--scaf); }
+  .btns { display: flex; gap: 8px; margin-bottom: 12px; }
+  button { flex: 1; background: #1e293b; color: #f1f5f9; border: 1px solid #334155; border-radius: 6px; padding: 8px; cursor: pointer; font-weight: 600; font-size: 0.8rem; }
+  button.active { background: #0ea5e9; color: #04131c; border-color: #38bdf8; }
+  label.chk { display: flex; align-items: center; gap: 8px; font-size: 0.83rem; margin: 7px 0; cursor: pointer; }
+  .stat { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #17233a; font-size: 0.83rem; }
+  .stat:last-child { border-bottom: none; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act 1,567: De Casteljau Bezier &amp; Clamped Cubic B-Spline Studio</h1>
+  <div class="sub">Drag any control point to sculpt the curve. Compare global Bezier De Casteljau subdivision against local-support Clamped Cubic B-Splines and watch Partition of Unity hold to machine precision.</div>
+  <div class="grid">
+    <div class="card">
+      <canvas id="curveC" width="750" height="350"></canvas>
+      <canvas id="basisC" width="750" height="150"></canvas>
+    </div>
+    <div class="card">
+      <div class="btns">
+        <button id="mBoth" class="active">Both Curves</button>
+        <button id="mBez">Bezier Only</button>
+        <button id="mBsp">B-Spline Only</button>
+      </div>
+      <div class="ctrl">
+        <label><span>Parameter t / u</span><span id="tVal">0.45</span></label>
+        <input id="tSlider" type="range" min="0" max="1" step="0.005" value="0.45" />
+      </div>
+      <div class="btns">
+        <button id="animBtn">Animate t</button>
+        <button id="resetBtn">Reset Points</button>
+      </div>
+      <label class="chk"><input id="showScaf" type="checkbox" checked /> Show De Casteljau Scaffold</label>
+      <label class="chk"><input id="showPoly" type="checkbox" checked /> Show Control Polygon</label>
+      <div class="stat"><span>Control Points</span><strong>6 (deg 5 Bez / p=3 B-Sp)</strong></div>
+      <div class="stat"><span>Bezier Point B(t)</span><strong id="bezOut" style="color:var(--curve)">(0, 0)</strong></div>
+      <div class="stat"><span>B-Spline Point C(u)</span><strong id="bspOut" style="color:var(--bs)">(0, 0)</strong></div>
+      <div class="stat"><span>Sum of Basis N_i(u)</span><strong id="pouOut" style="color:var(--bs)">1.0000000000</strong></div>
+    </div>
+  </div>
+</div>
+<script>
+const curveC = document.getElementById('curveC');
+const cCtx = curveC.getContext('2d');
+const basisC = document.getElementById('basisC');
+const bCtx = basisC.getContext('2d');
+
+const DEFAULT_PTS = [
+  { x: 70,  y: 280 }, { x: 165, y: 65 }, { x: 315, y: 55 },
+  { x: 435, y: 295 }, { x: 575, y: 80 }, { x: 685, y: 255 }
+];
+const KNOTS = [0, 0, 0, 0, 1/3, 2/3, 1, 1, 1, 1]; // 6 ctrl pts, p = 3 -> 10 knots!
+let pts = DEFAULT_PTS.map(p => ({...p}));
+let mode = 'both';
+let dragIdx = -1;
+let animTimer = null;
+
+function deCasteljauLevels(points, t) {
+  const levels = [points.map(p => ({x: p.x, y: p.y}))];
+  while (levels[levels.length - 1].length > 1) {
+    const prev = levels[levels.length - 1];
+    const nxt = [];
+    for (let i = 0; i < prev.length - 1; i++) {
+      nxt.push({ x: (1 - t) * prev[i].x + t * prev[i + 1].x, y: (1 - t) * prev[i].y + t * prev[i + 1].y });
+    }
+    levels.push(nxt);
+  }
+  return levels;
+}
+
+function basisN(i, p, u) {
+  if (p === 0) {
+    if (KNOTS[i] <= u && u < KNOTS[i + 1]) return 1;
+    if (u >= 1.0 - 1e-12 && KNOTS[i] < KNOTS[i + 1] && KNOTS[i + 1] === 1) return 1;
+    return 0;
+  }
+  const d1 = KNOTS[i + p] - KNOTS[i];
+  const d2 = KNOTS[i + p + 1] - KNOTS[i + 1];
+  const t1 = d1 > 0 ? ((u - KNOTS[i]) / d1) * basisN(i, p - 1, u) : 0;
+  const t2 = d2 > 0 ? ((KNOTS[i + p + 1] - u) / d2) * basisN(i + 1, p - 1, u) : 0;
+  return t1 + t2;
+}
+
+function evalBSpline(u) {
+  let x = 0, y = 0, sumW = 0;
+  const ws = [];
+  for (let i = 0; i < pts.length; i++) {
+    const w = basisN(i, 3, u);
+    ws.push(w);
+    x += w * pts[i].x; y += w * pts[i].y; sumW += w;
+  }
+  return { x, y, sumW, ws };
+}
+
+function render() {
+  const t = parseFloat(document.getElementById('tSlider').value);
+  const W = curveC.width, H = curveC.height;
+  cCtx.clearRect(0, 0, W, H);
+
+  if (document.getElementById('showPoly').checked) {
+    cCtx.strokeStyle = 'rgba(148,163,184,0.35)'; cCtx.lineWidth = 1.5; cCtx.setLineDash([5, 5]);
+    cCtx.beginPath();
+    pts.forEach((p, i) => { if (i === 0) cCtx.moveTo(p.x, p.y); else cCtx.lineTo(p.x, p.y); });
+    cCtx.stroke();
+    cCtx.setLineDash([]);
+  }
+
+  // Bezier curve + De Casteljau scaffold
+  const lvls = deCasteljauLevels(pts, t);
+  const bPt = lvls[lvls.length - 1][0];
+  if (mode === 'both' || mode === 'bez') {
+    cCtx.strokeStyle = '#38bdf8'; cCtx.lineWidth = 3;
+    cCtx.beginPath();
+    for (let k = 0; k <= 120; k++) {
+      const p = deCasteljauLevels(pts, k / 120).pop()[0];
+      if (k === 0) cCtx.moveTo(p.x, p.y); else cCtx.lineTo(p.x, p.y);
+    }
+    cCtx.stroke();
+
+    if (document.getElementById('showScaf').checked) {
+      const scCols = ['rgba(251,191,36,0.35)', 'rgba(251,191,36,0.52)', 'rgba(251,191,36,0.72)', '#fbbf24'];
+      for (let l = 1; l < lvls.length - 1; l++) {
+        cCtx.strokeStyle = scCols[Math.min(scCols.length - 1, l - 1)];
+        cCtx.lineWidth = 1.4;
+        cCtx.beginPath();
+        lvls[l].forEach((p, i) => { if (i === 0) cCtx.moveTo(p.x, p.y); else cCtx.lineTo(p.x, p.y); });
+        cCtx.stroke();
+      }
+    }
+    cCtx.fillStyle = '#38bdf8';
+    cCtx.beginPath(); cCtx.arc(bPt.x, bPt.y, 6.5, 0, Math.PI * 2); cCtx.fill();
+  }
+
+  // Clamped Cubic B-Spline curve
+  const bsPt = evalBSpline(t);
+  if (mode === 'both' || mode === 'bsp') {
+    cCtx.strokeStyle = '#34d399'; cCtx.lineWidth = 3;
+    cCtx.beginPath();
+    for (let k = 0; k <= 120; k++) {
+      const p = evalBSpline(k / 120);
+      if (k === 0) cCtx.moveTo(p.x, p.y); else cCtx.lineTo(p.x, p.y);
+    }
+    cCtx.stroke();
+    cCtx.fillStyle = '#34d399';
+    cCtx.beginPath(); cCtx.arc(bsPt.x, bsPt.y, 6.5, 0, Math.PI * 2); cCtx.fill();
+  }
+
+  // Control points
+  pts.forEach((p, i) => {
+    cCtx.fillStyle = '#f43f5e'; cCtx.strokeStyle = '#fff'; cCtx.lineWidth = 2;
+    cCtx.beginPath(); cCtx.arc(p.x, p.y, 7.5, 0, Math.PI * 2); cCtx.fill(); cCtx.stroke();
+    cCtx.fillStyle = '#e2e8f0'; cCtx.font = 'bold 11px system-ui';
+    cCtx.fillText('P' + i, p.x + 10, p.y - 8);
+  });
+
+  // Basis functions plot (Cox-de Boor N_{i,3}(u))
+  const BW = basisC.width, BH = basisC.height;
+  bCtx.clearRect(0, 0, BW, BH);
+  const padL = 36, padR = 20, padT = 22, padB = 22;
+  const cw = BW - padL - padR, ch = BH - padT - padB;
+  bCtx.strokeStyle = '#1e2d48'; bCtx.lineWidth = 1;
+  bCtx.strokeRect(padL, padT, cw, ch);
+
+  const bCols = ['#38bdf8', '#34d399', '#fbbf24', '#f43f5e', '#c084fc', '#fb923c'];
+  for (let i = 0; i < pts.length; i++) {
+    bCtx.strokeStyle = bCols[i]; bCtx.lineWidth = 2;
+    bCtx.beginPath();
+    for (let k = 0; k <= 100; k++) {
+      const u = k / 100;
+      const val = basisN(i, 3, u);
+      const x = padL + u * cw, y = padT + (1 - val) * ch;
+      if (k === 0) bCtx.moveTo(x, y); else bCtx.lineTo(x, y);
+    }
+    bCtx.stroke();
+  }
+  const tx = padL + t * cw;
+  bCtx.strokeStyle = '#f8fafc'; bCtx.lineWidth = 1.4; bCtx.setLineDash([4, 3]);
+  bCtx.beginPath(); bCtx.moveTo(tx, padT); bCtx.lineTo(tx, padT + ch); bCtx.stroke();
+  bCtx.setLineDash([]);
+  bCtx.fillStyle = '#94a3b8'; bCtx.font = '11px system-ui';
+  bCtx.fillText('Cox-de Boor Clamped Cubic B-Spline Basis N_{i,3}(u)  (Sum = 1.000000 Everywhere)', padL, 14);
+
+  document.getElementById('bezOut').textContent = '(' + bPt.x.toFixed(1) + ', ' + bPt.y.toFixed(1) + ')';
+  document.getElementById('bspOut').textContent = '(' + bsPt.x.toFixed(1) + ', ' + bsPt.y.toFixed(1) + ')';
+  document.getElementById('pouOut').textContent = bsPt.sumW.toFixed(10);
+}
+
+curveC.addEventListener('mousedown', ev => {
+  const rect = curveC.getBoundingClientRect();
+  const x = (ev.clientX - rect.left) * (curveC.width / rect.width);
+  const y = (ev.clientY - rect.top) * (curveC.height / rect.height);
+  dragIdx = pts.findIndex(p => Math.hypot(p.x - x, p.y - y) < 16);
+});
+window.addEventListener('mousemove', ev => {
+  if (dragIdx < 0) return;
+  const rect = curveC.getBoundingClientRect();
+  pts[dragIdx].x = Math.max(20, Math.min(curveC.width - 20, (ev.clientX - rect.left) * (curveC.width / rect.width)));
+  pts[dragIdx].y = Math.max(20, Math.min(curveC.height - 20, (ev.clientY - rect.top) * (curveC.height / rect.height)));
+  render();
+});
+window.addEventListener('mouseup', () => { dragIdx = -1; });
+
+document.getElementById('tSlider').oninput = e => {
+  document.getElementById('tVal').textContent = parseFloat(e.target.value).toFixed(3);
+  render();
+};
+[['mBoth','both'],['mBez','bez'],['mBsp','bsp']].forEach(([id, m]) => {
+  document.getElementById(id).onclick = () => {
+    mode = m;
+    ['mBoth','mBez','mBsp'].forEach(k => document.getElementById(k).classList.toggle('active', k === id));
+    render();
+  };
+});
+['showScaf', 'showPoly'].forEach(id => { document.getElementById(id).onchange = render; });
+document.getElementById('resetBtn').onclick = () => { pts = DEFAULT_PTS.map(p => ({...p})); render(); };
+document.getElementById('animBtn').onclick = () => {
+  if (animTimer) { clearInterval(animTimer); animTimer = null; document.getElementById('animBtn').textContent = 'Animate t'; return; }
+  document.getElementById('animBtn').textContent = 'Pause';
+  animTimer = setInterval(() => {
+    const sl = document.getElementById('tSlider');
+    let v = parseFloat(sl.value) + 0.008;
+    if (v > 1) v = 0;
+    sl.value = v.toFixed(3);
+    document.getElementById('tVal').textContent = v.toFixed(3);
+    render();
+  }, 30);
+};
+render();
+</script>
+</body>
+</html>

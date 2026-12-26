@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Starling Murmuration &amp; Vicsek Flocking — Open Turn Studio Act LX</title>
+<style>
+  :root {
+    --fg: var(--foreground, #e8edf8);
+    --muted: var(--muted-foreground, #94a3b8);
+    --panel: var(--card, rgba(17, 24, 39, 0.74));
+    --border: var(--card-border, rgba(148, 163, 184, 0.22));
+    --accent: var(--primary, #38bdf8);
+    --amber: #f59e0b;
+    --coral: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--fg);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.35;
+    overflow: hidden;
+  }
+  .shell {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    content-visibility: auto;
+    contain-intrinsic-size: 380px;
+  }
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; }
+  .readout {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .readout strong { color: var(--amber); }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  button {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: rgba(148, 163, 184, 0.10);
+    color: var(--fg);
+    border-radius: 7px;
+    padding: 4px 9px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  button:hover {
+    background: rgba(148, 163, 184, 0.22);
+    border-color: var(--accent);
+  }
+  button.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--accent);
+  }
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  input[type="range"] {
+    width: 96px;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .canvas-box {
+    width: 100%;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #070d1d;
+    touch-action: none;
+  }
+  canvas {
+    width: 100%;
+    height: 256px;
+    display: block;
+    cursor: crosshair;
+  }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<div class="shell" id="widgetRoot">
+  <div class="top">
+    <h1>Starling Murmuration &amp; Vicsek Flocking</h1>
+    <div class="readout" id="orderReadout">Polarization Φ = <strong>0.00</strong> · <strong>Ordered Flock</strong></div>
+  </div>
+
+  <div class="controls">
+    <button id="btnMurm" type="button" class="active">Murmuration</button>
+    <button id="btnVortex" type="button">Sky Mill</button>
+    <button id="btnGas" type="button">Disordered Gas</button>
+    <button id="btnCursor" type="button" class="active">Cursor: Falcon</button>
+    <button id="btnPause" type="button">Pause</button>
+    <div class="slider-row">
+      <label for="noiseSlider">Noise η=<span id="noiseVal">0.06</span></label>
+      <input id="noiseSlider" type="range" min="0.00" max="0.80" step="0.02" value="0.06" />
+    </div>
+  </div>
+
+  <div class="canvas-box">
+    <canvas id="sky" width="700" height="256" aria-label="Interactive starling murmuration boids simulation"></canvas>
+  </div>
+
+  <div class="foot">
+    <span>Sweep cursor across the twilight sky to split the flock (Falcon) or summon it (Beacon).</span>
+    <span>180 boids · local alignment + cohesion + separation</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById("sky");
+  const ctx = canvas.getContext("2d");
+  const root = document.getElementById("widgetRoot");
+  const orderReadout = document.getElementById("orderReadout");
+  const noiseSlider = document.getElementById("noiseSlider");
+  const noiseVal = document.getElementById("noiseVal");
+
+  const btnMurm = document.getElementById("btnMurm");
+  const btnVortex = document.getElementById("btnVortex");
+  const btnGas = document.getElementById("btnGas");
+  const btnCursor = document.getElementById("btnCursor");
+  const btnPause = document.getElementById("btnPause");
+
+  const W = canvas.width, H = canvas.height;
+  const N = 180;
+  const SPEED = 2.6;
+
+  let noiseEta = 0.06;
+  let vortexMode = false;
+  let cursorMode = "falcon"; // "falcon" or "beacon"
+  let pointer = { active: false, x: W * 0.5, y: H * 0.5 };
+  const prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let running = !prefersReduced;
+  let isVisible = true;
+
+  const boids = [];
+  for (let i = 0; i < N; i++) {
+    const a = (Math.random() - 0.5) * 0.6 + 0.3;
+    boids.push({
+      x: 120 + Math.random() * (W - 240),
+      y: 45 + Math.random() * (H - 90),
+      vx: Math.cos(a) * SPEED,
+      vy: Math.sin(a) * SPEED
+    });
+  }
+
+  function step() {
+    const rVis = 48;
+    const rSep = 15;
+    const rVis2 = rVis * rVis;
+    const rSep2 = rSep * rSep;
+
+    const nvx = new Float32Array(N);
+    const nvy = new Float32Array(N);
+
+    for (let i = 0; i < N; i++) {
+      const bi = boids[i];
+      let sepX = 0, sepY = 0;
+      let aliX = 0, aliY = 0;
+      let cohX = 0, cohY = 0;
+      let cnt = 0;
+
+      for (let j = 0; j < N; j++) {
+        if (i === j) continue;
+        const bj = boids[j];
+        const dx = bj.x - bi.x;
+        const dy = bj.y - bi.y;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < rVis2 && d2 > 1e-6) {
+          cnt++;
+          aliX += bj.vx;
+          aliY += bj.vy;
+          cohX += bj.x;
+          cohY += bj.y;
+          if (d2 < rSep2) {
+            const inv = 1 / Math.sqrt(d2);
+            sepX -= dx * inv * ((rSep - Math.sqrt(d2)) / rSep);
+            sepY -= dy * inv * ((rSep - Math.sqrt(d2)) / rSep);
+          }
+        }
+      }
+
+      let fx = bi.vx;
+      let fy = bi.vy;
+      if (cnt > 0) {
+        aliX /= cnt; aliY /= cnt;
+        cohX = cohX / cnt - bi.x;
+        cohY = cohY / cnt - bi.y;
+        fx += aliX * 0.14 + cohX * 0.0085 + sepX * 0.42;
+        fy += aliY * 0.14 + cohY * 0.0085 + sepY * 0.42;
+      }
+
+      // Soft sky margin steering so the murmuration swoops naturally across the canvas
+      const m = 42;
+      if (bi.x < m) fx += (m - bi.x) * 0.022;
+      else if (bi.x > W - m) fx -= (bi.x - (W - m)) * 0.022;
+      if (bi.y < m) fy += (m - bi.y) * 0.028;
+      else if (bi.y > H - m) fy -= (bi.y - (H - m)) * 0.028;
+
+      // Sky Mill vortex swirl
+      if (vortexMode) {
+        const cx = bi.x - W * 0.5;
+        const cy = bi.y - H * 0.5;
+        const dist = Math.hypot(cx, cy) + 1e-5;
+        // Tangential + inward ring pull around radius 78
+        const radialErr = (dist - 78) / 78;
+        fx += (-cy / dist) * 0.18 - (cx / dist) * radialErr * 0.14;
+        fy += (cx / dist) * 0.18 - (cy / dist) * radialErr * 0.14;
+      }
+
+      // Cursor Falcon (repel) or Beacon (attract)
+      if (pointer.active) {
+        const dx = bi.x - pointer.x;
+        const dy = bi.y - pointer.y;
+        const dist = Math.hypot(dx, dy);
+        if (cursorMode === "falcon" && dist < 88 && dist > 1) {
+          const push = ((88 - dist) / 88) * 1.15;
+          fx += (dx / dist) * push;
+          fy += (dy / dist) * push;
+        } else if (cursorMode === "beacon" && dist < 170 && dist > 10) {
+          fx -= (dx / dist) * 0.22;
+          fy -= (dy / dist) * 0.22;
+        }
+      }
+
+      // Vicsek angular noise perturbation
+      let ang = Math.atan2(fy, fx) + (Math.random() - 0.5) * 2 * noiseEta * Math.PI;
+      nvx[i] = Math.cos(ang) * SPEED;
+      nvy[i] = Math.sin(ang) * SPEED;
+    }
+
+    for (let i = 0; i < N; i++) {
+      const b = boids[i];
+      b.vx = nvx[i];
+      b.vy = nvy[i];
+      b.x = Math.max(4, Math.min(W - 4, b.x + b.vx));
+      b.y = Math.max(4, Math.min(H - 4, b.y + b.vy));
+    }
+  }
+
+  function isLightTheme() {
+    const bg = getComputedStyle(document.documentElement).getPropertyValue("--background").trim();
+    const m = bg && bg.match(/#([0-9a-f]{6})/i);
+    if (!m) return false;
+    const n = parseInt(m[1], 16);
+    return (((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114) > 150;
+  }
+
+  function render() {
+    const light = isLightTheme();
+    // Subtle twilight motion trail
+    ctx.fillStyle = light ? "rgba(248, 250, 252, 0.34)" : "rgba(7, 13, 29, 0.34)";
+    ctx.fillRect(0, 0, W, H);
+
+    let sumVx = 0, sumVy = 0;
+    for (let i = 0; i < N; i++) {
+      const b = boids[i];
+      sumVx += b.vx / SPEED;
+      sumVy += b.vy / SPEED;
+      const ang = Math.atan2(b.vy, b.vx);
+
+      // Color gently by heading angle (twilight cyan <-> warm amber gold)
+      const hue = 195 + Math.sin(ang) * 28;
+      ctx.save();
+      ctx.translate(b.x, b.y);
+      ctx.rotate(ang);
+      ctx.beginPath();
+      ctx.moveTo(6.5, 0);
+      ctx.lineTo(-4.2, 3.0);
+      ctx.lineTo(-2.2, 0);
+      ctx.lineTo(-4.2, -3.0);
+      ctx.closePath();
+      ctx.fillStyle = light ? `hsl(${hue}, 78%, 36%)` : `hsl(${hue}, 88%, 68%)`;
+      ctx.fill();
+      ctx.restore();
+    }
+
+    if (pointer.active) {
+      ctx.beginPath();
+      ctx.arc(pointer.x, pointer.y, cursorMode === "falcon" ? 16 : 12, 0, Math.PI * 2);
+      ctx.strokeStyle = cursorMode === "falcon" ? "rgba(251, 113, 133, 0.7)" : "rgba(245, 158, 11, 0.75)";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+
+    const phi = Math.hypot(sumVx, sumVy) / N;
+    const phase = vortexMode ? "Milling Vortex" : (phi > 0.65 ? "Ordered Murmuration" : phi > 0.32 ? "Critical Flocking" : "Disordered Gas");
+    orderReadout.innerHTML = `Polarization Φ = <strong>${phi.toFixed(2)}</strong> · <strong>${phase}</strong>`;
+  }
+
+  function syncUI() {
+    noiseVal.textContent = noiseEta.toFixed(2);
+    noiseSlider.value = String(noiseEta);
+    btnMurm.classList.toggle("active", !vortexMode && noiseEta < 0.3);
+    btnVortex.classList.toggle("active", vortexMode);
+    btnGas.classList.toggle("active", !vortexMode && noiseEta >= 0.45);
+    btnCursor.textContent = cursorMode === "falcon" ? "Cursor: Falcon" : "Cursor: Beacon";
+    btnPause.textContent = running ? "Pause" : "Play";
+  }
+
+  function setPointer(ev) {
+    const rect = canvas.getBoundingClientRect();
+    pointer.x = ((ev.clientX - rect.left) / rect.width) * W;
+    pointer.y = ((ev.clientY - rect.top) / rect.height) * H;
+    pointer.active = true;
+  }
+
+  canvas.addEventListener("pointermove", setPointer);
+  canvas.addEventListener("pointerdown", setPointer);
+  canvas.addEventListener("pointerleave", () => { pointer.active = false; });
+
+  btnMurm.addEventListener("click", () => { vortexMode = false; noiseEta = 0.06; syncUI(); });
+  btnVortex.addEventListener("click", () => { vortexMode = true; noiseEta = 0.05; syncUI(); });
+  btnGas.addEventListener("click", () => { vortexMode = false; noiseEta = 0.62; syncUI(); });
+  btnCursor.addEventListener("click", () => { cursorMode = cursorMode === "falcon" ? "beacon" : "falcon"; syncUI(); });
+  btnPause.addEventListener("click", () => { running = !running; syncUI(); });
+  noiseSlider.addEventListener("input", () => { noiseEta = Number(noiseSlider.value); syncUI(); });
+
+  function loop() {
+    if (isVisible && running) {
+      step();
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+
+  root.addEventListener("contentvisibilityautostatechange", (e) => { isVisible = !e.skipped; });
+  if (typeof IntersectionObserver !== "undefined") {
+    new IntersectionObserver((entries) => { if (entries[0]) isVisible = entries[0].isIntersecting; }).observe(root);
+  }
+  // Pre-warm 60 steps so the flock already forms a cohesive swoop on first frame!
+  for (let k = 0; k < 60; k++) step();
+  syncUI();
+  render();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

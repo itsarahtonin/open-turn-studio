@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act MLXIV (1,064) — HMM Viterbi Trellis &amp; Forward–Backward Studio</title>
+<style>
+  :root {
+    --bg: #0b1019;
+    --panel: #141c2c;
+    --border: #2a3752;
+    --ink: #eef4ff;
+    --muted: #93a4c3;
+    --gold: #f5bf4f;
+    --cyan: #48d6ce;
+    --rose: #ff6b8b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at top, #17233a 0%, var(--bg) 72%);
+    color: var(--ink);
+    padding: 20px;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 1.5rem; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 0.9rem; margin-bottom: 16px; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+    margin-bottom: 16px;
+  }
+  .controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 14px; align-items: end; }
+  @media (max-width: 760px) { .controls { grid-template-columns: 1fr; } }
+  label { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); margin-bottom: 4px; }
+  label strong { color: var(--ink); }
+  input[type="range"] { width: 100%; accent-color: var(--gold); }
+  button {
+    background: var(--gold);
+    color: #111622;
+    font-weight: 700;
+    border: none;
+    border-radius: 8px;
+    padding: 9px 14px;
+    font-size: 0.86rem;
+    cursor: pointer;
+  }
+  canvas {
+    width: 100%;
+    height: 360px;
+    background: #080d16;
+    border-radius: 10px;
+    border: 1px solid #2b3a56;
+    display: block;
+    cursor: pointer;
+  }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+  @media (max-width: 720px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stat { background: #0d1320; border: 1px solid #24314a; border-radius: 10px; padding: 10px; }
+  .stat .k { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .stat .v { font-size: 1rem; font-weight: 700; color: var(--cyan); margin-top: 2px; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act MLXIV (1,064) — HMM Viterbi Trellis &amp; Forward–Backward Studio</h1>
+  <div class="sub">Dishonest Casino die stream (Fair vs. Loaded die) &bull; Click any roll column on the canvas to toggle it to a &ldquo;6&rdquo; and watch Viterbi MAP &amp; Forward–Backward posteriors react live!</div>
+
+  <div class="card">
+    <div class="controls">
+      <div>
+        <label><span>Regime Stickiness P(stay)</span><strong id="stayVal">0.90</strong></label>
+        <input id="stayS" type="range" min="0.55" max="0.98" step="0.01" value="0.90" />
+      </div>
+      <div>
+        <label><span>Loaded Die P(roll = 6)</span><strong id="p6Val">0.55</strong></label>
+        <input id="p6S" type="range" min="0.25" max="0.85" step="0.05" value="0.55" />
+      </div>
+      <div>
+        <button id="regenBtn">Roll New 28-Step Casino Stream</button>
+      </div>
+    </div>
+
+    <canvas id="hmmCanvas" width="980" height="360"></canvas>
+
+    <div class="stats">
+      <div class="stat"><div class="k">Viterbi Accuracy</div><div class="v" id="vitAcc">0%</div></div>
+      <div class="stat"><div class="k">Posterior Accuracy</div><div class="v" id="postAcc">0%</div></div>
+      <div class="stat"><div class="k">Naive (roll=6) Acc</div><div class="v" id="naiveAcc">0%</div></div>
+      <div class="stat"><div class="k">Log-Likelihood</div><div class="v" id="llStat">0.0</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const T = 28;
+const canvas = document.getElementById("hmmCanvas");
+const ctx = canvas.getContext("2d");
+const stayS = document.getElementById("stayS");
+const p6S = document.getElementById("p6S");
+
+let trueStates = [];
+let obs = [];
+
+function genStream() {
+  const stay = Number(stayS.value);
+  const p6 = Number(p6S.value);
+  trueStates = [];
+  obs = [];
+  let st = Math.random() < 0.5 ? 0 : 1;
+  for (let t = 0; t < T; t++) {
+    if (t > 0 && Math.random() > stay) st = 1 - st;
+    trueStates.push(st);
+    if (st === 0) {
+      obs.push(1 + Math.floor(Math.random() * 6));
+    } else {
+      obs.push(Math.random() < p6 ? 6 : 1 + Math.floor(Math.random() * 5));
+    }
+  }
+  solveAndDraw();
+}
+
+function solveAndDraw() {
+  const stay = Number(stayS.value);
+  const p6 = Number(p6S.value);
+  document.getElementById("stayVal").textContent = stay.toFixed(2);
+  document.getElementById("p6Val").textContent = p6.toFixed(2);
+
+  const A = [[stay, 1 - stay], [1 - stay, stay]];
+  const B = [
+    [1/6, 1/6, 1/6, 1/6, 1/6, 1/6],
+    [(1 - p6)/5, (1 - p6)/5, (1 - p6)/5, (1 - p6)/5, (1 - p6)/5, p6],
+  ];
+
+  // Forward-Backward (scaled)
+  const alpha = Array.from({ length: T }, () => [0, 0]);
+  const scale = new Array(T).fill(1);
+  for (let s = 0; s < 2; s++) alpha[0][s] = 0.5 * B[s][obs[0] - 1];
+  scale[0] = alpha[0][0] + alpha[0][1];
+  alpha[0][0] /= scale[0]; alpha[0][1] /= scale[0];
+
+  for (let t = 1; t < T; t++) {
+    for (let j = 0; j < 2; j++) {
+      alpha[t][j] = (alpha[t - 1][0] * A[0][j] + alpha[t - 1][1] * A[1][j]) * B[j][obs[t] - 1];
+    }
+    scale[t] = alpha[t][0] + alpha[t][1];
+    alpha[t][0] /= scale[t]; alpha[t][1] /= scale[t];
+  }
+  const loglik = scale.reduce((acc, sc) => acc + Math.log(sc), 0);
+
+  const beta = Array.from({ length: T }, () => [1, 1]);
+  for (let t = T - 2; t >= 0; t--) {
+    for (let i = 0; i < 2; i++) {
+      beta[t][i] = (A[i][0] * B[0][obs[t + 1] - 1] * beta[t + 1][0] + A[i][1] * B[1][obs[t + 1] - 1] * beta[t + 1][1]) / scale[t + 1];
+    }
+  }
+  const post1 = alpha.map((a, t) => a[1] * beta[t][1]);
+
+  // Viterbi DP
+  const dp = Array.from({ length: T }, () => [0, 0]);
+  const ptr = Array.from({ length: T }, () => [0, 0]);
+  for (let s = 0; s < 2; s++) dp[0][s] = Math.log(0.5) + Math.log(B[s][obs[0] - 1]);
+  for (let t = 1; t < T; t++) {
+    for (let j = 0; j < 2; j++) {
+      const s0 = dp[t - 1][0] + Math.log(A[0][j]);
+      const s1 = dp[t - 1][1] + Math.log(A[1][j]);
+      if (s0 >= s1) { dp[t][j] = s0 + Math.log(B[j][obs[t] - 1]); ptr[t][j] = 0; }
+      else { dp[t][j] = s1 + Math.log(B[j][obs[t] - 1]); ptr[t][j] = 1; }
+    }
+  }
+  const vPath = new Array(T).fill(0);
+  vPath[T - 1] = dp[T - 1][1] > dp[T - 1][0] ? 1 : 0;
+  for (let t = T - 2; t >= 0; t--) vPath[t] = ptr[t + 1][vPath[t + 1]];
+
+  // Render canvas
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  const padL = 72, padR = 24;
+  const xAt = (t) => padL + (t / (T - 1)) * (w - padL - padR);
+  const yFair = 95, yLoad = 190;
+
+  ctx.fillStyle = "#93a4c3";
+  ctx.font = "bold 12px Inter, sans-serif";
+  ctx.fillText("FAIR", 14, yFair + 4);
+  ctx.fillText("LOADED", 14, yLoad + 4);
+  ctx.fillText("P(Loaded)", 8, 295);
+
+  // Faint trellis transitions
+  ctx.strokeStyle = "rgba(91, 112, 153, 0.25)";
+  ctx.lineWidth = 1;
+  for (let t = 0; t < T - 1; t++) {
+    const x1 = xAt(t), x2 = xAt(t + 1);
+    for (const y1 of [yFair, yLoad]) {
+      for (const y2 of [yFair, yLoad]) {
+        ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      }
+    }
+  }
+
+  // True hidden state shading bar at top
+  for (let t = 0; t < T; t++) {
+    const x = xAt(t);
+    ctx.fillStyle = trueStates[t] === 1 ? "rgba(255, 107, 139, 0.22)" : "rgba(72, 214, 206, 0.12)";
+    ctx.fillRect(x - 14, 18, 28, 34);
+    ctx.fillStyle = obs[t] === 6 ? "#f5bf4f" : "#cbd5e1";
+    ctx.font = "bold 14px Consolas, monospace";
+    ctx.textAlign = "center";
+    ctx.fillText(String(obs[t]), x, 40);
+  }
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#93a4c3";
+  ctx.font = "11px Inter, sans-serif";
+  ctx.fillText("Rolls:", 14, 39);
+
+  // Golden Viterbi MAP path
+  ctx.strokeStyle = "#f5bf4f";
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  for (let t = 0; t < T; t++) {
+    const x = xAt(t), y = vPath[t] === 1 ? yLoad : yFair;
+    if (t === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+
+  // Trellis nodes
+  for (let t = 0; t < T; t++) {
+    const x = xAt(t);
+    for (let s = 0; s < 2; s++) {
+      const y = s === 1 ? yLoad : yFair;
+      const onVit = vPath[t] === s;
+      const isTrue = trueStates[t] === s;
+      ctx.fillStyle = onVit ? "#f5bf4f" : "#182338";
+      ctx.strokeStyle = isTrue ? "#ff6b8b" : "#3a4f78";
+      ctx.lineWidth = isTrue ? 2.4 : 1.4;
+      ctx.beginPath(); ctx.arc(x, y, onVit ? 7 : 5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
+  }
+
+  // Forward-Backward Posterior curve P(Loaded | obs)
+  const baseBot = 335, topBot = 240;
+  ctx.strokeStyle = "#24324d";
+  ctx.beginPath(); ctx.moveTo(padL, (baseBot + topBot) / 2); ctx.lineTo(w - padR, (baseBot + topBot) / 2); ctx.stroke();
+
+  ctx.strokeStyle = "#48d6ce";
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  for (let t = 0; t < T; t++) {
+    const x = xAt(t), y = baseBot - post1[t] * (baseBot - topBot);
+    if (t === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+
+  const accV = vPath.filter((v, i) => v === trueStates[i]).length / T;
+  const accP = post1.filter((p, i) => (p >= 0.5 ? 1 : 0) === trueStates[i]).length / T;
+  const accN = obs.filter((o, i) => (o === 6 ? 1 : 0) === trueStates[i]).length / T;
+  document.getElementById("vitAcc").textContent = (100 * accV).toFixed(1) + "%";
+  document.getElementById("postAcc").textContent = (100 * accP).toFixed(1) + "%";
+  document.getElementById("naiveAcc").textContent = (100 * accN).toFixed(1) + "%";
+  document.getElementById("llStat").textContent = loglik.toFixed(2);
+}
+
+canvas.addEventListener("click", (ev) => {
+  const rect = canvas.getBoundingClientRect();
+  const mx = ((ev.clientX - rect.left) / rect.width) * canvas.width;
+  const padL = 72, padR = 24;
+  const t = Math.max(0, Math.min(T - 1, Math.round(((mx - padL) / (canvas.width - padL - padR)) * (T - 1))));
+  obs[t] = obs[t] === 6 ? 2 : 6;
+  solveAndDraw();
+});
+
+stayS.addEventListener("input", solveAndDraw);
+p6S.addEventListener("input", solveAndDraw);
+document.getElementById("regenBtn").addEventListener("click", genStream);
+genStream();
+</script>
+</body>
+</html>

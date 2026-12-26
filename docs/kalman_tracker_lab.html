@@ -1,0 +1,385 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Act CLXXXV — 2D Kalman Filter Radar &amp; Blackout Tracker</title>
+<style>
+  :root {
+    --bg: #080f1c; --panel: #0f1a2e; --border: #1e3152;
+    --text: #e2ecf8; --muted: #8aa0c2; --accent: #38bdf8;
+    --green: #34d399; --gold: #fbbf24; --coral: #fb7185;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f4f7fb; --panel: #ffffff; --border: #d5deee;
+      --text: #0f172a; --muted: #475569; --accent: #0284c7;
+      --green: #059669; --gold: #d97706; --coral: #e11d48;
+    }
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--text);
+    padding: 10px 12px; max-width: 900px; margin: 0 auto;
+    content-visibility: auto;
+  }
+  .hdr { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  h1 { font-size: 15px; font-weight: 700; }
+  .sub { font-size: 11.5px; color: var(--muted); }
+  .canvas-wrap {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px;
+  }
+  canvas { width: 100%; height: 295px; display: block; border-radius: 6px; cursor: crosshair; }
+  .controls {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    margin-top: 8px; padding: 7px 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+  }
+  button {
+    background: transparent; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 4px 9px; font-size: 11.5px; cursor: pointer;
+  }
+  button:hover { border-color: var(--accent); }
+  button.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  label { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--muted); margin-left: 4px; }
+  input[type=range] { width: 76px; accent-color: var(--accent); }
+  .stats {
+    display: flex; flex-wrap: wrap; gap: 14px; margin-top: 6px;
+    font-size: 11.5px; color: var(--muted);
+  }
+  .stats b { color: var(--text); font-variant-numeric: tabular-nums; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
+</style>
+</head>
+<body>
+<div class="hdr">
+  <h1>Act CLXXXV — 2D Kalman Filter Radar &amp; Blackout Observatory</h1>
+  <div class="sub">Predict <em>P&minus; = FPF<sup>T</sup>+Q</em> &middot; Update <em>K = P&minus;H<sup>T</sup>(HP&minus;H<sup>T</sup>+R)<sup>&minus;1</sup></em></div>
+</div>
+
+<div class="canvas-wrap">
+  <canvas id="cv" width="840" height="295"></canvas>
+</div>
+
+<div class="controls">
+  <button id="mFig8" class="active">Figure-8 Orbit</button>
+  <button id="mJink">Maneuvering Jink</button>
+  <button id="mMouse">Cursor Pilot</button>
+  <button id="btnTunnel" class="active">Blackout Zone</button>
+  <button id="btnReset">Reset Stats</button>
+  <label>Radar &sigma;<sub>z</sub>: <span id="rVal">26</span>px<input id="rSlider" type="range" min="4" max="55" step="1" value="26"></label>
+  <label>Process q: <span id="qVal">0.35</span><input id="qSlider" type="range" min="0.05" max="1.6" step="0.05" value="0.35"></label>
+</div>
+
+<div class="stats">
+  <span><span class="dot" style="background:#94a3b8"></span>True Path</span>
+  <span><span class="dot" style="background:#fb7185"></span>Radar Ping RMSE: <b id="stRaw">0.0</b> px</span>
+  <span><span class="dot" style="background:#34d399"></span>Kalman RMSE: <b id="stKf">0.0</b> px (<b id="stGain">1.0x</b>)</span>
+  <span>2&sigma; Radius: <b id="stSig">0.0</b> px</span>
+  <span>Signal: <b id="stSigState">LOCKED</b></span>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+
+  let mode = 'fig8';
+  let tunnelOn = true;
+  let sigmaZ = 26;
+  let procQ = 0.35;
+  let visible = true;
+  let t = 0;
+  let mouseX = W * 0.5, mouseY = H * 0.5;
+  let truthX = W * 0.5, truthY = H * 0.5;
+
+  // 4-state CV Kalman Filter: [x, y, vx, vy]
+  let xh = [W * 0.5, H * 0.5, 0, 0];
+  let P = [
+    [400, 0, 0, 0],
+    [0, 400, 0, 0],
+    [0, 0, 100, 0],
+    [0, 0, 0, 100],
+  ];
+
+  const truthTrail = [];
+  const kfTrail = [];
+  const pingTrail = [];
+  let rawSq = 0, kfSq = 0, samples = 0;
+
+  function randn() {
+    let u = 0, v = 0;
+    while (u === 0) u = Math.random();
+    while (v === 0) v = Math.random();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  }
+
+  function mat4Mul(A, B) {
+    const C = [[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]];
+    for (let i = 0; i < 4; i++)
+      for (let j = 0; j < 4; j++)
+        C[i][j] = A[i][0]*B[0][j] + A[i][1]*B[1][j] + A[i][2]*B[2][j] + A[i][3]*B[3][j];
+    return C;
+  }
+
+  function resetFilter() {
+    truthTrail.length = 0;
+    kfTrail.length = 0;
+    pingTrail.length = 0;
+    rawSq = 0; kfSq = 0; samples = 0;
+    xh = [truthX, truthY, 0, 0];
+    P = [[300,0,0,0],[0,300,0,0],[0,0,80,0],[0,0,0,80]];
+  }
+
+  function updateTruth() {
+    t += 0.032;
+    if (mode === 'fig8') {
+      truthX = W * 0.5 + Math.sin(t) * (W * 0.38);
+      truthY = H * 0.5 + Math.sin(2 * t) * (H * 0.34);
+    } else if (mode === 'jink') {
+      truthX = W * 0.5 + (0.65 * Math.cos(0.9 * t) + 0.32 * Math.cos(2.7 * t)) * (W * 0.39);
+      truthY = H * 0.5 + (0.65 * Math.sin(1.2 * t) + 0.32 * Math.sin(3.3 * t)) * (H * 0.36);
+    } else {
+      truthX += (mouseX - truthX) * 0.14;
+      truthY += (mouseY - truthY) * 0.14;
+    }
+  }
+
+  function kalmanStep() {
+    const dt = 1.0;
+    const F = [
+      [1, 0, dt, 0],
+      [0, 1, 0, dt],
+      [0, 0, 1, 0],
+      [0, 0, 0, 1],
+    ];
+    const FT = [
+      [1, 0, 0, 0],
+      [0, 1, 0, 0],
+      [dt, 0, 1, 0],
+      [0, dt, 0, 1],
+    ];
+    // Predict state
+    xh = [
+      xh[0] + xh[2] * dt,
+      xh[1] + xh[3] * dt,
+      xh[2],
+      xh[3],
+    ];
+    // Predict covariance P = F P F^T + Q
+    const q2 = procQ * procQ;
+    const q11 = 0.25 * q2, q12 = 0.5 * q2, q22 = q2;
+    P = mat4Mul(mat4Mul(F, P), FT);
+    P[0][0] += q11; P[0][2] += q12; P[2][0] += q12; P[2][2] += q22;
+    P[1][1] += q11; P[1][3] += q12; P[3][1] += q12; P[3][3] += q22;
+
+    const inBlackout = tunnelOn && truthX > W * 0.38 && truthX < W * 0.62;
+    if (!inBlackout) {
+      const zx = truthX + randn() * sigmaZ;
+      const zy = truthY + randn() * sigmaZ;
+      pingTrail.push({ x: zx, y: zy });
+      if (pingTrail.length > 75) pingTrail.shift();
+
+      const yx = zx - xh[0], yy = zy - xh[1];
+      const R = sigmaZ * sigmaZ;
+      const s00 = P[0][0] + R, s01 = P[0][1];
+      const s10 = P[1][0], s11 = P[1][1] + R;
+      const det = s00 * s11 - s01 * s10;
+      const si00 = s11 / det, si01 = -s01 / det;
+      const si10 = -s10 / det, si11 = s00 / det;
+
+      // K = P H^T S^-1 (4x2)
+      const K = [
+        [P[0][0]*si00 + P[0][1]*si10, P[0][0]*si01 + P[0][1]*si11],
+        [P[1][0]*si00 + P[1][1]*si10, P[1][0]*si01 + P[1][1]*si11],
+        [P[2][0]*si00 + P[2][1]*si10, P[2][0]*si01 + P[2][1]*si11],
+        [P[3][0]*si00 + P[3][1]*si10, P[3][0]*si01 + P[3][1]*si11],
+      ];
+      for (let i = 0; i < 4; i++) xh[i] += K[i][0] * yx + K[i][1] * yy;
+
+      // Joseph form: P = (I - KH) P (I - KH)^T + K R K^T
+      const IKH = [
+        [1 - K[0][0], -K[0][1], 0, 0],
+        [-K[1][0], 1 - K[1][1], 0, 0],
+        [-K[2][0], -K[2][1], 1, 0],
+        [-K[3][0], -K[3][1], 0, 1],
+      ];
+      const IKHT = [0,1,2,3].map(r => [0,1,2,3].map(c => IKH[c][r]));
+      const Pnew = mat4Mul(mat4Mul(IKH, P), IKHT);
+      for (let i = 0; i < 4; i++)
+        for (let j = 0; j < 4; j++)
+          Pnew[i][j] += (K[i][0]*K[j][0] + K[i][1]*K[j][1]) * R;
+      P = Pnew;
+
+      rawSq += (zx - truthX) ** 2 + (zy - truthY) ** 2;
+      kfSq += (xh[0] - truthX) ** 2 + (xh[1] - truthY) ** 2;
+      samples++;
+    }
+
+    truthTrail.push({ x: truthX, y: truthY });
+    kfTrail.push({ x: xh[0], y: xh[1], blind: inBlackout });
+    if (truthTrail.length > 150) truthTrail.shift();
+    if (kfTrail.length > 150) kfTrail.shift();
+
+    return inBlackout;
+  }
+
+  function draw(inBlackout) {
+    const dark = !window.matchMedia('(prefers-color-scheme: light)').matches;
+    ctx.fillStyle = dark ? '#060c18' : '#f1f5f9';
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle radar grid
+    ctx.strokeStyle = dark ? 'rgba(56,189,248,0.08)' : 'rgba(15,23,42,0.07)';
+    ctx.lineWidth = 1;
+    for (let x = 60; x < W; x += 60) {
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+    }
+    for (let y = 59; y < H; y += 59) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+    }
+
+    // Radar blackout tunnel
+    if (tunnelOn) {
+      ctx.fillStyle = dark ? 'rgba(251,191,36,0.09)' : 'rgba(217,119,6,0.10)';
+      ctx.fillRect(W * 0.38, 0, W * 0.24, H);
+      ctx.strokeStyle = dark ? 'rgba(251,191,36,0.45)' : 'rgba(217,119,6,0.5)';
+      ctx.setLineDash([5, 5]);
+      ctx.strokeRect(W * 0.38, 1, W * 0.24, H - 2);
+      ctx.setLineDash([]);
+      ctx.fillStyle = dark ? '#fbbf24' : '#b45309';
+      ctx.font = '600 11px system-ui, sans-serif';
+      ctx.fillText('RADAR BLACKOUT ZONE (COASTING)', W * 0.38 + 14, 18);
+    }
+
+    // Noisy radar pings
+    for (let i = 0; i < pingTrail.length; i++) {
+      const a = (i + 1) / pingTrail.length;
+      ctx.fillStyle = `rgba(251,113,133,${0.12 + 0.55 * a})`;
+      ctx.beginPath();
+      ctx.arc(pingTrail[i].x, pingTrail[i].y, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Ground truth path
+    if (truthTrail.length > 1) {
+      ctx.strokeStyle = dark ? 'rgba(148,163,184,0.65)' : 'rgba(71,85,105,0.6)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(truthTrail[0].x, truthTrail[0].y);
+      for (let i = 1; i < truthTrail.length; i++) ctx.lineTo(truthTrail[i].x, truthTrail[i].y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Kalman estimated path
+    if (kfTrail.length > 1) {
+      ctx.lineWidth = 2.4;
+      for (let i = 1; i < kfTrail.length; i++) {
+        ctx.strokeStyle = kfTrail[i].blind ? '#fbbf24' : '#34d399';
+        ctx.beginPath();
+        ctx.moveTo(kfTrail[i - 1].x, kfTrail[i - 1].y);
+        ctx.lineTo(kfTrail[i].x, kfTrail[i].y);
+        ctx.stroke();
+      }
+    }
+
+    // 2-sigma covariance ellipse from top-left 2x2 block of P
+    const a = P[0][0], b = P[0][1], d = P[1][1];
+    const tr = a + d;
+    const disc = Math.sqrt(Math.max(0, (a - d) * (a - d) + 4 * b * b));
+    const l1 = Math.max(1, 0.5 * (tr + disc));
+    const l2 = Math.max(1, 0.5 * (tr - disc));
+    const ang = 0.5 * Math.atan2(2 * b, a - d);
+    const rx = Math.min(180, 2.0 * Math.sqrt(l1));
+    const ry = Math.min(180, 2.0 * Math.sqrt(l2));
+
+    ctx.save();
+    ctx.translate(xh[0], xh[1]);
+    ctx.rotate(ang);
+    ctx.fillStyle = inBlackout ? 'rgba(251,191,36,0.16)' : 'rgba(52,211,153,0.16)';
+    ctx.strokeStyle = inBlackout ? '#fbbf24' : '#34d399';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // True craft dot & Kalman crosshair
+    ctx.fillStyle = dark ? '#f8fafc' : '#0f172a';
+    ctx.beginPath(); ctx.arc(truthX, truthY, 4.2, 0, Math.PI * 2); ctx.fill();
+
+    ctx.fillStyle = inBlackout ? '#fbbf24' : '#34d399';
+    ctx.beginPath(); ctx.arc(xh[0], xh[1], 4.5, 0, Math.PI * 2); ctx.fill();
+
+    // Telemetry
+    if (samples > 0) {
+      const rRmse = Math.sqrt(rawSq / samples);
+      const kRmse = Math.sqrt(kfSq / samples);
+      document.getElementById('stRaw').textContent = rRmse.toFixed(1);
+      document.getElementById('stKf').textContent = kRmse.toFixed(1);
+      document.getElementById('stGain').textContent = (rRmse / Math.max(0.1, kRmse)).toFixed(2) + 'x';
+    }
+    document.getElementById('stSig').textContent = (0.5 * (rx + ry)).toFixed(1);
+    const sigEl = document.getElementById('stSigState');
+    sigEl.textContent = inBlackout ? 'BLIND COAST' : 'LOCKED';
+    sigEl.style.color = inBlackout ? '#fbbf24' : '#34d399';
+  }
+
+  cv.addEventListener('pointermove', (e) => {
+    const r = cv.getBoundingClientRect();
+    mouseX = ((e.clientX - r.left) / r.width) * W;
+    mouseY = ((e.clientY - r.top) / r.height) * H;
+  });
+
+  function setMode(m) {
+    mode = m;
+    document.getElementById('mFig8').classList.toggle('active', m === 'fig8');
+    document.getElementById('mJink').classList.toggle('active', m === 'jink');
+    document.getElementById('mMouse').classList.toggle('active', m === 'mouse');
+    resetFilter();
+  }
+  document.getElementById('mFig8').onclick = () => setMode('fig8');
+  document.getElementById('mJink').onclick = () => setMode('jink');
+  document.getElementById('mMouse').onclick = () => setMode('mouse');
+  document.getElementById('btnTunnel').onclick = (e) => {
+    tunnelOn = !tunnelOn;
+    e.target.classList.toggle('active', tunnelOn);
+  };
+  document.getElementById('btnReset').onclick = resetFilter;
+  document.getElementById('rSlider').oninput = (e) => {
+    sigmaZ = parseFloat(e.target.value);
+    document.getElementById('rVal').textContent = sigmaZ;
+  };
+  document.getElementById('qSlider').oninput = (e) => {
+    procQ = parseFloat(e.target.value);
+    document.getElementById('qVal').textContent = procQ.toFixed(2);
+  };
+
+  const io = new IntersectionObserver((entries) => {
+    visible = entries[0].isIntersecting;
+  }, { threshold: 0.05 });
+  io.observe(cv);
+
+  let stepTick = 0;
+  function loop() {
+    if (visible) {
+      stepTick++;
+      if (stepTick % 2 === 0) {
+        updateTruth();
+        const blind = kalmanStep();
+        draw(blind);
+      }
+    }
+    requestAnimationFrame(loop);
+  }
+  loop();
+})();
+</script>
+</body>
+</html>

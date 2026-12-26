@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act MXXX (1,030) — ILP &amp; Gomory Cutting-Plane Studio</title>
+<style>
+  :root {
+    --bg: #0c1019;
+    --panel: #151d2d;
+    --border: #2a3853;
+    --ink: #eef4ff;
+    --muted: #93a4c3;
+    --gold: #f5bf4f;
+    --cyan: #48d6ce;
+    --rose: #ff6b8b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at top, #182339 0%, var(--bg) 72%);
+    color: var(--ink);
+    padding: 20px;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 1.5rem; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 0.9rem; margin-bottom: 16px; }
+  .grid { display: grid; grid-template-columns: minmax(340px, 560px) 1fr; gap: 18px; align-items: start; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+  }
+  canvas {
+    width: 100%;
+    aspect-ratio: 1;
+    background: #080d16;
+    border-radius: 10px;
+    border: 1px solid #2e3e5e;
+    display: block;
+  }
+  .controls { display: grid; gap: 12px; }
+  label { display: flex; justify-content: space-between; font-size: 0.86rem; color: var(--muted); margin-bottom: 4px; }
+  label strong { color: var(--ink); }
+  input[type="range"] { width: 100%; accent-color: var(--gold); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  button {
+    background: #1d283d;
+    color: var(--ink);
+    border: 1px solid #394d72;
+    border-radius: 8px;
+    padding: 8px 13px;
+    font-size: 0.86rem;
+    cursor: pointer;
+  }
+  button.primary { background: var(--gold); color: #111622; font-weight: 700; border-color: var(--gold); }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 12px; }
+  .stat { background: #0d1320; border: 1px solid #24314a; border-radius: 10px; padding: 10px; }
+  .stat .k { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .stat .v { font-size: 1rem; font-weight: 700; color: var(--cyan); margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .log {
+    margin-top: 12px;
+    background: #0c111c;
+    border: 1px solid #25334e;
+    border-radius: 10px;
+    padding: 10px;
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 0.8rem;
+    line-height: 1.5;
+    color: #d6e4ff;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act MXXX (1,030) — 2D Integer Linear Programming &amp; Gomory Cuts Studio</h1>
+  <div class="sub">Slice fractional LP vertices away with valid integer cutting planes until the Simplex optimum snaps onto an exact lattice point!</div>
+
+  <div class="grid">
+    <div class="card">
+      <canvas id="polyCanvas" width="560" height="560"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="controls">
+        <div class="row">
+          <button id="cutBtn" class="primary">Apply Next Gomory Cut</button>
+          <button id="resetBtn">Reset Polytope</button>
+        </div>
+        <div>
+          <label><span>Objective Weight c<sub>1</sub> (x<sub>1</sub>)</span><strong id="c1Val">5</strong></label>
+          <input id="c1S" type="range" min="1" max="10" step="1" value="5" />
+        </div>
+        <div>
+          <label><span>Objective Weight c<sub>2</sub> (x<sub>2</sub>)</span><strong id="c2Val">6</strong></label>
+          <input id="c2S" type="range" min="1" max="10" step="1" value="6" />
+        </div>
+        <div>
+          <label><span>Resource Limit b<sub>2</sub> (4x<sub>1</sub> + 7x<sub>2</sub> &le; b<sub>2</sub>)</span><strong id="b2Val">28</strong></label>
+          <input id="b2S" type="range" min="20" max="34" step="1" value="28" />
+        </div>
+      </div>
+
+      <div class="stats">
+        <div class="stat"><div class="k">Current LP Optimum</div><div class="v" id="lpOpt">0</div></div>
+        <div class="stat"><div class="k">Exact ILP Optimum</div><div class="v" id="ilpOpt">0</div></div>
+        <div class="stat"><div class="k">LP Vertex (x<sub>1</sub>, x<sub>2</sub>)</div><div class="v" id="lpPt">(0, 0)</div></div>
+        <div class="stat"><div class="k">Gomory Cuts Applied</div><div class="v" id="cutStat">0</div></div>
+      </div>
+
+      <div class="log" id="cutLog"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById("polyCanvas");
+const ctx = canvas.getContext("2d");
+const c1S = document.getElementById("c1S"), c2S = document.getElementById("c2S"), b2S = document.getElementById("b2S");
+
+let cuts = [];
+
+function baseConstraints() {
+  const b2 = Number(b2S.value);
+  return [
+    [1, 1, 5],
+    [4, 7, b2],
+    [2, 1, 8.5],
+  ];
+}
+
+function allConstraints() {
+  return [...baseConstraints(), ...cuts];
+}
+
+function isFeasible(x, y, cons) {
+  if (x < -1e-7 || y < -1e-7) return false;
+  for (const [a1, a2, b] of cons) {
+    if (a1 * x + a2 * y > b + 1e-7) return false;
+  }
+  return true;
+}
+
+function polygonVertices(cons) {
+  const lines = [[-1, 0, 0], [0, -1, 0], ...cons];
+  const pts = [];
+  for (let i = 0; i < lines.length; i++) {
+    for (let j = i + 1; j < lines.length; j++) {
+      const [a1, b1, c1] = lines[i], [a2, b2, c2] = lines[j];
+      const det = a1 * b2 - a2 * b1;
+      if (Math.abs(det) < 1e-9) continue;
+      const x = (c1 * b2 - c2 * b1) / det;
+      const y = (a1 * c2 - a2 * c1) / det;
+      if (isFeasible(x, y, cons)) pts.push([x, y]);
+    }
+  }
+  // Deduplicate & sort counterclockwise around centroid
+  const uniq = [];
+  for (const p of pts) {
+    if (!uniq.some((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) < 1e-5)) uniq.push(p);
+  }
+  if (uniq.length < 3) return uniq;
+  const cx = uniq.reduce((s, p) => s + p[0], 0) / uniq.length;
+  const cy = uniq.reduce((s, p) => s + p[1], 0) / uniq.length;
+  uniq.sort((a, b) => Math.atan2(a[1] - cy, a[0] - cx) - Math.atan2(b[1] - cy, b[0] - cx));
+  return uniq;
+}
+
+function solveLP(cons, c1, c2) {
+  const verts = polygonVertices(cons);
+  let best = [0, 0], bestV = -Infinity;
+  for (const [x, y] of verts) {
+    const v = c1 * x + c2 * y;
+    if (v > bestV) { bestV = v; best = [x, y]; }
+  }
+  return { x: best[0], y: best[1], val: bestV, verts };
+}
+
+function solveExactILP(cons, c1, c2) {
+  let best = [0, 0], bestV = -Infinity;
+  const lat = [];
+  for (let x = 0; x <= 6; x++) {
+    for (let y = 0; y <= 6; y++) {
+      if (isFeasible(x, y, cons)) {
+        lat.push([x, y]);
+        const v = c1 * x + c2 * y;
+        if (v > bestV) { bestV = v; best = [x, y]; }
+      }
+    }
+  }
+  return { x: best[0], y: best[1], val: bestV, lat };
+}
+
+function addCuttingPlane() {
+  const c1 = Number(c1S.value), c2 = Number(c2S.value);
+  const cons = allConstraints();
+  const lp = solveLP(cons, c1, c2);
+  const isInt = Math.abs(lp.x - Math.round(lp.x)) < 1e-5 && Math.abs(lp.y - Math.round(lp.y)) < 1e-5;
+  if (isInt) return;
+
+  // Find a valid Chvatal-Gomory cut separating (lp.x, lp.y) from all feasible integer points!
+  const ilp = solveExactILP(baseConstraints(), c1, c2);
+  let bestCut = null, bestViol = 0;
+  for (let a1 = 0; a1 <= 5; a1++) {
+    for (let a2 = 0; a2 <= 5; a2++) {
+      if (a1 === 0 && a2 === 0) continue;
+      let maxInt = -Infinity;
+      for (const [ix, iy] of ilp.lat) maxInt = Math.max(maxInt, a1 * ix + a2 * iy);
+      const viol = (a1 * lp.x + a2 * lp.y) - maxInt;
+      if (viol > 1e-5) {
+        const normViol = viol / Math.hypot(a1, a2);
+        if (normViol > bestViol) {
+          bestViol = normViol;
+          bestCut = [a1, a2, maxInt];
+        }
+      }
+    }
+  }
+  if (bestCut) cuts.push(bestCut);
+  render();
+}
+
+function render() {
+  const c1 = Number(c1S.value), c2 = Number(c2S.value), b2 = Number(b2S.value);
+  document.getElementById("c1Val").textContent = String(c1);
+  document.getElementById("c2Val").textContent = String(c2);
+  document.getElementById("b2Val").textContent = String(b2);
+
+  const base = baseConstraints();
+  const cons = allConstraints();
+  const lpBase = solveLP(base, c1, c2);
+  const lpCur = solveLP(cons, c1, c2);
+  const ilp = solveExactILP(base, c1, c2);
+
+  const w = canvas.width, h = canvas.height, pad = 48;
+  const MAX_G = 6;
+  const toPx = (x, y) => [pad + (x / MAX_G) * (w - 2 * pad), h - pad - (y / MAX_G) * (h - 2 * pad)];
+
+  ctx.clearRect(0, 0, w, h);
+
+  // Grid & axes
+  ctx.strokeStyle = "#1c273d";
+  ctx.lineWidth = 1;
+  for (let k = 0; k <= MAX_G; k++) {
+    const [gx] = toPx(k, 0);
+    const [, gy] = toPx(0, k);
+    ctx.beginPath(); ctx.moveTo(gx, pad); ctx.lineTo(gx, h - pad); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(pad, gy); ctx.lineTo(w - pad, gy); ctx.stroke();
+    ctx.fillStyle = "#8396b8";
+    ctx.font = "12px Consolas, monospace";
+    ctx.fillText(String(k), gx - 4, h - pad + 18);
+    ctx.fillText(String(k), pad - 20, gy + 4);
+  }
+
+  // Original LP polytope (ghosted)
+  if (lpBase.verts.length >= 3) {
+    ctx.fillStyle = "rgba(255, 107, 139, 0.14)";
+    ctx.beginPath();
+    lpBase.verts.forEach(([x, y], i) => {
+      const [px, py] = toPx(x, y);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  // Tightened LP polytope after Gomory cuts
+  if (lpCur.verts.length >= 3) {
+    ctx.fillStyle = "rgba(72, 214, 206, 0.24)";
+    ctx.strokeStyle = "#48d6ce";
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    lpCur.verts.forEach(([x, y], i) => {
+      const [px, py] = toPx(x, y);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Draw Gomory cut lines
+  ctx.strokeStyle = "#ff6b8b";
+  ctx.lineWidth = 2;
+  ctx.setLineDash([6, 4]);
+  for (const [a1, a2, b] of cuts) {
+    const pA = a2 > 0 ? [0, b / a2] : [b / a1, 0];
+    const pB = a1 > 0 ? [b / a1, 0] : [MAX_G, b / a2];
+    const [x1, y1] = toPx(pA[0], pA[1]);
+    const [x2, y2] = toPx(pB[0], pB[1]);
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // Integer lattice points
+  for (let x = 0; x <= MAX_G; x++) {
+    for (let y = 0; y <= MAX_G; y++) {
+      const feas = isFeasible(x, y, base);
+      const [px, py] = toPx(x, y);
+      ctx.fillStyle = feas ? "#eef4ff" : "#2e3b56";
+      ctx.beginPath();
+      ctx.arc(px, py, feas ? 4.2 : 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Highlight exact ILP optimum & current LP vertex
+  const [ix, iy] = toPx(ilp.x, ilp.y);
+  ctx.strokeStyle = "#48d6ce";
+  ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(ix, iy, 10, 0, Math.PI * 2); ctx.stroke();
+
+  const [lx, ly] = toPx(lpCur.x, lpCur.y);
+  ctx.fillStyle = "#f5bf4f";
+  ctx.beginPath(); ctx.arc(lx, ly, 7, 0, Math.PI * 2); ctx.fill();
+
+  const isInt = Math.abs(lpCur.x - Math.round(lpCur.x)) < 1e-5 && Math.abs(lpCur.y - Math.round(lpCur.y)) < 1e-5;
+  document.getElementById("lpOpt").textContent = lpCur.val.toFixed(3);
+  document.getElementById("ilpOpt").textContent = `${ilp.val} at (${ilp.x}, ${ilp.y})`;
+  document.getElementById("lpPt").textContent = `(${lpCur.x.toFixed(2)}, ${lpCur.y.toFixed(2)})`;
+  document.getElementById("cutStat").textContent = String(cuts.length);
+
+  let html = `Objective: max ${c1}x1 + ${c2}x2 | Status: <strong>${isInt ? "EXACT INTEGER OPTIMUM REACHED!" : "Fractional LP corner — click Apply Cut"}</strong><br>`;
+  html += `Base constraints: x1+x2 &le; 5, 4x1+7x2 &le; ${b2}, 2x1+x2 &le; 8.5`;
+  cuts.forEach(([a1, a2, b], idx) => {
+    html += `<br><span style="color:#ff6b8b;">Cut #${idx + 1}: ${a1}x1 + ${a2}x2 &le; ${b}</span>`;
+  });
+  document.getElementById("cutLog").innerHTML = html;
+}
+
+document.getElementById("cutBtn").addEventListener("click", addCuttingPlane);
+document.getElementById("resetBtn").addEventListener("click", () => { cuts = []; render(); });
+[c1S, c2S, b2S].forEach((el) => el.addEventListener("input", () => { cuts = []; render(); }));
+
+render();
+</script>
+</body>
+</html>

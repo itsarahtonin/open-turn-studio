@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bunimovich Stadium — Circle vs. Peak Chaos</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    .stage-wrap {
+      content-visibility: auto;
+      contain-intrinsic-size: auto none auto 266px;
+    }
+    .billiard-canvas {
+      display: block;
+      width: 100%;
+      height: 266px;
+      cursor: crosshair;
+      touch-action: none;
+    }
+    .b-btn {
+      transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+  </style>
+</head>
+<body class="bg-transparent text-[var(--foreground)] antialiased p-0 m-0 select-none">
+  <div class="py-1.5 space-y-2">
+    <!-- Top bar: quick shape presets & controls -->
+    <div class="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--card-border)]">
+      <div class="flex flex-wrap items-center gap-1" role="tablist" aria-label="Stadium aspect ratios">
+        <button data-l="0" role="tab" aria-selected="false" class="b-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Circle (0.0)</button>
+        <button data-l="0.1" role="tab" aria-selected="false" class="b-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Tiny Stretch (0.1)</button>
+        <button data-l="1.2" role="tab" aria-selected="false" class="b-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Peak λ_R (1.2)</button>
+        <button data-l="2.0" role="tab" aria-selected="true" class="b-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium">Peak Felt (2.0)</button>
+      </div>
+
+      <div class="flex items-center gap-1.5 text-xs">
+        <button id="btn-toggle" type="button" class="b-btn px-2 py-1 rounded border border-[var(--border)] bg-[var(--card)] text-[var(--foreground)] hover:border-[var(--primary)]">Pause</button>
+        <button id="btn-launch" type="button" class="b-btn px-2 py-1 rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]">Relaunch</button>
+      </div>
+    </div>
+
+    <!-- Canvas -->
+    <div id="stage-wrap" class="stage-wrap relative rounded-md overflow-hidden border border-[var(--card-border)]">
+      <canvas id="table" class="billiard-canvas" aria-label="Six twin billiard balls separated by 0.03 degrees bouncing inside a Bunimovich stadium. Click inside to relaunch from that point."></canvas>
+      <div id="hud-pill" class="pointer-events-none absolute top-2 left-2 px-2 py-0.5 rounded text-xs font-mono tabular-nums border border-[var(--card-border)] bg-[var(--card)]/85 text-[var(--foreground)] backdrop-blur-sm">
+        L/R = 2.00 · spread = 0.000
+      </div>
+    </div>
+
+    <!-- Slider & note -->
+    <div class="flex flex-wrap items-center justify-between gap-3 text-xs">
+      <label class="flex items-center gap-2 text-[var(--muted-foreground)] flex-1 min-w-[200px]">
+        <span class="shrink-0">Stretch L/R</span>
+        <input id="l-slider" type="range" min="0" max="300" value="200" class="w-full accent-[var(--primary)]" />
+        <span id="l-val" class="font-mono tabular-nums text-[var(--foreground)] w-9 text-right">2.00</span>
+      </label>
+      <span class="text-[var(--muted-foreground)] shrink-0">6 twins launched Δθ = 0.03° apart · click to fire</span>
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const COLORS_DARK = ['#52D1DC', '#70B8FF', '#B892FF', '#F59BB8', '#F26B5B', '#F5B951'];
+      const COLORS_LIGHT = ['#0D8F9C', '#2468C8', '#7C52D9', '#C9447A', '#D64538', '#C98212'];
+
+      const canvas = document.getElementById('table');
+      const stage = document.getElementById('stage-wrap');
+      const ctx = canvas.getContext('2d');
+      const hud = document.getElementById('hud-pill');
+      const slider = document.getElementById('l-slider');
+      const lVal = document.getElementById('l-val');
+      const presetBtns = Array.from(document.querySelectorAll('.b-btn[data-l]'));
+      const btnToggle = document.getElementById('btn-toggle');
+      const btnLaunch = document.getElementById('btn-launch');
+
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+      let width = 620;
+      const height = 266;
+      let isLight = false;
+      let L = 2.0;
+      let userPaused = reducedMotion.matches;
+      let offscreenPaused = false;
+      let rafId = null;
+      let balls = [];
+      let totalTime = 0;
+
+      function detectLight() {
+        if (document.documentElement.classList.contains('light')) return true;
+        if (document.documentElement.classList.contains('dark')) return false;
+        const bg = getComputedStyle(document.documentElement).getPropertyValue('--background').trim();
+        const m = bg.match(/\d+/g);
+        if (m && m.length >= 3) return (0.2126 * +m[0] + 0.7152 * +m[1] + 0.0722 * +m[2]) > 140;
+        return window.matchMedia('(prefers-color-scheme: light)').matches;
+      }
+
+      function nextCollision(b, halfL) {
+        let bestT = 1e30, nx = 0, ny = 0;
+        const eps = 1e-10;
+        const { x, y, vx, vy } = b;
+
+        if (vy > eps) {
+          const t = (1 - y) / vy;
+          if (t > eps && t < bestT) {
+            const xh = x + vx * t;
+            if (xh >= -halfL - 1e-11 && xh <= halfL + 1e-11) { bestT = t; nx = 0; ny = -1; }
+          }
+        }
+        if (vy < -eps) {
+          const t = (-1 - y) / vy;
+          if (t > eps && t < bestT) {
+            const xh = x + vx * t;
+            if (xh >= -halfL - 1e-11 && xh <= halfL + 1e-11) { bestT = t; nx = 0; ny = 1; }
+          }
+        }
+        // Right semicircle
+        let dx = x - halfL;
+        let B = dx * vx + y * vy;
+        let C = dx * dx + y * y - 1;
+        let disc = B * B - C;
+        if (disc >= 0) {
+          const sq = Math.sqrt(disc);
+          for (const t of [-B - sq, -B + sq]) {
+            if (t > eps && t < bestT) {
+              const xh = x + vx * t, yh = y + vy * t;
+              if (xh >= halfL - 1e-10) { bestT = t; nx = -(xh - halfL); ny = -yh; }
+            }
+          }
+        }
+        // Left semicircle
+        dx = x + halfL;
+        B = dx * vx + y * vy;
+        C = dx * dx + y * y - 1;
+        disc = B * B - C;
+        if (disc >= 0) {
+          const sq = Math.sqrt(disc);
+          for (const t of [-B - sq, -B + sq]) {
+            if (t > eps && t < bestT) {
+              const xh = x + vx * t, yh = y + vy * t;
+              if (xh <= -halfL + 1e-10) { bestT = t; nx = -(xh + halfL); ny = -yh; }
+            }
+          }
+        }
+        return { t: bestT, nx, ny };
+      }
+
+      function advanceBall(b, dt, halfL) {
+        let rem = dt;
+        let guard = 0;
+        while (rem > 1e-10 && guard++ < 8) {
+          const hit = nextCollision(b, halfL);
+          if (hit.t <= rem) {
+            b.x += b.vx * hit.t;
+            b.y += b.vy * hit.t;
+            b.trail.push([b.x, b.y]);
+            const dot = b.vx * hit.nx + b.vy * hit.ny;
+            b.vx -= 2 * dot * hit.nx;
+            b.vy -= 2 * dot * hit.ny;
+            const sp = Math.hypot(b.vx, b.vy) || 1;
+            b.vx /= sp; b.vy /= sp;
+            rem -= hit.t;
+          } else {
+            b.x += b.vx * rem;
+            b.y += b.vy * rem;
+            b.trail.push([b.x, b.y]);
+            rem = 0;
+          }
+        }
+        while (b.trail.length > 95) b.trail.shift();
+      }
+
+      function launchBundle(x0 = null, y0 = null) {
+        const halfL = 0.5 * L;
+        const x = x0 !== null ? x0 : -halfL * 0.35;
+        const y = y0 !== null ? y0 : 0.25;
+        const baseAng = 0.62 + (x0 !== null ? (Math.random() - 0.5) * 0.8 : 0);
+        const dTheta = 0.0005; // 0.03 degrees between twins!
+        balls = [];
+        for (let i = 0; i < 6; i++) {
+          const ang = baseAng + (i - 2.5) * dTheta;
+          balls.push({
+            x, y,
+            vx: Math.cos(ang),
+            vy: Math.sin(ang),
+            trail: [[x, y]]
+          });
+        }
+        totalTime = 0;
+        if (reducedMotion.matches) {
+          for (let s = 0; s < 160; s++) {
+            balls.forEach(b => advanceBall(b, 0.08, halfL));
+            totalTime += 0.08;
+          }
+        }
+        draw();
+      }
+
+      function worldTransform() {
+        const halfL = 0.5 * L;
+        const worldW = 2 + L;
+        const worldH = 2;
+        const scale = Math.min((width - 42) / worldW, (height - 44) / worldH);
+        const cx = width * 0.5;
+        const cy = height * 0.52;
+        return { halfL, scale, cx, cy };
+      }
+
+      function draw() {
+        isLight = detectLight();
+        ctx.fillStyle = isLight ? '#EFECE3' : '#090D17';
+        ctx.fillRect(0, 0, width, height);
+
+        const { halfL, scale, cx, cy } = worldTransform();
+        const Rpx = scale;
+        const hLpx = halfL * scale;
+
+        // Stadium table path
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(cx + hLpx, cy, Rpx, -Math.PI * 0.5, Math.PI * 0.5);
+        ctx.lineTo(cx - hLpx, cy + Rpx);
+        ctx.arc(cx - hLpx, cy, Rpx, Math.PI * 0.5, Math.PI * 1.5);
+        ctx.closePath();
+
+        ctx.fillStyle = isLight ? '#FAF8F2' : '#111829';
+        ctx.fill();
+        ctx.strokeStyle = isLight ? 'rgba(138, 108, 56, 0.65)' : 'rgba(222, 188, 122, 0.55)';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+
+        // Subtle dashed dividers marking where the straight walls meet the semicircular caps
+        if (L > 0.02) {
+          ctx.setLineDash([3, 4]);
+          ctx.strokeStyle = isLight ? 'rgba(138, 108, 56, 0.22)' : 'rgba(222, 188, 122, 0.18)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(cx - hLpx, cy - Rpx); ctx.lineTo(cx - hLpx, cy + Rpx);
+          ctx.moveTo(cx + hLpx, cy - Rpx); ctx.lineTo(cx + hLpx, cy + Rpx);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+        ctx.restore();
+
+        // Draw trails & balls
+        const cols = isLight ? COLORS_LIGHT : COLORS_DARK;
+        balls.forEach((b, idx) => {
+          const col = cols[idx];
+          if (b.trail.length > 1) {
+            ctx.strokeStyle = col;
+            ctx.globalAlpha = isLight ? 0.45 : 0.42;
+            ctx.lineWidth = 1.3;
+            ctx.beginPath();
+            b.trail.forEach(([tx, ty], i) => {
+              const px = cx + tx * scale;
+              const py = cy - ty * scale;
+              if (i === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            });
+            ctx.stroke();
+          }
+          ctx.globalAlpha = 1.0;
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.arc(cx + b.x * scale, cy - b.y * scale, 4.0, 0, Math.PI * 2);
+          ctx.fill();
+        });
+
+        // Compute live RMS spatial spread of the 6 twin balls
+        let mx = 0, my = 0;
+        balls.forEach(b => { mx += b.x; my += b.y; });
+        mx /= balls.length; my /= balls.length;
+        let rms = 0;
+        balls.forEach(b => { rms += (b.x - mx) ** 2 + (b.y - my) ** 2; });
+        rms = Math.sqrt(rms / balls.length);
+
+        hud.textContent = `L/R = ${L.toFixed(2)} · t = ${totalTime.toFixed(1)} · spread = ${rms.toFixed(3)}`;
+      }
+
+      function tick() {
+        if (userPaused || offscreenPaused) { rafId = null; return; }
+        const halfL = 0.5 * L;
+        const dt = 0.045;
+        balls.forEach(b => advanceBall(b, dt, halfL));
+        totalTime += dt;
+        draw();
+        rafId = requestAnimationFrame(tick);
+      }
+
+      function ensureLoop() {
+        if (!userPaused && !offscreenPaused && rafId === null) rafId = requestAnimationFrame(tick);
+      }
+
+      function stopLoop() {
+        if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+      }
+
+      function setL(newL) {
+        L = Math.max(0, Math.min(3.0, newL));
+        slider.value = String(Math.round(L * 100));
+        lVal.textContent = L.toFixed(2);
+        presetBtns.forEach(btn => {
+          const active = Math.abs(Number(btn.dataset.l) - L) < 0.015;
+          btn.setAttribute('aria-selected', String(active));
+          btn.className = active
+            ? 'b-btn px-2 py-1 text-xs rounded border border-[var(--primary)] bg-[var(--primary)] text-[var(--primary-foreground)] font-medium'
+            : 'b-btn px-2 py-1 text-xs rounded border border-[var(--border)] bg-transparent text-[var(--foreground)] hover:bg-[var(--card)]';
+        });
+        launchBundle();
+        ensureLoop();
+      }
+
+      presetBtns.forEach(btn => btn.addEventListener('click', () => setL(Number(btn.dataset.l))));
+      slider.addEventListener('input', () => setL(Number(slider.value) / 100));
+      btnLaunch.addEventListener('click', () => { launchBundle(); ensureLoop(); });
+      btnToggle.addEventListener('click', () => {
+        userPaused = !userPaused;
+        btnToggle.textContent = userPaused ? 'Play' : 'Pause';
+        if (userPaused) stopLoop();
+        else ensureLoop();
+      });
+
+      canvas.addEventListener('pointerdown', (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const { halfL, scale, cx, cy } = worldTransform();
+        const wx = (e.clientX - rect.left - cx) / scale;
+        const wy = -(e.clientY - rect.top - cy) / scale;
+        // Clamp safely inside stadium
+        const inside = (Math.abs(wx) <= halfL && Math.abs(wy) < 0.92) ||
+                       ((Math.abs(wx) - halfL) ** 2 + wy * wy < 0.85);
+        if (inside) launchBundle(wx, wy);
+        else launchBundle();
+        ensureLoop();
+      });
+
+      function resize() {
+        const rect = stage.getBoundingClientRect();
+        width = Math.max(280, Math.floor(rect.width || 620));
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        draw();
+      }
+
+      if ('contentVisibility' in document.documentElement.style) {
+        stage.addEventListener('contentvisibilityautostatechange', (e) => {
+          offscreenPaused = Boolean(e.skipped);
+          if (offscreenPaused) stopLoop();
+          else ensureLoop();
+        });
+      } else if ('IntersectionObserver' in window) {
+        const io = new IntersectionObserver((entries) => {
+          entries.forEach(entry => {
+            offscreenPaused = !entry.isIntersecting;
+            if (offscreenPaused) stopLoop();
+            else ensureLoop();
+          });
+        }, { rootMargin: '160px' });
+        io.observe(stage);
+      }
+
+      window.addEventListener('themechange', draw);
+      window.addEventListener('resize', resize);
+
+      btnToggle.textContent = userPaused ? 'Play' : 'Pause';
+      resize();
+      setL(2.0);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Root: Asymmetric Woodland Warfare Preview Arena (Season 39)</title>
+<style>
+:root{--bg:#0d140e;--panel:#152017;--border:#2d4531;--gold:#f0c25c;--fox:#ef5350;--rabbit:#f5c542;--mouse:#f28b50;--cat:#e67e22;--bird:#4ea8de;--ally:#34d399;--vaga:#cbd5e1;--text:#eff5ef;--muted:#9cb3a0;}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:radial-gradient(circle at top,#1b2e1e 0%,var(--bg) 70%);color:var(--text);padding:16px}
+.wrap{max-width:1120px;margin:0 auto}
+header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:14px 18px;margin-bottom:14px}
+h1{margin:0;font-size:21px;color:#fff6dc;font-family:Georgia,serif}
+.sub{font-size:12.5px;color:var(--muted)}
+.grid{display:grid;grid-template-columns:1.45fr 1fr;gap:14px}
+@media(max-width:860px){.grid{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:14px}
+canvas{width:100%;height:auto;display:block;border-radius:10px;background:#09100a;border:1px solid #243827;cursor:pointer}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+button,select{background:#1f3122;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 12px;font-weight:700;font-size:12.5px;cursor:pointer}
+button:hover{border-color:var(--gold)}
+button.primary{background:linear-gradient(135deg,#b57c2d,#f0c25c);color:#0b110c;border-color:var(--gold)}
+.vp-bar{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px}
+.vp-box{background:#101912;border:1px solid var(--border);border-radius:10px;padding:8px;text-align:center}
+.vp-box .f{font-size:11px;font-weight:800;letter-spacing:.06em}
+.vp-box .v{font-size:20px;font-weight:900;color:var(--gold)}
+.log{height:175px;overflow-y:auto;background:#0a110b;border:1px solid #243827;border-radius:9px;padding:9px;font-size:12px;line-height:1.5;margin-top:10px}
+.pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:#1d2e20;border:1px solid var(--border)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Root: Woodland Warfare Interactive Preview Arena (Season 39)</h1>
+      <div class="sub">12-Clearing Woodland Graph | Marquise de Cat vs Eyrie Dynasties vs Woodland Alliance vs Vagabond | Race to 30 VP!</div>
+    </div>
+    <div class="row">
+      <select id="facSel">
+        <option value="0">Play Marquise de Cat</option>
+        <option value="1">Play Eyrie Dynasties</option>
+        <option value="2">Play Woodland Alliance</option>
+        <option value="3">Play Vagabond</option>
+      </select>
+      <button class="primary" id="btnNew">New Woodland</button>
+      <button id="btnAuto">Auto-Step Round</button>
+    </div>
+  </header>
+
+  <div class="vp-bar" id="vpBar"></div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="row" style="justify-content:space-between;margin-bottom:8px;">
+        <span class="pill" id="roundLbl">Round 1 / 12</span>
+        <span class="sub">Click any clearing to select source/target for your faction's action!</span>
+      </div>
+      <canvas id="map" width="640" height="440"></canvas>
+    </div>
+
+    <div class="card">
+      <div style="font-weight:800;color:var(--gold);margin-bottom:6px;" id="selInfo">Selected Clearing: #0 (Fox)</div>
+      <div class="sub" id="facBrief" style="margin-bottom:10px;"></div>
+      <div class="row" id="actBtns" style="margin-bottom:10px;"></div>
+      <div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:4px;">Woodland Chronicle</div>
+      <div class="log" id="logBox"></div>
+    </div>
+  </div>
+</div>
+<script>
+const SUITS = ['fox','rabbit','mouse','fox','mouse','fox','rabbit','mouse','rabbit','fox','mouse','rabbit'];
+const SLOTS = [1,2,2,1,2,3,2,2,2,2,2,1];
+const ADJ = [
+  [1,4,5],[0,2,5],[1,3,6],[2,6,7],
+  [0,5,8],[0,1,4,6,9],[2,3,5,7,10],[3,6,10,11],
+  [4,9],[5,8,10],[6,7,9,11],[7,10]
+];
+const POS = [
+  [85,78],[245,62],[415,65],[555,82],
+  [92,215],[235,205],[405,205],[548,215],
+  [95,365],[248,370],[418,368],[552,358]
+];
+const FAC_NAMES = ['Marquise','Eyrie','Alliance','Vagabond'];
+const FAC_COLORS = ['#e67e22','#4ea8de','#34d399','#e2e8f0'];
+const SUIT_COLORS = {fox:'#ef5350',rabbit:'#f5c542',mouse:'#f28b50'};
+
+let G = null;
+let selected = 0;
+let humanFac = 0;
+
+function initGame() {
+  humanFac = parseInt(document.getElementById('facSel').value, 10);
+  G = {
+    round: 1, done: false, winner: -1,
+    vp: [0,0,0,0],
+    war: [
+      [1,1,1,1,1,1,1,1,1,1,1,0],
+      [0,0,0,0,0,0,0,0,0,0,0,6],
+      [0,0,0,0,0,0,0,0,0,0,0,0],
+      [0,0,0,0,0,0,0,0,0,0,0,0]
+    ],
+    wood: [1,0,0,0,0,0,0,0,0,0,0,0],
+    saws: [1,0,0,0,0,0,0,0,0,0,0,0],
+    roosts: [0,0,0,0,0,0,0,0,0,0,0,1],
+    symp: [0,0,0,0,0,0,0,0,0,0,0,0],
+    ruins: {4:'Boot',5:'Sword',6:'Bag',7:'Hammer'},
+    vPos: 4, vItems: 4, vQuests: 0,
+    decree: 2, turmoils: 0,
+    logs: ['Season 39 Root Woodland initialized! Race to 30 VP!']
+  };
+  selected = humanFac === 1 ? 11 : (humanFac === 3 ? 4 : 0);
+  render();
+}
+
+function logMsg(s) {
+  G.logs.unshift('R' + G.round + ': ' + s);
+  if (G.logs.length > 40) G.logs.pop();
+}
+
+function ruler(c) {
+  let best = 0, wins = [];
+  for (let p = 0; p < 3; p++) {
+    let v = G.war[p][c] + (p===0 ? G.saws[c] : 0) + (p===1 ? G.roosts[c] : 0);
+    if (v > best) { best = v; wins = [p]; }
+    else if (v === best && v > 0) wins.push(p);
+  }
+  if (!wins.length) return -1;
+  if (wins.length === 1) return wins[0];
+  return wins.includes(1) ? 1 : -1;
+}
+
+function battle(att, def, c) {
+  const d1 = Math.floor(Math.random()*4), d2 = Math.floor(Math.random()*4);
+  const hi = Math.max(d1,d2), lo = Math.min(d1,d2);
+  const aRoll = def === 2 ? lo : hi;
+  const dRoll = def === 2 ? hi : lo;
+  const aCap = att === 3 ? 2 : G.war[att][c];
+  const dCap = def === 3 ? 2 : G.war[def][c];
+  let aHits = Math.min(aRoll, aCap) + (def !== 3 && dCap === 0 && aCap > 0 ? 1 : 0);
+  let dHits = Math.min(dRoll, dCap);
+  if (def !== 3) {
+    const rw = Math.min(G.war[def][c], aHits);
+    G.war[def][c] -= rw; aHits -= rw;
+    if (aHits > 0 && def === 0 && G.saws[c] > 0) { G.saws[c]--; G.vp[att]++; aHits--; }
+    if (aHits > 0 && def === 1 && G.roosts[c] > 0) { G.roosts[c] = 0; G.vp[att]++; aHits--; }
+    if (aHits > 0 && def === 2 && G.symp[c] > 0) { G.symp[c] = 0; G.vp[att]++; aHits--; }
+  }
+  if (att !== 3) G.war[att][c] = Math.max(0, G.war[att][c] - dHits);
+  logMsg(FAC_NAMES[att] + ' battled ' + FAC_NAMES[def] + ' in #' + c + ' (dice ' + hi + '/' + lo + ').');
+}
+
+function checkWin() {
+  for (let p = 0; p < 4; p++) {
+    if (G.vp[p] >= 30) { G.done = true; G.winner = p; logMsg(FAC_NAMES[p] + ' WINS THE WOODLAND AT ' + G.vp[p] + ' VP!'); return true; }
+  }
+  if (G.round > 12) {
+    G.done = true;
+    let best = 0;
+    for (let p = 1; p < 4; p++) if (G.vp[p] > G.vp[best]) best = p;
+    G.winner = best;
+    logMsg('Round 12 complete! ' + FAC_NAMES[best] + ' wins with ' + G.vp[best] + ' VP!');
+    return true;
+  }
+  return false;
+}
+
+function aiTurn(p) {
+  if (G.done) return;
+  if (p === 0) {
+    for (let c = 0; c < 12; c++) if (G.saws[c] > 0) G.wood[c]++;
+    let built = false;
+    for (let c = 0; c < 12; c++) {
+      if (ruler(c) === 0 && G.saws[c] < SLOTS[c] && G.wood.reduce((a,b)=>a+b,0) >= 2) {
+        G.saws[c]++; G.vp[0] += 2; G.wood[0] = Math.max(0, G.wood[0]-1);
+        logMsg('Marquise built Sawmill in #' + c + ' (+2 VP).'); built = true; break;
+      }
+    }
+    if (!built) { G.war[0][0] += 2; G.vp[0] += 1; logMsg('Marquise recruited at Keep & crafted (+1 VP).'); }
+  } else if (p === 1) {
+    G.decree++;
+    const rcs = [];
+    for (let c = 0; c < 12; c++) if (G.roosts[c]) rcs.push(c);
+    if (!rcs.length) { G.roosts[11] = 1; G.war[1][11] += 3; }
+    else {
+      const home = rcs[Math.floor(Math.random()*rcs.length)];
+      G.war[1][home] += 2;
+      const nb = ADJ[home].find(x => !G.roosts[x]);
+      if (nb !== undefined && G.war[1][home] >= 3) {
+        G.war[1][home] -= 2; G.war[1][nb] += 2;
+        if (ruler(nb) === 1) { G.roosts[nb] = 1; logMsg('Eyrie Decree built Roost in #' + nb + '!'); }
+      } else if (Math.random() < 0.18 && G.decree > 4) {
+        G.turmoils++; G.vp[1] = Math.max(0, G.vp[1] - 2); G.decree = 2;
+        logMsg('Eyrie hit TURMOIL (-2 VP, Decree reset)!');
+      }
+    }
+    const rtot = G.roosts.reduce((a,b)=>a+b,0);
+    G.vp[1] += Math.min(5, rtot);
+  } else if (p === 2) {
+    const sc = G.symp.reduce((a,b)=>a+b,0);
+    let cand = -1;
+    for (let c = 0; c < 12; c++) {
+      if (!G.symp[c] && (sc === 0 || ADJ[c].some(nb => G.symp[nb]))) { cand = c; break; }
+    }
+    if (cand >= 0) {
+      G.symp[cand] = 1;
+      const gain = sc < 3 ? 1 : (sc < 6 ? 2 : 3);
+      G.vp[2] += gain;
+      logMsg('Alliance spread Sympathy to #' + cand + ' (+' + gain + ' VP).');
+    } else {
+      G.vp[2] += 2; logMsg('Alliance crafted & organized (+2 VP).');
+    }
+  } else if (p === 3) {
+    if (G.ruins[G.vPos]) {
+      const it = G.ruins[G.vPos]; delete G.ruins[G.vPos];
+      G.vItems++; G.vp[3] += 2;
+      logMsg('Vagabond explored Ruin in #' + G.vPos + ' (' + it + ', +2 VP)!');
+    } else {
+      const ruinNb = ADJ[G.vPos].find(nb => G.ruins[nb]);
+      G.vPos = ruinNb !== undefined ? ruinNb : ADJ[G.vPos][Math.floor(Math.random()*ADJ[G.vPos].length)];
+      G.vQuests++;
+      const qvp = Math.min(3, 1 + Math.floor(G.vQuests / 2));
+      G.vp[3] += qvp;
+      logMsg('Vagabond slipped to #' + G.vPos + ' & aided/quested (+' + qvp + ' VP).');
+    }
+  }
+  checkWin();
+}
+
+function endHumanTurn() {
+  for (let p = 0; p < 4; p++) {
+    if (p !== humanFac) aiTurn(p);
+  }
+  if (!G.done) { G.round++; checkWin(); }
+  render();
+}
+
+function doHumanAction(kind) {
+  if (G.done) return;
+  const c = selected;
+  if (humanFac === 0) {
+    if (kind === 'build') { G.saws[c]++; G.vp[0] += 2; logMsg('You built a Sawmill in #' + c + ' (+2 VP)!'); }
+    if (kind === 'recruit') { G.war[0][c] += 2; logMsg('You recruited +2 Cat warriors in #' + c + '.'); }
+    if (kind === 'battle') { const opp = [1,2].find(p => G.war[p][c] > 0 || (p===1&&G.roosts[c]) || (p===2&&G.symp[c])); if (opp !== undefined) battle(0, opp, c); else logMsg('No enemy in #' + c + '.'); }
+  } else if (humanFac === 1) {
+    if (kind === 'roost') { G.roosts[c] = 1; G.war[1][c] += 2; G.decree++; const rt = G.roosts.reduce((a,b)=>a+b,0); G.vp[1] += Math.min(5, rt); logMsg('Decree built Roost in #' + c + ' (+' + Math.min(5,rt) + ' Roost VP)!'); }
+    if (kind === 'march') { G.war[1][c] += 3; logMsg('Eyrie recruited & marched +3 warriors into #' + c + '.'); }
+  } else if (humanFac === 2) {
+    if (kind === 'symp') { const sc = G.symp.reduce((a,b)=>a+b,0); G.symp[c] = 1; const g = sc < 3 ? 1 : (sc < 6 ? 2 : 3); G.vp[2] += g; logMsg('You spread Sympathy to #' + c + ' (+' + g + ' VP)!'); }
+    if (kind === 'revolt') { G.symp[c] = 1; G.war[2][c] += 2; const e = G.war[0][c]+G.war[1][c]; G.war[0][c]=0; G.war[1][c]=0; G.vp[2] += 2; logMsg('REVOLT in #' + c + '! Cleared ' + e + ' enemies (+2 VP)!'); }
+  } else if (humanFac === 3) {
+    if (kind === 'move') { G.vPos = c; logMsg('Vagabond slipped into #' + c + '.'); }
+    if (kind === 'explore') { if (G.ruins[G.vPos]) { const it = G.ruins[G.vPos]; delete G.ruins[G.vPos]; G.vItems++; G.vp[3]+=2; logMsg('Explored Ruin (' + it + ', +2 VP)!'); } else { G.vQuests++; G.vp[3]+=2; logMsg('Completed Woodland Quest (+2 VP)!'); } }
+    if (kind === 'aid') { G.vp[3] += 2; logMsg('Aided faction in #' + G.vPos + ' (+2 Allied VP)!'); }
+  }
+  if (!checkWin()) endHumanTurn(); else render();
+}
+
+function render() {
+  document.getElementById('roundLbl').textContent = G.done ? ('Finished - ' + FAC_NAMES[G.winner] + ' Wins!') : ('Round ' + G.round + ' / 12');
+  const vpBar = document.getElementById('vpBar');
+  vpBar.innerHTML = FAC_NAMES.map((nm, i) =>
+    '<div class="vp-box" style="border-color:' + (i===humanFac?'var(--gold)':'var(--border)') + '">' +
+    '<div class="f" style="color:' + FAC_COLORS[i] + '">' + nm + (i===humanFac?' (YOU)':'') + '</div>' +
+    '<div class="v">' + G.vp[i] + ' / 30</div></div>'
+  ).join('');
+
+  document.getElementById('selInfo').textContent = 'Selected Clearing #' + selected + ' (' + SUITS[selected].toUpperCase() + ', ' + SLOTS[selected] + ' slots)' + (G.ruins[selected] ? ' [RUIN: ' + G.ruins[selected] + ']' : '');
+  const briefs = [
+    'Marquise de Cat: Build Sawmills (+2 VP), recruit warriors, and defend your woodland supply lines.',
+    'Eyrie Dynasties: Expand your Decree & plant Roosts (score 1..5 VP every evening based on total Roosts!).',
+    'Woodland Alliance: Spread Sympathy across clearings & trigger explosive Revolts to clear enemy strongholds!',
+    'Vagabond: Slip freely between clearings, explore Ruins for satchel items, Aid factions, and complete Quests!'
+  ];
+  document.getElementById('facBrief').textContent = briefs[humanFac];
+
+  const btns = document.getElementById('actBtns');
+  if (humanFac === 0) btns.innerHTML = '<button class="primary" onclick="doHumanAction(\'build\')">Build Sawmill (+2 VP)</button><button onclick="doHumanAction(\'recruit\')">Recruit (+2 Cats)</button><button onclick="doHumanAction(\'battle\')">Battle Here</button>';
+  if (humanFac === 1) btns.innerHTML = '<button class="primary" onclick="doHumanAction(\'roost\')">Decree: Build Roost</button><button onclick="doHumanAction(\'march\')">Decree: Recruit &amp; March</button>';
+  if (humanFac === 2) btns.innerHTML = '<button class="primary" onclick="doHumanAction(\'symp\')">Spread Sympathy</button><button onclick="doHumanAction(\'revolt\')">Trigger Revolt!</button>';
+  if (humanFac === 3) btns.innerHTML = '<button onclick="doHumanAction(\'move\')">Slip to #' + selected + '</button><button class="primary" onclick="doHumanAction(\'explore\')">Explore Ruin / Quest</button><button onclick="doHumanAction(\'aid\')">Aid Faction (+2 VP)</button>';
+
+  document.getElementById('logBox').innerHTML = G.logs.map(x => '<div>' + x + '</div>').join('');
+
+  const cv = document.getElementById('map'), ctx = cv.getContext('2d');
+  ctx.clearRect(0,0,cv.width,cv.height);
+  // Paths
+  ctx.strokeStyle = '#334d38'; ctx.lineWidth = 4;
+  for (let u = 0; u < 12; u++) {
+    for (const v of ADJ[u]) if (v > u) {
+      ctx.beginPath(); ctx.moveTo(POS[u][0], POS[u][1]); ctx.lineTo(POS[v][0], POS[v][1]); ctx.stroke();
+    }
+  }
+  // Clearings
+  for (let c = 0; c < 12; c++) {
+    const [x, y] = POS[c];
+    ctx.beginPath(); ctx.arc(x, y, 36, 0, Math.PI*2);
+    ctx.fillStyle = '#142016'; ctx.fill();
+    ctx.lineWidth = c === selected ? 4 : 2.5;
+    ctx.strokeStyle = c === selected ? '#f0c25c' : SUIT_COLORS[SUITS[c]];
+    ctx.stroke();
+
+    ctx.fillStyle = SUIT_COLORS[SUITS[c]];
+    ctx.font = 'bold 11px Segoe UI'; ctx.textAlign = 'center';
+    ctx.fillText('#' + c + ' ' + SUITS[c].toUpperCase(), x, y - 16);
+
+    // Pieces summary
+    let line1 = '';
+    if (G.war[0][c] || G.saws[c]) line1 += 'C:' + G.war[0][c] + (G.saws[c]?' S'+G.saws[c]:'') + ' ';
+    if (G.war[1][c] || G.roosts[c]) line1 += 'E:' + G.war[1][c] + (G.roosts[c]?' R':'');
+    ctx.fillStyle = '#e5f2e6'; ctx.font = 'bold 11px Consolas';
+    ctx.fillText(line1.trim() || '-', x, y + 3);
+
+    let line2 = '';
+    if (G.symp[c]) line2 += 'SYM ';
+    if (G.ruins[c]) line2 += 'RUIN ';
+    if (G.vPos === c) line2 += 'VAG';
+    ctx.fillStyle = '#34d399'; ctx.font = 'bold 10px Consolas';
+    ctx.fillText(line2.trim(), x, y + 18);
+  }
+}
+
+document.getElementById('map').addEventListener('click', e => {
+  const rect = e.target.getBoundingClientRect();
+  const mx = (e.clientX - rect.left) * (640 / rect.width);
+  const my = (e.clientY - rect.top) * (440 / rect.height);
+  for (let c = 0; c < 12; c++) {
+    const dx = mx - POS[c][0], dy = my - POS[c][1];
+    if (dx*dx + dy*dy <= 38*38) { selected = c; render(); break; }
+  }
+});
+document.getElementById('btnNew').addEventListener('click', initGame);
+document.getElementById('facSel').addEventListener('change', initGame);
+document.getElementById('btnAuto').addEventListener('click', () => {
+  if (!G.done) { for (let p = 0; p < 4; p++) aiTurn(p); if (!G.done) { G.round++; checkWin(); } render(); }
+});
+initGame();
+</script>
+</body>
+</html>

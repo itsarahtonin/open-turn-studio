@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,430 - Interactive Hungarian O(N^3) Optimal Assignment &amp; Dual-Potential Studio</title>
+<style>
+  :root { --bg:#080c17; --panel:#10192c; --ink:#ecf3ff; --muted:#91a7cc; --sky:#38bdf8; --gold:#f59e0b; --mint:#34d399; --rose:#fb7185; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:radial-gradient(circle at top,#14233f,#060a13 74%); color:var(--ink); min-height:100vh; padding:18px; }
+  .wrap { max-width:1120px; margin:0 auto; }
+  header { display:flex; justify-content:space-between; align-items:flex-end; border-bottom:1px solid #223456; padding-bottom:12px; margin-bottom:14px; flex-wrap:wrap; gap:10px; }
+  h1 { font-size:1.32rem; color:var(--gold); }
+  .sub { font-size:.85rem; color:var(--muted); margin-top:4px; }
+  .grid { display:grid; grid-template-columns:1fr 315px; gap:14px; }
+  @media (max-width:880px){ .grid{ grid-template-columns:1fr; } }
+  .card { background:rgba(16,25,44,.93); border:1px solid #233659; border-radius:12px; padding:14px; box-shadow:0 12px 30px rgba(0,0,0,.45); }
+  canvas { width:100%; height:auto; display:block; border-radius:8px; background:#050914; border:1px solid #1d2f52; cursor:grab; }
+  .ctrl { display:flex; flex-direction:column; gap:11px; }
+  label { display:flex; justify-content:space-between; font-size:.82rem; color:var(--muted); margin-bottom:4px; }
+  label strong { color:var(--ink); }
+  input[type=range] { width:100%; accent-color:var(--gold); }
+  .btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  button { background:#182642; color:var(--ink); border:1px solid #2c446e; border-radius:8px; padding:8px 10px; font-size:.8rem; font-weight:600; cursor:pointer; }
+  button:hover { border-color:var(--gold); }
+  button.primary { background:linear-gradient(135deg,#d97706,#ea580c); border-color:#fbbf24; }
+  .metrics { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .m { background:#0b1324; border:1px solid #1d2f52; border-radius:8px; padding:8px 10px; }
+  .m .k { font-size:.69rem; color:var(--muted); text-transform:uppercase; }
+  .m .v { font-size:.96rem; font-weight:700; color:var(--mint); margin-top:2px; font-variant-numeric:tabular-nums; }
+  .m .v.rose { color:var(--rose); }
+  .note { font-size:.77rem; color:var(--muted); line-height:1.46; background:#0b1324; border-left:3px solid var(--gold); padding:9px 10px; border-radius:6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,430: Hungarian O(N^3) Optimal Euclidean Matching &amp; Dual-Potential Studio</h1>
+      <div class="sub">Drag any blue Worker or gold Task node in real time: compare exact minimum-distance Hungarian matching (emerald, zero crossings!) against Greedy matching (dashed crimson).</div>
+    </div>
+    <div style="font-size:.8rem;color:var(--mint);font-weight:700;">Exact Strong LP Duality: sum(u+v) == OPT</div>
+  </header>
+  <div class="grid">
+    <div class="card">
+      <canvas id="cv" width="720" height="480"></canvas>
+    </div>
+    <div class="card ctrl">
+      <div>
+        <label><span>Pairs (N Workers &amp; N Tasks)</span><strong id="nVal">14</strong></label>
+        <input id="nSl" type="range" min="4" max="28" step="2" value="14">
+      </div>
+      <div class="btns">
+        <button id="rndBtn" class="primary">Random Layout</button>
+        <button id="circBtn">Circle Trap</button>
+        <button id="greedyBtn">Show Greedy: ON</button>
+        <button id="dualBtn">Dual Disks: ON</button>
+      </div>
+      <div class="metrics">
+        <div class="m"><div class="k">Hungarian OPT</div><div id="mOpt" class="v">0.0</div></div>
+        <div class="m"><div class="k">Greedy Cost</div><div id="mGrd" class="v rose">0.0</div></div>
+        <div class="m"><div class="k">Dual Sum (u+v)</div><div id="mDual" class="v" style="color:var(--gold)">0.0</div></div>
+        <div class="m"><div class="k">Greedy Penalty</div><div id="mPen" class="v">+0.0%</div></div>
+      </div>
+      <div class="note">
+        <strong>Uncrossing Theorem:</strong> For Euclidean distances, the optimal bipartite matching NEVER has two crossing segments (triangle inequality!). Watch Greedy create crossings that Hungarian immediately uncrosses!
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+const nSl = document.getElementById('nSl'), nVal = document.getElementById('nVal');
+let workers = [], tasks = [], showGreedy = true, showDual = true, drag = null;
+
+function hungarian(cost) {
+  const n = cost.length;
+  const u = new Float64Array(n + 1), v = new Float64Array(n + 1);
+  const p = new Int32Array(n + 1), way = new Int32Array(n + 1);
+  for (let i = 1; i <= n; i++) {
+    p[0] = i;
+    let j0 = 0;
+    const minv = new Float64Array(n + 1).fill(1e18);
+    const used = new Uint8Array(n + 1);
+    do {
+      used[j0] = 1;
+      const i0 = p[j0];
+      let delta = 1e18, j1 = 0;
+      for (let j = 1; j <= n; j++) {
+        if (!used[j]) {
+          const cur = cost[i0 - 1][j - 1] - u[i0] - v[j];
+          if (cur < minv[j]) { minv[j] = cur; way[j] = j0; }
+          if (minv[j] < delta) { delta = minv[j]; j1 = j; }
+        }
+      }
+      for (let j = 0; j <= n; j++) {
+        if (used[j]) { u[p[j]] += delta; v[j] -= delta; }
+        else minv[j] -= delta;
+      }
+      j0 = j1;
+    } while (p[j0] !== 0);
+    do {
+      const j1 = way[j0];
+      p[j0] = p[j1];
+      j0 = j1;
+    } while (j0 !== 0);
+  }
+  const match = new Int32Array(n);
+  for (let j = 1; j <= n; j++) match[p[j] - 1] = j - 1;
+  let tot = 0, dSum = 0;
+  for (let i = 0; i < n; i++) { tot += cost[i][match[i]]; dSum += u[i + 1] + v[i + 1]; }
+  return { match, tot, dSum, u: u.slice(1), v: v.slice(1) };
+}
+
+function greedyMatch(cost) {
+  const n = cost.length;
+  const edges = [];
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) edges.push([cost[i][j], i, j]);
+  edges.sort((a, b) => a[0] - b[0]);
+  const ur = new Uint8Array(n), uc = new Uint8Array(n), m = new Int32Array(n);
+  let tot = 0;
+  for (const [c, i, j] of edges) {
+    if (!ur[i] && !uc[j]) { ur[i] = 1; uc[j] = 1; m[i] = j; tot += c; }
+  }
+  return { match: m, tot };
+}
+
+function makeRandom() {
+  const n = parseInt(nSl.value, 10);
+  workers = []; tasks = [];
+  for (let i = 0; i < n; i++) {
+    workers.push({ x: 45 + Math.random() * (W - 90), y: 45 + Math.random() * (H - 90) });
+    tasks.push({ x: 45 + Math.random() * (W - 90), y: 45 + Math.random() * (H - 90) });
+  }
+  render();
+}
+
+function makeCircleTrap() {
+  const n = parseInt(nSl.value, 10);
+  workers = []; tasks = [];
+  const cx = W / 2, cy = H / 2, R = 175;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    workers.push({ x: cx + Math.cos(a) * R, y: cy + Math.sin(a) * R });
+    const a2 = a + (Math.PI / n) * 0.72;
+    tasks.push({ x: cx + Math.cos(a2) * (R * 0.86), y: cy + Math.sin(a2) * (R * 0.86) });
+  }
+  render();
+}
+
+function render() {
+  const n = workers.length;
+  const cost = Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => Math.hypot(workers[i].x - tasks[j].x, workers[i].y - tasks[j].y)));
+  const hRes = hungarian(cost);
+  const gRes = greedyMatch(cost);
+
+  ctx.fillStyle = '#050914';
+  ctx.fillRect(0, 0, W, H);
+
+  if (showDual) {
+    for (let i = 0; i < n; i++) {
+      if (hRes.u[i] > 2) {
+        ctx.beginPath(); ctx.arc(workers[i].x, workers[i].y, hRes.u[i], 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(56,189,248,0.16)'; ctx.lineWidth = 1; ctx.stroke();
+      }
+      if (hRes.v[i] > 2) {
+        ctx.beginPath(); ctx.arc(tasks[i].x, tasks[i].y, hRes.v[i], 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(245,158,11,0.16)'; ctx.lineWidth = 1; ctx.stroke();
+      }
+    }
+  }
+
+  if (showGreedy) {
+    ctx.strokeStyle = 'rgba(251,113,133,0.55)';
+    ctx.setLineDash([6, 5]); ctx.lineWidth = 1.8;
+    for (let i = 0; i < n; i++) {
+      const j = gRes.match[i];
+      ctx.beginPath(); ctx.moveTo(workers[i].x, workers[i].y); ctx.lineTo(tasks[j].x, tasks[j].y); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+
+  ctx.strokeStyle = '#34d399';
+  ctx.lineWidth = 2.6;
+  for (let i = 0; i < n; i++) {
+    const j = hRes.match[i];
+    ctx.beginPath(); ctx.moveTo(workers[i].x, workers[i].y); ctx.lineTo(tasks[j].x, tasks[j].y); ctx.stroke();
+  }
+
+  for (let i = 0; i < n; i++) {
+    ctx.beginPath(); ctx.arc(workers[i].x, workers[i].y, 7.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#38bdf8'; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.6; ctx.stroke();
+    ctx.fillStyle = '#f59e0b'; ctx.strokeStyle = '#fff';
+    ctx.fillRect(tasks[i].x - 6.5, tasks[i].y - 6.5, 13, 13);
+    ctx.strokeRect(tasks[i].x - 6.5, tasks[i].y - 6.5, 13, 13);
+  }
+
+  document.getElementById('mOpt').textContent = hRes.tot.toFixed(1);
+  document.getElementById('mGrd').textContent = gRes.tot.toFixed(1);
+  document.getElementById('mDual').textContent = hRes.dSum.toFixed(1);
+  document.getElementById('mPen').textContent = '+' + (((gRes.tot - hRes.tot) / Math.max(1, hRes.tot)) * 100).toFixed(1) + '%';
+}
+
+function pointerPos(ev) {
+  const r = cv.getBoundingClientRect();
+  return { x: (ev.clientX - r.left) * (W / r.width), y: (ev.clientY - r.top) * (H / r.height) };
+}
+cv.addEventListener('pointerdown', (ev) => {
+  const p = pointerPos(ev);
+  for (let i = 0; i < workers.length; i++) if (Math.hypot(workers[i].x - p.x, workers[i].y - p.y) < 16) { drag = workers[i]; return; }
+  for (let i = 0; i < tasks.length; i++) if (Math.hypot(tasks[i].x - p.x, tasks[i].y - p.y) < 16) { drag = tasks[i]; return; }
+});
+cv.addEventListener('pointermove', (ev) => {
+  if (!drag) return;
+  const p = pointerPos(ev);
+  drag.x = Math.max(20, Math.min(W - 20, p.x));
+  drag.y = Math.max(20, Math.min(H - 20, p.y));
+  render();
+});
+window.addEventListener('pointerup', () => { drag = null; });
+
+nSl.addEventListener('input', () => { nVal.textContent = nSl.value; makeRandom(); });
+document.getElementById('rndBtn').addEventListener('click', makeRandom);
+document.getElementById('circBtn').addEventListener('click', makeCircleTrap);
+document.getElementById('greedyBtn').addEventListener('click', (e) => {
+  showGreedy = !showGreedy; e.target.textContent = 'Show Greedy: ' + (showGreedy ? 'ON' : 'OFF'); render();
+});
+document.getElementById('dualBtn').addEventListener('click', (e) => {
+  showDual = !showDual; e.target.textContent = 'Dual Disks: ' + (showDual ? 'ON' : 'OFF'); render();
+});
+
+makeRandom();
+</script>
+</body>
+</html>

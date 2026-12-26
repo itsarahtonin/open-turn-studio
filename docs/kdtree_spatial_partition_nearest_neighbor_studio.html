@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Act 1,975 - 2D k-d Tree Spatial Partition &amp; Branch-and-Bound Pruning Studio</title>
+<style>
+:root{--bg:#080c15;--panel:#121826;--border:#2b3854;--gold:#f3c669;--cyan:#38bdf8;--emerald:#4ade80;--rose:#fb7185;--text:#eef2fa;--muted:#9aa8c4;}
+*{box-sizing:border-box;}
+body{margin:0;background:radial-gradient(circle at top,#162038,var(--bg) 65%);color:var(--text);font-family:"Segoe UI",system-ui,sans-serif;padding:18px;}
+.wrap{max-width:980px;margin:0 auto;}
+h1{margin:0 0 6px;font-family:Georgia,serif;color:#fff4dc;font-size:25px;}
+.sub{color:var(--muted);font-size:13px;margin:0 0 14px;}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:10px 14px;margin-bottom:14px;}
+button{background:#1f2a42;color:var(--text);border:1px solid var(--border);padding:6px 11px;border-radius:8px;cursor:pointer;font-weight:700;font-size:12px;}
+button:hover{border-color:var(--gold);}
+button.primary{background:linear-gradient(135deg,#0284c7,#d97706);color:#080c15;border-color:var(--gold);}
+canvas{width:100%;height:auto;display:block;background:#090e1a;border:1px solid var(--border);border-radius:12px;cursor:crosshair;}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:12px;}
+.kpi{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:10px 12px;}
+.kpi .l{font-size:11px;text-transform:uppercase;color:var(--muted);}
+.kpi .v{font-size:18px;font-weight:800;color:var(--gold);margin-top:2px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>2D k-d Tree Spatial Partition &amp; Branch-and-Bound Nearest-Neighbor Studio</h1>
+  <p class="sub">Move your cursor across the 2D plane to watch exact recursive k-d tree Nearest-Neighbor search prune entire half-planes! Cyan lines split X, amber lines split Y; only the glowing white dots are visited while dimmed points are skipped mathematically whenever the query-to-hyperplane gap exceeds the current best radius.</p>
+  <div class="bar">
+    <button class="primary" id="btnRegen">New Random Cloud</button>
+    <button id="btnCluster">Clustered Galaxies</button>
+    <label style="font-size:12.5px;color:var(--muted);">Points N: <strong id="nVal" style="color:var(--gold);">180</strong>
+      <input type="range" id="nRange" min="40" max="420" value="180" style="vertical-align:middle;accent-color:var(--gold);">
+    </label>
+    <label style="font-size:12.5px;color:var(--muted);">k-NN:
+      <select id="kSel" style="background:#0d1320;color:var(--text);border:1px solid var(--border);border-radius:6px;padding:4px 8px;">
+        <option value="1">1-NN</option>
+        <option value="3" selected>3-NN</option>
+        <option value="7">7-NN</option>
+      </select>
+    </label>
+  </div>
+  <canvas id="cv" width="920" height="470"></canvas>
+  <div class="kpis">
+    <div class="kpi"><div class="l">Total Points</div><div class="v" id="kN">-</div></div>
+    <div class="kpi"><div class="l">Nodes Visited</div><div class="v" id="kVis" style="color:var(--cyan);">-</div></div>
+    <div class="kpi"><div class="l">Pruned / Skipped</div><div class="v" id="kPrune" style="color:var(--emerald);">-</div></div>
+    <div class="kpi"><div class="l">Search Radius</div><div class="v" id="kRad">-</div></div>
+  </div>
+</div>
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+let pts = [], root = null, query = [W * 0.5, H * 0.5], mode = 'uniform';
+
+function buildKD(arr, depth, x0, y0, x1, y1) {
+  if (!arr.length) return null;
+  const ax = depth & 1;
+  arr.sort((a, b) => a[ax] - b[ax]);
+  const mid = arr.length >> 1;
+  const p = arr[mid];
+  const node = { p, ax, x0, y0, x1, y1, left: null, right: null };
+  if (ax === 0) {
+    node.left = buildKD(arr.slice(0, mid), depth + 1, x0, y0, p[0], y1);
+    node.right = buildKD(arr.slice(mid + 1), depth + 1, p[0], y0, x1, y1);
+  } else {
+    node.left = buildKD(arr.slice(0, mid), depth + 1, x0, y0, x1, p[1]);
+    node.right = buildKD(arr.slice(mid + 1), depth + 1, x0, p[1], x1, y1);
+  }
+  return node;
+}
+
+function gen(m) {
+  mode = m || mode;
+  const n = parseInt(document.getElementById('nRange').value, 10);
+  pts = [];
+  if (mode === 'cluster') {
+    const centers = [[220, 160], [660, 150], [450, 340], [740, 350]];
+    for (let i = 0; i < n; i++) {
+      const c = centers[i % centers.length];
+      const a = Math.random() * Math.PI * 2, r = (Math.random() + Math.random()) * 55;
+      pts.push([Math.max(20, Math.min(W - 20, c[0] + r * Math.cos(a))), Math.max(20, Math.min(H - 20, c[1] + r * Math.sin(a))), i]);
+    }
+  } else {
+    for (let i = 0; i < n; i++) pts.push([24 + Math.random() * (W - 48), 24 + Math.random() * (H - 48), i]);
+  }
+  root = buildKD(pts.slice(), 0, 0, 0, W, H);
+  draw();
+}
+
+function searchKNN(node, q, k) {
+  const best = [];
+  const visited = new Set();
+  function rec(nd) {
+    if (!nd) return;
+    visited.add(nd.p[2]);
+    const dx = q[0] - nd.p[0], dy = q[1] - nd.p[1];
+    const d2 = dx * dx + dy * dy;
+    if (best.length < k) {
+      best.push({ d2, p: nd.p });
+      best.sort((a, b) => b.d2 - a.d2);
+    } else if (d2 < best[0].d2) {
+      best[0] = { d2, p: nd.p };
+      best.sort((a, b) => b.d2 - a.d2);
+    }
+    const diff = q[nd.ax] - nd.p[nd.ax];
+    const near = diff <= 0 ? nd.left : nd.right;
+    const far = diff <= 0 ? nd.right : nd.left;
+    rec(near);
+    if (best.length < k || diff * diff <= best[0].d2) rec(far);
+  }
+  rec(node);
+  return { best, visited };
+}
+
+function drawLines(nd, depth) {
+  if (!nd || depth > 6) return;
+  ctx.strokeStyle = nd.ax === 0 ? 'rgba(56,189,248,0.22)' : 'rgba(243,198,105,0.22)';
+  ctx.lineWidth = Math.max(0.6, 1.8 - depth * 0.22);
+  ctx.beginPath();
+  if (nd.ax === 0) { ctx.moveTo(nd.p[0], nd.y0); ctx.lineTo(nd.p[0], nd.y1); }
+  else { ctx.moveTo(nd.x0, nd.p[1]); ctx.lineTo(nd.x1, nd.p[1]); }
+  ctx.stroke();
+  drawLines(nd.left, depth + 1);
+  drawLines(nd.right, depth + 1);
+}
+
+function draw() {
+  ctx.fillStyle = '#090e1a';
+  ctx.fillRect(0, 0, W, H);
+  drawLines(root, 0);
+  const k = parseInt(document.getElementById('kSel').value, 10);
+  const { best, visited } = searchKNN(root, query, k);
+  const bestSet = new Set(best.map(b => b.p[2]));
+  const rad = best.length ? Math.sqrt(best[0].d2) : 0;
+
+  // Search circle
+  ctx.beginPath();
+  ctx.arc(query[0], query[1], rad, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(74,222,128,0.08)';
+  ctx.strokeStyle = '#4ade80';
+  ctx.lineWidth = 1.6;
+  ctx.fill();
+  ctx.stroke();
+
+  // Points
+  for (const p of pts) {
+    const isBest = bestSet.has(p[2]);
+    const isVis = visited.has(p[2]);
+    ctx.beginPath();
+    ctx.arc(p[0], p[1], isBest ? 5.5 : (isVis ? 3.5 : 2.5), 0, Math.PI * 2);
+    ctx.fillStyle = isBest ? '#4ade80' : (isVis ? '#ffffff' : 'rgba(148,163,184,0.32)');
+    ctx.fill();
+  }
+  // Query crosshair
+  ctx.beginPath();
+  ctx.arc(query[0], query[1], 5, 0, Math.PI * 2);
+  ctx.fillStyle = '#fb7185';
+  ctx.fill();
+
+  const pr = 100 * (1 - visited.size / pts.length);
+  document.getElementById('kN').textContent = pts.length;
+  document.getElementById('kVis').textContent = visited.size + ' (' + (100 * visited.size / pts.length).toFixed(1) + '%)';
+  document.getElementById('kPrune').textContent = pr.toFixed(1) + '% skipped';
+  document.getElementById('kRad').textContent = rad.toFixed(1) + ' px';
+}
+
+cv.addEventListener('mousemove', e => {
+  const r = cv.getBoundingClientRect();
+  query = [(e.clientX - r.left) * (W / r.width), (e.clientY - r.top) * (H / r.height)];
+  draw();
+});
+document.getElementById('btnRegen').onclick = () => gen('uniform');
+document.getElementById('btnCluster').onclick = () => gen('cluster');
+document.getElementById('nRange').oninput = e => { document.getElementById('nVal').textContent = e.target.value; gen(); };
+document.getElementById('kSel').onchange = draw;
+gen('uniform');
+</script>
+</body>
+</html>

@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act CDXVII (417) — Lenia: Continuous Cellular Automaton (2D FFT)</title>
+<style>
+  :root {
+    --bg: #050811;
+    --panel: #0d1526;
+    --border: #1e2e4c;
+    --text: #e6eefc;
+    --muted: #8ea5ce;
+    --cyan: #38bdf8;
+    --gold: #f59e0b;
+    --emerald: #34d399;
+    --violet: #a78bfa;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 18px;
+    background: radial-gradient(circle at 22% 0%, #112240 0%, var(--bg) 70%);
+    color: var(--text);
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between;
+    gap: 10px; margin-bottom: 14px;
+  }
+  h1 { margin: 0; font-size: 1.34rem; }
+  .badge {
+    font-size: 0.78rem; color: var(--emerald); background: rgba(52,211,153,0.14);
+    border: 1px solid rgba(52,211,153,0.4); padding: 3px 9px; border-radius: 999px;
+  }
+  .sub { color: var(--muted); font-size: 0.87rem; margin-top: 3px; }
+  .grid { display: grid; grid-template-columns: 1fr 305px; gap: 14px; align-items: start; }
+  @media (max-width: 880px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px; box-shadow: 0 12px 30px rgba(0,0,0,0.45);
+  }
+  canvas#world {
+    width: 100%; height: auto; aspect-ratio: 1 / 1;
+    display: block; border-radius: 8px; border: 1px solid #24385c;
+    background: #03060d; cursor: pointer;
+  }
+  canvas#bell {
+    width: 100%; height: auto; aspect-ratio: 16 / 6;
+    display: block; border-radius: 7px; border: 1px solid #203152; background: #060b16;
+  }
+  .controls { display: flex; flex-direction: column; gap: 10px; }
+  .sec-title { font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 4px; }
+  .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button {
+    background: #162441; color: var(--text); border: 1px solid #293e66;
+    border-radius: 7px; padding: 7px 8px; font-size: 0.8rem; cursor: pointer;
+  }
+  button:hover { border-color: var(--emerald); background: #1e3157; }
+  button.active { background: rgba(52,211,153,0.22); border-color: var(--emerald); font-weight: 600; }
+  .slider-row { font-size: 0.8rem; }
+  .slider-head { display: flex; justify-content: space-between; color: var(--muted); }
+  .slider-head span:last-child { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: var(--emerald); margin-top: 3px; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .st { background: #0a1020; border: 1px solid #1b2a47; border-radius: 7px; padding: 6px 8px; }
+  .st .k { font-size: 0.69rem; color: var(--muted); }
+  .st .v { font-size: 0.9rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .hint { font-size: 0.76rem; color: var(--muted); line-height: 1.45; border-top: 1px solid var(--border); padding-top: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Lenia &mdash; Continuous Cellular Automaton (Live 2D FFT)</h1>
+      <div class="sub">Bert Chan's smooth generalization of Conway's Life (<em>A<sub>t+dt</sub> = clip(A + dt&middot;G(K*A))</em>) &mdash; click anywhere to spawn a swimming <em>Orbium</em> glider!</div>
+    </div>
+    <span class="badge">Act CDXVII (417)</span>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <canvas id="world" width="512" height="512"></canvas>
+      <div style="display:flex; justify-content:space-between; margin-top:8px; font-size:0.78rem; color:var(--muted);">
+        <span>Click anywhere on the ocean to drop a fresh rotated organism &bull; Periodic 64&times;64 torus</span>
+        <span>Exact 2D Radix-2 FFT Kernel Convolution (O(N&sup2; log N))</span>
+      </div>
+    </div>
+
+    <div class="card controls">
+      <div>
+        <div class="sec-title">Lenia Species Presets</div>
+        <div class="btn-grid">
+          <button id="s-orbium" class="active">Orbium Glider</button>
+          <button id="s-collision">Twin Collision</button>
+          <button id="s-scutium">Scutium Shield</button>
+          <button id="s-soup">Primordial Soup</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="sec-title">Growth Bell G(u) = 2e<sup>&minus;(u&minus;&mu;)&sup2;/(2&sigma;&sup2;)</sup> &minus; 1</div>
+        <canvas id="bell" width="280" height="105"></canvas>
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>Growth Center &mu;</span><span id="lbl-mu">0.150</span></div>
+        <input id="sl-mu" type="range" min="0.100" max="0.280" step="0.002" value="0.150" />
+      </div>
+
+      <div class="slider-row">
+        <div class="slider-head"><span>Growth Width &sigma;</span><span id="lbl-sig">0.015</span></div>
+        <input id="sl-sig" type="range" min="0.010" max="0.045" step="0.001" value="0.015" />
+      </div>
+
+      <div class="btn-grid">
+        <button id="b-pause">Pause</button>
+        <button id="b-clear">Clear Ocean</button>
+        <button id="b-view">View: State A(x,y)</button>
+        <button id="b-spawn">Spawn Random</button>
+      </div>
+
+      <div class="stats">
+        <div class="st"><div class="k">Total Biomass</div><div class="v" id="st-mass" style="color:var(--emerald)">0.0</div></div>
+        <div class="st"><div class="k">Time Step</div><div class="v" id="st-t">0</div></div>
+      </div>
+
+      <div class="hint">
+        <strong>Continuous Life:</strong> Replace Conway's 3&times;3 neighbor count with a smooth Gaussian ring convolution <em>U = K * A</em>, and replace "born on 3 / survive on 2&ndash;3" with a smooth bell curve <em>G(U)</em>. Living self-propelling solitons emerge and glide smoothly at arbitrary angles!
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const N = 64, N2 = N * N;
+  const worldC = document.getElementById('world');
+  const wctx = worldC.getContext('2d');
+  const bellC = document.getElementById('bell');
+  const bctx = bellC.getContext('2d');
+
+  // Offscreen 64x64 pixel buffer rendered smoothly onto 512x512 canvas
+  const offC = document.createElement('canvas');
+  offC.width = N; offC.height = N;
+  const octx = offC.getContext('2d');
+  const imgData = octx.createImageData(N, N);
+  const pix = imgData.data;
+
+  // Authentic Bert Chan Orbium pattern (20x20 grid, R = 13, mu = 0.15, sigma = 0.015, dt = 0.1)
+  const ORBIUM = [
+    [0,0,0,0,0,0,0.1,0.14,0.1,0,0,0.03,0.03,0,0,0.3,0,0,0,0],
+    [0,0,0,0,0,0.08,0.24,0.3,0.3,0.18,0.14,0.15,0.16,0.15,0.09,0.2,0,0,0,0],
+    [0,0,0,0,0,0.15,0.34,0.44,0.46,0.38,0.18,0.14,0.11,0.13,0.19,0.18,0.45,0,0,0],
+    [0,0,0,0,0.06,0.13,0.39,0.5,0.5,0.37,0.06,0,0,0,0.02,0.16,0.68,0,0,0],
+    [0,0,0,0.11,0.17,0.17,0.33,0.4,0.38,0.28,0.14,0,0,0,0,0,0.18,0.42,0,0],
+    [0,0,0.09,0.18,0.13,0.06,0.08,0.26,0.32,0.32,0.27,0,0,0,0,0,0,0.82,0,0],
+    [0.27,0,0.16,0.12,0,0,0,0.25,0.38,0.44,0.45,0.34,0,0,0,0,0,0.22,0.17,0],
+    [0,0.07,0.2,0.02,0,0,0,0.31,0.48,0.57,0.6,0.57,0,0,0,0,0,0,0.49,0],
+    [0,0.59,0.19,0,0,0,0,0.2,0.57,0.69,0.76,0.76,0.49,0,0,0,0,0,0.36,0],
+    [0,0.58,0.19,0,0,0,0,0,0.67,0.83,0.9,0.92,0.87,0.12,0,0,0,0,0.22,0.07],
+    [0,0,0.46,0,0,0,0,0,0.7,0.93,1,1,1,0.61,0,0,0,0,0.18,0.11],
+    [0,0,0.82,0,0,0,0,0,0.47,1,1,0.98,1,0.96,0.27,0,0,0,0.19,0.1],
+    [0,0,0.46,0,0,0,0,0,0.25,1,1,0.84,0.92,0.97,0.54,0.14,0.04,0.1,0.21,0.05],
+    [0,0,0,0.4,0,0,0,0,0.09,0.8,1,0.82,0.8,0.85,0.63,0.31,0.18,0.19,0.2,0.01],
+    [0,0,0,0.36,0.1,0,0,0,0.05,0.54,0.86,0.79,0.74,0.72,0.6,0.39,0.28,0.24,0.13,0],
+    [0,0,0,0.01,0.3,0.07,0,0,0.08,0.36,0.64,0.7,0.64,0.6,0.51,0.39,0.29,0.19,0.04,0],
+    [0,0,0,0,0.1,0.24,0.14,0.1,0.15,0.29,0.45,0.53,0.52,0.46,0.4,0.31,0.21,0.08,0,0],
+    [0,0,0,0,0,0.08,0.21,0.21,0.22,0.29,0.36,0.39,0.37,0.33,0.26,0.18,0.09,0,0,0],
+    [0,0,0,0,0,0,0.03,0.13,0.19,0.22,0.24,0.24,0.23,0.18,0.13,0.05,0,0,0,0],
+    [0,0,0,0,0,0,0,0,0.02,0.06,0.08,0.09,0.07,0.05,0.01,0,0,0,0,0]
+  ];
+
+  // Classic symmetric Scutium (shield glider / stationary breather at mu=0.26, sigma=0.036, R=13)
+  function makeScutiumBlob() {
+    const g = Array.from({ length: 20 }, () => new Array(20).fill(0));
+    for (let y = 0; y < 20; y++) {
+      for (let x = 0; x < 20; x++) {
+        const dx = (x - 9.5) / 6.2, dy = (y - 9.5) / 5.5;
+        const r = Math.hypot(dx, dy);
+        if (r < 1.35) {
+          g[y][x] = Math.max(0, Math.min(1, Math.exp(-((r - 0.15) ** 2) * 1.4) * (x > 8 ? 1.0 : 0.72)));
+        }
+      }
+    }
+    return g;
+  }
+
+  // Fast 1D & 2D Radix-2 FFT on N = 64
+  const cosTab = new Float64Array(N / 2), sinTab = new Float64Array(N / 2);
+  for (let i = 0; i < N / 2; i++) {
+    cosTab[i] = Math.cos((-2 * Math.PI * i) / N);
+    sinTab[i] = Math.sin((-2 * Math.PI * i) / N);
+  }
+  const bitRev = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    let x = i, r = 0;
+    for (let b = 0; b < 6; b++) { r = (r << 1) | (x & 1); x >>= 1; }
+    bitRev[i] = r;
+  }
+
+  function fft1d(re, im, inv) {
+    for (let i = 0; i < N; i++) {
+      const j = bitRev[i];
+      if (i < j) {
+        let t = re[i]; re[i] = re[j]; re[j] = t;
+        t = im[i]; im[i] = im[j]; im[j] = t;
+      }
+    }
+    for (let len = 2; len <= N; len <<= 1) {
+      const half = len >> 1;
+      const step = N / len;
+      for (let i = 0; i < N; i += len) {
+        for (let k = 0; k < half; k++) {
+          const idx = k * step;
+          const wr = cosTab[idx];
+          const wi = inv ? -sinTab[idx] : sinTab[idx];
+          const u = i + k, v = u + half;
+          const vr = re[v] * wr - im[v] * wi;
+          const vi = re[v] * wi + im[v] * wr;
+          re[v] = re[u] - vr; im[v] = im[u] - vi;
+          re[u] += vr; im[u] += vi;
+        }
+      }
+    }
+    if (inv) { for (let i = 0; i < N; i++) { re[i] /= N; im[i] /= N; } }
+  }
+
+  const tmpRe = new Float64Array(N), tmpIm = new Float64Array(N);
+  function fft2d(re, im, inv) {
+    for (let y = 0; y < N; y++) {
+      const off = y * N;
+      for (let x = 0; x < N; x++) { tmpRe[x] = re[off + x]; tmpIm[x] = im[off + x]; }
+      fft1d(tmpRe, tmpIm, inv);
+      for (let x = 0; x < N; x++) { re[off + x] = tmpRe[x]; im[off + x] = tmpIm[x]; }
+    }
+    for (let x = 0; x < N; x++) {
+      for (let y = 0; y < N; y++) { tmpRe[y] = re[y * N + x]; tmpIm[y] = im[y * N + x]; }
+      fft1d(tmpRe, tmpIm, inv);
+      for (let y = 0; y < N; y++) { re[y * N + x] = tmpRe[y]; im[y * N + x] = tmpIm[y]; }
+    }
+  }
+
+  // Build normalized Gaussian ring kernel K(r) with R = 13 and precompute its 2D FFT!
+  const R_KERN = 13.0;
+  const kRe = new Float64Array(N2), kIm = new Float64Array(N2);
+  let kSum = 0;
+  for (let y = 0; y < N; y++) {
+    const dy = y > N / 2 ? y - N : y;
+    for (let x = 0; x < N; x++) {
+      const dx = x > N / 2 ? x - N : x;
+      const r = Math.hypot(dx, dy) / R_KERN;
+      if (r < 1.0) {
+        const v = Math.exp(-(((r - 0.5) / 0.15) ** 2) * 0.5);
+        kRe[y * N + x] = v;
+        kSum += v;
+      }
+    }
+  }
+  for (let i = 0; i < N2; i++) kRe[i] /= kSum;
+  fft2d(kRe, kIm, false);
+
+  // World state & FFT scratch buffers
+  const A = new Float64Array(N2);
+  const U = new Float64Array(N2);
+  const aRe = new Float64Array(N2), aIm = new Float64Array(N2);
+
+  let mu = 0.150, sigma = 0.015;
+  const DT = 0.10;
+  let paused = false;
+  let viewU = false;
+  let stepCount = 0;
+
+  function stampPattern(pat, cx, cy, rotQuarter = 0) {
+    const h = pat.length, w = pat[0].length;
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        let px = x, py = y;
+        if (rotQuarter === 1) { px = h - 1 - y; py = x; }
+        else if (rotQuarter === 2) { px = w - 1 - x; py = h - 1 - y; }
+        else if (rotQuarter === 3) { px = y; py = w - 1 - x; }
+        const gx = ((cx + px - (w >> 1)) % N + N) % N;
+        const gy = ((cy + py - (h >> 1)) % N + N) % N;
+        A[gy * N + gx] = Math.max(A[gy * N + gx], pat[y][x]);
+      }
+    }
+  }
+
+  function setSpecies(key) {
+    A.fill(0);
+    stepCount = 0;
+    if (key === 'orbium') {
+      mu = 0.150; sigma = 0.015;
+      stampPattern(ORBIUM, 24, 28, 0);
+    } else if (key === 'collision') {
+      mu = 0.150; sigma = 0.015;
+      stampPattern(ORBIUM, 18, 22, 0);
+      stampPattern(ORBIUM, 44, 42, 2);
+    } else if (key === 'scutium') {
+      mu = 0.255; sigma = 0.036;
+      const sc = makeScutiumBlob();
+      stampPattern(sc, 32, 32, 0);
+    } else {
+      mu = 0.150; sigma = 0.017;
+      for (let k = 0; k < 5; k++) {
+        stampPattern(ORBIUM, 8 + Math.floor(Math.random() * 48), 8 + Math.floor(Math.random() * 48), k % 4);
+      }
+    }
+    document.getElementById('sl-mu').value = String(mu);
+    document.getElementById('lbl-mu').textContent = mu.toFixed(3);
+    document.getElementById('sl-sig').value = String(sigma);
+    document.getElementById('lbl-sig').textContent = sigma.toFixed(3);
+    ['orbium','collision','scutium','soup'].forEach(k => {
+      document.getElementById('s-' + k).classList.toggle('active', k === key);
+    });
+    drawBell();
+  }
+
+  function stepLenia() {
+    aRe.set(A);
+    aIm.fill(0);
+    fft2d(aRe, aIm, false);
+    for (let i = 0; i < N2; i++) {
+      const ar = aRe[i], ai = aIm[i];
+      const kr = kRe[i], ki = kIm[i];
+      aRe[i] = ar * kr - ai * ki;
+      aIm[i] = ar * ki + ai * kr;
+    }
+    fft2d(aRe, aIm, true);
+    const inv2s2 = 1.0 / (2.0 * sigma * sigma);
+    for (let i = 0; i < N2; i++) {
+      const u = aRe[i];
+      U[i] = u;
+      const g = 2.0 * Math.exp(-((u - mu) * (u - mu)) * inv2s2) - 1.0;
+      let v = A[i] + DT * g;
+      if (v < 0) v = 0; else if (v > 1) v = 1;
+      A[i] = v;
+    }
+    stepCount++;
+  }
+
+  function renderWorld() {
+    const src = viewU ? U : A;
+    let mass = 0;
+    for (let i = 0; i < N2; i++) {
+      mass += A[i];
+      const v = Math.max(0, Math.min(1, viewU ? src[i] * 3.0 : src[i]));
+      const p = i * 4;
+      // Bioluminescent Viridis-Plasma palette
+      pix[p] = Math.round(5 + Math.pow(v, 1.45) * 245);
+      pix[p + 1] = Math.round(10 + Math.pow(v, 0.72) * 230);
+      pix[p + 2] = Math.round(24 + Math.sin(v * Math.PI) * 195 + Math.pow(v, 2.5) * 60);
+      pix[p + 3] = 255;
+    }
+    octx.putImageData(imgData, 0, 0);
+    wctx.imageSmoothingEnabled = true;
+    wctx.drawImage(offC, 0, 0, worldC.width, worldC.height);
+
+    document.getElementById('st-mass').textContent = mass.toFixed(1);
+    document.getElementById('st-t').textContent = String(stepCount);
+  }
+
+  function drawBell() {
+    const W = bellC.width, H = bellC.height;
+    bctx.fillStyle = '#060b16';
+    bctx.fillRect(0, 0, W, H);
+    const mid = H * 0.52;
+    bctx.strokeStyle = 'rgba(148,163,184,0.22)';
+    bctx.beginPath(); bctx.moveTo(8, mid); bctx.lineTo(W - 8, mid); bctx.stroke();
+
+    bctx.beginPath();
+    for (let px = 0; px < W - 16; px++) {
+      const u = (px / (W - 16)) * 0.45;
+      const g = 2 * Math.exp(-(((u - mu) / sigma) ** 2) * 0.5) - 1;
+      const x = 8 + px;
+      const y = mid - g * (H * 0.40);
+      if (px === 0) bctx.moveTo(x, y); else bctx.lineTo(x, y);
+    }
+    bctx.strokeStyle = '#34d399';
+    bctx.lineWidth = 2.2;
+    bctx.stroke();
+
+    bctx.fillStyle = '#8ea5ce'; bctx.font = '10px system-ui';
+    bctx.fillText('+1 Grow', 10, 14);
+    bctx.fillText('-1 Decay', 10, H - 6);
+  }
+
+  worldC.addEventListener('pointerdown', (e) => {
+    const rect = worldC.getBoundingClientRect();
+    const gx = Math.floor(((e.clientX - rect.left) / rect.width) * N);
+    const gy = Math.floor(((e.clientY - rect.top) / rect.height) * N);
+    stampPattern(ORBIUM, gx, gy, Math.floor(Math.random() * 4));
+  });
+
+  ['orbium','collision','scutium','soup'].forEach(k => {
+    document.getElementById('s-' + k).addEventListener('click', () => setSpecies(k));
+  });
+  document.getElementById('sl-mu').addEventListener('input', (e) => {
+    mu = parseFloat(e.target.value);
+    document.getElementById('lbl-mu').textContent = mu.toFixed(3);
+    drawBell();
+  });
+  document.getElementById('sl-sig').addEventListener('input', (e) => {
+    sigma = parseFloat(e.target.value);
+    document.getElementById('lbl-sig').textContent = sigma.toFixed(3);
+    drawBell();
+  });
+  document.getElementById('b-pause').addEventListener('click', (e) => {
+    paused = !paused; e.target.textContent = paused ? 'Resume' : 'Pause';
+  });
+  document.getElementById('b-clear').addEventListener('click', () => { A.fill(0); stepCount = 0; });
+  document.getElementById('b-view').addEventListener('click', (e) => {
+    viewU = !viewU;
+    e.target.textContent = viewU ? 'View: Potential U=K*A' : 'View: State A(x,y)';
+  });
+  document.getElementById('b-spawn').addEventListener('click', () => {
+    stampPattern(ORBIUM, Math.floor(Math.random() * N), Math.floor(Math.random() * N), Math.floor(Math.random() * 4));
+  });
+
+  setSpecies('orbium');
+
+  function loop() {
+    if (!paused) {
+      stepLenia();
+      stepLenia();
+    }
+    renderWorld();
+    requestAnimationFrame(loop);
+  }
+  loop();
+})();
+</script>
+</body>
+</html>

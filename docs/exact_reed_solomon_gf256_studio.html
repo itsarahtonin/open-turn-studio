@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,088 — Reed-Solomon RS(31, 23) GF(2⁸) Error-Correction Studio</title>
+<style>
+  :root { --bg:#070b14; --panel:#101729; --line:#213152; --ink:#eef2ff; --muted:#92a4c9; --cyan:#38bdf8; --emerald:#34d399; --amber:#fbbf24; --rose:#fb7185; --violet:#a78bfa; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); padding:18px; display:flex; justify-content:center; }
+  .wrap { width:min(1100px,100%); display:flex; flex-direction:column; gap:14px; }
+  header { background:linear-gradient(135deg,#131e38,#0b1121); border:1px solid var(--line); border-radius:14px; padding:16px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+  h1 { margin:0; font-size:1.22rem; }
+  .sub { color:var(--muted); font-size:0.86rem; margin-top:4px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:15px; display:flex; flex-direction:column; gap:12px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  input[type=text] { flex:1; min-width:240px; background:#090f1d; color:var(--ink); border:1px solid #324a78; border-radius:9px; padding:9px 12px; font-size:0.95rem; font-family:ui-monospace,Consolas,monospace; }
+  button { background:#182646; color:var(--ink); border:1px solid #324a78; border-radius:8px; padding:8px 12px; font-size:0.8rem; font-weight:600; cursor:pointer; }
+  button:hover { background:#233864; }
+  button.danger { background:#7f1d1d; border-color:#f43f5e; }
+  button.good { background:#065f46; border-color:#34d399; }
+  .bytes { display:grid; grid-template-columns:repeat(auto-fill, minmax(60px, 1fr)); gap:6px; }
+  .cell { background:#090f1e; border:1px solid #223357; border-radius:8px; padding:6px 4px; text-align:center; cursor:pointer; transition:transform 0.1s; user-select:none; }
+  .cell:hover { transform:translateY(-2px); border-color:var(--cyan); }
+  .cell.parity { border-color:#4c1d95; background:#120d26; }
+  .cell.corrupt { border-color:var(--rose); background:#2c0d18; }
+  .cell.healed { border-color:var(--emerald); background:#08261e; }
+  .cell .idx { font-size:0.65rem; color:var(--muted); }
+  .cell .hex { font-family:ui-monospace,Consolas,monospace; font-size:0.84rem; font-weight:700; margin:2px 0; }
+  .cell .chr { font-size:0.72rem; color:var(--cyan); }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  @media (max-width:760px) { .grid2 { grid-template-columns:1fr; } }
+  .box { background:#080d1a; border:1px solid #1e2d4d; border-radius:10px; padding:11px 13px; font-family:ui-monospace,Consolas,monospace; font-size:0.8rem; line-height:1.5; }
+  .status { font-weight:700; font-size:0.95rem; padding:10px 14px; border-radius:10px; }
+  .ok { background:#062c22; border:1px solid #10b981; color:#6ee7b7; }
+  .fail { background:#310b16; border:1px solid #f43f5e; color:#fda4af; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,088 — Reed-Solomon RS(31, 23) over GF(2&sup8;) Error-Correction Studio</h1>
+      <div class="sub">Click any byte below to flip it with random channel noise &mdash; Berlekamp-Massey + Chien + Forney heals up to <b>4 arbitrary byte errors</b> bit-for-bit!</div>
+    </div>
+    <div class="row">
+      <button id="btnZ4" class="danger">Zap 4 Random Bytes</button>
+      <button id="btnZ5" class="danger">Zap 5 (Overload!)</button>
+      <button id="btnHeal" class="good">Clear Noise</button>
+    </div>
+  </header>
+
+  <div class="card">
+    <div class="row">
+      <input id="msgIn" type="text" maxlength="23" value="TIGRIS & EUPHRATES 1088" />
+      <span style="font-size:0.8rem;color:var(--muted);">23 data bytes + 8 GF(256) parity bytes (poly 0x11D)</span>
+    </div>
+
+    <div class="bytes" id="byteGrid"></div>
+    <div id="statusBanner" class="status ok"></div>
+
+    <div class="grid2">
+      <div class="box" id="algBox"></div>
+      <div class="box" id="recBox"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const PRIM = 0x11D;
+const EXP = new Uint8Array(512), LOG = new Uint8Array(256);
+let x = 1;
+for (let i = 0; i < 255; i++) {
+  EXP[i] = x; LOG[x] = i;
+  x <<= 1; if (x & 0x100) x ^= PRIM;
+}
+for (let i = 255; i < 512; i++) EXP[i] = EXP[i - 255];
+
+const gfMul = (a, b) => (a && b) ? EXP[LOG[a] + LOG[b]] : 0;
+const gfDiv = (a, b) => a ? EXP[(LOG[a] - LOG[b] + 255) % 255] : 0;
+
+function polyMul(p, q) {
+  const out = new Uint8Array(p.length + q.length - 1);
+  for (let i = 0; i < p.length; i++) if (p[i])
+    for (let j = 0; j < q.length; j++) out[i + j] ^= gfMul(p[i], q[j]);
+  return out;
+}
+function polyEvalDesc(p, xv) {
+  let acc = 0; for (let i = 0; i < p.length; i++) acc = gfMul(acc, xv) ^ p[i]; return acc;
+}
+function polyEvalAsc(p, xv) {
+  let acc = 0, xp = 1;
+  for (let i = 0; i < p.length; i++) { acc ^= gfMul(p[i], xp); xp = gfMul(xp, xv); }
+  return acc;
+}
+
+const NSYM = 8, K = 23, N = K + NSYM;
+let GEN = new Uint8Array([1]);
+for (let i = 0; i < NSYM; i++) GEN = polyMul(GEN, new Uint8Array([1, EXP[i]]));
+
+function rsEncode(msgBytes) {
+  const work = new Uint8Array(N);
+  for (let i = 0; i < K; i++) work[i] = msgBytes[i];
+  for (let i = 0; i < K; i++) {
+    const c = work[i];
+    if (c) for (let j = 1; j < GEN.length; j++) work[i + j] ^= gfMul(GEN[j], c);
+  }
+  const cw = new Uint8Array(N);
+  for (let i = 0; i < K; i++) cw[i] = msgBytes[i];
+  for (let i = K; i < N; i++) cw[i] = work[i];
+  return cw;
+}
+
+function rsDecode(rx) {
+  const S = [];
+  let maxS = 0;
+  for (let i = 0; i < NSYM; i++) { const v = polyEvalDesc(rx, EXP[i]); S.push(v); if (v > maxS) maxS = v; }
+  if (maxS === 0) return { ok: true, fixed: new Uint8Array(rx), S, lam: [1], pos: [] };
+
+  let C = [1], B = [1], L = 0, m = 1, b = 1;
+  for (let n = 0; n < NSYM; n++) {
+    let d = S[n];
+    for (let i = 1; i <= L; i++) d ^= gfMul(C[i], S[n - i]);
+    if (d === 0) { m++; }
+    else {
+      const T = C.slice(), coef = gfDiv(d, b);
+      while (C.length < B.length + m) C.push(0);
+      for (let i = 0; i < B.length; i++) C[i + m] ^= gfMul(coef, B[i]);
+      if (2 * L <= n) { L = n + 1 - L; B = T; b = d; m = 1; } else m++;
+    }
+  }
+  while (C.length > 1 && C[C.length - 1] === 0) C.pop();
+  const nErr = C.length - 1;
+  if (nErr > NSYM / 2) return { ok: false, S, lam: C, pos: [] };
+
+  const pos = [];
+  for (let idx = 0; idx < N; idx++) {
+    const xInv = EXP[(255 - (N - 1 - idx)) % 255];
+    if (polyEvalAsc(C, xInv) === 0) pos.push(idx);
+  }
+  if (pos.length !== nErr) return { ok: false, S, lam: C, pos };
+
+  const omega = new Array(NSYM).fill(0);
+  for (let i = 0; i < NSYM; i++) {
+    let acc = 0;
+    for (let j = 0; j < Math.min(i + 1, C.length); j++) acc ^= gfMul(S[i - j], C[j]);
+    omega[i] = acc;
+  }
+  const lamP = [];
+  for (let i = 1; i < C.length; i++) lamP.push(i % 2 === 1 ? C[i] : 0);
+
+  const fixed = new Uint8Array(rx);
+  for (const idx of pos) {
+    const pr = N - 1 - idx;
+    const X = EXP[pr % 255], Xinv = EXP[(255 - pr) % 255];
+    const den = polyEvalAsc(lamP, Xinv);
+    if (!den) return { ok: false, S, lam: C, pos };
+    fixed[idx] ^= gfDiv(gfMul(X, polyEvalAsc(omega, Xinv)), den);
+  }
+  for (let i = 0; i < NSYM; i++) if (polyEvalDesc(fixed, EXP[i]) !== 0) return { ok: false, S, lam: C, pos };
+  return { ok: true, fixed, S, lam: C, pos };
+}
+
+let cleanCW = new Uint8Array(N);
+let noiseMask = new Uint8Array(N);
+const msgIn = document.getElementById('msgIn');
+
+function encodeFromInput() {
+  const s = msgIn.value.padEnd(K, ' ').slice(0, K);
+  const bytes = new Uint8Array(K);
+  for (let i = 0; i < K; i++) bytes[i] = s.charCodeAt(i) & 0xFF;
+  cleanCW = rsEncode(bytes);
+  render();
+}
+
+function render() {
+  const rx = new Uint8Array(N);
+  let errCount = 0;
+  for (let i = 0; i < N; i++) { rx[i] = cleanCW[i] ^ noiseMask[i]; if (noiseMask[i]) errCount++; }
+  const dec = rsDecode(rx);
+
+  const grid = document.getElementById('byteGrid');
+  grid.innerHTML = '';
+  for (let i = 0; i < N; i++) {
+    const div = document.createElement('div');
+    const isP = i >= K;
+    const isBad = noiseMask[i] !== 0;
+    div.className = 'cell' + (isP ? ' parity' : '') + (isBad ? (dec.ok ? ' healed' : ' corrupt') : '');
+    const ch = (!isP && rx[i] >= 32 && rx[i] <= 126) ? String.fromCharCode(rx[i]) : (isP ? 'PAR' : '·');
+    div.innerHTML = `<div class="idx">${isP ? 'P' + (i - K) : '#' + i}</div><div class="hex">${rx[i].toString(16).toUpperCase().padStart(2, '0')}</div><div class="chr">${ch}</div>`;
+    div.onclick = () => {
+      noiseMask[i] = noiseMask[i] ? 0 : (1 + Math.floor(Math.random() * 255));
+      render();
+    };
+    grid.appendChild(div);
+  }
+
+  const st = document.getElementById('statusBanner');
+  if (dec.ok) {
+    st.className = 'status ok';
+    st.textContent = errCount === 0
+      ? 'CLEAN CHANNEL: All 8 syndromes = 0x00 — 0 errors present.'
+      : `BIT-EXACT RECOVERY! Healed ${errCount}/4 corrupted byte(s) at indices [${dec.pos.join(', ')}] with 100% accuracy!`;
+  } else {
+    st.className = 'status fail';
+    st.textContent = `UNCORRECTABLE BURST (${errCount} corrupted bytes > t = 4 capacity)! Cleanly flagged by Berlekamp-Massey / Chien check.`;
+  }
+
+  const sHex = dec.S.map(v => v.toString(16).toUpperCase().padStart(2, '0')).join(' ');
+  const lamStr = dec.lam.map((c, i) => i === 0 ? `0x${c.toString(16).toUpperCase()}` : `0x${c.toString(16).toUpperCase()}·x^${i}`).join(' ⊕ ');
+  document.getElementById('algBox').innerHTML =
+    `<div style="color:#94a3b8;font-weight:700;margin-bottom:4px;">GF(256) Decoder Algebra</div>` +
+    `Syndromes S₀..S₇ : [${sHex}]<br>` +
+    `Berlekamp-Massey : &Lambda;(x) = ${lamStr}<br>` +
+    `Chien Roots      : ${dec.pos.length ? '[' + dec.pos.join(', ') + ']' : 'None'}`;
+
+  const corruptedStr = Array.from(rx.slice(0, K), b => (b >= 32 && b <= 126) ? String.fromCharCode(b) : '□').join('');
+  const healedStr = dec.ok ? Array.from(dec.fixed.slice(0, K), b => String.fromCharCode(b)).join('') : '(UNCORRECTABLE — RETRANSMIT)';
+  document.getElementById('recBox').innerHTML =
+    `<div style="color:#94a3b8;font-weight:700;margin-bottom:4px;">Channel vs Recovered Payload</div>` +
+    `Received : <span style="color:#fb7185">${corruptedStr.replace(/</g, '&lt;')}</span><br>` +
+    `Healed   : <span style="color:#34d399">${healedStr.replace(/</g, '&lt;')}</span>`;
+}
+
+function zap(cnt) {
+  noiseMask.fill(0);
+  const picks = [];
+  while (picks.length < cnt) {
+    const r = Math.floor(Math.random() * N);
+    if (!picks.includes(r)) picks.push(r);
+  }
+  picks.forEach(p => { noiseMask[p] = 1 + Math.floor(Math.random() * 255); });
+  render();
+}
+
+document.getElementById('btnZ4').onclick = () => zap(4);
+document.getElementById('btnZ5').onclick = () => zap(5);
+document.getElementById('btnHeal').onclick = () => { noiseMask.fill(0); render(); };
+msgIn.oninput = encodeFromInput;
+encodeFromInput();
+</script>
+</body>
+</html>

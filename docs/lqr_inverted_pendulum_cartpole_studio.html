@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,540: LQR Inverted Pendulum Control &amp; Riccati Studio</title>
+<style>
+  :root {
+    --bg: #070c15; --panel: #10192a; --border: #1e2d48;
+    --text: #e2e8f0; --muted: #94a3b8;
+    --cart: #38bdf8; --pole: #fbbf24; --ctrl: #34d399; --warn: #f43f5e;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; padding: 18px; }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { font-size: 1.35rem; font-weight: 700; margin-bottom: 4px; color: #f8fafc; }
+  .sub { color: var(--muted); font-size: 0.88rem; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: 1fr 320px; gap: 14px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  canvas { width: 100%; display: block; background: #050911; border-radius: 8px; border: 1px solid #162238; }
+  #simCanvas { height: 320px; margin-bottom: 10px; }
+  #phaseCanvas { height: 175px; }
+  .btns { display: flex; gap: 8px; margin-bottom: 10px; }
+  button { flex: 1; background: #1e293b; color: #f1f5f9; border: 1px solid #334155; border-radius: 6px; padding: 8px; cursor: pointer; font-weight: 600; font-size: 0.8rem; }
+  button:hover { background: #334155; }
+  button.poke { background: #be123c; border-color: #f43f5e; color: #fff; }
+  button.poke:hover { background: #e11d48; }
+  .ctrl { margin-bottom: 10px; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 0.8rem; color: var(--muted); margin-bottom: 3px; }
+  input[type=range] { width: 100%; accent-color: var(--ctrl); }
+  .stat { display: flex; justify-content: space-between; padding: 5px 0; border-bottom: 1px solid #17233a; font-size: 0.82rem; }
+  .stat:last-child { border-bottom: none; }
+  .gainbox { margin-top: 8px; padding: 8px; border-radius: 6px; background: #091220; border: 1px solid #1e2d48; font-family: ui-monospace, monospace; font-size: 0.74rem; color: #7dd3fc; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act 1,540: LQR Inverted Pendulum &amp; Riccati Control Studio</h1>
+  <div class="sub">Real-time nonlinear cart-pole physics stabilized by live Discrete Algebraic Riccati (DARE) optimal feedback u = -K x. Poke the pole or tune Q and R to re-solve DARE on the fly.</div>
+  <div class="grid">
+    <div class="card">
+      <canvas id="simCanvas" width="750" height="320"></canvas>
+      <canvas id="phaseCanvas" width="750" height="175"></canvas>
+    </div>
+    <div class="card">
+      <div class="btns">
+        <button id="pokeL" class="poke">Poke Left</button>
+        <button id="pokeR" class="poke">Poke Right</button>
+      </div>
+      <div class="btns">
+        <button id="toggleLqr">LQR: ON</button>
+        <button id="resetBtn">Reset Upright</button>
+      </div>
+      <div class="ctrl"><label><span>Angle Penalty Q_theta</span><span id="qThVal">24.0</span></label><input id="qTh" type="range" min="4" max="80" step="2" value="24" /></div>
+      <div class="ctrl"><label><span>Position Penalty Q_x</span><span id="qXVal">2.5</span></label><input id="qX" type="range" min="0.5" max="15" step="0.5" value="2.5" /></div>
+      <div class="ctrl"><label><span>Control Effort Penalty R</span><span id="rVal">0.20</span></label><input id="rPen" type="range" min="0.05" max="2.0" step="0.05" value="0.20" /></div>
+      <div class="stat"><span>Pole Angle theta</span><strong id="thOut" style="color:var(--pole)">0.0 deg</strong></div>
+      <div class="stat"><span>Cart Position x</span><strong id="xOut" style="color:var(--cart)">0.00 m</strong></div>
+      <div class="stat"><span>Control Force u</span><strong id="uOut" style="color:var(--ctrl)">0.0 N</strong></div>
+      <div class="stat"><span>Closed-Loop max |eig|</span><strong id="rhoOut" style="color:var(--ctrl)">0.95</strong></div>
+      <div class="gainbox" id="kBox">K = [0, 0, 0, 0]</div>
+    </div>
+  </div>
+</div>
+<script>
+const simC = document.getElementById('simCanvas');
+const sCtx = simC.getContext('2d');
+const phC = document.getElementById('phaseCanvas');
+const pCtx = phC.getContext('2d');
+
+const M = 1.0, m = 0.25, L = 0.65, g = 9.81, dt = 0.02;
+let lqrOn = true;
+let st = [0.25, 0.0, 0.24, 0.0]; // [x, x_dot, theta, theta_dot]
+let K = [0, 0, 0, 0];
+let lastU = 0;
+let trail = [];
+
+function matMul(A, B) {
+  const r = A.length, c = B[0].length, k = B.length;
+  const C = Array.from({length: r}, () => new Array(c).fill(0));
+  for (let i = 0; i < r; i++)
+    for (let j = 0; j < c; j++)
+      for (let t = 0; t < k; t++) C[i][j] += A[i][t] * B[t][j];
+  return C;
+}
+function matT(A) { return A[0].map((_, j) => A.map(r => r[j])); }
+function matAdd(A, B) { return A.map((r, i) => r.map((v, j) => v + B[i][j])); }
+
+function solveLqr() {
+  const qTh = parseFloat(document.getElementById('qTh').value);
+  const qX = parseFloat(document.getElementById('qX').value);
+  const Rval = parseFloat(document.getElementById('rPen').value);
+
+  const Ac = [
+    [0, 1, 0, 0],
+    [0, 0, -m*g/M, 0],
+    [0, 0, 0, 1],
+    [0, 0, (M+m)*g/(M*L), 0]
+  ];
+  const Bc = [[0], [1/M], [0], [-1/(M*L)]];
+  const d = 0.03;
+  // 4th-order Taylor discrete (A, B)
+  let A = [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]];
+  let term = [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]];
+  let Bint = [[d,0,0,0],[0,d,0,0],[0,0,d,0],[0,0,0,d]];
+  let tb = [[d,0,0,0],[0,d,0,0],[0,0,d,0],[0,0,0,d]];
+  const Ad = Ac.map(r => r.map(v => v * d));
+  for (let k = 1; k <= 6; k++) {
+    term = matMul(term, Ad).map(r => r.map(v => v / k));
+    A = matAdd(A, term);
+    tb = matMul(tb, Ad).map(r => r.map(v => v / (k + 1)));
+    Bint = matAdd(Bint, tb);
+  }
+  const B = matMul(Bint, Bc);
+  const AT = matT(A), BT = matT(B);
+  const Q = [[qX,0,0,0],[0,0.4,0,0],[0,0,qTh,0],[0,0,0,1.2]];
+  let P = Q.map(r => r.slice());
+  let Kmat = [[0,0,0,0]];
+  for (let it = 0; it < 500; it++) {
+    const BtP = matMul(BT, P);
+    const denom = Rval + matMul(BtP, B)[0][0];
+    const BtPA = matMul(BtP, A);
+    Kmat = [BtPA[0].map(v => v / denom)];
+    const BK = matMul(B, Kmat);
+    const AmBK = A.map((r, i) => r.map((v, j) => v - BK[i][j]));
+    const Pnext = matAdd(Q, matMul(matMul(AT, P), AmBK));
+    let diff = 0;
+    for (let i = 0; i < 4; i++)
+      for (let j = 0; j < 4; j++) {
+        const sym = 0.5 * (Pnext[i][j] + Pnext[j][i]);
+        diff = Math.max(diff, Math.abs(sym - P[i][j]));
+        P[i][j] = sym;
+      }
+    if (diff < 1e-10) break;
+  }
+  K = Kmat[0].slice();
+  // Estimate closed-loop spectral norm proxy via 12-step power norm
+  const BK = matMul(B, Kmat);
+  const Acl = A.map((r, i) => r.map((v, j) => v - BK[i][j]));
+  let v = [[1],[0],[1],[0]];
+  for (let s = 0; s < 16; s++) v = matMul(Acl, v);
+  const n0 = Math.sqrt(2), n16 = Math.hypot(v[0][0], v[1][0], v[2][0], v[3][0]);
+  const rho = Math.pow(n16 / n0, 1 / 16);
+  document.getElementById('rhoOut').textContent = rho.toFixed(4);
+  document.getElementById('kBox').textContent = 'K = [' + K.map(x => x.toFixed(2)).join(', ') + ']';
+}
+
+function deriv(s, u) {
+  const [x, xd, th, thd] = s;
+  const sinT = Math.sin(th), cosT = Math.cos(th);
+  const totalM = M + m;
+  const temp = (u + m * L * thd * thd * sinT) / totalM;
+  const thdd = (g * sinT - cosT * temp) / (L * (4 / 3 - (m * cosT * cosT) / totalM));
+  const xdd = temp - (m * L * thdd * cosT) / totalM;
+  return [xd, xdd, thd, thdd];
+}
+
+function stepPhysics() {
+  let u = 0;
+  if (lqrOn && Math.abs(st[2]) < 1.15) {
+    u = -(K[0]*st[0] + K[1]*st[1] + K[2]*st[2] + K[3]*st[3]);
+    u = Math.max(-45, Math.min(45, u));
+  }
+  lastU = u;
+  // RK4 nonlinear cart-pole integration
+  const k1 = deriv(st, u);
+  const k2 = deriv(st.map((v, i) => v + 0.5*dt*k1[i]), u);
+  const k3 = deriv(st.map((v, i) => v + 0.5*dt*k2[i]), u);
+  const k4 = deriv(st.map((v, i) => v + dt*k3[i]), u);
+  st = st.map((v, i) => v + (dt / 6) * (k1[i] + 2*k2[i] + 2*k3[i] + k4[i]));
+  // Wrap angle & softly clamp rail
+  st[2] = ((st[2] + Math.PI) % (2*Math.PI) + 2*Math.PI) % (2*Math.PI) - Math.PI;
+  if (st[0] > 2.3) { st[0] = 2.3; st[1] *= -0.4; }
+  if (st[0] < -2.3) { st[0] = -2.3; st[1] *= -0.4; }
+  trail.push([st[2], st[3]]);
+  if (trail.length > 260) trail.shift();
+}
+
+function render() {
+  const W = simC.width, H = simC.height;
+  sCtx.clearRect(0, 0, W, H);
+  const trackY = H - 85, sc = 135;
+  const cx = W / 2 + st[0] * sc;
+
+  // Rail & center marker
+  sCtx.strokeStyle = '#1e2d48'; sCtx.lineWidth = 4;
+  sCtx.beginPath(); sCtx.moveTo(45, trackY + 18); sCtx.lineTo(W - 45, trackY + 18); sCtx.stroke();
+  sCtx.strokeStyle = '#334155'; sCtx.lineWidth = 1; sCtx.setLineDash([4, 4]);
+  sCtx.beginPath(); sCtx.moveTo(W/2, 24); sCtx.lineTo(W/2, trackY + 30); sCtx.stroke();
+  sCtx.setLineDash([]);
+
+  // Force arrow
+  if (Math.abs(lastU) > 0.4) {
+    const flen = Math.max(-95, Math.min(95, lastU * 2.6));
+    sCtx.strokeStyle = '#34d399'; sCtx.lineWidth = 3.5;
+    sCtx.beginPath(); sCtx.moveTo(cx, trackY); sCtx.lineTo(cx + flen, trackY); sCtx.stroke();
+  }
+
+  // Cart
+  sCtx.fillStyle = '#0ea5e9';
+  sCtx.strokeStyle = '#7dd3fc'; sCtx.lineWidth = 2;
+  sCtx.fillRect(cx - 34, trackY - 16, 68, 30);
+  sCtx.strokeRect(cx - 34, trackY - 16, 68, 30);
+
+  // Pole
+  const poleLen = 155;
+  const px = cx + Math.sin(st[2]) * poleLen;
+  const py = trackY - 12 - Math.cos(st[2]) * poleLen;
+  sCtx.strokeStyle = '#fbbf24'; sCtx.lineWidth = 6; sCtx.lineCap = 'round';
+  sCtx.beginPath(); sCtx.moveTo(cx, trackY - 12); sCtx.lineTo(px, py); sCtx.stroke();
+  sCtx.fillStyle = '#f8fafc';
+  sCtx.beginPath(); sCtx.arc(cx, trackY - 12, 5, 0, Math.PI * 2); sCtx.fill();
+  sCtx.fillStyle = '#f43f5e';
+  sCtx.beginPath(); sCtx.arc(px, py, 10, 0, Math.PI * 2); sCtx.fill();
+
+  // Phase portrait (theta vs theta_dot)
+  const PW = phC.width, PH = phC.height;
+  pCtx.clearRect(0, 0, PW, PH);
+  pCtx.strokeStyle = '#1e2d48'; pCtx.lineWidth = 1;
+  pCtx.beginPath(); pCtx.moveTo(0, PH/2); pCtx.lineTo(PW, PH/2); pCtx.moveTo(PW/2, 0); pCtx.lineTo(PW/2, PH); pCtx.stroke();
+  if (trail.length > 1) {
+    pCtx.strokeStyle = '#34d399'; pCtx.lineWidth = 2;
+    pCtx.beginPath();
+    trail.forEach((pt, idx) => {
+      const x = PW/2 + pt[0] * 180;
+      const y = PH/2 - pt[1] * 22;
+      if (idx === 0) pCtx.moveTo(x, y); else pCtx.lineTo(x, y);
+    });
+    pCtx.stroke();
+    const last = trail[trail.length - 1];
+    pCtx.fillStyle = '#fbbf24';
+    pCtx.beginPath(); pCtx.arc(PW/2 + last[0]*180, PH/2 - last[1]*22, 4.5, 0, Math.PI*2); pCtx.fill();
+  }
+  pCtx.fillStyle = '#94a3b8'; pCtx.font = '11px system-ui';
+  pCtx.fillText('Phase Portrait: Pole Angle theta (horiz) vs Angular Velocity theta_dot (vert)', 12, 16);
+
+  document.getElementById('thOut').textContent = (st[2] * 180 / Math.PI).toFixed(1) + ' deg';
+  document.getElementById('xOut').textContent = st[0].toFixed(2) + ' m';
+  document.getElementById('uOut').textContent = lastU.toFixed(1) + ' N';
+}
+
+['qTh', 'qX', 'rPen'].forEach(id => {
+  const el = document.getElementById(id);
+  const outId = id === 'rPen' ? 'rVal' : id + 'Val';
+  el.addEventListener('input', () => {
+    document.getElementById(outId).textContent = parseFloat(el.value).toFixed(id === 'rPen' ? 2 : 1);
+    solveLqr();
+  });
+});
+document.getElementById('pokeL').onclick = () => { st[3] -= 1.6; };
+document.getElementById('pokeR').onclick = () => { st[3] += 1.6; };
+document.getElementById('toggleLqr').onclick = () => {
+  lqrOn = !lqrOn;
+  document.getElementById('toggleLqr').textContent = lqrOn ? 'LQR: ON' : 'LQR: OFF';
+};
+document.getElementById('resetBtn').onclick = () => { st = [0.22, 0.0, 0.22, 0.0]; trail = []; };
+
+solveLqr();
+setInterval(() => { stepPhysics(); render(); }, 20);
+</script>
+</body>
+</html>

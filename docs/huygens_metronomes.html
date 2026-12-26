@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Huygens vs Pantaleone Coupled Metronomes — Open Turn Studio Act LI</title>
+<style>
+  :root {
+    --fg: var(--foreground, #e8edf8);
+    --muted: var(--muted-foreground, #94a3b8);
+    --panel: var(--card, rgba(17, 24, 39, 0.74));
+    --border: var(--card-border, rgba(148, 163, 184, 0.22));
+    --accent: var(--primary, #38bdf8);
+    --amber: #f59e0b;
+    --coral: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--fg);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.35;
+    overflow: hidden;
+  }
+  .shell {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    content-visibility: auto;
+    contain-intrinsic-size: 380px;
+  }
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; }
+  .readout {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .readout strong { color: var(--amber); }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  button {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: rgba(148, 163, 184, 0.10);
+    color: var(--fg);
+    border-radius: 7px;
+    padding: 4px 9px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  button:hover {
+    background: rgba(148, 163, 184, 0.22);
+    border-color: var(--accent);
+  }
+  button.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--accent);
+  }
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  input[type="range"] {
+    width: 108px;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+  .canvas-box {
+    width: 100%;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #080d1a;
+  }
+  canvas {
+    width: 100%;
+    height: 250px;
+    display: block;
+  }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<div class="shell" id="widgetRoot">
+  <div class="top">
+    <h1>Huygens (1665) vs. Pantaleone (2002) Coupled Metronomes</h1>
+    <div class="readout" id="phaseReadout">Δφ = <strong>110.0°</strong> · <strong>Syncing…</strong></div>
+  </div>
+
+  <div class="controls">
+    <button id="btnCans" type="button" class="active">37° Soda Cans (0° In-Phase)</button>
+    <button id="btnHuygens" type="button">12° Huygens Clocks (180° Anti-Phase)</button>
+    <button id="btnScramble" type="button">Scramble (110°)</button>
+    <button id="btnPause" type="button">Pause</button>
+    <div class="slider-row">
+      <label for="ampSlider">Swing=<span id="ampVal">37°</span></label>
+      <input id="ampSlider" type="range" min="10" max="42" step="1" value="37" />
+    </div>
+  </div>
+
+  <div class="canvas-box">
+    <canvas id="scene" width="700" height="250" aria-label="Animated coupled metronomes on rolling cans with live phase trace"></canvas>
+  </div>
+
+  <div class="foot">
+    <span>Same rolling plank, same mass ratio (β=0.08): crossing ~21° swing flips 180° → 0°!</span>
+    <span id="cartReadout">Board motion: active</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById("scene");
+  const ctx = canvas.getContext("2d");
+  const root = document.getElementById("widgetRoot");
+  const phaseReadout = document.getElementById("phaseReadout");
+  const cartReadout = document.getElementById("cartReadout");
+  const ampSlider = document.getElementById("ampSlider");
+  const ampVal = document.getElementById("ampVal");
+
+  const btnCans = document.getElementById("btnCans");
+  const btnHuygens = document.getElementById("btnHuygens");
+  const btnScramble = document.getElementById("btnScramble");
+  const btnPause = document.getElementById("btnPause");
+
+  const W = canvas.width;
+  const H = canvas.height;
+  const BETA = 0.08;
+  const GAMMA_X = 0.012;
+  const MU = 0.12;
+
+  let swingDeg = 37;
+  let thEq = (swingDeg * Math.PI) / 180;
+  // State: [th1, v1, th2, v2, x, vx]
+  let st = [thEq, 0, -0.34 * thEq, 0.94 * thEq, 0, 0];
+  const trace = [];
+  const MAX_TRACE = 240;
+
+  const prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let running = !prefersReduced;
+  let isVisible = true;
+  let frameCount = 0;
+
+  function scramble() {
+    thEq = (swingDeg * Math.PI) / 180;
+    st = [thEq, 0, -0.34 * thEq, 0.94 * thEq, 0, 0];
+    trace.length = 0;
+  }
+
+  function deriv(s) {
+    const t1 = s[0], v1 = s[1], t2 = s[2], v2 = s[3], vx = s[5];
+    const c1 = Math.cos(t1), s1 = Math.sin(t1);
+    const c2 = Math.cos(t2), s2 = Math.sin(t2);
+    const f1 = -s1 - MU * ((t1 / thEq) * (t1 / thEq) - 1) * v1;
+    const f2 = -s2 - MU * ((t2 / thEq) * (t2 / thEq) - 1) * v2;
+    const fx = BETA * (v1 * v1 * s1 + v2 * v2 * s2) - GAMMA_X * vx - 0.002 * s[4];
+    const denom = 1 - BETA * (c1 * c1 + c2 * c2);
+    const ax = (fx - BETA * (c1 * f1 + c2 * f2)) / denom;
+    return [v1, f1 - c1 * ax, v2, f2 - c2 * ax, vx, ax];
+  }
+
+  function stepRK4(dt) {
+    const k1 = deriv(st);
+    const s2 = st.map((v, i) => v + 0.5 * dt * k1[i]);
+    const k2 = deriv(s2);
+    const s3 = st.map((v, i) => v + 0.5 * dt * k2[i]);
+    const k3 = deriv(s3);
+    const s4 = st.map((v, i) => v + dt * k3[i]);
+    const k4 = deriv(s4);
+    for (let i = 0; i < 6; i++) {
+      st[i] += (dt / 6) * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]);
+    }
+  }
+
+  function phaseDiffDeg() {
+    const p1 = Math.atan2(-st[1], st[0]);
+    const p2 = Math.atan2(-st[3], st[2]);
+    let dp = ((p1 - p2 + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+    return Math.abs((dp * 180) / Math.PI);
+  }
+
+  function isLightTheme() {
+    const bg = getComputedStyle(document.documentElement).getPropertyValue("--background").trim();
+    const m = bg && bg.match(/#([0-9a-f]{6})/i);
+    if (!m) return false;
+    const n = parseInt(m[1], 16);
+    return (((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114) > 150;
+  }
+
+  function drawMetronome(cx, baseY, angle, color, label) {
+    // Trapezoid wood body
+    ctx.beginPath();
+    ctx.moveTo(cx - 28, baseY);
+    ctx.lineTo(cx - 12, baseY - 88);
+    ctx.lineTo(cx + 12, baseY - 88);
+    ctx.lineTo(cx + 28, baseY);
+    ctx.closePath();
+    ctx.fillStyle = "rgba(30, 41, 59, 0.85)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.45)";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // Scale arc
+    ctx.beginPath();
+    ctx.arc(cx, baseY - 12, 66, -Math.PI / 2 - 0.75, -Math.PI / 2 + 0.75);
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Inverted pendulum wand (visual exaggeration for small angles so 12 deg is clearly visible!)
+    const visAng = angle * (swingDeg < 20 ? 1.65 : 1.0);
+    const pivotY = baseY - 12;
+    const L = 82;
+    const tipX = cx + Math.sin(visAng) * L;
+    const tipY = pivotY - Math.cos(visAng) * L;
+
+    ctx.beginPath();
+    ctx.moveTo(cx, pivotY);
+    ctx.lineTo(tipX, tipY);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    // Sliding brass bob
+    const bobX = cx + Math.sin(visAng) * (L * 0.74);
+    const bobY = pivotY - Math.cos(visAng) * (L * 0.74);
+    ctx.beginPath();
+    ctx.arc(bobX, bobY, 6.5, 0, Math.PI * 2);
+    ctx.fillStyle = color;
+    ctx.fill();
+
+    ctx.fillStyle = "rgba(226, 232, 240, 0.85)";
+    ctx.font = "600 11px ui-sans-serif, system-ui, sans-serif";
+    ctx.fillText(label, cx - 8, baseY - 4);
+  }
+
+  function render() {
+    const light = isLightTheme();
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = light ? "#f8fafc" : "#080d1a";
+    ctx.fillRect(0, 0, W, H);
+
+    // Table surface
+    const tableY = 152;
+    ctx.fillStyle = light ? "#cbd5e1" : "#1e293b";
+    ctx.fillRect(20, tableY, 390, 5);
+
+    // Rolling cans & plank displaced by st[4]
+    const cartPx = Math.max(-36, Math.min(36, st[4] * 380));
+    const canR = 13;
+    const canY = tableY - canR;
+    const plankY = canY - canR;
+    const plankX = 82 + cartPx;
+    const plankW = 266;
+
+    // Two rolling cans
+    for (const cx of [plankX + 42, plankX + plankW - 42]) {
+      ctx.beginPath();
+      ctx.arc(cx, canY, canR, 0, Math.PI * 2);
+      ctx.fillStyle = light ? "#94a3b8" : "#475569";
+      ctx.fill();
+      ctx.strokeStyle = "#38bdf8";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      // Rotation spoke
+      const roll = cartPx / canR;
+      ctx.beginPath();
+      ctx.moveTo(cx, canY);
+      ctx.lineTo(cx + Math.cos(roll) * (canR - 2), canY + Math.sin(roll) * (canR - 2));
+      ctx.strokeStyle = "#f59e0b";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    // Wooden plank
+    ctx.fillStyle = "#92400e";
+    ctx.fillRect(plankX, plankY - 8, plankW, 9);
+    ctx.strokeStyle = "#f59e0b";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(plankX, plankY - 8, plankW, 9);
+
+    // Two metronomes
+    drawMetronome(plankX + 74, plankY - 8, st[0], "#38bdf8", "M1");
+    drawMetronome(plankX + plankW - 74, plankY - 8, st[2], "#f59e0b", "M2");
+
+    // Right-hand live Delta-phi trace oscilloscope (0 deg bottom -> 180 deg top)
+    const ox = 432, oy = 22, ow = 248, oh = 198;
+    ctx.fillStyle = light ? "#ffffff" : "#0b1224";
+    ctx.fillRect(ox, oy, ow, oh);
+    ctx.strokeStyle = light ? "#cbd5e1" : "rgba(148, 163, 184, 0.28)";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(ox, oy, ow, oh);
+
+    // Reference lines: 180 deg, 90 deg, 0 deg
+    ctx.font = "11px ui-sans-serif, system-ui, sans-serif";
+    ctx.fillStyle = light ? "#475569" : "#94a3b8";
+    ctx.fillText("180° (Anti)", ox + 6, oy + 14);
+    ctx.fillText("0° (In-Phase)", ox + 6, oy + oh - 6);
+
+    ctx.beginPath();
+    ctx.setLineDash([4, 4]);
+    ctx.moveTo(ox, oy + oh * 0.5);
+    ctx.lineTo(ox + ow, oy + oh * 0.5);
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.25)";
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (trace.length > 1) {
+      ctx.beginPath();
+      for (let i = 0; i < trace.length; i++) {
+        const px = ox + (i / (MAX_TRACE - 1)) * ow;
+        const py = oy + oh - (trace[i] / 180) * (oh - 20) - 10;
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      const latest = trace[trace.length - 1];
+      ctx.strokeStyle = latest < 25 ? "#38bdf8" : latest > 155 ? "#fb7185" : "#f59e0b";
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    // Bottom info inside left area
+    ctx.fillStyle = light ? "#334155" : "#94a3b8";
+    ctx.font = "12px ui-sans-serif, system-ui, sans-serif";
+    ctx.fillText(`Target swing: ${swingDeg}°   |   Critical flip: ~21°`, 24, 212);
+
+    const dp = phaseDiffDeg();
+    const stateLabel = dp < 12 ? "IN-PHASE LOCK (0°)" : dp > 168 ? "ANTI-PHASE LOCK (180°)" : "Synchronizing…";
+    phaseReadout.innerHTML = `Δφ = <strong>${dp.toFixed(1)}°</strong> · <strong>${stateLabel}</strong>`;
+    const speed = Math.abs(st[5]);
+    cartReadout.textContent = speed < 0.004 ? "Board recoil: frozen still (anti-phase cancel!)" : `Board recoil: rocking (${(speed * 100).toFixed(1)})`;
+  }
+
+  function syncUI() {
+    ampVal.textContent = `${swingDeg}°`;
+    ampSlider.value = String(swingDeg);
+    btnCans.classList.toggle("active", swingDeg === 37);
+    btnHuygens.classList.toggle("active", swingDeg === 12);
+    btnPause.textContent = running ? "Pause" : "Play";
+  }
+
+  btnCans.addEventListener("click", () => { swingDeg = 37; scramble(); syncUI(); render(); });
+  btnHuygens.addEventListener("click", () => { swingDeg = 12; scramble(); syncUI(); render(); });
+  btnScramble.addEventListener("click", () => { scramble(); render(); });
+  btnPause.addEventListener("click", () => { running = !running; syncUI(); });
+  ampSlider.addEventListener("input", () => {
+    swingDeg = Number(ampSlider.value);
+    thEq = (swingDeg * Math.PI) / 180;
+    syncUI();
+  });
+
+  function loop() {
+    if (isVisible && running) {
+      // Advance 6 small RK4 steps per frame (~12x real-time so sync unfolds dramatically in ~6 seconds!)
+      for (let k = 0; k < 6; k++) stepRK4(0.04);
+      frameCount++;
+      if (frameCount % 3 === 0) {
+        trace.push(phaseDiffDeg());
+        if (trace.length > MAX_TRACE) trace.shift();
+      }
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+
+  root.addEventListener("contentvisibilityautostatechange", (e) => { isVisible = !e.skipped; });
+  if (typeof IntersectionObserver !== "undefined") {
+    new IntersectionObserver((entries) => { if (entries[0]) isVisible = entries[0].isIntersecting; }).observe(root);
+  }
+  window.addEventListener("themechange", () => render());
+  scramble();
+  syncUI();
+  render();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

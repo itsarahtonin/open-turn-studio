@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>3D Lorenz Butterfly Twin Observatory — Open Turn Studio Act LVII</title>
+<style>
+  :root {
+    --fg: var(--foreground, #e8edf8);
+    --muted: var(--muted-foreground, #94a3b8);
+    --panel: var(--card, rgba(17, 24, 39, 0.74));
+    --border: var(--card-border, rgba(148, 163, 184, 0.22));
+    --accent: var(--primary, #38bdf8);
+    --amber: #f59e0b;
+    --coral: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--fg);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    font-size: 13px;
+    line-height: 1.35;
+    overflow: hidden;
+  }
+  .shell {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    content-visibility: auto;
+    contain-intrinsic-size: 380px;
+  }
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  h1 { margin: 0; font-size: 14px; font-weight: 600; }
+  .readout {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .readout strong { color: var(--amber); }
+  .controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  button {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: rgba(148, 163, 184, 0.10);
+    color: var(--fg);
+    border-radius: 7px;
+    padding: 4px 9px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  button:hover {
+    background: rgba(148, 163, 184, 0.22);
+    border-color: var(--accent);
+  }
+  button.active {
+    background: rgba(56, 189, 248, 0.22);
+    border-color: var(--accent);
+  }
+  .canvas-box {
+    width: 100%;
+    border-radius: 8px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #060a15;
+    touch-action: none;
+  }
+  canvas {
+    width: 100%;
+    height: 256px;
+    display: block;
+    cursor: grab;
+  }
+  canvas:active { cursor: grabbing; }
+  .foot {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<div class="shell" id="widgetRoot">
+  <div class="top">
+    <h1>3D Lorenz Strange Attractor &amp; Twin Butterfly Split</h1>
+    <div class="readout" id="sepReadout">ρ = <strong>28.0</strong> · |Δr| = <strong>1.0e-5</strong></div>
+  </div>
+
+  <div class="controls">
+    <button id="btn28" type="button" class="active">Butterfly (ρ=28, D=2.06)</button>
+    <button id="btn99" type="button">Knotted Torus (ρ=99.96)</button>
+    <button id="btn160" type="button">Period-1 Knot (ρ=160)</button>
+    <button id="btnRelaunch" type="button">Relaunch Twins (10⁻⁵)</button>
+    <button id="btnPause" type="button">Pause</button>
+  </div>
+
+  <div class="canvas-box">
+    <canvas id="stage" width="700" height="256" aria-label="Interactive 3D rotatable Lorenz strange attractor with twin diverging trajectories"></canvas>
+  </div>
+
+  <div class="foot">
+    <span>Drag to rotate 3D camera. Cyan &amp; coral twins launch 0.00001 apart on the exact same wing.</span>
+    <span id="regimeNote">Chaotic: λ₁ = +0.901 (1.30 bits/s)</span>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById("stage");
+  const ctx = canvas.getContext("2d");
+  const root = document.getElementById("widgetRoot");
+  const sepReadout = document.getElementById("sepReadout");
+  const regimeNote = document.getElementById("regimeNote");
+
+  const btn28 = document.getElementById("btn28");
+  const btn99 = document.getElementById("btn99");
+  const btn160 = document.getElementById("btn160");
+  const btnRelaunch = document.getElementById("btnRelaunch");
+  const btnPause = document.getElementById("btnPause");
+
+  const W = canvas.width, H = canvas.height;
+  const SIGMA = 10.0, BETA = 8.0 / 3.0;
+
+  let rho = 28.0;
+  let yaw = 0.55, pitch = 0.28;
+  let dragging = false, lastX = 0, lastY = 0;
+  const prefersReduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  let running = !prefersReduced;
+  let isVisible = true;
+
+  let p1 = [1, 1, 20], p2 = [1.00001, 1, 20];
+  let simT = 0;
+  const trail1 = [], trail2 = [];
+  const MAX_TRAIL = 520;
+  let ghostPts = [];
+
+  function deriv(p, r) {
+    return [SIGMA * (p[1] - p[0]), p[0] * (r - p[2]) - p[1], p[0] * p[1] - BETA * p[2]];
+  }
+
+  function rk4(p, r, dt) {
+    const k1 = deriv(p, r);
+    const k2 = deriv([p[0] + 0.5 * dt * k1[0], p[1] + 0.5 * dt * k1[1], p[2] + 0.5 * dt * k1[2]], r);
+    const k3 = deriv([p[0] + 0.5 * dt * k2[0], p[1] + 0.5 * dt * k2[1], p[2] + 0.5 * dt * k2[2]], r);
+    const k4 = deriv([p[0] + dt * k3[0], p[1] + dt * k3[1], p[2] + dt * k3[2]], r);
+    return [
+      p[0] + (dt / 6) * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]),
+      p[1] + (dt / 6) * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1]),
+      p[2] + (dt / 6) * (k1[2] + 2 * k2[2] + 2 * k3[2] + k4[2])
+    ];
+  }
+
+  function buildGhostAndReset() {
+    const dt = rho > 60 ? 0.0025 : 0.006;
+    let q = [1.2, 1.2, rho * 0.7];
+    for (let i = 0; i < 1200; i++) q = rk4(q, rho, dt);
+    ghostPts = [];
+    for (let i = 0; i < 1600; i++) {
+      q = rk4(q, rho, dt);
+      if (i % 2 === 0) ghostPts.push(q);
+    }
+    p1 = [q[0], q[1], q[2]];
+    p2 = [q[0] + 1e-5, q[1], q[2]];
+    trail1.length = 0;
+    trail2.length = 0;
+    trail1.push(p1);
+    trail2.push(p2);
+    simT = 0;
+  }
+
+  function project(pt) {
+    const zCenter = rho === 28 ? 25 : rho === 99.96 ? 95 : 152;
+    const scale = rho === 28 ? 4.9 : rho === 99.96 ? 1.55 : 0.98;
+    const x = pt[0], y = pt[1], z = pt[2] - zCenter;
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const rx = x * cy - y * sy;
+    const ry = x * sy + y * cy;
+    const rz = z * cp - ry * sp;
+    const depth = z * sp + ry * cp;
+    const persp = 460 / (460 - depth * 1.1);
+    return [W * 0.5 + rx * scale * persp, H * 0.54 - rz * scale * persp];
+  }
+
+  function isLightTheme() {
+    const bg = getComputedStyle(document.documentElement).getPropertyValue("--background").trim();
+    const m = bg && bg.match(/#([0-9a-f]{6})/i);
+    if (!m) return false;
+    const n = parseInt(m[1], 16);
+    return (((n >> 16) & 255) * 0.299 + ((n >> 8) & 255) * 0.587 + (n & 255) * 0.114) > 150;
+  }
+
+  function drawTrail(pts, color, width) {
+    if (pts.length < 2) return;
+    ctx.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const [sx, sy] = project(pts[i]);
+      if (i === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    }
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.stroke();
+  }
+
+  function render() {
+    const light = isLightTheme();
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = light ? "#f8fafc" : "#060a15";
+    ctx.fillRect(0, 0, W, H);
+
+    // Faint attractor skeleton
+    drawTrail(ghostPts, light ? "rgba(100, 116, 139, 0.22)" : "rgba(148, 163, 184, 0.18)", 1.0);
+
+    // Active twin trails
+    drawTrail(trail1, "rgba(56, 189, 248, 0.85)", 1.8);
+    drawTrail(trail2, "rgba(251, 113, 133, 0.85)", 1.8);
+
+    // Glowing twin heads
+    for (const [pt, col] of [[p1, "#38bdf8"], [p2, "#fb7185"]]) {
+      const [sx, sy] = project(pt);
+      ctx.beginPath();
+      ctx.arc(sx, sy, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = col;
+      ctx.fill();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.1;
+      ctx.stroke();
+    }
+
+    const dist = Math.hypot(p1[0] - p2[0], p1[1] - p2[1], p1[2] - p2[2]);
+    const distStr = dist < 0.01 ? dist.toExponential(1) : dist.toFixed(2);
+    sepReadout.innerHTML = `ρ = <strong>${rho}</strong> · t = <strong>${simT.toFixed(1)}</strong> · |Δr| = <strong>${distStr}</strong>`;
+  }
+
+  function setRho(val) {
+    rho = val;
+    btn28.classList.toggle("active", val === 28.0);
+    btn99.classList.toggle("active", val === 99.96);
+    btn160.classList.toggle("active", val === 160.0);
+    if (val === 28.0) regimeNote.textContent = "Chaotic Butterfly: λ₁ = +0.901 (D_KY = 2.062) — twins split!";
+    else if (val === 99.96) regimeNote.textContent = "Periodic Knotted Torus (λ₁ ≈ 0) — twins stay glued forever!";
+    else regimeNote.textContent = "Period-1 Knot Window (λ₁ ≈ 0) — order reborn inside high-ρ chaos!";
+    buildGhostAndReset();
+    render();
+  }
+
+  canvas.addEventListener("pointerdown", (ev) => {
+    dragging = true;
+    lastX = ev.clientX; lastY = ev.clientY;
+    canvas.setPointerCapture(ev.pointerId);
+  });
+  canvas.addEventListener("pointermove", (ev) => {
+    if (!dragging) return;
+    yaw += (ev.clientX - lastX) * 0.01;
+    pitch = Math.max(-1.2, Math.min(1.2, pitch + (ev.clientY - lastY) * 0.01));
+    lastX = ev.clientX; lastY = ev.clientY;
+    render();
+  });
+  canvas.addEventListener("pointerup", () => { dragging = false; });
+
+  btn28.addEventListener("click", () => setRho(28.0));
+  btn99.addEventListener("click", () => setRho(99.96));
+  btn160.addEventListener("click", () => setRho(160.0));
+  btnRelaunch.addEventListener("click", () => { buildGhostAndReset(); render(); });
+  btnPause.addEventListener("click", () => {
+    running = !running;
+    btnPause.textContent = running ? "Pause" : "Play";
+  });
+
+  function loop() {
+    if (isVisible && running) {
+      const dt = rho > 60 ? 0.0022 : 0.0055;
+      const sub = rho > 60 ? 5 : 4;
+      for (let i = 0; i < sub; i++) {
+        p1 = rk4(p1, rho, dt);
+        p2 = rk4(p2, rho, dt);
+        simT += dt;
+      }
+      trail1.push(p1);
+      trail2.push(p2);
+      if (trail1.length > MAX_TRAIL) { trail1.shift(); trail2.shift(); }
+      if (!dragging) yaw += 0.003;
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+
+  root.addEventListener("contentvisibilityautostatechange", (e) => { isVisible = !e.skipped; });
+  if (typeof IntersectionObserver !== "undefined") {
+    new IntersectionObserver((entries) => { if (entries[0]) isVisible = entries[0].isIntersecting; }).observe(root);
+  }
+  window.addEventListener("themechange", () => render());
+  setRho(28.0);
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

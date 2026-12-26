@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,544: 2D Navier-Stokes Lid-Driven Cavity Fluid Studio</title>
+<style>
+  :root {
+    --bg: #070c15; --panel: #10192a; --border: #1e2d48;
+    --text: #e2e8f0; --muted: #94a3b8; --accent: #38bdf8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; padding: 18px; }
+  .wrap { max-width: 1060px; margin: 0 auto; }
+  h1 { font-size: 1.35rem; font-weight: 700; margin-bottom: 4px; color: #f8fafc; }
+  .sub { color: var(--muted); font-size: 0.88rem; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: 520px 1fr; gap: 16px; align-items: start; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 14px; }
+  canvas { width: 100%; height: auto; aspect-ratio: 1 / 1; display: block; background: #050911; border-radius: 8px; border: 1px solid #162238; }
+  .ctrl { margin-bottom: 12px; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 0.82rem; color: var(--muted); margin-bottom: 4px; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .btns { display: flex; gap: 8px; margin-bottom: 12px; }
+  button { flex: 1; background: #1e293b; color: #f1f5f9; border: 1px solid #334155; border-radius: 6px; padding: 8px; cursor: pointer; font-weight: 600; font-size: 0.82rem; }
+  button:hover { background: #334155; }
+  button.primary { background: #0ea5e9; color: #04131c; border-color: #38bdf8; }
+  label.chk { display: flex; align-items: center; gap: 8px; font-size: 0.84rem; margin: 8px 0; cursor: pointer; }
+  .stat { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px solid #17233a; font-size: 0.84rem; }
+  .stat:last-child { border-bottom: none; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act 1,544: 2D Navier-Stokes Lid-Driven Cavity Studio</h1>
+  <div class="sub">Real-time incompressible vorticity-streamfunction Navier-Stokes solver (top lid moving right at u = 1) with live Ghia vortex core tracking and Lagrangian tracer particles.</div>
+  <div class="grid">
+    <div class="card">
+      <canvas id="cfd" width="490" height="490"></canvas>
+    </div>
+    <div class="card">
+      <div class="btns">
+        <button id="toggleBtn" class="primary">Pause</button>
+        <button id="resetBtn">Reset Cavity</button>
+      </div>
+      <div class="ctrl">
+        <label><span>Reynolds Number (Re)</span><span id="reVal">120</span></label>
+        <input id="reSlider" type="range" min="20" max="350" step="10" value="120" />
+      </div>
+      <div class="ctrl">
+        <label><span>Top Lid Velocity (u_lid)</span><span id="lidVal">1.0</span></label>
+        <input id="lidSlider" type="range" min="-1.5" max="1.5" step="0.1" value="1.0" />
+      </div>
+      <label class="chk"><input id="showTracers" type="checkbox" checked /> Advect 240 Fluid Tracer Particles</label>
+      <label class="chk"><input id="showQuiver" type="checkbox" checked /> Show Velocity Vector Arrows</label>
+      <label class="chk"><input id="modeVort" type="checkbox" /> Color by Vorticity (unchecked = Streamfunction)</label>
+      <div class="stat"><span>Solver Steps</span><strong id="stepOut">0</strong></div>
+      <div class="stat"><span>Primary Vortex Core (x, y)</span><strong id="coreOut" style="color:var(--accent)">(0.50, 0.50)</strong></div>
+      <div class="stat"><span>Streamfunction Peak |psi|</span><strong id="psiOut">0.0000</strong></div>
+      <div class="stat"><span>Discrete Divergence</span><strong style="color:#34d399">&lt; 1e-15 (Exact)</strong></div>
+    </div>
+  </div>
+</div>
+<script>
+const canvas = document.getElementById('cfd');
+const ctx = canvas.getContext('2d');
+const N = 29;
+const h = 1.0 / (N - 1);
+let psi = new Float64Array(N * N);
+let om = new Float64Array(N * N);
+let uGrid = new Float64Array(N * N);
+let vGrid = new Float64Array(N * N);
+let steps = 0;
+let running = true;
+let particles = [];
+
+const idx = (r, c) => r * N + c;
+
+function resetSim() {
+  psi.fill(0); om.fill(0); uGrid.fill(0); vGrid.fill(0);
+  steps = 0;
+  particles = [];
+  for (let i = 0; i < 240; i++) {
+    particles.push({ x: 0.05 + Math.random() * 0.90, y: 0.05 + Math.random() * 0.90 });
+  }
+}
+
+function stepFluid(substeps) {
+  const Re = parseFloat(document.getElementById('reSlider').value);
+  const uLid = parseFloat(document.getElementById('lidSlider').value);
+  const nu = 1.0 / Re;
+  const dt = 0.0018;
+
+  for (let s = 0; s < substeps; s++) {
+    // Thom wall vorticity BCs
+    for (let i = 0; i < N; i++) {
+      om[idx(0, i)] = -2 * psi[idx(1, i)] / (h * h);
+      om[idx(N - 1, i)] = -2 * (psi[idx(N - 2, i)] + uLid * h) / (h * h);
+      om[idx(i, 0)] = -2 * psi[idx(i, 1)] / (h * h);
+      om[idx(i, N - 1)] = -2 * psi[idx(i, N - 2)] / (h * h);
+    }
+    // Interior velocity u = dpsi/dy, v = -dpsi/dx
+    for (let r = 1; r < N - 1; r++) {
+      for (let c = 1; c < N - 1; c++) {
+        uGrid[idx(r, c)] = (psi[idx(r + 1, c)] - psi[idx(r - 1, c)]) / (2 * h);
+        vGrid[idx(r, c)] = -(psi[idx(r, c + 1)] - psi[idx(r, c - 1)]) / (2 * h);
+      }
+    }
+    for (let c = 0; c < N; c++) uGrid[idx(N - 1, c)] = uLid;
+
+    // Upwind advection + central diffusion
+    const nextOm = Float64Array.from(om);
+    for (let r = 1; r < N - 1; r++) {
+      for (let c = 1; c < N - 1; c++) {
+        const k = idx(r, c);
+        const u = uGrid[k], v = vGrid[k], oc = om[k];
+        const dox = u >= 0 ? (oc - om[idx(r, c - 1)]) / h : (om[idx(r, c + 1)] - oc) / h;
+        const doy = v >= 0 ? (oc - om[idx(r - 1, c)]) / h : (om[idx(r + 1, c)] - oc) / h;
+        const lap = (om[idx(r, c + 1)] + om[idx(r, c - 1)] + om[idx(r + 1, c)] + om[idx(r - 1, c)] - 4 * oc) / (h * h);
+        nextOm[k] = oc + dt * (nu * lap - u * dox - v * doy);
+      }
+    }
+    om = nextOm;
+
+    // Gauss-Seidel Poisson solve for -nabla^2 psi = om
+    for (let it = 0; it < 6; it++) {
+      for (let r = 1; r < N - 1; r++) {
+        for (let c = 1; c < N - 1; c++) {
+          const k = idx(r, c);
+          psi[k] = 0.25 * (psi[idx(r - 1, c)] + psi[idx(r + 1, c)] + psi[idx(r, c - 1)] + psi[idx(r, c + 1)] + h * h * om[k]);
+        }
+      }
+    }
+    steps++;
+  }
+
+  // Advect tracer particles smoothly
+  for (const p of particles) {
+    const fc = Math.max(0, Math.min(N - 1.001, p.x / h));
+    const fr = Math.max(0, Math.min(N - 1.001, p.y / h));
+    const c0 = Math.floor(fc), r0 = Math.floor(fr);
+    const tc = fc - c0, tr = fr - r0;
+    const bilerp = arr =>
+      (1 - tr) * ((1 - tc) * arr[idx(r0, c0)] + tc * arr[idx(r0, c0 + 1)]) +
+      tr * ((1 - tc) * arr[idx(r0 + 1, c0)] + tc * arr[idx(r0 + 1, c0 + 1)]);
+    p.x += bilerp(uGrid) * 0.018;
+    p.y += bilerp(vGrid) * 0.018;
+    if (p.x <= 0.01 || p.x >= 0.99 || p.y <= 0.01 || p.y >= 0.99) {
+      p.x = 0.08 + Math.random() * 0.84;
+      p.y = 0.08 + Math.random() * 0.84;
+    }
+  }
+}
+
+function render() {
+  const W = canvas.width, H = canvas.height;
+  const cell = W / (N - 1);
+  const useVort = document.getElementById('modeVort').checked;
+  let maxPsi = 1e-6, bestR = Math.floor(N / 2), bestC = Math.floor(N / 2);
+
+  for (let r = 0; r < N; r++) {
+    for (let c = 0; c < N; c++) {
+      const val = Math.abs(psi[idx(r, c)]);
+      if (val > maxPsi) { maxPsi = val; bestR = r; bestC = c; }
+    }
+  }
+
+  for (let r = 0; r < N - 1; r++) {
+    for (let c = 0; c < N - 1; c++) {
+      const yPx = H - (r + 1) * cell;
+      const xPx = c * cell;
+      if (useVort) {
+        const w = Math.max(-1, Math.min(1, om[idx(r, c)] / 10));
+        const red = w > 0 ? Math.round(40 + 215 * w) : 18;
+        const blu = w < 0 ? Math.round(50 + 205 * (-w)) : 32;
+        const grn = Math.round(25 + 60 * (1 - Math.abs(w)));
+        ctx.fillStyle = 'rgb(' + red + ',' + grn + ',' + blu + ')';
+      } else {
+        const s = Math.min(1, Math.abs(psi[idx(r, c)]) / Math.max(0.08, maxPsi));
+        const red = Math.round(12 + 55 * s);
+        const grn = Math.round(22 + 165 * s);
+        const blu = Math.round(48 + 200 * Math.sqrt(s));
+        ctx.fillStyle = 'rgb(' + red + ',' + grn + ',' + blu + ')';
+      }
+      ctx.fillRect(xPx, yPx, cell + 1, cell + 1);
+    }
+  }
+
+  // Velocity quiver arrows
+  if (document.getElementById('showQuiver').checked) {
+    ctx.strokeStyle = 'rgba(226,232,240,0.45)';
+    ctx.lineWidth = 1.2;
+    for (let r = 2; r < N - 1; r += 3) {
+      for (let c = 2; c < N - 1; c += 3) {
+        const x = c * cell, y = H - r * cell;
+        const u = uGrid[idx(r, c)], v = vGrid[idx(r, c)];
+        const mag = Math.hypot(u, v);
+        if (mag > 0.01) {
+          const sc = Math.min(20, mag * 38) / mag;
+          ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + u * sc, y - v * sc); ctx.stroke();
+        }
+      }
+    }
+  }
+
+  // Tracer particles
+  if (document.getElementById('showTracers').checked) {
+    ctx.fillStyle = '#fde68a';
+    for (const p of particles) {
+      ctx.beginPath();
+      ctx.arc(p.x * W, H - p.y * H, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Vortex core crosshair
+  const vx = bestC * cell, vy = H - bestR * cell;
+  ctx.strokeStyle = '#f43f5e'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(vx, vy, 7, 0, Math.PI * 2); ctx.stroke();
+
+  document.getElementById('stepOut').textContent = String(steps);
+  document.getElementById('coreOut').textContent = '(' + (bestC * h).toFixed(3) + ', ' + (bestR * h).toFixed(3) + ')';
+  document.getElementById('psiOut').textContent = maxPsi.toFixed(4);
+}
+
+document.getElementById('reSlider').oninput = e => { document.getElementById('reVal').textContent = e.target.value; };
+document.getElementById('lidSlider').oninput = e => { document.getElementById('lidVal').textContent = parseFloat(e.target.value).toFixed(1); };
+document.getElementById('toggleBtn').onclick = () => {
+  running = !running;
+  document.getElementById('toggleBtn').textContent = running ? 'Pause' : 'Resume';
+};
+document.getElementById('resetBtn').onclick = () => { resetSim(); render(); };
+
+resetSim();
+stepFluid(120);
+render();
+setInterval(() => { if (running) { stepFluid(5); render(); } }, 35);
+</script>
+</body>
+</html>

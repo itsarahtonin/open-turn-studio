@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Act 1,620 | Lloyd Centroidal Voronoi (CVT) Relaxation Studio</title>
+<style>
+  :root { --bg:#080c15; --panel:#11192b; --border:#243554; --ink:#e8f1ff; --muted:#8fa4c8; --cyan:#38bdf8; --amber:#f59e0b; --mint:#34d399; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--ink); display:flex; flex-direction:column; min-height:100vh; }
+  header { padding:14px 22px; background:var(--panel); border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+  h1 { margin:0; font-size:18px; color:#7dd3fc; }
+  .sub { font-size:12px; color:var(--muted); }
+  main { display:grid; grid-template-columns:1fr 320px; gap:16px; padding:16px; flex:1; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px; }
+  #cv { width:100%; height:520px; display:block; border-radius:8px; background:#050811; cursor:crosshair; }
+  #chart { width:100%; height:150px; display:block; border-radius:8px; background:#060a13; border:1px solid var(--border); margin-top:12px; }
+  .btn-row { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
+  button { background:#1e2c4a; color:var(--ink); border:1px solid #355084; border-radius:8px; padding:7px 11px; font-size:12px; cursor:pointer; }
+  button:hover { background:#2a3e68; }
+  .kpi { background:#0b1222; border:1px solid var(--border); border-radius:8px; padding:10px; margin-top:10px; }
+  .kpi .k { font-size:11px; color:var(--muted); }
+  .kpi .v { font-size:17px; font-weight:700; color:var(--mint); margin-top:2px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act 1,620 | Lloyd Centroidal Voronoi Tessellation (CVT) Relaxation Studio</h1>
+    <div class="sub">Click anywhere to add a generator | Step or relax to watch clustered sites crystallize into a hexagonal honeycomb</div>
+  </div>
+  <div class="sub">Century XVII Interactive Studio</div>
+</header>
+<main>
+  <div class="card">
+    <canvas id="cv" width="520" height="520"></canvas>
+  </div>
+  <div class="card">
+    <div class="kpi"><div class="k">Lloyd Iteration / Generators</div><div class="v" id="itOut">0 / 28</div></div>
+    <div class="kpi"><div class="k">Quantization Energy E = int ||x - c||^2</div><div class="v" id="enOut" style="color:#f59e0b;">0.0000</div></div>
+    <div class="kpi"><div class="k">Cell Area Uniformity (CV)</div><div class="v" id="cvOut" style="color:#38bdf8;">0.000</div></div>
+
+    <div class="btn-row">
+      <button id="btnStep">Step 1 Lloyd</button>
+      <button id="btnRun">Auto Relax</button>
+      <button id="btnCluster">Clustered Reset</button>
+      <button id="btnRandom">Uniform Reset</button>
+    </div>
+    <canvas id="chart" width="290" height="150"></canvas>
+    <p class="sub" style="margin-top:10px;line-height:1.5;">
+      Every Lloyd step moves each generator to the exact centroid of its Voronoi cell, guaranteeing strict monotonic descent of quantization energy E(t+1) &lt;= E(t)!
+    </p>
+  </div>
+</main>
+<script>
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const ch = document.getElementById('chart');
+const cctx = ch.getContext('2d');
+const itOut = document.getElementById('itOut');
+const enOut = document.getElementById('enOut');
+const cvOut = document.getElementById('cvOut');
+
+const G = 130;
+const off = document.createElement('canvas');
+off.width = G; off.height = G;
+const octx = off.getContext('2d');
+const img = octx.createImageData(G, G);
+
+let seed = 1620;
+function rnd() { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }
+
+let sites = [], colors = [], hist = [], iter = 0, timer = null;
+
+function makePalette(k) {
+  return Array.from({length: k}, (_, i) => {
+    const h = (i * 137.508) % 360;
+    const s = 0.55, l = 0.34;
+    const c = (1 - Math.abs(2 * l - 1)) * s, x = c * (1 - Math.abs((h / 60) % 2 - 1)), m = l - c / 2;
+    let r = 0, g = 0, b = 0;
+    if (h < 60) { r = c; g = x; } else if (h < 120) { r = x; g = c; }
+    else if (h < 180) { g = c; b = x; } else if (h < 240) { g = x; b = c; }
+    else if (h < 300) { r = x; b = c; } else { r = c; b = x; }
+    return [Math.round((r + m) * 255), Math.round((g + m) * 255), Math.round((b + m) * 255)];
+  });
+}
+
+function initSites(clustered) {
+  if (timer) { clearInterval(timer); timer = null; }
+  const K = 28;
+  sites = [];
+  for (let i = 0; i < K; i++) {
+    if (clustered) {
+      const cx = i < 14 ? 0.28 : 0.72, cy = i < 14 ? 0.32 : 0.68;
+      sites.push([Math.min(0.96, Math.max(0.04, cx + (rnd() - 0.5) * 0.36)), Math.min(0.96, Math.max(0.04, cy + (rnd() - 0.5) * 0.36))]);
+    } else {
+      sites.push([0.05 + rnd() * 0.90, 0.05 + rnd() * 0.90]);
+    }
+  }
+  colors = makePalette(K);
+  hist = []; iter = 0;
+  computeAndDraw(false);
+}
+
+function computeAndDraw(advance) {
+  const K = sites.length;
+  const sx = new Float64Array(K), sy = new Float64Array(K), cnt = new Int32Array(K);
+  const labels = new Int32Array(G * G);
+  let energy = 0;
+
+  for (let y = 0; y < G; y++) {
+    const py = (y + 0.5) / G;
+    for (let x = 0; x < G; x++) {
+      const px = (x + 0.5) / G;
+      let best = 0, bd = 1e9;
+      for (let k = 0; k < K; k++) {
+        const dx = px - sites[k][0], dy = py - sites[k][1];
+        const d2 = dx * dx + dy * dy;
+        if (d2 < bd) { bd = d2; best = k; }
+      }
+      labels[y * G + x] = best;
+      sx[best] += px; sy[best] += py; cnt[best]++;
+      energy += bd;
+    }
+  }
+  energy /= (G * G);
+
+  let meanC = (G * G) / K, vC = 0;
+  for (let k = 0; k < K; k++) vC += (cnt[k] - meanC) * (cnt[k] - meanC);
+  const cvArea = Math.sqrt(vC / K) / meanC;
+
+  if (advance) {
+    for (let k = 0; k < K; k++) {
+      if (cnt[k] > 0) sites[k] = [sx[k] / cnt[k], sy[k] / cnt[k]];
+    }
+    iter++;
+  }
+  hist.push(energy);
+
+  const d = img.data;
+  for (let y = 0; y < G; y++) {
+    for (let x = 0; x < G; x++) {
+      const idx = y * G + x, k = labels[idx];
+      const edge = (x > 0 && labels[idx - 1] !== k) || (y > 0 && labels[idx - G] !== k);
+      const p = idx * 4;
+      if (edge) { d[p] = 12; d[p+1] = 20; d[p+2] = 36; }
+      else { const c = colors[k % colors.length]; d[p] = c[0]; d[p+1] = c[1]; d[p+2] = c[2]; }
+      d[p+3] = 255;
+    }
+  }
+  octx.putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(off, 0, 0, cv.width, cv.height);
+
+  for (let k = 0; k < K; k++) {
+    ctx.fillStyle = '#fbbf24'; ctx.strokeStyle = '#050811'; ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.arc(sites[k][0] * cv.width, sites[k][1] * cv.height, 4.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+
+  itOut.textContent = iter + ' / ' + K;
+  enOut.textContent = energy.toFixed(6);
+  cvOut.textContent = cvArea.toFixed(3);
+
+  // Energy history plot
+  cctx.clearRect(0, 0, ch.width, ch.height);
+  cctx.fillStyle = '#8fa4c8'; cctx.font = '11px system-ui';
+  cctx.fillText('Monotonic Quantization Energy E(t)', 10, 16);
+  if (hist.length > 1) {
+    const maxE = hist[0], minE = Math.min(...hist) * 0.9;
+    cctx.strokeStyle = '#34d399'; cctx.lineWidth = 2.2;
+    cctx.beginPath();
+    for (let i = 0; i < hist.length; i++) {
+      const px = 12 + (i / Math.max(1, hist.length - 1)) * (ch.width - 24);
+      const py = (ch.height - 14) - ((hist[i] - minE) / Math.max(1e-9, maxE - minE)) * (ch.height - 38);
+      if (i === 0) cctx.moveTo(px, py); else cctx.lineTo(px, py);
+    }
+    cctx.stroke();
+  }
+}
+
+cv.addEventListener('click', (e) => {
+  const r = cv.getBoundingClientRect();
+  sites.push([(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]);
+  colors = makePalette(sites.length);
+  computeAndDraw(false);
+});
+document.getElementById('btnStep').onclick = () => computeAndDraw(true);
+document.getElementById('btnRun').onclick = () => {
+  if (timer) { clearInterval(timer); timer = null; return; }
+  let steps = 0;
+  timer = setInterval(() => {
+    computeAndDraw(true);
+    if (++steps >= 30) { clearInterval(timer); timer = null; }
+  }, 70);
+};
+document.getElementById('btnCluster').onclick = () => initSites(true);
+document.getElementById('btnRandom').onclick = () => initSites(false);
+initSites(true);
+</script>
+</body>
+</html>

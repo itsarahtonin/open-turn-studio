@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act 1,136 — Interactive 2D k-D Tree Spatial Partition &amp; k-NN Pruning Studio</title>
+<style>
+  :root { --bg:#070b14; --panel:#101729; --line:#213152; --ink:#eef2ff; --muted:#93a5c9; --cyan:#38bdf8; --emerald:#34d399; --amber:#fbbf24; --rose:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); padding:18px; display:flex; justify-content:center; }
+  .wrap { width:min(1060px,100%); display:flex; flex-direction:column; gap:14px; }
+  header { background:linear-gradient(135deg,#131e38,#0b1121); border:1px solid var(--line); border-radius:14px; padding:16px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; }
+  h1 { margin:0; font-size:1.22rem; }
+  .sub { color:var(--muted); font-size:0.86rem; margin-top:4px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:15px; display:flex; flex-direction:column; gap:12px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
+  button { background:#182646; color:var(--ink); border:1px solid #324a78; border-radius:8px; padding:7px 12px; font-size:0.8rem; font-weight:600; cursor:pointer; }
+  button:hover { background:#233864; }
+  canvas { width:100%; height:460px; background:#050811; border:1px solid #1e2c4d; border-radius:10px; display:block; cursor:crosshair; }
+  .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+  .kpi { background:#090f1e; border:1px solid #1e2d4d; border-radius:9px; padding:9px 11px; }
+  .kpi .k { font-size:0.7rem; color:var(--muted); text-transform:uppercase; }
+  .kpi .v { font-size:1.05rem; font-weight:700; margin-top:3px; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 1,136 — Interactive 2D <i>k</i>-D Tree Spatial Partition &amp; <i>k</i>-NN Pruning Studio</h1>
+      <div class="sub">Move your cursor over the plane &mdash; watch exact branch-and-bound hyperplane pruning skip <b>80&ndash;95%</b> of all nodes!</div>
+    </div>
+    <div class="row">
+      <span style="font-size:0.82rem;color:var(--muted);">k = <b id="lblK" style="color:var(--emerald)">6</b></span>
+      <input id="slK" type="range" min="1" max="20" step="1" value="6" style="width:120px;accent-color:#34d399;" />
+      <button id="btnRegen">New 220 Points</button>
+    </div>
+  </header>
+
+  <div class="card">
+    <div class="kpis">
+      <div class="kpi"><div class="k">Total Points N</div><div class="v" id="kN" style="color:var(--cyan)">220</div></div>
+      <div class="kpi"><div class="k">Nodes Visited</div><div class="v" id="kVis" style="color:var(--amber)">0</div></div>
+      <div class="kpi"><div class="k">Tree Pruned</div><div class="v" id="kPrune" style="color:var(--emerald)">0%</div></div>
+      <div class="kpi"><div class="k">k-NN Radius</div><div class="v" id="kRad" style="color:var(--rose)">0.0 px</div></div>
+    </div>
+    <canvas id="cv" width="980" height="460"></canvas>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d'), slK = document.getElementById('slK');
+let pts = [], root = null, qx = 490, qy = 230;
+
+function buildKD(idxs, depth, x0, y0, x1, y1) {
+  if (!idxs.length) return null;
+  const ax = depth % 2;
+  idxs.sort((a, b) => pts[a][ax] - pts[b][ax]);
+  const mid = idxs.length >> 1, idx = idxs[mid];
+  const [px, py] = pts[idx];
+  return {
+    idx, px, py, ax, x0, y0, x1, y1,
+    left: buildKD(idxs.slice(0, mid), depth + 1, x0, y0, ax === 0 ? px : x1, ax === 1 ? py : y1),
+    right: buildKD(idxs.slice(mid + 1), depth + 1, ax === 0 ? px : x0, ax === 1 ? py : y0, x1, y1),
+  };
+}
+
+function queryKNN(k) {
+  const best = []; // sorted ascending by d2, capped at k
+  const visited = new Set();
+  function rec(nd) {
+    if (!nd) return;
+    visited.add(nd.idx);
+    const d2 = (nd.px - qx) ** 2 + (nd.py - qy) ** 2;
+    if (best.length < k || d2 < best[best.length - 1].d2) {
+      best.push({ idx: nd.idx, d2 });
+      best.sort((a, b) => a.d2 - b.d2);
+      if (best.length > k) best.pop();
+    }
+    const diff = (nd.ax === 0 ? qx - nd.px : qy - nd.py);
+    const near = diff < 0 ? nd.left : nd.right;
+    const far = diff < 0 ? nd.right : nd.left;
+    rec(near);
+    if (best.length < k || diff * diff < best[best.length - 1].d2) rec(far);
+  }
+  rec(root);
+  return { best, visited };
+}
+
+function drawSplits(nd, depth) {
+  if (!nd || depth > 7) return;
+  ctx.strokeStyle = nd.ax === 0 ? 'rgba(56,189,248,0.18)' : 'rgba(167,139,250,0.18)';
+  ctx.lineWidth = Math.max(0.6, 1.8 - depth * 0.2);
+  ctx.beginPath();
+  if (nd.ax === 0) { ctx.moveTo(nd.px, nd.y0); ctx.lineTo(nd.px, nd.y1); }
+  else { ctx.moveTo(nd.x0, nd.py); ctx.lineTo(nd.x1, nd.py); }
+  ctx.stroke();
+  drawSplits(nd.left, depth + 1);
+  drawSplits(nd.right, depth + 1);
+}
+
+function render() {
+  const k = parseInt(slK.value, 10);
+  document.getElementById('lblK').textContent = String(k);
+  const { best, visited } = queryKNN(k);
+  const bestSet = new Set(best.map(b => b.idx));
+  const rad = Math.sqrt(best[best.length - 1].d2);
+
+  ctx.fillStyle = '#050811'; ctx.fillRect(0, 0, cv.width, cv.height);
+  drawSplits(root, 0);
+
+  // Hypersphere circle
+  ctx.fillStyle = 'rgba(52,211,153,0.10)';
+  ctx.strokeStyle = '#34d399'; ctx.lineWidth = 1.8; ctx.setLineDash([6, 4]);
+  ctx.beginPath(); ctx.arc(qx, qy, rad, 0, Math.PI * 2); ctx.fill(); ctx.stroke(); ctx.setLineDash([]);
+
+  // Points: pruned (slate), visited (amber), exact k-NN (emerald)
+  pts.forEach(([x, y], i) => {
+    const isNN = bestSet.has(i), isVis = visited.has(i);
+    ctx.fillStyle = isNN ? '#34d399' : (isVis ? '#fbbf24' : '#334155');
+    ctx.beginPath(); ctx.arc(x, y, isNN ? 5.2 : (isVis ? 3.5 : 2.6), 0, Math.PI * 2); ctx.fill();
+  });
+
+  // Query crosshair
+  ctx.fillStyle = '#fb7185';
+  ctx.beginPath(); ctx.arc(qx, qy, 5, 0, Math.PI * 2); ctx.fill();
+
+  document.getElementById('kN').textContent = String(pts.length);
+  document.getElementById('kVis').textContent = `${visited.size} / ${pts.length}`;
+  document.getElementById('kPrune').textContent = (100 * (1 - visited.size / pts.length)).toFixed(1) + '%';
+  document.getElementById('kRad').textContent = rad.toFixed(1) + ' px';
+}
+
+function regen() {
+  pts = [];
+  for (let i = 0; i < 220; i++) pts.push([24 + Math.random() * (cv.width - 48), 24 + Math.random() * (cv.height - 48)]);
+  root = buildKD(pts.map((_, i) => i), 0, 0, 0, cv.width, cv.height);
+  render();
+}
+
+cv.onmousemove = e => {
+  const r = cv.getBoundingClientRect();
+  qx = (e.clientX - r.left) * (cv.width / r.width);
+  qy = (e.clientY - r.top) * (cv.height / r.height);
+  render();
+};
+slK.oninput = render;
+document.getElementById('btnRegen').onclick = regen;
+regen();
+</script>
+</body>
+</html>

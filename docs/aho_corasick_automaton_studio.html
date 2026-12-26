@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Act MLVI (1,056) — Aho–Corasick Automaton Studio</title>
+<style>
+  :root {
+    --bg: #0b1019;
+    --panel: #141c2c;
+    --border: #2a3752;
+    --ink: #eef4ff;
+    --muted: #93a4c3;
+    --gold: #f5bf4f;
+    --cyan: #48d6ce;
+    --rose: #ff6b8b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at top, #17233a 0%, var(--bg) 72%);
+    color: var(--ink);
+    padding: 20px;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  h1 { margin: 0 0 4px; font-size: 1.5rem; color: var(--gold); }
+  .sub { color: var(--muted); font-size: 0.9rem; margin-bottom: 16px; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 16px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+    margin-bottom: 16px;
+  }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+  input[type="text"] {
+    background: #0d1421;
+    color: var(--ink);
+    border: 1px solid #394d72;
+    border-radius: 8px;
+    padding: 8px 11px;
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 0.9rem;
+  }
+  button {
+    background: #1d283d;
+    color: var(--ink);
+    border: 1px solid #394d72;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 0.85rem;
+    cursor: pointer;
+  }
+  button.primary { background: var(--gold); color: #111622; font-weight: 700; border-color: var(--gold); }
+  canvas {
+    width: 100%;
+    height: 390px;
+    background: #080d16;
+    border-radius: 10px;
+    border: 1px solid #2b3a56;
+    display: block;
+  }
+  .tape {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+    margin: 12px 0;
+    font-family: ui-monospace, Consolas, monospace;
+  }
+  .ch {
+    width: 28px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    border-radius: 6px;
+    background: #0e1524;
+    border: 1px solid #263552;
+    font-weight: 700;
+  }
+  .ch.cur { background: var(--gold); color: #111622; border-color: var(--gold); }
+  .ch.done { background: #192842; color: var(--cyan); }
+  .hits {
+    background: #090e17;
+    border: 1px solid #263552;
+    border-radius: 10px;
+    padding: 10px;
+    font-family: ui-monospace, Consolas, monospace;
+    font-size: 0.84rem;
+    min-height: 54px;
+    color: #d6e4ff;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act MLVI (1,056) — Aho–Corasick Multi-Pattern Automaton Studio</h1>
+  <div class="sub">Solid edges = Trie goto transitions &bull; <span style="color:#48d6ce;">Dashed arcs</span> = BFS failure links &bull; Step character-by-character to catch all overlapping hits in O(N + Z)!</div>
+
+  <div class="card">
+    <div class="row">
+      <label style="font-size:0.84rem;color:#93a4c3;">Dictionary (comma-separated):</label>
+      <input id="dictIn" type="text" value="he, she, his, hers, her" style="width:240px;" />
+      <label style="font-size:0.84rem;color:#93a4c3;">Stream:</label>
+      <input id="textIn" type="text" value="ushers_and_his_she" style="width:200px;" />
+      <button id="stepBtn" class="primary">Step Char (+1)</button>
+      <button id="playBtn">Play Stream</button>
+      <button id="resetBtn">Reset</button>
+    </div>
+
+    <div class="tape" id="tapeBox"></div>
+    <canvas id="acCanvas" width="960" height="390"></canvas>
+    <div class="hits" id="hitsBox"></div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById("acCanvas");
+const ctx = canvas.getContext("2d");
+const dictIn = document.getElementById("dictIn");
+const textIn = document.getElementById("textIn");
+
+let nodes = [], pats = [], textStr = "", pos = -1, curState = 0, found = [], playing = false;
+
+function buildAC() {
+  pats = dictIn.value.split(",").map((s) => s.trim()).filter((s) => s.length > 0).slice(0, 8);
+  if (!pats.length) pats = ["he", "she"];
+  textStr = textIn.value || "ushers";
+  nodes = [{ id: 0, depth: 0, label: "root", goto: {}, fail: 0, out: [], parent: -1 }];
+
+  pats.forEach((p, pid) => {
+    let u = 0;
+    for (const ch of p) {
+      if (!(ch in nodes[u].goto)) {
+        const nid = nodes.length;
+        nodes[u].goto[ch] = nid;
+        nodes.push({ id: nid, depth: nodes[u].depth + 1, label: ch, goto: {}, fail: 0, out: [], parent: u });
+      }
+      u = nodes[u].goto[ch];
+    }
+    nodes[u].out.push(p);
+  });
+
+  // BFS failure links
+  const q = [];
+  for (const v of Object.values(nodes[0].goto)) {
+    nodes[v].fail = 0;
+    q.push(v);
+  }
+  while (q.length) {
+    const u = q.shift();
+    for (const [ch, v] of Object.entries(nodes[u].goto)) {
+      let f = nodes[u].fail;
+      while (f !== 0 && !(ch in nodes[f].goto)) f = nodes[f].fail;
+      nodes[v].fail = nodes[f].goto[ch] || 0;
+      for (const m of nodes[nodes[v].fail].out) {
+        if (!nodes[v].out.includes(m)) nodes[v].out.push(m);
+      }
+      q.push(v);
+    }
+  }
+
+  // Layout nodes by depth level
+  const byDepth = new Map();
+  let maxD = 0;
+  for (const nd of nodes) {
+    maxD = Math.max(maxD, nd.depth);
+    if (!byDepth.has(nd.depth)) byDepth.set(nd.depth, []);
+    byDepth.get(nd.depth).push(nd);
+  }
+  const w = canvas.width, h = canvas.height;
+  for (const [d, arr] of byDepth.entries()) {
+    const y = 44 + (d / Math.max(1, maxD)) * (h - 92);
+    arr.forEach((nd, i) => {
+      nd.x = ((i + 1) / (arr.length + 1)) * (w - 80) + 40;
+      nd.y = y;
+    });
+  }
+
+  pos = -1;
+  curState = 0;
+  found = [];
+  render();
+}
+
+function stepChar() {
+  if (pos + 1 >= textStr.length) {
+    playing = false;
+    document.getElementById("playBtn").textContent = "Play Stream";
+    return;
+  }
+  pos++;
+  const ch = textStr[pos];
+  let u = curState;
+  while (u !== 0 && !(ch in nodes[u].goto)) u = nodes[u].fail;
+  curState = nodes[u].goto[ch] || 0;
+  if (nodes[curState].out.length) {
+    for (const m of nodes[curState].out) {
+      found.push({ start: pos - m.length + 1, end: pos, word: m });
+    }
+  }
+  render();
+}
+
+function render() {
+  // Tape
+  let tapeHtml = "";
+  for (let i = 0; i < textStr.length; i++) {
+    const cls = i === pos ? "ch cur" : i < pos ? "ch done" : "ch";
+    tapeHtml += `<div class="${cls}">${textStr[i]}</div>`;
+  }
+  document.getElementById("tapeBox").innerHTML = tapeHtml;
+
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  // Dashed blue failure links (non-root)
+  ctx.strokeStyle = "rgba(72, 214, 206, 0.42)";
+  ctx.lineWidth = 1.4;
+  ctx.setLineDash([5, 4]);
+  for (const nd of nodes) {
+    if (nd.id === 0 || nd.fail === 0) continue;
+    const dst = nodes[nd.fail];
+    ctx.beginPath();
+    const mx = (nd.x + dst.x) / 2 + 22;
+    const my = (nd.y + dst.y) / 2 - 18;
+    ctx.moveTo(nd.x, nd.y);
+    ctx.quadraticCurveTo(mx, my, dst.x, dst.y);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // Solid Trie goto edges
+  for (const nd of nodes) {
+    for (const [ch, v] of Object.entries(nd.goto)) {
+      const dst = nodes[v];
+      ctx.strokeStyle = "#5b7099";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(nd.x, nd.y);
+      ctx.lineTo(dst.x, dst.y);
+      ctx.stroke();
+      ctx.fillStyle = "#f5bf4f";
+      ctx.font = "bold 12px Consolas, monospace";
+      ctx.fillText(ch, (nd.x + dst.x) / 2 + 5, (nd.y + dst.y) / 2);
+    }
+  }
+
+  // Draw states
+  for (const nd of nodes) {
+    const isCur = nd.id === curState;
+    const isHit = nd.out.length > 0;
+    ctx.fillStyle = isCur ? "#f5bf4f" : isHit ? "#14532d" : "#172238";
+    ctx.strokeStyle = isCur ? "#ffffff" : isHit ? "#4ade80" : "#49608a";
+    ctx.lineWidth = isCur ? 3 : 2;
+    ctx.beginPath();
+    ctx.arc(nd.x, nd.y, 17, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = isCur ? "#0b1019" : "#eef4ff";
+    ctx.font = "bold 12px Consolas, monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(String(nd.id), nd.x, nd.y);
+    if (isHit) {
+      ctx.fillStyle = "#4ade80";
+      ctx.font = "10px Consolas, monospace";
+      ctx.fillText(nd.out.join(","), nd.x, nd.y + 26);
+    }
+  }
+
+  const hitsText = found.length
+    ? found.map((h) => `[${h.start}..${h.end}] "${h.word}"`).join("  |  ")
+    : "No matches emitted yet — click Step Char or Play Stream!";
+  document.getElementById("hitsBox").innerHTML =
+    `<strong style="color:#48d6ce;">Current State: q${curState} (fail &rarr; q${nodes[curState].fail})</strong> | Matches (${found.length}):<br>${hitsText}`;
+}
+
+document.getElementById("stepBtn").addEventListener("click", stepChar);
+document.getElementById("playBtn").addEventListener("click", (e) => {
+  if (pos + 1 >= textStr.length) buildAC();
+  playing = !playing;
+  e.target.textContent = playing ? "Pause" : "Play Stream";
+});
+document.getElementById("resetBtn").addEventListener("click", () => { playing = false; buildAC(); });
+dictIn.addEventListener("input", () => { playing = false; buildAC(); });
+textIn.addEventListener("input", () => { playing = false; buildAC(); });
+
+setInterval(() => { if (playing) stepChar(); }, 420);
+buildAC();
+</script>
+</body>
+</html>

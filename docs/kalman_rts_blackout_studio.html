@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 925 — Rauch–Tung–Striebel (RTS) Kalman Smoother Studio</title>
+<style>
+  :root {
+    --bg: #080c15;
+    --panel: #111827;
+    --border: #23304a;
+    --text: #e6edf7;
+    --muted: #93a4c3;
+    --true: #e2e8f0;
+    --fwd: #f59e0b;
+    --rts: #10b981;
+    --obs: #60a5fa;
+    --gap: #f43f5e;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: radial-gradient(circle at 20% 0%, #142038 0%, var(--bg) 68%);
+    color: var(--text);
+    padding: 16px 20px 26px;
+  }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+    gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px;
+  }
+  h1 { margin: 0; font-size: 1.3rem; }
+  .sub { color: var(--muted); font-size: 0.85rem; }
+  .grid { display: grid; grid-template-columns: 1.2fr 0.8fr; gap: 14px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 13px;
+    box-shadow: 0 10px 26px rgba(0,0,0,0.38);
+  }
+  .card h2 {
+    margin: 0 0 9px; font-size: 0.93rem; color: #c7d6f0;
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  canvas { width: 100%; display: block; border-radius: 8px; background: #070b13; border: 1px solid #1d2940; }
+  .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 0.79rem; margin-top: 8px; color: var(--muted); }
+  .leg { display: flex; align-items: center; gap: 5px; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  .controls { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; font-size: 0.82rem; color: var(--muted); }
+  .ctrl { display: flex; flex-direction: column; gap: 3px; min-width: 120px; flex: 1; }
+  .ctrl label { display: flex; justify-content: space-between; }
+  .val { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+  input[type=range] { accent-color: var(--rts); cursor: pointer; }
+  .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  button {
+    background: #1a243a; color: var(--text); border: 1px solid #304266; border-radius: 7px;
+    padding: 6px 11px; font-size: 0.8rem; cursor: pointer;
+  }
+  button:hover { background: #253454; }
+  button.active { background: #103c36; border-color: var(--rts); color: #a7f3d0; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .sbox {
+    background: #0c1220; border: 1px solid #1e2a42; border-radius: 8px; padding: 8px 10px;
+    font-variant-numeric: tabular-nums; font-size: 0.82rem; line-height: 1.5;
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act 925 — Rauch–Tung–Striebel (RTS) Kalman Smoother vs. Forward Filter</h1>
+    <div class="sub">Watch causal forward filtering drift wildly through a radar blackout — then watch the backward RTS pass fuse future reacquisitions to collapse uncertainty!</div>
+  </div>
+  <div class="sub" id="loewnerBadge">Loewner P<sub>smooth</sub> &le; P<sub>filt</sub>: EXACT</div>
+</header>
+
+<div class="grid">
+  <div class="card">
+    <h2>
+      <span>2D Flight Track &amp; Live 2&sigma; Uncertainty Ellipses</span>
+      <span class="sub" id="flightTag">Seed #1 &bull; T = 90 steps</span>
+    </h2>
+    <canvas id="trackCanvas" width="580" height="390"></canvas>
+    <div class="legend">
+      <div class="leg"><span class="dot" style="background:var(--true)"></span>True Flight</div>
+      <div class="leg"><span class="dot" style="background:var(--obs)"></span>Noisy Radar</div>
+      <div class="leg"><span class="dot" style="background:var(--fwd)"></span>Forward Kalman Filter</div>
+      <div class="leg"><span class="dot" style="background:var(--rts)"></span>RTS Backward Smoother</div>
+      <div class="leg"><span class="dot" style="background:var(--gap)"></span>Blackout Blind Zone</div>
+    </div>
+    <div class="btn-row">
+      <button id="btnNew">New Flight Seed</button>
+      <button id="btnEll" class="active">2&sigma; Ellipses: ON</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>
+      <span>Position Error &amp; 1&sigma; Uncertainty Envelope Over Time</span>
+      <span class="sub" id="gainBadge">—</span>
+    </h2>
+    <canvas id="errCanvas" width="440" height="230"></canvas>
+
+    <div class="controls">
+      <div class="ctrl">
+        <label>Blackout Len <span class="val" id="gapVal">24</span></label>
+        <input id="gapSlider" type="range" min="0" max="42" step="2" value="24">
+      </div>
+      <div class="ctrl">
+        <label>Radar Noise &sigma;<sub>r</sub> <span class="val" id="rVal">3.0</span></label>
+        <input id="rSlider" type="range" min="1.0" max="7.0" step="0.5" value="3.0">
+      </div>
+      <div class="ctrl">
+        <label>Maneuver &sigma;<sub>q</sub> <span class="val" id="qVal">1.1</span></label>
+        <input id="qSlider" type="range" min="0.4" max="2.5" step="0.1" value="1.1">
+      </div>
+    </div>
+
+    <div class="stats">
+      <div class="sbox">
+        <div style="color:var(--fwd);font-weight:700;font-size:0.74rem">FORWARD FILTER (CAUSAL)</div>
+        <div id="stFwd">—</div>
+      </div>
+      <div class="sbox">
+        <div style="color:var(--rts);font-weight:700;font-size:0.74rem">RTS SMOOTHER (BACKWARD)</div>
+        <div id="stRts">—</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const tCan = document.getElementById("trackCanvas");
+  const tCtx = tCan.getContext("2d");
+  const eCan = document.getElementById("errCanvas");
+  const eCtx = eCan.getContext("2d");
+
+  const st = { seed: 1, gapLen: 24, rNoise: 3.0, qAcc: 1.1, showEll: true };
+
+  // Minimal 4x4 matrix algebra
+  function matMul(A, B) {
+    const r = A.length, k = B.length, c = B[0].length;
+    const out = Array.from({ length: r }, () => new Float64Array(c));
+    for (let i = 0; i < r; i++) for (let j = 0; j < c; j++) {
+      let s = 0; for (let m = 0; m < k; m++) s += A[i][m] * B[m][j];
+      out[i][j] = s;
+    }
+    return out;
+  }
+  function matT(A) {
+    const r = A.length, c = A[0].length;
+    const out = Array.from({ length: c }, () => new Float64Array(r));
+    for (let i = 0; i < r; i++) for (let j = 0; j < c; j++) out[j][i] = A[i][j];
+    return out;
+  }
+  function matAdd(A, B, s = 1) {
+    return A.map((row, i) => row.map((v, j) => v + s * B[i][j]));
+  }
+  function matVec(A, x) {
+    return A.map(row => row.reduce((acc, v, j) => acc + v * x[j], 0));
+  }
+  function inv2(M) {
+    const d = M[0][0] * M[1][1] - M[0][1] * M[1][0];
+    return [[M[1][1] / d, -M[0][1] / d], [-M[1][0] / d, M[0][0] / d]];
+  }
+  function inv4(M) {
+    // Gauss-Jordan 4x4
+    const a = M.map((r, i) => [...r, i === 0 ? 1 : 0, i === 1 ? 1 : 0, i === 2 ? 1 : 0, i === 3 ? 1 : 0]);
+    for (let col = 0; col < 4; col++) {
+      let piv = col;
+      for (let r = col + 1; r < 4; r++) if (Math.abs(a[r][col]) > Math.abs(a[piv][col])) piv = r;
+      [a[col], a[piv]] = [a[piv], a[col]];
+      const div = a[col][col];
+      for (let j = 0; j < 8; j++) a[col][j] /= div;
+      for (let r = 0; r < 4; r++) if (r !== col) {
+        const f = a[r][col];
+        for (let j = 0; j < 8; j++) a[r][j] -= f * a[col][j];
+      }
+    }
+    return a.map(r => r.slice(4));
+  }
+
+  function makeRng(seed) {
+    let s = (seed * 2654435761) >>> 0;
+    function u() { s = (s * 1664525 + 1013904223) >>> 0; return (s + 1) / 4294967297; }
+    return () => Math.sqrt(-2 * Math.log(u())) * Math.cos(2 * Math.PI * u());
+  }
+
+  function simulateAndSolve() {
+    const T = 90, dt = 0.25;
+    const gStart = Math.floor((T - st.gapLen) / 2);
+    const gEnd = gStart + st.gapLen;
+
+    const F = [
+      [1, 0, dt, 0],
+      [0, 1, 0, dt],
+      [0, 0, 1, 0],
+      [0, 0, 0, 1]
+    ];
+    const Ft = matT(F);
+    const q = st.qAcc * st.qAcc;
+    const q00 = q * dt * dt * dt / 3, q01 = q * dt * dt / 2, q11 = q * dt;
+    const Q = [
+      [q00, 0, q01, 0],
+      [0, q00, 0, q01],
+      [q01, 0, q11, 0],
+      [0, q01, 0, q11]
+    ];
+    const H = [[1, 0, 0, 0], [0, 1, 0, 0]];
+    const Ht = matT(H);
+    const R = [[st.rNoise * st.rNoise, 0], [0, st.rNoise * st.rNoise]];
+
+    // Cholesky of 2x2 CWNA block for exact ground-truth sampling
+    const l00 = Math.sqrt(q00);
+    const l10 = q01 / l00;
+    const l11 = Math.sqrt(Math.max(1e-12, q11 - l10 * l10));
+
+    const randn = makeRng(st.seed + 925);
+    const truth = [];
+    const obs = [];
+    let cur = [0, 0, 7.5, 2.2];
+    for (let t = 0; t < T; t++) {
+      if (t > 0) {
+        const nxt = matVec(F, cur);
+        const ax0 = randn(), ax1 = randn(), ay0 = randn(), ay1 = randn();
+        // Add subtle S-curve turn acceleration so blackout shows real drift!
+        const turn = 2.6 * Math.sin(t * 0.11);
+        nxt[0] += l00 * ax0;
+        nxt[2] += l10 * ax0 + l11 * ax1;
+        nxt[1] += l00 * ay0 + 0.5 * turn * dt * dt;
+        nxt[3] += l10 * ay0 + l11 * ay1 + turn * dt;
+        cur = nxt;
+      }
+      truth.push(cur.slice());
+      if (t >= gStart && t < gEnd) obs.push(null);
+      else obs.push([cur[0] + st.rNoise * randn(), cur[1] + st.rNoise * randn()]);
+    }
+
+    // Forward Kalman Filter
+    const xp = [], Pp = [], xf = [], Pf = [];
+    const I4 = [[1,0,0,0],[0,1,0,0],[0,0,1,0],[0,0,0,1]];
+    for (let t = 0; t < T; t++) {
+      let xpr, Ppr;
+      if (t === 0) {
+        xpr = [0, 0, 7.5, 2.2];
+        Ppr = [[16,0,0,0],[0,16,0,0],[0,0,9,0],[0,0,0,9]];
+      } else {
+        xpr = matVec(F, xf[t - 1]);
+        Ppr = matAdd(matMul(matMul(F, Pf[t - 1]), Ft), Q);
+      }
+      xp.push(xpr); Pp.push(Ppr);
+      if (obs[t] !== null) {
+        const S = matAdd(matMul(matMul(H, Ppr), Ht), R);
+        const K = matMul(matMul(Ppr, Ht), inv2(S));
+        const innov = [obs[t][0] - xpr[0], obs[t][1] - xpr[1]];
+        const dx = matVec(K, innov);
+        xf.push(xpr.map((v, i) => v + dx[i]));
+        const IKH = matAdd(I4, matMul(K, H), -1);
+        Pf.push(matAdd(matMul(matMul(IKH, Ppr), matT(IKH)), matMul(matMul(K, R), matT(K))));
+      } else {
+        xf.push(xpr.slice());
+        Pf.push(Ppr.map(r => r.slice()));
+      }
+    }
+
+    // Backward RTS Smoother
+    const xs = Array(T), Ps = Array(T);
+    xs[T - 1] = xf[T - 1].slice();
+    Ps[T - 1] = Pf[T - 1].map(r => r.slice());
+    for (let t = T - 2; t >= 0; t--) {
+      const G = matMul(matMul(Pf[t], Ft), inv4(Pp[t + 1]));
+      const diff = xs[t + 1].map((v, i) => v - xp[t + 1][i]);
+      const corr = matVec(G, diff);
+      xs[t] = xf[t].map((v, i) => v + corr[i]);
+      const dP = matAdd(Ps[t + 1], Pp[t + 1], -1);
+      Ps[t] = matAdd(Pf[t], matMul(matMul(G, dP), matT(G)));
+    }
+    return { T, gStart, gEnd, truth, obs, xf, Pf, xs, Ps };
+  }
+
+  function drawEllipse(ctx, cx, cy, P2, sx, sy, color) {
+    const a = P2[0][0], b = P2[0][1], d = P2[1][1];
+    const tr = a + d, det = Math.max(1e-9, a * d - b * b);
+    const disc = Math.sqrt(Math.max(0, tr * tr / 4 - det));
+    const l1 = Math.max(1e-6, tr / 2 + disc);
+    const l2 = Math.max(1e-6, tr / 2 - disc);
+    const ang = 0.5 * Math.atan2(2 * b, a - d);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(ang);
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 2 * Math.sqrt(l1) * sx, 2 * Math.sqrt(l2) * sy, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function render() {
+    const res = simulateAndSolve();
+    const { T, gStart, gEnd, truth, obs, xf, Pf, xs, Ps } = res;
+
+    // Bounds for track canvas
+    let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+    const pts = [...truth, ...xf, ...xs];
+    for (const p of pts) {
+      if (p[0] < minX) minX = p[0]; if (p[0] > maxX) maxX = p[0];
+      if (p[1] < minY) minY = p[1]; if (p[1] > maxY) maxY = p[1];
+    }
+    const padX = (maxX - minX) * 0.14 + 8, padY = (maxY - minY) * 0.22 + 8;
+    minX -= padX; maxX += padX; minY -= padY; maxY += padY;
+    const W = tCan.width, H = tCan.height;
+    tCtx.clearRect(0, 0, W, H);
+    const sx = W / (maxX - minX), sy = H / (maxY - minY);
+    const sc = Math.min(sx, sy);
+    const ox = (W - (maxX - minX) * sc) * 0.5;
+    const oy = (H - (maxY - minY) * sc) * 0.5;
+    const mX = x => ox + (x - minX) * sc;
+    const mY = y => H - (oy + (y - minY) * sc);
+
+    // Highlight blackout span band along x
+    if (st.gapLen > 0) {
+      const gx0 = mX(truth[gStart][0]), gx1 = mX(truth[gEnd - 1][0]);
+      tCtx.fillStyle = "rgba(244, 63, 94, 0.10)";
+      tCtx.fillRect(Math.min(gx0, gx1), 0, Math.abs(gx1 - gx0), H);
+      tCtx.strokeStyle = "rgba(244, 63, 94, 0.45)";
+      tCtx.setLineDash([4, 4]);
+      tCtx.beginPath();
+      tCtx.moveTo(gx0, 0); tCtx.lineTo(gx0, H);
+      tCtx.moveTo(gx1, 0); tCtx.lineTo(gx1, H);
+      tCtx.stroke();
+      tCtx.setLineDash([]);
+      tCtx.fillStyle = "#fda4af"; tCtx.font = "600 11px ui-sans-serif"; tCtx.textAlign = "center";
+      tCtx.fillText("RADAR BLACKOUT (" + st.gapLen + " steps)", 0.5 * (gx0 + gx1), 16);
+    }
+
+    // Noisy radar dots
+    tCtx.fillStyle = "rgba(96, 165, 250, 0.55)";
+    for (let t = 0; t < T; t++) if (obs[t]) {
+      tCtx.beginPath(); tCtx.arc(mX(obs[t][0]), mY(obs[t][1]), 2.4, 0, Math.PI * 2); tCtx.fill();
+    }
+
+    // 2-sigma ellipses
+    if (st.showEll) {
+      for (let t = 4; t < T; t += 6) {
+        drawEllipse(tCtx, mX(xf[t][0]), mY(xf[t][1]), Pf[t], sc, sc, "rgba(245, 158, 11, 0.35)");
+        drawEllipse(tCtx, mX(xs[t][0]), mY(xs[t][1]), Ps[t], sc, sc, "rgba(16, 185, 129, 0.45)");
+      }
+    }
+
+    function drawLine(arr, color, width, dash) {
+      tCtx.save();
+      tCtx.strokeStyle = color; tCtx.lineWidth = width; tCtx.setLineDash(dash || []);
+      tCtx.beginPath();
+      for (let i = 0; i < arr.length; i++) {
+        const px = mX(arr[i][0]), py = mY(arr[i][1]);
+        if (i === 0) tCtx.moveTo(px, py); else tCtx.lineTo(px, py);
+      }
+      tCtx.stroke();
+      tCtx.restore();
+    }
+    drawLine(truth, "#e2e8f0", 1.8, [4, 3]);
+    drawLine(xf, "#f59e0b", 2.2, []);
+    drawLine(xs, "#10b981", 2.8, []);
+
+    // Error & 1-sigma timeline chart
+    const ew = eCan.width, eh = eCan.height;
+    eCtx.clearRect(0, 0, ew, eh);
+    const pad = { l: 40, r: 14, t: 14, b: 24 };
+    const pw = ew - pad.l - pad.r, ph = eh - pad.t - pad.b;
+
+    const errF = [], errS = [], sigF = [], sigS = [];
+    let sumF2 = 0, sumS2 = 0, gapF2 = 0, gapS2 = 0, gapN = 0;
+    for (let t = 0; t < T; t++) {
+      const df2 = (truth[t][0] - xf[t][0]) ** 2 + (truth[t][1] - xf[t][1]) ** 2;
+      const ds2 = (truth[t][0] - xs[t][0]) ** 2 + (truth[t][1] - xs[t][1]) ** 2;
+      errF.push(Math.sqrt(df2)); errS.push(Math.sqrt(ds2));
+      sigF.push(Math.sqrt(Pf[t][0][0] + Pf[t][1][1]));
+      sigS.push(Math.sqrt(Ps[t][0][0] + Ps[t][1][1]));
+      sumF2 += df2; sumS2 += ds2;
+      if (t >= gStart && t < gEnd) { gapF2 += df2; gapS2 += ds2; gapN++; }
+    }
+    const maxV = Math.max(...errF, ...sigF, 5) * 1.1;
+    const ex = t => pad.l + (t / (T - 1)) * pw;
+    const ey = v => pad.t + (1 - v / maxV) * ph;
+
+    if (st.gapLen > 0) {
+      eCtx.fillStyle = "rgba(244, 63, 94, 0.14)";
+      eCtx.fillRect(ex(gStart), pad.t, ex(gEnd - 1) - ex(gStart), ph);
+    }
+    eCtx.strokeStyle = "#1e2940"; eCtx.fillStyle = "#7f93b5"; eCtx.font = "11px ui-monospace"; eCtx.textAlign = "right";
+    for (let g = 0; g <= 4; g++) {
+      const v = (g / 4) * maxV, y = ey(v);
+      eCtx.beginPath(); eCtx.moveTo(pad.l, y); eCtx.lineTo(ew - pad.r, y); eCtx.stroke();
+      eCtx.fillText(v.toFixed(0) + "m", pad.l - 5, y + 3.5);
+    }
+    function plotE(arr, col, dash, lw) {
+      eCtx.save(); eCtx.strokeStyle = col; eCtx.lineWidth = lw; eCtx.setLineDash(dash || []);
+      eCtx.beginPath();
+      for (let t = 0; t < T; t++) {
+        if (t === 0) eCtx.moveTo(ex(t), ey(arr[t])); else eCtx.lineTo(ex(t), ey(arr[t]));
+      }
+      eCtx.stroke(); eCtx.restore();
+    }
+    plotE(sigF, "rgba(245,158,11,0.45)", [4, 3], 1.5);
+    plotE(sigS, "rgba(16,185,129,0.5)", [4, 3], 1.5);
+    plotE(errF, "#f59e0b", [], 2.1);
+    plotE(errS, "#10b981", [], 2.6);
+
+    const rmseF = Math.sqrt(sumF2 / T), rmseS = Math.sqrt(sumS2 / T);
+    const gRmseF = gapN ? Math.sqrt(gapF2 / gapN) : rmseF;
+    const gRmseS = gapN ? Math.sqrt(gapS2 / gapN) : rmseS;
+    document.getElementById("flightTag").textContent = `Seed #${st.seed} • T = ${T} steps`;
+    document.getElementById("gainBadge").textContent = `Blackout ${(gRmseF / Math.max(gRmseS, 1e-6)).toFixed(2)}× sharper`;
+    document.getElementById("stFwd").innerHTML = `Full RMSE: <strong>${rmseF.toFixed(2)} m</strong><br>Blackout RMSE: ${gRmseF.toFixed(2)} m`;
+    document.getElementById("stRts").innerHTML = `Full RMSE: <strong>${rmseS.toFixed(2)} m</strong><br>Blackout RMSE: ${gRmseS.toFixed(2)} m`;
+  }
+
+  document.getElementById("btnNew").onclick = () => { st.seed++; render(); };
+  document.getElementById("btnEll").onclick = () => {
+    st.showEll = !st.showEll;
+    const b = document.getElementById("btnEll");
+    b.textContent = "2σ Ellipses: " + (st.showEll ? "ON" : "OFF");
+    b.classList.toggle("active", st.showEll);
+    render();
+  };
+  document.getElementById("gapSlider").addEventListener("input", e => {
+    st.gapLen = parseInt(e.target.value, 10);
+    document.getElementById("gapVal").textContent = String(st.gapLen);
+    render();
+  });
+  document.getElementById("rSlider").addEventListener("input", e => {
+    st.rNoise = parseFloat(e.target.value);
+    document.getElementById("rVal").textContent = st.rNoise.toFixed(1);
+    render();
+  });
+  document.getElementById("qSlider").addEventListener("input", e => {
+    st.qAcc = parseFloat(e.target.value);
+    document.getElementById("qVal").textContent = st.qAcc.toFixed(1);
+    render();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,505 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act CDXXXVI — Elliptic Curve Chord-and-Tangent &amp; Finite-Field Explorer</title>
+<style>
+  :root {
+    --bg: #080a12;
+    --panel: #101524;
+    --border: #25304f;
+    --text: #eef2ff;
+    --muted: #8c9cc0;
+    --cyan: #38e8ff;
+    --gold: #f5c542;
+    --rose: #ff4d8d;
+    --emerald: #34d399;
+    --violet: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 20% 0%, #151d38 0%, var(--bg) 65%);
+    color: var(--text);
+    font-family: "Inter", "Segoe UI", system-ui, sans-serif;
+    min-height: 100vh;
+    padding: 16px;
+  }
+  .wrap { max-width: 1120px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline;
+    gap: 8px; margin-bottom: 12px;
+  }
+  h1 { font-size: 1.3rem; font-weight: 700; }
+  h1 span { color: var(--violet); }
+  .subtitle { color: var(--muted); font-size: 0.85rem; }
+  .layout { display: grid; grid-template-columns: 1.25fr 0.75fr; gap: 14px; }
+  @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 12px; padding: 12px;
+    box-shadow: 0 14px 34px rgba(0,0,0,0.48);
+  }
+  canvas {
+    display: block; width: 100%; aspect-ratio: 1.08 / 1;
+    background: radial-gradient(circle at 50% 50%, #0e162b 0%, #060912 100%);
+    border: 1px solid #1f2b48; border-radius: 10px; cursor: grab;
+  }
+  canvas:active { cursor: grabbing; }
+  .ctrl-title {
+    font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.08em;
+    color: var(--muted); margin: 10px 0 6px;
+  }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  button {
+    background: #18223d; color: var(--text); border: 1px solid #30416e;
+    border-radius: 7px; padding: 7px 10px; font-size: 0.8rem; font-weight: 600;
+    cursor: pointer; transition: all 0.14s ease;
+  }
+  button:hover { background: #23335c; border-color: var(--cyan); }
+  button.active { background: #2d2552; border-color: var(--violet); color: #ddd6fe; }
+  .slider-row {
+    display: grid; grid-template-columns: 74px 1fr 48px; align-items: center;
+    gap: 8px; margin-bottom: 8px; font-size: 0.82rem; color: var(--muted);
+  }
+  .slider-row strong { color: var(--gold); text-align: right; font-family: Consolas, monospace; }
+  input[type=range] { accent-color: var(--violet); width: 100%; }
+  .readout {
+    background: #090e1a; border: 1px solid #1e2a45; border-radius: 9px;
+    padding: 10px 12px; font-family: "JetBrains Mono", Consolas, monospace;
+    font-size: 0.79rem; line-height: 1.65;
+  }
+  .c-cyan { color: var(--cyan); }
+  .c-gold { color: var(--gold); }
+  .c-rose { color: var(--rose); }
+  .c-em { color: var(--emerald); }
+  .c-vi { color: var(--violet); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Act CDXXXVI — <span>Elliptic Curve</span> Chord-and-Tangent &amp; Finite-Field Explorer</h1>
+    <div class="subtitle">Drag P and Q along y&sup2; = x&sup3; + ax + b to watch geometric addition P + Q = R, or jump into discrete E(F<sub>p</sub>) cryptography</div>
+  </header>
+
+  <div class="layout">
+    <div class="card">
+      <canvas id="ecCanvas" width="640" height="590"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="ctrl-title" style="margin-top:0;">Mode</div>
+      <div class="row">
+        <button id="btnReal" class="active">Real Curve E(&Ropf;)</button>
+        <button id="btnFinite">Finite Field E(F<sub>47</sub>)</button>
+      </div>
+
+      <div id="realControls">
+        <div class="ctrl-title">Weierstrass Curve y&sup2; = x&sup3; + ax + b</div>
+        <div class="slider-row">
+          <span>a:</span>
+          <input id="slA" type="range" min="-3.5" max="2.5" step="0.1" value="-2.0">
+          <strong id="valA">-2.0</strong>
+        </div>
+        <div class="slider-row">
+          <span>b:</span>
+          <input id="slB" type="range" min="-3.0" max="4.0" step="0.1" value="1.5">
+          <strong id="valB">1.5</strong>
+        </div>
+        <div class="row">
+          <button data-ec="-2,1.5">Egg + Branch</button>
+          <button data-ec="0,2.0">secp-like (a=0)</button>
+          <button data-ec="-3,2.0">Singular Node</button>
+          <button id="btnDouble">Doubling (P = Q)</button>
+        </div>
+      </div>
+
+      <div id="finiteControls" style="display:none;">
+        <div class="ctrl-title">Discrete Group E(F<sub>47</sub>): y&sup2; &equiv; x&sup3; + 7 (mod 47)</div>
+        <div class="slider-row">
+          <span>Scalar k:</span>
+          <input id="slK" type="range" min="1" max="36" step="1" value="7">
+          <strong id="valK">7</strong>
+        </div>
+        <div class="row">
+          <button id="btnStepK">+1 Step (kG)</button>
+          <button id="btnAutoK">Auto-Orbit</button>
+        </div>
+      </div>
+
+      <div class="ctrl-title">Algebraic Group Law Telemetry</div>
+      <div class="readout" id="infoBox"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const canvas = document.getElementById('ecCanvas');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+
+  let mode = 'real'; // 'real' | 'finite'
+  let a = -2.0, b = 1.5;
+  let doubling = false;
+
+  // Point parameters: [x, sign] where y = sign * sqrt(x^3 + a*x + b)
+  let pParam = { x: -1.35, sgn: 1 };
+  let qParam = { x: 0.45, sgn: 1 };
+  let dragTarget = null;
+
+  // Real viewport [-3.6, 3.6] x [-3.4, 3.4]
+  const XMIN = -3.4, XMAX = 3.8, YMIN = -3.4, YMAX = 3.4;
+  const toSX = (x) => ((x - XMIN) / (XMAX - XMIN)) * W;
+  const toSY = (y) => ((YMAX - y) / (YMAX - YMIN)) * H;
+  const fromSX = (sx) => XMIN + (sx / W) * (XMAX - XMIN);
+  const fromSY = (sy) => YMAX - (sy / H) * (YMAX - YMIN);
+
+  function rhs(x) { return x * x * x + a * x + b; }
+
+  function snapToCurve(xTarget, yTarget) {
+    // Search nearby valid x with x^3 + a*x + b >= 0 closest to (xTarget, yTarget)
+    let best = null, bestD = 1e9;
+    const steps = 420;
+    for (let i = 0; i <= steps; i++) {
+      const x = XMIN + (i / steps) * (XMAX - XMIN);
+      const r = rhs(x);
+      if (r < 0) continue;
+      const y = Math.sqrt(r);
+      for (const sgn of [1, -1]) {
+        const d = Math.hypot(x - xTarget, sgn * y - yTarget);
+        if (d < bestD) { bestD = d; best = { x, sgn }; }
+      }
+    }
+    return best || { x: 1.0, sgn: 1 };
+  }
+
+  function evalPt(param) {
+    let r = rhs(param.x);
+    if (r < 0) {
+      const snapped = snapToCurve(param.x, param.sgn * 0.5);
+      param.x = snapped.x; param.sgn = snapped.sgn;
+      r = Math.max(0, rhs(param.x));
+    }
+    return { x: param.x, y: param.sgn * Math.sqrt(r) };
+  }
+
+  // Finite field E(F_47): y^2 = x^3 + 7 (mod 47), p = 47 = 2 mod 3 -> #E = 48!
+  const FP = 47, FA = 0, FB = 7;
+  function mod(n, m) { return ((n % m) + m) % m; }
+  function modInv(n, m) {
+    let a0 = mod(n, m), b0 = m, x0 = 1, x1 = 0;
+    while (b0) { const q = Math.floor(a0 / b0); [a0, b0] = [b0, a0 - q * b0]; [x0, x1] = [x1, x0 - q * x1]; }
+    return mod(x0, m);
+  }
+  function fpAdd(P, Q) {
+    if (!P) return Q;
+    if (!Q) return P;
+    const [x1, y1] = P, [x2, y2] = Q;
+    if (x1 === x2 && mod(y1 + y2, FP) === 0) return null;
+    let lam;
+    if (x1 === x2 && y1 === y2) {
+      lam = mod((3 * x1 * x1 + FA) * modInv(2 * y1, FP), FP);
+    } else {
+      lam = mod((y2 - y1) * modInv(x2 - x1, FP), FP);
+    }
+    const x3 = mod(lam * lam - x1 - x2, FP);
+    const y3 = mod(lam * (x1 - x3) - y1, FP);
+    return [x3, y3];
+  }
+
+  const fpPoints = [];
+  for (let x = 0; x < FP; x++) {
+    const r = mod(x * x * x + FA * x + FB, FP);
+    for (let y = 0; y < FP; y++) if (mod(y * y, FP) === r) fpPoints.push([x, y]);
+  }
+  // Pick a generator G of large order on E(F_47)
+  let G_FP = fpPoints[0];
+  let bestOrd = 0;
+  for (const pt of fpPoints) {
+    let cur = pt, ord = 1;
+    while (cur && ord < 60) { cur = fpAdd(cur, pt); ord++; }
+    if (ord > bestOrd) { bestOrd = ord; G_FP = pt; }
+  }
+  let fpOrbit = [G_FP];
+  {
+    let cur = G_FP;
+    for (let k = 2; k <= bestOrd; k++) {
+      cur = fpAdd(cur, G_FP);
+      fpOrbit.push(cur);
+    }
+  }
+  let scalarK = 7;
+  let autoOrbit = false;
+  let autoFrame = 0;
+
+  function drawReal() {
+    ctx.clearRect(0, 0, W, H);
+
+    // Coordinate grid & axes
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
+    ctx.lineWidth = 1;
+    for (let gx = -3; gx <= 3; gx++) {
+      ctx.beginPath(); ctx.moveTo(toSX(gx), 0); ctx.lineTo(toSX(gx), H); ctx.stroke();
+    }
+    for (let gy = -3; gy <= 3; gy++) {
+      ctx.beginPath(); ctx.moveTo(0, toSY(gy)); ctx.lineTo(W, toSY(gy)); ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    ctx.beginPath();
+    ctx.moveTo(0, toSY(0)); ctx.lineTo(W, toSY(0));
+    ctx.moveTo(toSX(0), 0); ctx.lineTo(toSX(0), H);
+    ctx.stroke();
+
+    // Plot smooth curve y = +- sqrt(x^3 + ax + b)
+    ctx.strokeStyle = '#a78bfa';
+    ctx.lineWidth = 2.8;
+    const N = 1100;
+    for (const sgn of [1, -1]) {
+      ctx.beginPath();
+      let pen = false;
+      for (let i = 0; i <= N; i++) {
+        const x = XMIN + (i / N) * (XMAX - XMIN);
+        const r = rhs(x);
+        if (r >= 0) {
+          const y = sgn * Math.sqrt(r);
+          if (!pen) { ctx.moveTo(toSX(x), toSY(y)); pen = true; }
+          else ctx.lineTo(toSX(x), toSY(y));
+        } else {
+          pen = false;
+        }
+      }
+      ctx.stroke();
+    }
+
+    const P = evalPt(pParam);
+    const Q = doubling ? { x: P.x, y: P.y } : evalPt(qParam);
+
+    // Compute exact slope lambda and R = P + Q
+    let lam = null, Rx = null, Ry = null, isInf = false;
+    if (Math.abs(P.x - Q.x) < 1e-4) {
+      if (Math.abs(P.y + Q.y) < 1e-3) {
+        isInf = true;
+      } else {
+        lam = (3 * P.x * P.x + a) / (2 * P.y);
+      }
+    } else {
+      lam = (Q.y - P.y) / (Q.x - P.x);
+    }
+
+    if (!isInf && lam !== null && isFinite(lam)) {
+      Rx = lam * lam - P.x - Q.x;
+      const negRy = lam * (Rx - P.x) + P.y;
+      Ry = -negRy;
+
+      // Secant / Tangent chord line
+      ctx.strokeStyle = 'rgba(56, 232, 255, 0.78)';
+      ctx.lineWidth = 1.9;
+      ctx.beginPath();
+      ctx.moveTo(toSX(XMIN), toSY(P.y + lam * (XMIN - P.x)));
+      ctx.lineTo(toSX(XMAX), toSY(P.y + lam * (XMAX - P.x)));
+      ctx.stroke();
+
+      // Vertical mirror reflection dashed line: -R -> R = P + Q
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 77, 141, 0.82)';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(toSX(Rx), toSY(negRy));
+      ctx.lineTo(toSX(Rx), toSY(Ry));
+      ctx.stroke();
+      ctx.restore();
+
+      // Draw -R (hollow rose) and R = P + Q (solid glowing rose)
+      drawDot(Rx, negRy, '#ff4d8d', '-R', true);
+      drawDot(Rx, Ry, '#ff4d8d', 'P+Q', false);
+    }
+
+    drawDot(P.x, P.y, '#38e8ff', doubling ? 'P=Q' : 'P', false);
+    if (!doubling) drawDot(Q.x, Q.y, '#f5c542', 'Q', false);
+
+    const disc = -16 * (4 * a * a * a + 27 * b * b);
+    const info = document.getElementById('infoBox');
+    const aStr = a >= 0 ? `+ ${a.toFixed(1)}x` : `- ${Math.abs(a).toFixed(1)}x`;
+    const bStr = b >= 0 ? `+ ${b.toFixed(1)}` : `- ${Math.abs(b).toFixed(1)}`;
+    info.innerHTML =
+      `<div>Curve: <span class="c-vi">y² = x³ ${aStr} ${bStr}</span></div>` +
+      `<div>Discriminant &Delta; = <span class="${Math.abs(disc) < 1.5 ? 'c-rose' : 'c-em'}">${disc.toFixed(2)}</span> ${Math.abs(disc) < 1.5 ? '(SINGULAR!)' : '(smooth)'}</div>` +
+      `<div><span class="c-cyan">P</span> = (${P.x.toFixed(3)}, ${P.y.toFixed(3)})</div>` +
+      `<div><span class="c-gold">Q</span> = (${Q.x.toFixed(3)}, ${Q.y.toFixed(3)})</div>` +
+      (isInf
+        ? `<div><span class="c-rose">P + Q = &Oscr; (Point at Infinity!)</span></div>`
+        : `<div>Slope &lambda; = <span class="c-cyan">${lam.toFixed(4)}</span></div>` +
+          `<div><span class="c-rose">P + Q</span> = (${Rx.toFixed(3)}, ${Ry.toFixed(3)})</div>`);
+  }
+
+  function drawDot(x, y, col, label, hollow) {
+    const sx = toSX(x), sy = toSY(y);
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(sx, sy, 7.5, 0, Math.PI * 2);
+    if (hollow) {
+      ctx.fillStyle = '#090e1a';
+      ctx.fill();
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = col;
+      ctx.shadowColor = col;
+      ctx.shadowBlur = 12;
+      ctx.fill();
+    }
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#ffffff';
+    ctx.font = 'bold 12px Consolas, monospace';
+    ctx.fillText(label, sx + 11, sy - 9);
+    ctx.restore();
+  }
+
+  function drawFinite() {
+    ctx.clearRect(0, 0, W, H);
+    const pad = 42;
+    const toFX = (x) => pad + (x / (FP - 1)) * (W - 2 * pad);
+    const toFY = (y) => H - pad - (y / (FP - 1)) * (H - 2 * pad);
+
+    // Subtle modular lattice border
+    ctx.strokeStyle = 'rgba(167, 139, 250, 0.25)';
+    ctx.strokeRect(pad, pad, W - 2 * pad, H - 2 * pad);
+
+    // All points of E(F_47)
+    for (const [x, y] of fpPoints) {
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.45)';
+      ctx.beginPath();
+      ctx.arc(toFX(x), toFY(y), 3.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Scalar multiplication orbit G, 2G, ..., kG
+    ctx.strokeStyle = 'rgba(56, 232, 255, 0.32)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    for (let i = 0; i < scalarK && i < fpOrbit.length; i++) {
+      const pt = fpOrbit[i];
+      if (!pt) continue;
+      if (i === 0) ctx.moveTo(toFX(pt[0]), toFY(pt[1]));
+      else ctx.lineTo(toFX(pt[0]), toFY(pt[1]));
+    }
+    ctx.stroke();
+
+    for (let i = 0; i < scalarK && i < fpOrbit.length; i++) {
+      const pt = fpOrbit[i];
+      if (!pt) continue;
+      const isLast = i === scalarK - 1;
+      ctx.fillStyle = i === 0 ? '#34d399' : isLast ? '#ff4d8d' : '#f5c542';
+      ctx.beginPath();
+      ctx.arc(toFX(pt[0]), toFY(pt[1]), isLast ? 8 : 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const cur = fpOrbit[(scalarK - 1) % fpOrbit.length];
+    document.getElementById('infoBox').innerHTML =
+      `<div>Field: <span class="c-vi">E(F_${FP}): y² ≡ x³ + 7 (mod ${FP})</span></div>` +
+      `<div>Group Order: <span class="c-em">#E = ${fpPoints.length + 1}</span> (incl. &Oscr;)</div>` +
+      `<div>Generator <span class="c-em">G</span> = (${G_FP[0]}, ${G_FP[1]}) · ord(G) = ${bestOrd}</div>` +
+      `<div>Current <span class="c-rose">${scalarK}·G</span> = ${cur ? `(${cur[0]}, ${cur[1]})` : '&Oscr; (Infinity!)'}</div>` +
+      `<div style="color:#8c9cc0;margin-top:4px;">Notice how k·G scrambles pseudo-randomly across the torus — the geometric foundation of ECDLP!</div>`;
+  }
+
+  function render() {
+    if (mode === 'real') drawReal();
+    else drawFinite();
+  }
+
+  function tick() {
+    if (mode === 'finite' && autoOrbit) {
+      autoFrame++;
+      if (autoFrame % 24 === 0) {
+        scalarK = (scalarK % bestOrd) + 1;
+        document.getElementById('slK').value = Math.min(36, scalarK);
+        document.getElementById('valK').textContent = scalarK;
+      }
+    }
+    render();
+    requestAnimationFrame(tick);
+  }
+
+  // Drag P and Q on canvas
+  canvas.addEventListener('pointerdown', (e) => {
+    if (mode !== 'real') return;
+    const rect = canvas.getBoundingClientRect();
+    const sx = ((e.clientX - rect.left) / rect.width) * W;
+    const sy = ((e.clientY - rect.top) / rect.height) * H;
+    const P = evalPt(pParam), Q = evalPt(qParam);
+    const dP = Math.hypot(toSX(P.x) - sx, toSY(P.y) - sy);
+    const dQ = doubling ? 9999 : Math.hypot(toSX(Q.x) - sx, toSY(Q.y) - sy);
+    if (dP < 36 && dP <= dQ) dragTarget = 'P';
+    else if (dQ < 36) dragTarget = 'Q';
+  });
+  window.addEventListener('pointerup', () => { dragTarget = null; });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!dragTarget || mode !== 'real') return;
+    const rect = canvas.getBoundingClientRect();
+    const sx = ((e.clientX - rect.left) / rect.width) * W;
+    const sy = ((e.clientY - rect.top) / rect.height) * H;
+    const snapped = snapToCurve(fromSX(sx), fromSY(sy));
+    if (dragTarget === 'P') pParam = snapped;
+    else qParam = snapped;
+  });
+
+  // UI hooks
+  document.getElementById('btnReal').addEventListener('click', () => {
+    mode = 'real'; autoOrbit = false;
+    document.getElementById('btnReal').classList.add('active');
+    document.getElementById('btnFinite').classList.remove('active');
+    document.getElementById('realControls').style.display = '';
+    document.getElementById('finiteControls').style.display = 'none';
+  });
+  document.getElementById('btnFinite').addEventListener('click', () => {
+    mode = 'finite';
+    document.getElementById('btnFinite').classList.add('active');
+    document.getElementById('btnReal').classList.remove('active');
+    document.getElementById('realControls').style.display = 'none';
+    document.getElementById('finiteControls').style.display = '';
+  });
+
+  document.getElementById('slA').addEventListener('input', (e) => {
+    a = parseFloat(e.target.value);
+    document.getElementById('valA').textContent = a.toFixed(1);
+  });
+  document.getElementById('slB').addEventListener('input', (e) => {
+    b = parseFloat(e.target.value);
+    document.getElementById('valB').textContent = b.toFixed(1);
+  });
+  document.querySelectorAll('[data-ec]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const [na, nb] = btn.dataset.ec.split(',').map(Number);
+      a = na; b = nb;
+      document.getElementById('slA').value = a;
+      document.getElementById('slB').value = b;
+      document.getElementById('valA').textContent = a.toFixed(1);
+      document.getElementById('valB').textContent = b.toFixed(1);
+    });
+  });
+  const btnDbl = document.getElementById('btnDouble');
+  btnDbl.addEventListener('click', () => { doubling = !doubling; btnDbl.classList.toggle('active', doubling); });
+
+  document.getElementById('slK').addEventListener('input', (e) => {
+    scalarK = +e.target.value;
+    document.getElementById('valK').textContent = scalarK;
+  });
+  document.getElementById('btnStepK').addEventListener('click', () => {
+    scalarK = (scalarK % bestOrd) + 1;
+    document.getElementById('slK').value = Math.min(36, scalarK);
+    document.getElementById('valK').textContent = scalarK;
+  });
+  const btnAuto = document.getElementById('btnAutoK');
+  btnAuto.addEventListener('click', () => { autoOrbit = !autoOrbit; btnAuto.classList.toggle('active', autoOrbit); });
+
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

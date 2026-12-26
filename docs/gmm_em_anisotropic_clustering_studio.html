@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Multivariate GMM Expectation-Maximization Studio (Act 1,161)</title>
+<style>
+  :root { --bg: #0b0f17; --panel: #131a26; --border: #25334a; --accent: #38bdf8; --gold: #f59e0b; --ink: #e8f1fb; --muted: #8ea4c2; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--ink); padding: 16px; }
+  header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px; }
+  h1 { margin: 0; font-size: 1.35rem; color: var(--accent); }
+  .sub { color: var(--muted); font-size: 0.85rem; }
+  .grid { display: grid; grid-template-columns: 1.45fr 1fr; gap: 14px; }
+  @media (max-width: 920px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  canvas { width: 100%; height: auto; display: block; border-radius: 8px; background: #070b11; }
+  .ctrls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; align-items: center; }
+  button, select { background: #1a2538; color: var(--ink); border: 1px solid var(--border); padding: 7px 12px; border-radius: 7px; cursor: pointer; font-weight: 600; font-size: 0.84rem; }
+  button:hover { border-color: var(--accent); color: var(--accent); }
+  button.primary { background: linear-gradient(135deg, #0284c7, #0369a1); border: none; color: #fff; }
+  .stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 10px; }
+  .sbox { background: #0c121c; border: 1px solid #1e2d45; border-radius: 8px; padding: 8px; }
+  .slbl { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; }
+  .sval { font-size: 1rem; font-weight: 700; color: var(--gold); margin-top: 2px; font-family: monospace; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Multivariate GMM Expectation-Maximization Studio (Act 1,161)</h1>
+    <div class="sub">Full-covariance EM ellipses vs Spherical K-Means · Watch Jensen's inequality drive strictly monotonic log-likelihood climb</div>
+  </div>
+  <div class="ctrls" style="margin:0;">
+    <select id="selPreset">
+      <option value="pancakes">Parallel Anisotropic Pancakes (12:1)</option>
+      <option value="ellipses">3 Overlapping Tilted Ellipses</option>
+      <option value="cross">Intersecting X-Cross Clusters</option>
+    </select>
+    <button class="primary" id="btnStep">Step 1 EM Iter</button>
+    <button id="btnRun">Auto-Converge</button>
+    <button id="btnReset">New Sample</button>
+  </div>
+</header>
+
+<div class="grid">
+  <div class="card">
+    <canvas id="plotCanvas" width="600" height="440"></canvas>
+    <div class="ctrls">
+      <button id="btnToggleKM">Overlay: EM-GMM Ellipses</button>
+      <span style="font-size:0.82rem;color:var(--muted);">Click canvas to add a custom data point and re-fit!</span>
+    </div>
+  </div>
+  <div class="card">
+    <div style="font-weight:700;color:var(--accent);margin-bottom:8px;">Monotonic Log-Likelihood L(θ) History</div>
+    <canvas id="llCanvas" width="380" height="260"></canvas>
+    <div class="stats">
+      <div class="sbox"><div class="slbl">EM Iteration</div><div class="sval" id="stIter">0</div></div>
+      <div class="sbox"><div class="slbl">Log-Likelihood</div><div class="sval" id="stLL">0.0</div></div>
+      <div class="sbox"><div class="slbl">EM-GMM Accuracy</div><div class="sval" id="stAccGmm">—</div></div>
+      <div class="sbox"><div class="slbl">K-Means Accuracy</div><div class="sval" id="stAccKm">—</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const COLORS = ["#f43f5e", "#38bdf8", "#34d399"];
+let pts = [], trueLabels = [];
+let weights = [], means = [], covs = [], resp = [];
+let llHist = [], iterCount = 0, showKMeans = false, kmLabels = [], autoTimer = null;
+
+function randn() {
+  let u = 0, v = 0;
+  while (u === 0) u = Math.random();
+  while (v === 0) v = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+}
+
+function sampleCluster(mx, my, sx, sy, deg, n) {
+  const rad = deg * Math.PI / 180;
+  const c = Math.cos(rad), s = Math.sin(rad);
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const a = randn() * sx, b = randn() * sy;
+    out.push([mx + c * a - s * b, my + s * a + c * b]);
+  }
+  return out;
+}
+
+function generateData() {
+  if (autoTimer) { clearInterval(autoTimer); autoTimer = null; }
+  pts = []; trueLabels = [];
+  const mode = document.getElementById("selPreset").value;
+  let groups = [];
+  if (mode === "pancakes") {
+    const rad = 28 * Math.PI / 180;
+    const ox = -Math.sin(rad) * 1.4, oy = Math.cos(rad) * 1.4;
+    groups = [
+      sampleCluster(-ox, -oy, 2.7, 0.25, 28, 120),
+      sampleCluster(0, 0, 2.7, 0.25, 28, 120),
+      sampleCluster(ox, oy, 2.7, 0.25, 28, 120)
+    ];
+  } else if (mode === "ellipses") {
+    groups = [
+      sampleCluster(-2.2, -1.2, 1.5, 0.55, 35, 130),
+      sampleCluster(2.2, 0.8, 0.65, 1.4, -20, 120),
+      sampleCluster(-0.4, 2.2, 1.3, 0.45, -10, 110)
+    ];
+  } else {
+    groups = [
+      sampleCluster(0, 0, 2.6, 0.30, 42, 130),
+      sampleCluster(0, 0, 2.6, 0.30, -42, 130),
+      sampleCluster(0, 2.5, 0.85, 0.45, 0, 100)
+    ];
+  }
+  groups.forEach((g, idx) => g.forEach(p => { pts.push(p); trueLabels.push(idx); }));
+
+  // Init GMM with spread means and isotropic covs
+  weights = [1/3, 1/3, 1/3];
+  means = [pts[5].slice(), pts[Math.floor(pts.length/2)].slice(), pts[pts.length-6].slice()];
+  covs = [ [[3,0],[0,3]], [[3,0],[0,3]], [[3,0],[0,3]] ];
+  resp = pts.map(() => [1/3, 1/3, 1/3]);
+  llHist = []; iterCount = 0;
+
+  // Run K-Means baseline
+  let kmC = means.map(m => m.slice());
+  kmLabels = new Array(pts.length).fill(0);
+  for (let it = 0; it < 40; it++) {
+    for (let i = 0; i < pts.length; i++) {
+      let best = 0, bd = 1e18;
+      for (let k = 0; k < 3; k++) {
+        const d = (pts[i][0]-kmC[k][0])**2 + (pts[i][1]-kmC[k][1])**2;
+        if (d < bd) { bd = d; best = k; }
+      }
+      kmLabels[i] = best;
+    }
+    for (let k = 0; k < 3; k++) {
+      let sx = 0, sy = 0, cnt = 0;
+      for (let i = 0; i < pts.length; i++) if (kmLabels[i] === k) { sx += pts[i][0]; sy += pts[i][1]; cnt++; }
+      if (cnt > 0) kmC[k] = [sx/cnt, sy/cnt];
+    }
+  }
+  stepEM();
+}
+
+function logPdf2D(x, y, m, c) {
+  const det = c[0][0]*c[1][1] - c[0][1]*c[1][0];
+  const inv00 = c[1][1]/det, inv11 = c[0][0]/det, inv01 = -c[0][1]/det;
+  const dx = x - m[0], dy = y - m[1];
+  const q = dx*dx*inv00 + 2*dx*dy*inv01 + dy*dy*inv11;
+  return -0.5 * (2*Math.log(2*Math.PI) + Math.log(Math.max(det, 1e-12)) + q);
+}
+
+function stepEM() {
+  const N = pts.length;
+  let ll = 0;
+  for (let i = 0; i < N; i++) {
+    const lps = [0,1,2].map(k => Math.log(weights[k] + 1e-12) + logPdf2D(pts[i][0], pts[i][1], means[k], covs[k]));
+    const mx = Math.max(...lps);
+    const exps = lps.map(v => Math.exp(v - mx));
+    const sumE = exps[0] + exps[1] + exps[2];
+    ll += mx + Math.log(sumE);
+    resp[i] = [exps[0]/sumE, exps[1]/sumE, exps[2]/sumE];
+  }
+  llHist.push(ll);
+  iterCount++;
+
+  for (let k = 0; k < 3; k++) {
+    let nk = 0, mx = 0, my = 0;
+    for (let i = 0; i < N; i++) { nk += resp[i][k]; mx += resp[i][k]*pts[i][0]; my += resp[i][k]*pts[i][1]; }
+    weights[k] = nk / N;
+    means[k] = [mx / nk, my / nk];
+    let c00 = 1e-3, c01 = 0, c11 = 1e-3;
+    for (let i = 0; i < N; i++) {
+      const dx = pts[i][0] - means[k][0], dy = pts[i][1] - means[k][1], r = resp[i][k];
+      c00 += r*dx*dx; c01 += r*dx*dy; c11 += r*dy*dy;
+    }
+    covs[k] = [[c00/nk, c01/nk], [c01/nk, c11/nk]];
+  }
+  draw();
+}
+
+function bestAcc(pred) {
+  const perms = [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+  let best = 0;
+  for (const pm of perms) {
+    let ok = 0;
+    for (let i = 0; i < pred.length; i++) if (pm[pred[i]] === trueLabels[i]) ok++;
+    if (ok / pred.length > best) best = ok / pred.length;
+  }
+  return best;
+}
+
+function draw() {
+  const canvas = document.getElementById("plotCanvas");
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  const toX = x => canvas.width * 0.5 + x * 46;
+  const toY = y => canvas.height * 0.5 - y * 46;
+
+  // Grid
+  ctx.strokeStyle = "#162030"; ctx.lineWidth = 1;
+  for (let g = -6; g <= 6; g++) {
+    ctx.beginPath(); ctx.moveTo(toX(g), 0); ctx.lineTo(toX(g), canvas.height); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, toY(g)); ctx.lineTo(canvas.width, toY(g)); ctx.stroke();
+  }
+
+  // Points
+  const gmmPred = resp.map(r => r[0] >= r[1] && r[0] >= r[2] ? 0 : (r[1] >= r[2] ? 1 : 2));
+  const activeLabels = showKMeans ? kmLabels : gmmPred;
+  for (let i = 0; i < pts.length; i++) {
+    ctx.fillStyle = COLORS[activeLabels[i]];
+    ctx.globalAlpha = 0.82;
+    ctx.beginPath();
+    ctx.arc(toX(pts[i][0]), toY(pts[i][1]), 3.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1.0;
+
+  // Draw 2-sigma covariance ellipses for GMM
+  if (!showKMeans) {
+    for (let k = 0; k < 3; k++) {
+      const a = covs[k][0][0], b = covs[k][0][1], d = covs[k][1][1];
+      const tr = a + d, det = a*d - b*b;
+      const disc = Math.sqrt(Math.max(0, tr*tr/4 - det));
+      const l1 = Math.max(1e-4, tr/2 + disc), l2 = Math.max(1e-4, tr/2 - disc);
+      const ang = 0.5 * Math.atan2(2*b, a - d);
+      ctx.save();
+      ctx.translate(toX(means[k][0]), toY(means[k][1]));
+      ctx.rotate(-ang);
+      ctx.strokeStyle = COLORS[k];
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 2*Math.sqrt(l1)*46, 2*Math.sqrt(l2)*46, 0, 0, Math.PI*2);
+      ctx.stroke();
+      ctx.fillStyle = "#fff";
+      ctx.beginPath(); ctx.arc(0, 0, 4.5, 0, Math.PI*2); ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // Draw LL curve
+  const lc = document.getElementById("llCanvas");
+  const lctx = lc.getContext("2d");
+  lctx.clearRect(0, 0, lc.width, lc.height);
+  if (llHist.length > 0) {
+    const mn = Math.min(...llHist), mx = Math.max(...llHist);
+    const span = Math.max(1e-3, mx - mn);
+    lctx.strokeStyle = "#38bdf8"; lctx.lineWidth = 2.5;
+    lctx.beginPath();
+    llHist.forEach((v, i) => {
+      const px = 22 + (i / Math.max(1, llHist.length - 1)) * (lc.width - 40);
+      const py = lc.height - 22 - ((v - mn) / span) * (lc.height - 44);
+      if (i === 0) lctx.moveTo(px, py); else lctx.lineTo(px, py);
+    });
+    lctx.stroke();
+  }
+
+  document.getElementById("stIter").textContent = String(iterCount);
+  document.getElementById("stLL").textContent = llHist.length ? llHist[llHist.length-1].toFixed(1) : "0.0";
+  document.getElementById("stAccGmm").textContent = (100 * bestAcc(gmmPred)).toFixed(1) + "%";
+  document.getElementById("stAccKm").textContent = (100 * bestAcc(kmLabels)).toFixed(1) + "%";
+}
+
+document.getElementById("btnStep").addEventListener("click", stepEM);
+document.getElementById("btnReset").addEventListener("click", generateData);
+document.getElementById("selPreset").addEventListener("change", generateData);
+document.getElementById("btnToggleKM").addEventListener("click", (ev) => {
+  showKMeans = !showKMeans;
+  ev.currentTarget.textContent = showKMeans ? "Overlay: Spherical K-Means" : "Overlay: EM-GMM Ellipses";
+  draw();
+});
+document.getElementById("btnRun").addEventListener("click", () => {
+  if (autoTimer) return;
+  let steps = 0;
+  autoTimer = setInterval(() => {
+    stepEM(); steps++;
+    const n = llHist.length;
+    if (steps >= 45 || (n >= 2 && Math.abs(llHist[n-1] - llHist[n-2]) < 1e-3)) {
+      clearInterval(autoTimer); autoTimer = null;
+    }
+  }, 80);
+});
+document.getElementById("plotCanvas").addEventListener("click", (ev) => {
+  const r = ev.currentTarget.getBoundingClientRect();
+  const cx = ((ev.clientX - r.left) * (600 / r.width) - 300) / 46;
+  const cy = (220 - (ev.clientY - r.top) * (440 / r.height)) / 46;
+  pts.push([cx, cy]); trueLabels.push(0); kmLabels.push(0); resp.push([1/3,1/3,1/3]);
+  stepEM();
+});
+
+generateData();
+</script>
+</body>
+</html>
