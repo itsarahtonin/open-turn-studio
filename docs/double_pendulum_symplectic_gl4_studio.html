@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Act 2,830 - Symplectic GL4 vs RK4 Double Pendulum Studio</title>
+<style>
+  :root {
+    --bg: #0b101d; --panel: #131c31; --border: #253355;
+    --text: #e6eefc; --muted: #8ea1c4; --gold: #f5b942;
+    --teal: #34d399; --coral: #fb7185; --sky: #38bdf8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; padding: 18px; }
+  .wrap { max-width: 1180px; margin: 0 auto; }
+  header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 12px; margin-bottom: 16px; }
+  h1 { font-size: 1.35rem; color: var(--gold); letter-spacing: 0.02em; }
+  .sub { font-size: 0.86rem; color: var(--muted); }
+  .controls { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; margin-bottom: 16px; }
+  .ctrl { display: flex; flex-direction: column; gap: 4px; font-size: 0.8rem; color: var(--muted); }
+  .ctrl span { color: var(--text); font-weight: 600; }
+  input[type=range] { width: 140px; accent-color: var(--gold); }
+  button { background: #1e2d4d; color: var(--text); border: 1px solid var(--border); border-radius: 7px; padding: 7px 14px; font-size: 0.83rem; cursor: pointer; font-weight: 600; }
+  button:hover { border-color: var(--gold); color: var(--gold); }
+  button.primary { background: #263d66; border-color: var(--teal); color: var(--teal); }
+  .grid { display: grid; grid-template-columns: 1.15fr 1fr; gap: 16px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  .card h2 { font-size: 0.92rem; color: var(--sky); margin-bottom: 10px; display: flex; justify-content: space-between; }
+  canvas { width: 100%; display: block; background: #070b14; border-radius: 8px; border: 1px solid #1a2642; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 14px; }
+  @media (max-width: 720px) { .stats { grid-template-columns: repeat(2, 1fr); } }
+  .stat { background: var(--panel); border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; }
+  .stat .k { font-size: 0.74rem; color: var(--muted); }
+  .stat .v { font-size: 1.05rem; font-weight: 700; margin-top: 3px; font-family: ui-monospace, monospace; }
+  .legend { display: flex; gap: 14px; font-size: 0.78rem; color: var(--muted); }
+  .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 2,830: Symplectic Gauss-Legendre 4th-Order vs RK4 Double Pendulum</h1>
+      <div class="sub">Century XXIX Vol. CCLXXXII | Exact Hamiltonian flow preservation (dQ ^ dP = dq ^ dp) vs non-symplectic secular energy drift</div>
+    </div>
+    <div class="legend">
+      <div><span class="dot" style="background:#34d399"></span>Symplectic GL4 (Implicit 2-Stage)</div>
+      <div><span class="dot" style="background:#fb7185"></span>Classical RK4 (Explicit)</div>
+    </div>
+  </header>
+
+  <div class="controls">
+    <div class="ctrl">Initial q1 (rad): <span id="q1Val">1.35</span><input id="q1" type="range" min="-3.0" max="3.0" step="0.05" value="1.35"></div>
+    <div class="ctrl">Initial q2 (rad): <span id="q2Val">-0.75</span><input id="q2" type="range" min="-3.0" max="3.0" step="0.05" value="-0.75"></div>
+    <div class="ctrl">Step size h: <span id="hVal">0.045</span><input id="hStep" type="range" min="0.015" max="0.09" step="0.005" value="0.045"></div>
+    <button id="btnToggle" class="primary">Pause</button>
+    <button id="btnReset">Reset</button>
+    <button id="btnRev">Reverse Time (-h)</button>
+    <button id="btnChaos">High-Energy Chaos</button>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2><span>Live Twin Pendulums (Same Initial State z0)</span><span id="timeLbl">t = 0.00 s</span></h2>
+      <canvas id="pendCanvas" width="560" height="400"></canvas>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:16px;">
+      <div class="card">
+        <h2><span>Log10 Energy Drift |H(t) - H(0)|</span><span id="ratioLbl">GL4 bounded</span></h2>
+        <canvas id="energyCanvas" width="480" height="185"></canvas>
+      </div>
+      <div class="card">
+        <h2><span>Phase Projection (q2 vs p2)</span><span id="dirLbl">Forward (+h)</span></h2>
+        <canvas id="phaseCanvas" width="480" height="185"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><div class="k">Initial Hamiltonian H(0)</div><div class="v" id="stH0" style="color:var(--gold)">0.000000</div></div>
+    <div class="stat"><div class="k">GL4 Max |dH|</div><div class="v" id="stGL" style="color:var(--teal)">0.00e+0</div></div>
+    <div class="stat"><div class="k">RK4 Max |dH|</div><div class="v" id="stRK" style="color:var(--coral)">0.00e+0</div></div>
+    <div class="stat"><div class="k">State Divergence ||z_GL - z_RK||</div><div class="v" id="stDiv" style="color:var(--sky)">0.00e+0</div></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const G = 9.81, M1 = 1.0, M2 = 1.0, L1 = 1.0, L2 = 1.0;
+  const SQ3 = Math.sqrt(3.0);
+  const A11 = 0.25, A12 = 0.25 - SQ3 / 6.0;
+  const A21 = 0.25 + SQ3 / 6.0, A22 = 0.25;
+
+  function H(z) {
+    const q1 = z[0], q2 = z[1], p1 = z[2], p2 = z[3];
+    const dq = q1 - q2, c = Math.cos(dq), s = Math.sin(dq);
+    const den = M1 + M2 * s * s;
+    const T = (M2 * p1 * p1 + (M1 + M2) * p2 * p2 - 2.0 * M2 * p1 * p2 * c) / (2.0 * M2 * den);
+    const V = -(M1 + M2) * G * Math.cos(q1) - M2 * G * Math.cos(q2);
+    return T + V;
+  }
+
+  function rhs(z) {
+    const q1 = z[0], q2 = z[1], p1 = z[2], p2 = z[3];
+    const dq = q1 - q2, c = Math.cos(dq), s = Math.sin(dq);
+    const den = M1 + M2 * s * s;
+    const dq1 = (p1 - p2 * c) / den;
+    const dq2 = ((M1 + M2) * p2 - M2 * p1 * c) / (M2 * den);
+    const h1 = (p1 * p2 * s) / den;
+    const h2 = ((M2 * p1 * p1 + (M1 + M2) * p2 * p2 - 2.0 * M2 * p1 * p2 * c) * Math.sin(2.0 * dq)) / (2.0 * den * den);
+    const dp1 = -(M1 + M2) * G * Math.sin(q1) - h1 + h2;
+    const dp2 = -M2 * G * Math.sin(q2) + h1 - h2;
+    return [dq1, dq2, dp1, dp2];
+  }
+
+  function addScaled(a, b, s) { return [a[0] + s * b[0], a[1] + s * b[1], a[2] + s * b[2], a[3] + s * b[3]]; }
+
+  function stepGL4(z, h) {
+    let k1 = rhs(z), k2 = k1.slice();
+    for (let it = 0; it < 16; it++) {
+      const z1 = [0, 1, 2, 3].map(i => z[i] + h * (A11 * k1[i] + A12 * k2[i]));
+      const z2 = [0, 1, 2, 3].map(i => z[i] + h * (A21 * k1[i] + A22 * k2[i]));
+      const nk1 = rhs(z1), nk2 = rhs(z2);
+      let diff = 0;
+      for (let i = 0; i < 4; i++) diff = Math.max(diff, Math.abs(nk1[i] - k1[i]), Math.abs(nk2[i] - k2[i]));
+      k1 = nk1; k2 = nk2;
+      if (diff < 1e-13) break;
+    }
+    return [0, 1, 2, 3].map(i => z[i] + 0.5 * h * (k1[i] + k2[i]));
+  }
+
+  function stepRK4(z, h) {
+    const k1 = rhs(z);
+    const k2 = rhs(addScaled(z, k1, 0.5 * h));
+    const k3 = rhs(addScaled(z, k2, 0.5 * h));
+    const k4 = rhs(addScaled(z, k3, h));
+    return [0, 1, 2, 3].map(i => z[i] + (h / 6.0) * (k1[i] + 2 * k2[i] + 2 * k3[i] + k4[i]));
+  }
+
+  const pendC = document.getElementById('pendCanvas').getContext('2d');
+  const enerC = document.getElementById('energyCanvas').getContext('2d');
+  const phasC = document.getElementById('phaseCanvas').getContext('2d');
+  const q1In = document.getElementById('q1');
+  const q2In = document.getElementById('q2');
+  const hIn = document.getElementById('hStep');
+
+  let zGL = [1.35, -0.75, 0.25, -0.15];
+  let zRK = zGL.slice();
+  let H0 = H(zGL), tSim = 0, dir = 1, running = true;
+  let maxGL = 0, maxRK = 0;
+  let trailGL = [], trailRK = [], eHist = [], pHistGL = [], pHistRK = [];
+
+  function resetSim(p1 = 0.25, p2 = -0.15) {
+    const q1 = parseFloat(q1In.value), q2 = parseFloat(q2In.value);
+    zGL = [q1, q2, p1, p2];
+    zRK = zGL.slice();
+    H0 = H(zGL); tSim = 0; dir = 1;
+    maxGL = 0; maxRK = 0;
+    trailGL = []; trailRK = []; eHist = []; pHistGL = []; pHistRK = [];
+    document.getElementById('dirLbl').textContent = 'Forward (+h)';
+    document.getElementById('stH0').textContent = H0.toFixed(6);
+    render();
+  }
+
+  function tipPos(z, cx, cy, sc) {
+    const x1 = cx + sc * Math.sin(z[0]), y1 = cy + sc * Math.cos(z[0]);
+    const x2 = x1 + sc * Math.sin(z[1]), y2 = y1 + sc * Math.cos(z[1]);
+    return { x1, y1, x2, y2 };
+  }
+
+  function render() {
+    // 1. Pendulums
+    pendC.fillStyle = '#070b14';
+    pendC.fillRect(0, 0, 560, 400);
+    const cx = 280, cy = 175, sc = 88;
+    const drawTrail = (tr, col) => {
+      if (tr.length < 2) return;
+      pendC.strokeStyle = col; pendC.lineWidth = 1.6;
+      pendC.beginPath();
+      tr.forEach((p, i) => i ? pendC.lineTo(p[0], p[1]) : pendC.moveTo(p[0], p[1]));
+      pendC.stroke();
+    };
+    drawTrail(trailRK, 'rgba(251,113,133,0.42)');
+    drawTrail(trailGL, 'rgba(52,211,153,0.58)');
+
+    const drawArm = (z, col, r) => {
+      const p = tipPos(z, cx, cy, sc);
+      pendC.strokeStyle = col; pendC.lineWidth = 3;
+      pendC.beginPath(); pendC.moveTo(cx, cy); pendC.lineTo(p.x1, p.y1); pendC.lineTo(p.x2, p.y2); pendC.stroke();
+      pendC.fillStyle = col;
+      pendC.beginPath(); pendC.arc(p.x1, p.y1, r, 0, 6.283); pendC.fill();
+      pendC.beginPath(); pendC.arc(p.x2, p.y2, r + 1.5, 0, 6.283); pendC.fill();
+    };
+    drawArm(zRK, '#fb7185', 5.5);
+    drawArm(zGL, '#34d399', 6);
+    pendC.fillStyle = '#f5b942';
+    pendC.beginPath(); pendC.arc(cx, cy, 4.5, 0, 6.283); pendC.fill();
+
+    // 2. Energy Drift Log Plot
+    enerC.fillStyle = '#070b14'; enerC.fillRect(0, 0, 480, 185);
+    enerC.strokeStyle = '#1e2c4a'; enerC.lineWidth = 1;
+    for (let g = -10; g <= 0; g += 2) {
+      const y = 165 - ((g + 10) / 10) * 145;
+      enerC.beginPath(); enerC.moveTo(36, y); enerC.lineTo(470, y); enerC.stroke();
+      enerC.fillStyle = '#6f85ad'; enerC.font = '10px monospace';
+      enerC.fillText('1e' + g, 4, y + 3);
+    }
+    const plotE = (idx, col) => {
+      if (eHist.length < 2) return;
+      enerC.strokeStyle = col; enerC.lineWidth = 2;
+      enerC.beginPath();
+      eHist.forEach((pt, i) => {
+        const x = 36 + (i / Math.max(1, eHist.length - 1)) * 432;
+        const lv = Math.max(-10, Math.min(0, Math.log10(Math.max(1e-12, pt[idx]))));
+        const y = 165 - ((lv + 10) / 10) * 145;
+        i ? enerC.lineTo(x, y) : enerC.moveTo(x, y);
+      });
+      enerC.stroke();
+    };
+    plotE(1, '#fb7185');
+    plotE(0, '#34d399');
+
+    // 3. Phase Projection (q2 mod 2pi vs p2)
+    phasC.fillStyle = '#070b14'; phasC.fillRect(0, 0, 480, 185);
+    phasC.strokeStyle = '#1e2c4a';
+    phasC.beginPath(); phasC.moveTo(240, 8); phasC.lineTo(240, 177); phasC.moveTo(12, 92); phasC.lineTo(468, 92); phasC.stroke();
+    const wrap = a => ((a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI;
+    const drawPhase = (arr, col) => {
+      phasC.fillStyle = col;
+      arr.forEach(pt => {
+        const x = 240 + (wrap(pt[0]) / Math.PI) * 215;
+        const y = 92 - Math.max(-1, Math.min(1, pt[1] / 6.0)) * 78;
+        phasC.fillRect(x, y, 2, 2);
+      });
+    };
+    drawPhase(pHistRK, 'rgba(251,113,133,0.65)');
+    drawPhase(pHistGL, 'rgba(52,211,153,0.85)');
+
+    // Stats
+    const div = Math.hypot(zGL[0] - zRK[0], zGL[1] - zRK[1], zGL[2] - zRK[2], zGL[3] - zRK[3]);
+    document.getElementById('timeLbl').textContent = 't = ' + tSim.toFixed(2) + ' s';
+    document.getElementById('stGL').textContent = maxGL.toExponential(2);
+    document.getElementById('stRK').textContent = maxRK.toExponential(2);
+    document.getElementById('stDiv').textContent = div.toExponential(2);
+    const ratio = maxGL > 1e-14 ? (maxRK / maxGL).toFixed(1) + 'x sharper' : 'exact';
+    document.getElementById('ratioLbl').textContent = 'GL4 ' + ratio;
+  }
+
+  function tick() {
+    if (running) {
+      const h = parseFloat(hIn.value) * dir;
+      for (let s = 0; s < 2; s++) {
+        zGL = stepGL4(zGL, h);
+        zRK = stepRK4(zRK, h);
+        tSim += h;
+        const dGL = Math.abs(H(zGL) - H0);
+        const dRK = Math.abs(H(zRK) - H0);
+        maxGL = Math.max(maxGL, dGL);
+        maxRK = Math.max(maxRK, dRK);
+        eHist.push([dGL, dRK]);
+        if (eHist.length > 420) eHist.shift();
+        pHistGL.push([zGL[1], zGL[3]]);
+        pHistRK.push([zRK[1], zRK[3]]);
+        if (pHistGL.length > 500) { pHistGL.shift(); pHistRK.shift(); }
+      }
+      const pG = tipPos(zGL, 280, 175, 88), pR = tipPos(zRK, 280, 175, 88);
+      trailGL.push([pG.x2, pG.y2]); trailRK.push([pR.x2, pR.y2]);
+      if (trailGL.length > 160) { trailGL.shift(); trailRK.shift(); }
+      render();
+    }
+    requestAnimationFrame(tick);
+  }
+
+  q1In.oninput = () => { document.getElementById('q1Val').textContent = q1In.value; resetSim(); };
+  q2In.oninput = () => { document.getElementById('q2Val').textContent = q2In.value; resetSim(); };
+  hIn.oninput = () => { document.getElementById('hVal').textContent = hIn.value; };
+  document.getElementById('btnToggle').onclick = e => { running = !running; e.target.textContent = running ? 'Pause' : 'Resume'; };
+  document.getElementById('btnReset').onclick = () => resetSim();
+  document.getElementById('btnRev').onclick = () => {
+    dir = -dir;
+    document.getElementById('dirLbl').textContent = dir > 0 ? 'Forward (+h)' : 'Reversed (-h)';
+  };
+  document.getElementById('btnChaos').onclick = () => {
+    q1In.value = '2.45'; q2In.value = '-2.10';
+    document.getElementById('q1Val').textContent = '2.45';
+    document.getElementById('q2Val').textContent = '-2.10';
+    resetSim(0.8, -0.6);
+  };
+
+  resetSim();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Act 2,820 | Barycentric Lagrange &amp; Runge vs Chebyshev Studio</title>
+<style>
+  :root {
+    --bg:#090d16; --panel:#121b2b; --border:#253754;
+    --text:#e8f0fc; --muted:#90a4c7;
+    --true:#38bdf8; --eq:#fb7185; --cheb:#34d399; --gold:#fbbf24;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:18px; font-family:system-ui,-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--text); }
+  .wrap { max-width:1100px; margin:0 auto; }
+  h1 { margin:0 0 6px; font-size:1.42rem; color:var(--gold); }
+  .sub { color:var(--muted); font-size:0.9rem; margin-bottom:14px; }
+  .grid { display:grid; grid-template-columns:1fr 310px; gap:14px; }
+  @media (max-width:900px) { .grid { grid-template-columns:1fr; } }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px; }
+  canvas { width:100%; display:block; border-radius:8px; background:#060a12; border:1px solid #1e2d47; }
+  .ctrl { margin-bottom:12px; }
+  .ctrl label { display:flex; justify-content:space-between; font-size:0.85rem; color:var(--muted); margin-bottom:4px; }
+  .ctrl strong { color:var(--text); }
+  input[type=range] { width:100%; accent-color:var(--cheb); }
+  .btn-row { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
+  button { background:#1b2a44; color:var(--text); border:1px solid #354f7a; border-radius:8px; padding:6px 10px; cursor:pointer; font-size:0.80rem; font-weight:600; }
+  button.active { background:#134e4a; border-color:var(--cheb); color:#ccfbf1; }
+  .kpis { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }
+  .kpi { background:#0b1220; border:1px solid #1f304d; border-radius:8px; padding:8px 10px; }
+  .kpi .lbl { font-size:0.70rem; color:var(--muted); text-transform:uppercase; }
+  .kpi .val { font-size:0.98rem; font-weight:700; margin-top:2px; font-variant-numeric:tabular-nums; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act 2,820: Barycentric Lagrange &amp; Runge Phenomenon vs Chebyshev Nodes Studio</h1>
+  <div class="sub">Watch Equispaced Polynomial Interpolation Explode Near x = +/-1 While Chebyshev-Lobatto Nodes Collapse Exponentially Along the Bernstein Ellipse.</div>
+  <div class="grid">
+    <div class="card">
+      <canvas id="fnCanvas" width="720" height="430"></canvas>
+      <div style="margin-top:8px;font-size:0.82rem;color:var(--muted);">
+        Blue dashed = exact function f(x) | Rose = Equispaced degree-N interpolant (Runge instability) | Emerald = Chebyshev-Lobatto degree-N interpolant.
+      </div>
+    </div>
+    <div class="card">
+      <div class="btn-row">
+        <button class="fnBtn active" data-f="runge">Runge 1/(1+25x^2)</button>
+        <button class="fnBtn" data-f="abs">|x| (Non-Smooth)</button>
+        <button class="fnBtn" data-f="step">tanh(8x)</button>
+        <button class="fnBtn" data-f="osc">cos(6x)e^(-x^2)</button>
+      </div>
+      <div class="ctrl">
+        <label><span>Polynomial Degree N</span><strong id="nVal">14</strong></label>
+        <input id="nSlider" type="range" min="4" max="36" step="2" value="14">
+      </div>
+      <div class="btn-row">
+        <button id="eqBtn" class="active">Equispaced: ON</button>
+        <button id="chBtn" class="active">Chebyshev: ON</button>
+      </div>
+      <div class="kpis">
+        <div class="kpi"><div class="lbl">Equispaced Max Err</div><div class="val" id="kEq" style="color:var(--eq)">-</div></div>
+        <div class="kpi"><div class="lbl">Chebyshev Max Err</div><div class="val" id="kCh" style="color:var(--cheb)">-</div></div>
+        <div class="kpi"><div class="lbl">Lebesgue (Equi)</div><div class="val" id="kLeq" style="color:var(--eq)">-</div></div>
+        <div class="kpi"><div class="lbl">Lebesgue (Cheb)</div><div class="val" id="kLch" style="color:var(--cheb)">-</div></div>
+        <div class="kpi" style="grid-column:1 / span 2"><div class="lbl">Chebyshev Accuracy Advantage</div><div class="val" id="kGain" style="color:var(--gold)">-</div></div>
+      </div>
+      <div style="margin-top:12px;font-size:0.79rem;line-height:1.45;color:var(--muted);">
+        The Lebesgue constant Lambda_N bounds worst-case interpolation amplification. For equispaced nodes, Lambda_N grows exponentially as 2^N / (e N ln N); for Chebyshev-Lobatto nodes x_j = cos(j pi / N), it grows only logarithmically as (2/pi) ln(N) + 1.
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function() {
+  let fnKey = "runge";
+  let showEq = true, showCh = true;
+
+  const FNS = {
+    runge: x => 1.0 / (1.0 + 25.0 * x * x),
+    abs: x => Math.abs(x),
+    step: x => Math.tanh(8.0 * x),
+    osc: x => Math.cos(6.0 * x) * Math.exp(-x * x)
+  };
+
+  function baryWeights(xs) {
+    const n = xs.length, w = new Array(n).fill(1);
+    for (let j = 0; j < n; j++) {
+      let p = 1;
+      for (let k = 0; k < n; k++) if (k !== j) p *= (xs[j] - xs[k]);
+      w[j] = 1.0 / p;
+    }
+    return w;
+  }
+  function chebWeights(N) {
+    const w = new Array(N + 1);
+    for (let j = 0; j <= N; j++) {
+      w[j] = (j % 2 === 0 ? 1 : -1) * (j === 0 || j === N ? 0.5 : 1.0);
+    }
+    return w;
+  }
+  function baryEval(xs, ys, w, x) {
+    let num = 0, den = 0;
+    for (let j = 0; j < xs.length; j++) {
+      const d = x - xs[j];
+      if (Math.abs(d) < 1e-14) return ys[j];
+      const t = w[j] / d;
+      num += t * ys[j]; den += t;
+    }
+    return num / den;
+  }
+  function lebesgueAt(xs, w, x) {
+    let num = 0, den = 0;
+    for (let j = 0; j < xs.length; j++) {
+      const d = x - xs[j];
+      if (Math.abs(d) < 1e-14) return 1.0;
+      const t = w[j] / d;
+      num += Math.abs(t); den += t;
+    }
+    return num / Math.abs(den);
+  }
+
+  function render() {
+    const N = parseInt(document.getElementById("nSlider").value, 10);
+    document.getElementById("nVal").textContent = String(N);
+    const fn = FNS[fnKey];
+
+    const xEq = Array.from({length: N + 1}, (_, j) => -1 + 2 * j / N);
+    const yEq = xEq.map(fn);
+    const wEq = baryWeights(xEq);
+
+    const xCh = Array.from({length: N + 1}, (_, j) => Math.cos(Math.PI * j / N));
+    const yCh = xCh.map(fn);
+    const wCh = chebWeights(N);
+
+    const M = 420;
+    let errEq = 0, errCh = 0, lEq = 0, lCh = 0;
+    const grid = [];
+    for (let i = 0; i <= M; i++) {
+      const x = -1 + 2 * i / M;
+      const yt = fn(x);
+      const ye = baryEval(xEq, yEq, wEq, x);
+      const yc = baryEval(xCh, yCh, wCh, x);
+      errEq = Math.max(errEq, Math.abs(ye - yt));
+      errCh = Math.max(errCh, Math.abs(yc - yt));
+      lEq = Math.max(lEq, lebesgueAt(xEq, wEq, x));
+      lCh = Math.max(lCh, lebesgueAt(xCh, wCh, x));
+      grid.push({x, yt, ye, yc});
+    }
+
+    document.getElementById("kEq").textContent = errEq > 100 ? errEq.toExponential(2) : errEq.toPrecision(3);
+    document.getElementById("kCh").textContent = errCh < 1e-3 ? errCh.toExponential(2) : errCh.toPrecision(3);
+    document.getElementById("kLeq").textContent = lEq > 1e4 ? lEq.toExponential(2) : lEq.toFixed(2);
+    document.getElementById("kLch").textContent = lCh.toFixed(3);
+    document.getElementById("kGain").textContent = (errEq / Math.max(1e-16, errCh)).toExponential(2) + "x tighter";
+
+    const c = document.getElementById("fnCanvas");
+    const ctx = c.getContext("2d");
+    const W = c.width, H = c.height, pad = 38;
+    ctx.clearRect(0, 0, W, H);
+    const toX = x => pad + ((x + 1) / 2) * (W - 2 * pad);
+    const yMin = -1.35, yMax = 1.65;
+    const toY = y => pad + ((yMax - Math.max(-2.5, Math.min(2.8, y))) / (yMax - yMin)) * (H - 2 * pad);
+
+    // Axes
+    ctx.strokeStyle = "#1c2b46"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(pad, toY(0)); ctx.lineTo(W - pad, toY(0)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(toX(0), pad); ctx.lineTo(toX(0), H - pad); ctx.stroke();
+
+    function drawCurve(prop, col, width, dash) {
+      ctx.save();
+      ctx.strokeStyle = col; ctx.lineWidth = width;
+      if (dash) ctx.setLineDash(dash);
+      ctx.beginPath();
+      grid.forEach((g, idx) => {
+        const px = toX(g.x), py = toY(g[prop]);
+        if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (showEq) drawCurve("ye", "#fb7185", 2.0, null);
+    if (showCh) drawCurve("yc", "#34d399", 2.5, null);
+    drawCurve("yt", "#38bdf8", 2.2, [6, 4]);
+
+    // Nodes
+    if (showCh) {
+      ctx.fillStyle = "#34d399";
+      for (let j = 0; j <= N; j++) {
+        ctx.beginPath(); ctx.arc(toX(xCh[j]), toY(yCh[j]), 3.0, 0, 2 * Math.PI); ctx.fill();
+      }
+    }
+    if (showEq) {
+      ctx.fillStyle = "#fb7185";
+      for (let j = 0; j <= N; j++) {
+        ctx.beginPath(); ctx.arc(toX(xEq[j]), toY(yEq[j]), 2.6, 0, 2 * Math.PI); ctx.fill();
+      }
+    }
+  }
+
+  document.getElementById("nSlider").addEventListener("input", render);
+  document.querySelectorAll(".fnBtn").forEach(btn => {
+    btn.addEventListener("click", function() {
+      fnKey = this.dataset.f;
+      document.querySelectorAll(".fnBtn").forEach(b => b.classList.remove("active"));
+      this.classList.add("active");
+      render();
+    });
+  });
+  document.getElementById("eqBtn").addEventListener("click", function() {
+    showEq = !showEq; this.classList.toggle("active", showEq); this.textContent = "Equispaced: " + (showEq ? "ON" : "OFF"); render();
+  });
+  document.getElementById("chBtn").addEventListener("click", function() {
+    showCh = !showCh; this.classList.toggle("active", showCh); this.textContent = "Chebyshev: " + (showCh ? "ON" : "OFF"); render();
+  });
+  render();
+})();
+</script>
+</body>
+</html>
