@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Act 2,270 - 2D Navier-Stokes Lid-Driven Cavity Vortex Studio</title>
+<style>
+  :root {
+    --bg:#09101d; --panel:#111d31; --border:#243e63; --text:#e6f0ff;
+    --muted:#8fa9cc; --cyan:#38bdf8; --emerald:#34d399; --amber:#f59e0b; --coral:#fb7185;
+  }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; padding:14px; font-family:'Segoe UI',system-ui,sans-serif;
+    background:radial-gradient(circle at top,#132441 0%,#09101d 70%); color:var(--text);
+  }
+  .wrap { max-width:1100px; margin:0 auto; display:flex; flex-direction:column; gap:12px; }
+  .head {
+    background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:12px 16px;
+    display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px;
+  }
+  h1 { margin:0; font-size:1.2rem; }
+  .sub { font-size:0.82rem; color:var(--muted); margin-top:2px; }
+  .ctrl { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  button, select {
+    background:#172d4c; color:var(--text); border:1px solid var(--border);
+    padding:7px 12px; border-radius:8px; cursor:pointer; font-weight:600; font-size:0.83rem;
+  }
+  button.primary { background:#0284c7; border-color:#38bdf8; color:#fff; }
+  .main { display:grid; grid-template-columns:1.15fr 1fr; gap:12px; }
+  @media (max-width:900px) { .main { grid-template-columns:1fr; } }
+  .card {
+    background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:12px;
+    display:flex; flex-direction:column; gap:10px;
+  }
+  canvas { width:100%; border-radius:10px; background:#070e18; border:1px solid #203756; display:block; }
+  .sl label { display:flex; justify-content:space-between; font-size:0.8rem; color:var(--muted); margin-bottom:4px; }
+  .sl label b { color:var(--text); }
+  input[type=range] { width:100%; accent-color:#38bdf8; }
+  .stats { display:grid; grid-template-columns:repeat(2,1fr); gap:8px; }
+  .st { background:#0d1829; border:1px solid #203652; border-radius:8px; padding:8px 10px; }
+  .st .lbl { font-size:0.72rem; color:var(--muted); }
+  .st .val { font-size:0.98rem; font-weight:700; font-family:Consolas,monospace; margin-top:2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <div>
+      <h1>Act 2,270 | 2D Incompressible Navier-Stokes Lid-Driven Cavity Studio</h1>
+      <div class="sub">Real-Time Streamfunction-Vorticity (psi-omega) Solver with Thom Wall BCs, Lagrangian Dye Tracers, & Ghia-Ghia-Shin Centerline Profile</div>
+    </div>
+    <div class="ctrl">
+      <select id="selView">
+        <option value="psi" selected>Streamfunction (psi)</option>
+        <option value="vort">Vorticity (omega)</option>
+        <option value="speed">Velocity Speed |u|</option>
+      </select>
+      <button id="btnPlay" class="primary">Pause</button>
+      <button id="btnReset">Reset Cavity</button>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="card">
+      <canvas id="cavCv" width="520" height="520"></canvas>
+    </div>
+    <div class="card">
+      <div class="sl">
+        <label><span>Reynolds Number Re (Lid Speed U = 1.0)</span><b id="vRe">100</b></label>
+        <input type="range" id="rRe" min="10" max="400" step="10" value="100">
+      </div>
+      <div class="sl">
+        <label><span>Tracer Particles</span><b id="vPart">260</b></label>
+        <input type="range" id="rPart" min="60" max="500" step="20" value="260">
+      </div>
+      <div class="stats">
+        <div class="st"><div class="lbl">Time Steps</div><div class="val" id="mStep" style="color:#38bdf8">0</div></div>
+        <div class="st"><div class="lbl">Vortex Min psi</div><div class="val" id="mPsi" style="color:#34d399">0.0000</div></div>
+        <div class="st"><div class="lbl">Vortex Core (x, y)</div><div class="val" id="mCore" style="color:#f59e0b">(0.50, 0.50)</div></div>
+        <div class="st"><div class="lbl">Centerline Backflow u_min</div><div class="val" id="mUmin" style="color:#fb7185">0.0000</div></div>
+      </div>
+      <div style="font-size:0.8rem;color:var(--cyan);font-weight:700;">Vertical Centerline Velocity Profile u(0.5, y) vs Ghia (1982) Re=100:</div>
+      <canvas id="profCv" width="440" height="245"></canvas>
+      <div style="font-size:0.75rem;color:var(--muted);line-height:1.45;">
+        Top lid moves right at U = 1.0; left, right, and bottom walls are no-slip (psi = 0). Because u = d(psi)/dy and v = -d(psi)/dx, discrete divergence du/dx + dv/dy vanishes identically to machine precision!
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const N = 27;
+  const h = 1.0 / (N - 1);
+  const h2 = h * h;
+  let Re = 100, playing = true, steps = 0;
+  let psi = [], om = [], uG = [], vG = [];
+  let parts = [];
+
+  // Ghia-Ghia-Shin (1982) Re=100 reference centerline u(0.5, y)
+  const GHIA_RE100 = [
+    [0.0, 0.0], [0.0547, -0.03717], [0.1016, -0.06434], [0.1719, -0.10150],
+    [0.2813, -0.15662], [0.4531, -0.21090], [0.5000, -0.20581], [0.6172, -0.13641],
+    [0.7344, 0.00332], [0.8516, 0.23151], [0.9531, 0.68717], [1.0, 1.0]
+  ];
+
+  function initParticles(cnt) {
+    parts = [];
+    for (let i = 0; i < cnt; i++) {
+      parts.push({ x: 0.04 + Math.random() * 0.92, y: 0.04 + Math.random() * 0.92, age: Math.random() * 140 });
+    }
+  }
+
+  function resetSim() {
+    Re = parseInt(document.getElementById("rRe").value, 10);
+    const pCnt = parseInt(document.getElementById("rPart").value, 10);
+    document.getElementById("vRe").textContent = Re;
+    document.getElementById("vPart").textContent = pCnt;
+    psi = Array.from({length:N}, () => new Float64Array(N));
+    om = Array.from({length:N}, () => new Float64Array(N));
+    uG = Array.from({length:N}, () => new Float64Array(N));
+    vG = Array.from({length:N}, () => new Float64Array(N));
+    for (let i = 0; i < N; i++) uG[N - 1][i] = 1.0;
+    steps = 0;
+    initParticles(pCnt);
+  }
+
+  function stepNS(iters) {
+    const nu = 1.0 / Re;
+    const dt = Math.min(0.0022, 0.18 * h2 / Math.max(nu, 0.004));
+    const wSor = 1.62;
+    for (let s = 0; s < iters; s++) {
+      // Thom wall vorticity BCs
+      for (let i = 0; i < N; i++) {
+        om[0][i] = -2.0 * psi[1][i] / h2;
+        om[N - 1][i] = -2.0 * (psi[N - 2][i] + h) / h2;
+      }
+      for (let j = 0; j < N; j++) {
+        om[j][0] = -2.0 * psi[j][1] / h2;
+        om[j][N - 1] = -2.0 * psi[j][N - 2] / h2;
+      }
+      // Vorticity transport (upwind advection for stability up to Re=400!)
+      const nextOm = Array.from({length:N}, (_, j) => Float64Array.from(om[j]));
+      for (let j = 1; j < N - 1; j++) {
+        for (let i = 1; i < N - 1; i++) {
+          const u = (psi[j + 1][i] - psi[j - 1][i]) / (2 * h);
+          const v = -(psi[j][i + 1] - psi[j][i - 1]) / (2 * h);
+          const dOx = u >= 0 ? (om[j][i] - om[j][i - 1]) / h : (om[j][i + 1] - om[j][i]) / h;
+          const dOy = v >= 0 ? (om[j][i] - om[j - 1][i]) / h : (om[j + 1][i] - om[j][i]) / h;
+          const lap = (om[j][i + 1] + om[j][i - 1] + om[j + 1][i] + om[j - 1][i] - 4 * om[j][i]) / h2;
+          nextOm[j][i] = om[j][i] + dt * (-u * dOx - v * dOy + nu * lap);
+        }
+      }
+      om = nextOm;
+      // SOR Poisson nabla^2 psi = -om
+      for (let k = 0; k < 10; k++) {
+        for (let j = 1; j < N - 1; j++) {
+          for (let i = 1; i < N - 1; i++) {
+            const targ = 0.25 * (psi[j][i + 1] + psi[j][i - 1] + psi[j + 1][i] + psi[j - 1][i] + h2 * om[j][i]);
+            psi[j][i] += wSor * (targ - psi[j][i]);
+          }
+        }
+      }
+      steps++;
+    }
+    for (let j = 1; j < N - 1; j++) {
+      for (let i = 1; i < N - 1; i++) {
+        uG[j][i] = (psi[j + 1][i] - psi[j - 1][i]) / (2 * h);
+        vG[j][i] = -(psi[j][i + 1] - psi[j][i - 1]) / (2 * h);
+      }
+    }
+  }
+
+  function sampleVel(x, y) {
+    const gx = Math.max(0, Math.min(N - 1.001, x / h));
+    const gy = Math.max(0, Math.min(N - 1.001, y / h));
+    const i = Math.floor(gx), j = Math.floor(gy);
+    const fx = gx - i, fy = gy - j;
+    const u = (1 - fx) * (1 - fy) * uG[j][i] + fx * (1 - fy) * uG[j][i + 1] + (1 - fx) * fy * uG[j + 1][i] + fx * fy * uG[j + 1][i + 1];
+    const v = (1 - fx) * (1 - fy) * vG[j][i] + fx * (1 - fy) * vG[j][i + 1] + (1 - fx) * fy * vG[j + 1][i] + fx * fy * vG[j + 1][i + 1];
+    return [u, v];
+  }
+
+  function advectParticles() {
+    const dtP = 0.025;
+    for (const p of parts) {
+      const [u1, v1] = sampleVel(p.x, p.y);
+      const [u2, v2] = sampleVel(p.x + 0.5 * dtP * u1, p.y + 0.5 * dtP * v1);
+      p.x += dtP * u2; p.y += dtP * v2; p.age += 1;
+      if (p.x <= 0.01 || p.x >= 0.99 || p.y <= 0.01 || p.y >= 0.99 || p.age > 240) {
+        p.x = 0.05 + Math.random() * 0.90;
+        p.y = 0.05 + Math.random() * 0.90;
+        p.age = 0;
+      }
+    }
+  }
+
+  function colorMap(val, lo, hi) {
+    const t = Math.max(0, Math.min(1, (val - lo) / (hi - lo)));
+    const r = Math.round(255 * Math.min(1, Math.max(0, 1.5 - Math.abs(4 * t - 3))));
+    const g = Math.round(255 * Math.min(1, Math.max(0, 1.5 - Math.abs(4 * t - 2))));
+    const b = Math.round(255 * Math.min(1, Math.max(0, 1.5 - Math.abs(4 * t - 1))));
+    return "rgb(" + r + "," + g + "," + b + ")";
+  }
+
+  function draw() {
+    const cv = document.getElementById("cavCv");
+    const ctx = cv.getContext("2d");
+    const W = cv.width, H = cv.height;
+    const view = document.getElementById("selView").value;
+    const cellW = W / (N - 1), cellH = H / (N - 1);
+
+    let psiMin = 0, ci = 13, cj = 13;
+    for (let j = 0; j < N; j++) {
+      for (let i = 0; i < N; i++) {
+        if (psi[j][i] < psiMin) { psiMin = psi[j][i]; ci = i; cj = j; }
+      }
+    }
+
+    // Draw scalar field cells (y=0 at bottom, y=1 at top!)
+    for (let j = 0; j < N - 1; j++) {
+      for (let i = 0; i < N - 1; i++) {
+        let val = 0;
+        if (view === "psi") val = 0.25 * (psi[j][i] + psi[j][i + 1] + psi[j + 1][i] + psi[j + 1][i + 1]);
+        else if (view === "vort") val = 0.25 * (om[j][i] + om[j][i + 1] + om[j + 1][i] + om[j + 1][i + 1]);
+        else {
+          const u = 0.25 * (uG[j][i] + uG[j][i + 1] + uG[j + 1][i] + uG[j + 1][i + 1]);
+          const v = 0.25 * (vG[j][i] + vG[j][i + 1] + vG[j + 1][i] + vG[j + 1][i + 1]);
+          val = Math.hypot(u, v);
+        }
+        ctx.fillStyle = view === "psi" ? colorMap(-val, -0.005, 0.115) : (view === "vort" ? colorMap(val, -6, 6) : colorMap(val, 0, 1.0));
+        ctx.fillRect(i * cellW, H - (j + 1) * cellH, cellW + 0.8, cellH + 0.8);
+      }
+    }
+
+    // Moving top lid arrow bar
+    ctx.fillStyle = "rgba(255,255,255,0.88)";
+    ctx.fillRect(0, 0, W, 5);
+    ctx.fillStyle = "#f8fafc"; ctx.font = "700 12px Segoe UI";
+    ctx.fillText("Moving Lid  U = 1.0  >>>", W / 2 - 75, 22);
+
+    // Tracer particles
+    ctx.fillStyle = "rgba(255,255,255,0.88)";
+    for (const p of parts) {
+      ctx.beginPath();
+      ctx.arc(p.x * W, (1 - p.y) * H, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Primary vortex core crosshair
+    const cx = ci * h * W, cy = (1 - cj * h) * H;
+    ctx.strokeStyle = "#fde047"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(cx, cy, 7, 0, Math.PI * 2); ctx.stroke();
+
+    // Update metrics
+    const mid = (N - 1) >> 1;
+    let uMin = 0;
+    for (let j = 0; j < N; j++) if (uG[j][mid] < uMin) uMin = uG[j][mid];
+    document.getElementById("mStep").textContent = steps;
+    document.getElementById("mPsi").textContent = psiMin.toFixed(4);
+    document.getElementById("mCore").textContent = "(" + (ci * h).toFixed(2) + ", " + (cj * h).toFixed(2) + ")";
+    document.getElementById("mUmin").textContent = uMin.toFixed(4);
+
+    // Draw Centerline u(0.5, y) profile chart
+    const pcv = document.getElementById("profCv");
+    const pctx = pcv.getContext("2d");
+    const PW = pcv.width, PH = pcv.height;
+    const pl = 42, pr = 16, pt = 14, pb = 28;
+    const gw = PW - pl - pr, gh = PH - pt - pb;
+    pctx.clearRect(0, 0, PW, PH);
+
+    // Axes: x = u in [-0.4, 1.05], y = y in [0, 1]
+    const toX = u => pl + gw * ((u + 0.4) / 1.45);
+    const toY = y => pt + gh * (1 - y);
+    pctx.strokeStyle = "rgba(148,163,184,0.25)"; pctx.lineWidth = 1;
+    pctx.beginPath(); pctx.moveTo(toX(0), pt); pctx.lineTo(toX(0), pt + gh); pctx.stroke();
+    pctx.strokeRect(pl, pt, gw, gh);
+    pctx.fillStyle = "#94a3b8"; pctx.font = "10px Consolas";
+    pctx.fillText("u=-0.4", pl, PH - 8); pctx.fillText("0.0", toX(0) - 8, PH - 8); pctx.fillText("1.0", toX(1) - 10, PH - 8);
+    pctx.fillText("y=1", 8, pt + 8); pctx.fillText("y=0", 8, pt + gh);
+
+    // Ghia Re=100 dots
+    pctx.fillStyle = "#f59e0b";
+    for (const [gy, gu] of GHIA_RE100) {
+      pctx.beginPath(); pctx.arc(toX(gu), toY(gy), 3.3, 0, Math.PI * 2); pctx.fill();
+    }
+    // Live solver curve
+    pctx.strokeStyle = "#34d399"; pctx.lineWidth = 2.4; pctx.beginPath();
+    for (let j = 0; j < N; j++) {
+      const px = toX(uG[j][mid]), py = toY(j * h);
+      if (j === 0) pctx.moveTo(px, py); else pctx.lineTo(px, py);
+    }
+    pctx.stroke();
+  }
+
+  function loop() {
+    if (playing) {
+      stepNS(6);
+      advectParticles();
+    }
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  document.getElementById("btnPlay").onclick = () => {
+    playing = !playing;
+    document.getElementById("btnPlay").textContent = playing ? "Pause" : "Play";
+  };
+  document.getElementById("btnReset").onclick = resetSim;
+  document.getElementById("rRe").oninput = resetSim;
+  document.getElementById("rPart").oninput = () => {
+    const c = parseInt(document.getElementById("rPart").value, 10);
+    document.getElementById("vPart").textContent = c;
+    initParticles(c);
+  };
+
+  resetSim();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

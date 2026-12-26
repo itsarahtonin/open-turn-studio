@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Act 2,290 - Symplectic GL-RK4 vs Explicit RK4 Hamiltonian Studio</title>
+<style>
+  :root {
+    --bg:#09101d; --panel:#111d32; --border:#254066; --text:#e6f0ff;
+    --muted:#8fa9cc; --cyan:#38bdf8; --emerald:#34d399; --amber:#f59e0b; --coral:#fb7185;
+  }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; padding:14px; font-family:'Segoe UI',system-ui,sans-serif;
+    background:radial-gradient(circle at top,#142646 0%,#09101d 70%); color:var(--text);
+  }
+  .wrap { max-width:1120px; margin:0 auto; display:flex; flex-direction:column; gap:12px; }
+  .head {
+    background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:12px 16px;
+    display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px;
+  }
+  h1 { margin:0; font-size:1.18rem; }
+  .sub { font-size:0.82rem; color:var(--muted); margin-top:2px; }
+  .ctrl { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  button {
+    background:#172e4f; color:var(--text); border:1px solid var(--border);
+    padding:7px 12px; border-radius:8px; cursor:pointer; font-weight:600; font-size:0.82rem;
+  }
+  button.primary { background:#0284c7; border-color:#38bdf8; color:#fff; }
+  .sliders {
+    background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:10px 16px;
+    display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;
+  }
+  .sl label { display:flex; justify-content:space-between; font-size:0.8rem; color:var(--muted); margin-bottom:4px; }
+  .sl label b { color:var(--text); }
+  input[type=range] { width:100%; accent-color:#38bdf8; }
+  .grid { display:grid; grid-template-columns:1fr 1.25fr; gap:12px; }
+  @media (max-width:900px) { .grid { grid-template-columns:1fr; } }
+  .card {
+    background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:12px;
+    display:flex; flex-direction:column; gap:10px;
+  }
+  canvas { width:100%; border-radius:10px; background:#070f1b; border:1px solid #203756; display:block; }
+  .stats { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+  @media (max-width:750px) { .stats { grid-template-columns:repeat(2,1fr); } }
+  .st { background:#0c1728; border:1px solid #203652; border-radius:8px; padding:8px 10px; }
+  .st .lbl { font-size:0.72rem; color:var(--muted); }
+  .st .val { font-size:0.95rem; font-weight:700; font-family:Consolas,monospace; margin-top:2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <div>
+      <h1>Act 2,290 | Symplectic Gauss-Legendre RK4 vs Explicit RK4 Pendulum Studio</h1>
+      <div class="sub">H(q, p) = p^2/2 - cos(q): Live Phase-Space Separatrix, Liouville Area-Preserving Blob, & Secular Energy Drift Oscilloscope</div>
+    </div>
+    <div class="ctrl">
+      <button id="btnPlay" class="primary">Pause</button>
+      <button id="btnReset">Reset Orbits</button>
+    </div>
+  </div>
+
+  <div class="sliders">
+    <div class="sl">
+      <label><span>Initial Angle q_0 (rad)</span><b id="vQ0">2.55 rad</b></label>
+      <input type="range" id="rQ0" min="0.6" max="3.05" step="0.05" value="2.55">
+    </div>
+    <div class="sl">
+      <label><span>Step Size h (deliberately large!)</span><b id="vH">0.32 s</b></label>
+      <input type="range" id="rH" min="0.10" max="0.55" step="0.02" value="0.32">
+    </div>
+    <div class="sl">
+      <label><span>Steps per Frame</span><b id="vSpd">2</b></label>
+      <input type="range" id="rSpd" min="1" max="8" step="1" value="2">
+    </div>
+  </div>
+
+  <div class="stats">
+    <div class="st"><div class="lbl">Sim Time t</div><div class="val" id="mT" style="color:#38bdf8">0.0 s</div></div>
+    <div class="st"><div class="lbl">GL-RK4 |dH| (Symplectic)</div><div class="val" id="mGL" style="color:#34d399">0.00e+0</div></div>
+    <div class="st"><div class="lbl">Explicit RK4 |dH| (Drift)</div><div class="val" id="mRK" style="color:#fb7185">0.00e+0</div></div>
+    <div class="st"><div class="lbl">Liouville Area Ratio (GL / RK)</div><div class="val" id="mArea" style="color:#f59e0b">1.000 / 1.000</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div style="font-size:0.82rem;color:var(--cyan);font-weight:700;">Twin Pendulums (Emerald = Symplectic GL-RK4, Coral = Explicit RK4):</div>
+      <canvas id="pendCv" width="430" height="320"></canvas>
+      <div style="font-size:0.82rem;color:var(--amber);font-weight:700;">Hamiltonian Error |H(t) - H(0)| (log10 scale):</div>
+      <canvas id="errCv" width="430" height="165"></canvas>
+    </div>
+    <div class="card">
+      <div style="font-size:0.82rem;color:var(--emerald);font-weight:700;">Phase Space (q, p) + Separatrix + Advected Liouville Phase Blob:</div>
+      <canvas id="phaseCv" width="560" height="515"></canvas>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const S3_6 = Math.sqrt(3) / 6;
+  const A11 = 0.25, A12 = 0.25 - S3_6, A21 = 0.25 + S3_6, A22 = 0.25;
+  let q0 = 2.55, h = 0.32, spd = 2, playing = true;
+  let t = 0, H0 = 0;
+  let qGL = 0, pGL = 0, qRK = 0, pRK = 0;
+  let trailGL = [], trailRK = [], errGL = [], errRK = [];
+  let blobGL = [], blobRK = [], area0 = 1;
+
+  function H(q, p) { return 0.5 * p * p - Math.cos(q); }
+
+  function rk4(q, p, dt) {
+    const k1q = p, k1p = -Math.sin(q);
+    const k2q = p + 0.5 * dt * k1p, k2p = -Math.sin(q + 0.5 * dt * k1q);
+    const k3q = p + 0.5 * dt * k2p, k3p = -Math.sin(q + 0.5 * dt * k2q);
+    const k4q = p + dt * k3p, k4p = -Math.sin(q + dt * k3q);
+    return [q + (dt / 6) * (k1q + 2 * k2q + 2 * k3q + k4q), p + (dt / 6) * (k1p + 2 * k2p + 2 * k3p + k4p)];
+  }
+
+  function gl4(q, p, dt) {
+    let k1q = p, k1p = -Math.sin(q), k2q = k1q, k2p = k1p;
+    for (let it = 0; it < 20; it++) {
+      const q1 = q + dt * (A11 * k1q + A12 * k2q), p1 = p + dt * (A11 * k1p + A12 * k2p);
+      const q2 = q + dt * (A21 * k1q + A22 * k2q), p2 = p + dt * (A21 * k1p + A22 * k2p);
+      const nk1q = p1, nk1p = -Math.sin(q1), nk2q = p2, nk2p = -Math.sin(q2);
+      if (Math.max(Math.abs(nk1q - k1q), Math.abs(nk1p - k1p), Math.abs(nk2q - k2q), Math.abs(nk2p - k2p)) < 1e-13) {
+        k1q = nk1q; k1p = nk1p; k2q = nk2q; k2p = nk2p; break;
+      }
+      k1q = nk1q; k1p = nk1p; k2q = nk2q; k2p = nk2p;
+    }
+    return [q + 0.5 * dt * (k1q + k2q), p + 0.5 * dt * (k1p + k2p)];
+  }
+
+  function polyArea(pts) {
+    let s = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const j = (i + 1) % pts.length;
+      s += pts[i][0] * pts[j][1] - pts[j][0] * pts[i][1];
+    }
+    return Math.abs(s) * 0.5;
+  }
+
+  function resetSim() {
+    q0 = parseFloat(document.getElementById("rQ0").value);
+    h = parseFloat(document.getElementById("rH").value);
+    spd = parseInt(document.getElementById("rSpd").value, 10);
+    document.getElementById("vQ0").textContent = q0.toFixed(2) + " rad";
+    document.getElementById("vH").textContent = h.toFixed(2) + " s";
+    document.getElementById("vSpd").textContent = spd;
+    t = 0; qGL = q0; pGL = 0; qRK = q0; pRK = 0;
+    H0 = H(q0, 0);
+    trailGL = [[qGL, pGL]]; trailRK = [[qRK, pRK]];
+    errGL = [1e-12]; errRK = [1e-12];
+    blobGL = []; blobRK = [];
+    const M = 28, R = 0.24;
+    for (let i = 0; i < M; i++) {
+      const a = (i / M) * Math.PI * 2;
+      const pt = [1.45 + R * Math.cos(a), 0.2 + R * Math.sin(a)];
+      blobGL.push(pt.slice()); blobRK.push(pt.slice());
+    }
+    area0 = polyArea(blobGL);
+  }
+
+  function stepAll() {
+    for (let s = 0; s < spd; s++) {
+      [qGL, pGL] = gl4(qGL, pGL, h);
+      [qRK, pRK] = rk4(qRK, pRK, h);
+      for (let i = 0; i < blobGL.length; i++) {
+        blobGL[i] = gl4(blobGL[i][0], blobGL[i][1], h);
+        blobRK[i] = rk4(blobRK[i][0], blobRK[i][1], h);
+      }
+      t += h;
+      trailGL.push([qGL, pGL]); trailRK.push([qRK, pRK]);
+      if (trailGL.length > 420) { trailGL.shift(); trailRK.shift(); }
+      errGL.push(Math.max(1e-13, Math.abs(H(qGL, pGL) - H0)));
+      errRK.push(Math.max(1e-13, Math.abs(H(qRK, pRK) - H0)));
+      if (errGL.length > 360) { errGL.shift(); errRK.shift(); }
+    }
+  }
+
+  function draw() {
+    // 1. Pendulum canvas
+    const pcv = document.getElementById("pendCv");
+    const pctx = pcv.getContext("2d");
+    const PW = pcv.width, PH = pcv.height;
+    pctx.clearRect(0, 0, PW, PH);
+    const ox = PW * 0.5, oy = PH * 0.48, len = 118;
+    pctx.strokeStyle = "rgba(148,163,184,0.18)";
+    pctx.beginPath(); pctx.arc(ox, oy, len, 0, Math.PI * 2); pctx.stroke();
+
+    function drawArm(q, col, lbl, dy) {
+      const bx = ox + len * Math.sin(q), by = oy + len * Math.cos(q);
+      pctx.strokeStyle = col; pctx.lineWidth = 3.2;
+      pctx.beginPath(); pctx.moveTo(ox, oy); pctx.lineTo(bx, by); pctx.stroke();
+      pctx.fillStyle = col;
+      pctx.beginPath(); pctx.arc(bx, by, 10, 0, Math.PI * 2); pctx.fill();
+      pctx.fillStyle = col; pctx.font = "700 12px Segoe UI";
+      pctx.fillText(lbl + ": q=" + q.toFixed(2) + " rad", 14, dy);
+    }
+    drawArm(qRK, "#fb7185", "Explicit RK4", 24);
+    drawArm(qGL, "#34d399", "Symplectic GL-RK4", 44);
+    pctx.fillStyle = "#f8fafc"; pctx.beginPath(); pctx.arc(ox, oy, 5, 0, Math.PI * 2); pctx.fill();
+
+    // 2. Phase-space canvas
+    const ph = document.getElementById("phaseCv");
+    const ctx = ph.getContext("2d");
+    const W = ph.width, Hh = ph.height;
+    ctx.clearRect(0, 0, W, Hh);
+    const toX = q => W * 0.5 + (q / 3.6) * (W * 0.45);
+    const toY = p => Hh * 0.5 - (p / 2.6) * (Hh * 0.45);
+
+    ctx.strokeStyle = "rgba(148,163,184,0.2)"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(0, Hh * 0.5); ctx.lineTo(W, Hh * 0.5); ctx.moveTo(W * 0.5, 0); ctx.lineTo(W * 0.5, Hh); ctx.stroke();
+
+    // Separatrix p = +/- sqrt(2*(1 + cos(q)))
+    ctx.strokeStyle = "rgba(56,189,248,0.28)"; ctx.setLineDash([4, 4]); ctx.lineWidth = 1.4;
+    for (const sgn of [-1, 1]) {
+      ctx.beginPath();
+      for (let i = 0; i <= 140; i++) {
+        const q = -Math.PI + (2 * Math.PI * i) / 140;
+        const p = sgn * Math.sqrt(Math.max(0, 2 * (1 + Math.cos(q))));
+        const x = toX(q), y = toY(p);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+
+    // Exact constant-energy contour H = H0
+    ctx.strokeStyle = "rgba(255,255,255,0.22)"; ctx.lineWidth = 1.2;
+    for (const sgn of [-1, 1]) {
+      ctx.beginPath(); let started = false;
+      for (let i = 0; i <= 180; i++) {
+        const q = -q0 + (2 * q0 * i) / 180;
+        const v = 2 * (H0 + Math.cos(q));
+        if (v >= 0) {
+          const x = toX(q), y = toY(sgn * Math.sqrt(v));
+          if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+        }
+      }
+      ctx.stroke();
+    }
+
+    // Liouville advected phase blobs
+    function drawBlob(pts, fill, stroke) {
+      ctx.fillStyle = fill; ctx.strokeStyle = stroke; ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i++) {
+        const x = toX(pts[i][0]), y = toY(pts[i][1]);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    }
+    drawBlob(blobRK, "rgba(251,113,133,0.16)", "rgba(251,113,133,0.7)");
+    drawBlob(blobGL, "rgba(52,211,153,0.18)", "rgba(52,211,153,0.85)");
+
+    // Orbit trails
+    function drawTrail(tr, col) {
+      ctx.strokeStyle = col; ctx.lineWidth = 2.0; ctx.beginPath();
+      for (let i = 0; i < tr.length; i++) {
+        const x = toX(tr[i][0]), y = toY(tr[i][1]);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+      const last = tr[tr.length - 1];
+      ctx.fillStyle = col; ctx.beginPath(); ctx.arc(toX(last[0]), toY(last[1]), 5.2, 0, Math.PI * 2); ctx.fill();
+    }
+    drawTrail(trailRK, "#fb7185");
+    drawTrail(trailGL, "#34d399");
+
+    // 3. Log10 Energy Error oscilloscope
+    const ecv = document.getElementById("errCv");
+    const ectx = ecv.getContext("2d");
+    const EW = ecv.width, EH = ecv.height;
+    ectx.clearRect(0, 0, EW, EH);
+    const minL = -8, maxL = 0;
+    function plotLog(arr, col) {
+      ectx.strokeStyle = col; ectx.lineWidth = 2.1; ectx.beginPath();
+      for (let i = 0; i < arr.length; i++) {
+        const x = 34 + (EW - 46) * (i / Math.max(1, arr.length - 1));
+        const lv = Math.max(minL, Math.min(maxL, Math.log10(arr[i])));
+        const y = EH - 18 - (EH - 30) * ((lv - minL) / (maxL - minL));
+        if (i === 0) ectx.moveTo(x, y); else ectx.lineTo(x, y);
+      }
+      ectx.stroke();
+    }
+    ectx.fillStyle = "#94a3b8"; ectx.font = "10px Consolas";
+    ectx.fillText("1e0", 6, 16); ectx.fillText("1e-4", 4, EH * 0.5); ectx.fillText("1e-8", 4, EH - 14);
+    plotLog(errRK, "#fb7185");
+    plotLog(errGL, "#34d399");
+
+    // Metrics
+    const dGL = errGL[errGL.length - 1], dRK = errRK[errRK.length - 1];
+    document.getElementById("mT").textContent = t.toFixed(1) + " s";
+    document.getElementById("mGL").textContent = dGL.toExponential(2);
+    document.getElementById("mRK").textContent = dRK.toExponential(2);
+    document.getElementById("mArea").textContent = (polyArea(blobGL) / area0).toFixed(4) + " / " + (polyArea(blobRK) / area0).toFixed(4);
+  }
+
+  function loop() {
+    if (playing) stepAll();
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  document.getElementById("btnPlay").onclick = () => {
+    playing = !playing;
+    document.getElementById("btnPlay").textContent = playing ? "Pause" : "Play";
+  };
+  document.getElementById("btnReset").onclick = resetSim;
+  for (const id of ["rQ0", "rH", "rSpd"]) document.getElementById(id).oninput = resetSim;
+
+  resetSim();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
