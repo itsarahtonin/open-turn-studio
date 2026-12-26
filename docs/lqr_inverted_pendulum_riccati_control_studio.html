@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 2,220 | LQR Riccati Inverted Pendulum Control Studio</title>
+<style>
+  :root {
+    --bg: #0b1017; --panel: #131c28; --card: #1a2636; --border: #2a3c54;
+    --text: #e9eff8; --muted: #8ea5c2; --gold: #f2c15a; --cyan: #4fc3f7; --rose: #f06292; --green: #69f0ae;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); }
+  header {
+    padding: 14px 20px; border-bottom: 1px solid var(--border); background: #0e1520;
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+  }
+  header h1 { margin: 0; font-size: 1.15rem; color: var(--gold); }
+  header p { margin: 2px 0 0; font-size: 0.79rem; color: var(--muted); }
+  main { display: grid; grid-template-columns: 315px 1fr; gap: 14px; padding: 14px; max-width: 1420px; margin: 0 auto; }
+  @media (max-width: 960px) { main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 11px; padding: 13px; }
+  .ctrl { margin-bottom: 11px; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 0.8rem; color: var(--muted); margin-bottom: 4px; }
+  input[type=range] { width: 100%; accent-color: var(--gold); }
+  button {
+    background: var(--card); color: var(--text); border: 1px solid var(--border);
+    border-radius: 7px; padding: 7px 11px; font-size: 0.82rem; cursor: pointer;
+  }
+  button.primary { background: #1e5f8a; border-color: var(--cyan); font-weight: 600; }
+  button.kick { background: #7a2240; border-color: var(--rose); font-weight: 600; }
+  .gain-box {
+    background: #0d141d; border: 1px solid var(--border); border-radius: 8px; padding: 9px;
+    font-family: ui-monospace, Consolas, monospace; font-size: 0.76rem; color: var(--cyan);
+    margin-top: 8px; line-height: 1.5;
+  }
+  .metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin-top: 10px; }
+  .mbox { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px; }
+  .mbox .lbl { font-size: 0.7rem; color: var(--muted); }
+  .mbox .val { font-size: 1rem; font-weight: 700; margin-top: 2px; }
+  canvas { width: 100%; border-radius: 9px; background: #080c12; border: 1px solid var(--border); display: block; }
+  .sub-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act 2,220 | LQR Discrete Algebraic Riccati Inverted Pendulum Studio</h1>
+    <p>Century XXIII Optimal Control | Live Online DARE Solver, Closed-Loop Pole Stabilization &amp; Nonlinear Cart-Pole Physics</p>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    <button class="kick" id="btnKickL">Kick Pole Left</button>
+    <button class="kick" id="btnKickR">Kick Pole Right</button>
+    <button class="primary" id="btnReset">Reset Upright</button>
+    <button id="btnMode">Control: LQR ON</button>
+  </div>
+</header>
+
+<main>
+  <aside class="panel">
+    <div class="ctrl">
+      <label><span>Angle Penalty Q_theta</span><b id="vQt">25.0</b></label>
+      <input id="slQt" type="range" min="1" max="120" step="1" value="25">
+    </div>
+    <div class="ctrl">
+      <label><span>Cart Position Penalty Q_x</span><b id="vQx">4.0</b></label>
+      <input id="slQx" type="range" min="0.2" max="40" step="0.2" value="4">
+    </div>
+    <div class="ctrl">
+      <label><span>Control Effort Penalty R</span><b id="vR">0.50</b></label>
+      <input id="slR" type="range" min="0.05" max="10" step="0.05" value="0.5">
+    </div>
+    <div class="ctrl">
+      <label><span>Target Cart Position x_ref (m)</span><b id="vXref">0.00</b></label>
+      <input id="slXref" type="range" min="-1.5" max="1.5" step="0.05" value="0">
+    </div>
+
+    <div class="gain-box" id="gainBox">Solving DARE...</div>
+
+    <div class="metrics">
+      <div class="mbox"><div class="lbl">Pole Angle (deg)</div><div class="val" id="mAng" style="color:var(--rose)">0.0</div></div>
+      <div class="mbox"><div class="lbl">Cart Pos x (m)</div><div class="val" id="mPos" style="color:var(--cyan)">0.00</div></div>
+      <div class="mbox"><div class="lbl">Control Force u (N)</div><div class="val" id="mForce" style="color:var(--gold)">0.0</div></div>
+      <div class="mbox"><div class="lbl">Bellman V(x) = x'Px</div><div class="val" id="mVal" style="color:var(--green)">0.00</div></div>
+    </div>
+    <div style="margin-top:11px;font-size:0.75rem;color:var(--muted);line-height:1.45">
+      Adjusting <b>Q_theta</b>, <b>Q_x</b>, or <b>R</b> re-solves the 4x4 Discrete Algebraic Riccati Equation in real time. Slide <b>x_ref</b> or kick the pole to watch optimal feedback <code>u = -K (x - x_ref)</code> recover smoothly!
+    </div>
+  </aside>
+
+  <section class="panel">
+    <canvas id="cvCart" width="960" height="320"></canvas>
+    <div class="sub-grid">
+      <div>
+        <div style="font-size:0.76rem;color:var(--muted);margin-bottom:4px">State Trace: Pole Angle (rose) &amp; Force u (gold)</div>
+        <canvas id="cvTrace" width="470" height="190"></canvas>
+      </div>
+      <div>
+        <div style="font-size:0.76rem;color:var(--muted);margin-bottom:4px">Phase Portrait (theta vs theta_dot)</div>
+        <canvas id="cvPhase" width="470" height="190"></canvas>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const M = 1.0, m = 0.25, L = 0.6, g = 9.81, dt = 0.02;
+function matmul(A, B) {
+  const r = A.length, k = B.length, c = B[0].length;
+  const out = Array.from({ length: r }, () => Array(c).fill(0));
+  for (let i = 0; i < r; i++)
+    for (let p = 0; p < k; p++)
+      for (let j = 0; j < c; j++) out[i][j] += A[i][p] * B[p][j];
+  return out;
+}
+function matT(A) { return A[0].map((_, j) => A.map(row => row[j])); }
+function matAdd(A, B, s = 1) { return A.map((r, i) => r.map((v, j) => v + s * B[i][j])); }
+
+// Build exact ZOH discrete (A, B) via 5x5 matrix exponential
+function buildAB() {
+  const aug = [
+    [0, 1, 0, 0, 0],
+    [0, 0, -m*g/M, 0, 1/M],
+    [0, 0, 0, 1, 0],
+    [0, 0, (M+m)*g/(M*L), 0, -1/(M*L)],
+    [0, 0, 0, 0, 0]
+  ];
+  const S = aug.map(r => r.map(v => v * dt));
+  let E = Array.from({ length: 5 }, (_, i) => Array.from({ length: 5 }, (_, j) => i === j ? 1 : 0));
+  let term = E.map(r => [...r]);
+  for (let k = 1; k <= 16; k++) {
+    term = matmul(term, S).map(r => r.map(v => v / k));
+    E = matAdd(E, term);
+  }
+  return { A: E.slice(0, 4).map(r => r.slice(0, 4)), B: E.slice(0, 4).map(r => [r[4]]) };
+}
+const { A, B } = buildAB();
+const AT = matT(A), BT = matT(B);
+
+let P = null, K = [0, 0, 0, 0], lqrEnabled = true;
+function solveDARE() {
+  const qt = parseFloat(document.getElementById('slQt').value);
+  const qx = parseFloat(document.getElementById('slQx').value);
+  const R = parseFloat(document.getElementById('slR').value);
+  document.getElementById('vQt').textContent = qt.toFixed(1);
+  document.getElementById('vQx').textContent = qx.toFixed(1);
+  document.getElementById('vR').textContent = R.toFixed(2);
+  const Q = [[qx,0,0,0],[0,0.5,0,0],[0,0,qt,0],[0,0,0,1.0]];
+  let curP = Q.map(r => [...r]);
+  let curK = [[0,0,0,0]];
+  let it = 0;
+  for (it = 1; it <= 900; it++) {
+    const PA = matmul(curP, A), PB = matmul(curP, B);
+    const denom = R + matmul(BT, PB)[0][0];
+    const BTPA = matmul(BT, PA);
+    curK = [BTPA[0].map(v => v / denom)];
+    let nxt = matAdd(matAdd(Q, matmul(AT, PA)), matmul(matmul(AT, PB), curK), -1);
+    let diff = 0;
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+      const sym = 0.5 * (nxt[i][j] + nxt[j][i]);
+      diff = Math.max(diff, Math.abs(sym - curP[i][j]));
+      nxt[i][j] = sym;
+    }
+    curP = nxt;
+    if (diff < 1e-10) break;
+  }
+  P = curP; K = curK[0];
+  document.getElementById('gainBox').innerHTML =
+    `DARE converged in ${it} iters<br>` +
+    `K = [${K.map(v => v.toFixed(2)).join(', ')}]<br>` +
+    `Diag(P) = [${[0,1,2,3].map(i => P[i][i].toFixed(1)).join(', ')}]`;
+}
+
+// State: [x, xd, th, thd]
+let state = [0, 0, 0.22, 0];
+let hist = [];
+let lastU = 0;
+
+function resetState(ang = 0.22) {
+  state = [0, 0, ang, 0];
+  hist = [];
+  lastU = 0;
+}
+
+function stepPhysics() {
+  const xRef = parseFloat(document.getElementById('slXref').value);
+  document.getElementById('vXref').textContent = xRef.toFixed(2);
+  const err = [state[0] - xRef, state[1], state[2], state[3]];
+  let u = lqrEnabled ? -(K[0]*err[0] + K[1]*err[1] + K[2]*err[2] + K[3]*err[3]) : 0;
+  u = Math.max(-35, Math.min(35, u));
+  lastU = u;
+
+  // True nonlinear cart-pole RK4 step!
+  const deriv = s => {
+    const [x, xd, th, thd] = s;
+    const sinT = Math.sin(th), cosT = Math.cos(th);
+    const den = M + m * sinT * sinT;
+    const xdd = (u + m * sinT * (L * thd * thd - g * cosT)) / den;
+    const thdd = (-u * cosT - m * L * thd * thd * cosT * sinT + (M + m) * g * sinT) / (L * den);
+    return [xd, xdd, thd, thdd];
+  };
+  const add = (a, b, h) => a.map((v, i) => v + h * b[i]);
+  const k1 = deriv(state);
+  const k2 = deriv(add(state, k1, 0.5*dt));
+  const k3 = deriv(add(state, k2, 0.5*dt));
+  const k4 = deriv(add(state, k3, dt));
+  state = state.map((v, i) => v + (dt/6)*(k1[i] + 2*k2[i] + 2*k3[i] + k4[i]));
+  // Soft rail bounds
+  if (state[0] > 2.3) { state[0] = 2.3; state[1] *= -0.3; }
+  if (state[0] < -2.3) { state[0] = -2.3; state[1] *= -0.3; }
+
+  hist.push({ th: state[2], thd: state[3], u, x: state[0] });
+  if (hist.length > 260) hist.shift();
+
+  // Metrics
+  document.getElementById('mAng').textContent = (state[2] * 180 / Math.PI).toFixed(1) + ' deg';
+  document.getElementById('mPos').textContent = state[0].toFixed(2);
+  document.getElementById('mForce').textContent = u.toFixed(1) + ' N';
+  let vx = 0;
+  if (P) for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) vx += err[i] * P[i][j] * err[j];
+  document.getElementById('mVal').textContent = vx.toFixed(2);
+}
+
+function draw() {
+  const cv = document.getElementById('cvCart');
+  const ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const cy = 225, scale = 175, cx0 = cv.width / 2;
+  const xRef = parseFloat(document.getElementById('slXref').value);
+
+  // Track
+  ctx.strokeStyle = '#334864'; ctx.lineWidth = 4;
+  ctx.beginPath(); ctx.moveTo(60, cy + 20); ctx.lineTo(cv.width - 60, cy + 20); ctx.stroke();
+
+  // Target marker
+  const rx = cx0 + xRef * scale;
+  ctx.strokeStyle = 'rgba(105,240,174,0.65)'; ctx.setLineDash([5, 5]); ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(rx, 45); ctx.lineTo(rx, cy + 32); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Cart
+  const cartX = cx0 + state[0] * scale;
+  ctx.fillStyle = '#256fa3'; ctx.strokeStyle = '#6ad1ff'; ctx.lineWidth = 2;
+  ctx.fillRect(cartX - 42, cy - 16, 84, 34);
+  ctx.strokeRect(cartX - 42, cy - 16, 84, 34);
+
+  // Force arrow
+  if (Math.abs(lastU) > 0.2) {
+    const flen = Math.max(-95, Math.min(95, lastU * 4.5));
+    ctx.strokeStyle = '#f2c15a'; ctx.lineWidth = 3.5;
+    ctx.beginPath(); ctx.moveTo(cartX, cy); ctx.lineTo(cartX + flen, cy); ctx.stroke();
+  }
+
+  // Pole
+  const poleLen = 148;
+  const px = cartX + poleLen * Math.sin(state[2]);
+  const py = (cy - 12) - poleLen * Math.cos(state[2]);
+  ctx.strokeStyle = '#f06292'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(cartX, cy - 12); ctx.lineTo(px, py); ctx.stroke();
+  ctx.fillStyle = '#ffd180';
+  ctx.beginPath(); ctx.arc(px, py, 11, 0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(cartX, cy - 12, 5, 0, Math.PI*2); ctx.fill();
+
+  // Trace plot
+  const ct = document.getElementById('cvTrace').getContext('2d');
+  ct.clearRect(0, 0, 470, 190);
+  ct.strokeStyle = '#223145'; ct.beginPath(); ct.moveTo(0, 95); ct.lineTo(470, 95); ct.stroke();
+  const drawS = (fn, col, sc) => {
+    ct.strokeStyle = col; ct.lineWidth = 1.8; ct.beginPath();
+    hist.forEach((h, i) => {
+      const hx = (i / 260) * 460 + 5;
+      const hy = 95 - fn(h) * sc;
+      if (i === 0) ct.moveTo(hx, hy); else ct.lineTo(hx, hy);
+    });
+    ct.stroke();
+  };
+  drawS(h => h.u, '#f2c15a', 2.4);
+  drawS(h => h.th, '#f06292', 95);
+
+  // Phase portrait
+  const cp = document.getElementById('cvPhase').getContext('2d');
+  cp.clearRect(0, 0, 470, 190);
+  cp.strokeStyle = '#223145';
+  cp.beginPath(); cp.moveTo(235, 0); cp.lineTo(235, 190); cp.moveTo(0, 95); cp.lineTo(470, 95); cp.stroke();
+  cp.strokeStyle = '#4fc3f7'; cp.lineWidth = 1.8; cp.beginPath();
+  hist.forEach((h, i) => {
+    const pxp = 235 + h.th * 170, pyp = 95 - h.thd * 28;
+    if (i === 0) cp.moveTo(pxp, pyp); else cp.lineTo(pxp, pyp);
+  });
+  cp.stroke();
+  if (hist.length) {
+    const last = hist[hist.length - 1];
+    cp.fillStyle = '#69f0ae';
+    cp.beginPath(); cp.arc(235 + last.th * 170, 95 - last.thd * 28, 4.5, 0, Math.PI*2); cp.fill();
+  }
+}
+
+['slQt', 'slQx', 'slR'].forEach(id => document.getElementById(id).oninput = solveDARE);
+document.getElementById('btnKickL').onclick = () => { state[3] -= 1.8; };
+document.getElementById('btnKickR').onclick = () => { state[3] += 1.8; };
+document.getElementById('btnReset').onclick = () => resetState(0.24);
+document.getElementById('btnMode').onclick = () => {
+  lqrEnabled = !lqrEnabled;
+  document.getElementById('btnMode').textContent = lqrEnabled ? 'Control: LQR ON' : 'Control: OPEN LOOP';
+};
+
+solveDARE();
+function loop() { stepPhysics(); draw(); requestAnimationFrame(loop); }
+loop();
+</script>
+</body>
+</html>
