@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 3,030: American Put Free-Boundary PDE (CN-PSOR) Studio</title>
+<style>
+  :root { --bg: #0f1218; --panel: #171c26; --border: #2f3b52; --gold: #f0b84b; --cyan: #58d0e8; --rose: #ec6b82; --text: #e9eff8; --muted: #93a4bc; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 16px; background: radial-gradient(circle at top, #1b2333 0%, #0d1016 75%); color: var(--text); font-family: "Segoe UI", system-ui, sans-serif; }
+  h1 { margin: 0 0 4px 0; font-size: 1.24rem; color: var(--gold); text-transform: uppercase; letter-spacing: 0.04em; }
+  .sub { font-size: 0.82rem; color: var(--muted); margin-bottom: 14px; }
+  .ctrl { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; margin-bottom: 12px; font-size: 0.8rem; }
+  label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); }
+  input[type=range] { width: 100%; accent-color: var(--gold); }
+  .val { color: var(--text); font-weight: 700; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 12px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.45); }
+  .card h2 { margin: 0 0 8px 0; font-size: 0.9rem; color: var(--cyan); text-transform: uppercase; border-bottom: 1px solid #263145; padding-bottom: 5px; }
+  canvas { width: 100%; height: auto; display: block; background: #0c0f15; border: 1px solid #273247; border-radius: 7px; }
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin-top: 10px; }
+  .kpi { background: #1e2533; border: 1px solid #334059; border-radius: 7px; padding: 8px; text-align: center; }
+  .kpi .k { font-size: 0.72rem; color: var(--muted); }
+  .kpi .v { font-size: 1rem; font-weight: 700; color: var(--gold); margin-top: 2px; }
+</style>
+</head>
+<body>
+<h1>Act 3,030: American Put Free-Boundary PDE (Crank-Nicolson PSOR)</h1>
+<div class="sub">Vol CCCII Finale | Live Linear Complementarity Solver max(L_BS V, (K - S) - V) = 0 with Exact Early-Exercise Frontier S*(tau)</div>
+
+<div class="ctrl">
+  <label>Strike K ($): <span class="val" id="vK">100</span>
+    <input type="range" id="sK" min="60" max="140" step="5" value="100">
+  </label>
+  <label>Volatility sigma (%): <span class="val" id="vSig">25%</span>
+    <input type="range" id="sSig" min="10" max="60" step="1" value="25">
+  </label>
+  <label>Risk-Free Rate r (%): <span class="val" id="vR">5.0%</span>
+    <input type="range" id="sR" min="1" max="12" step="0.5" value="5">
+  </label>
+  <label>Maturity T (yrs): <span class="val" id="vT">1.0</span>
+    <input type="range" id="sT" min="0.25" max="3.0" step="0.25" value="1.0">
+  </label>
+</div>
+
+<div class="grid">
+  <div class="card">
+    <h2>American Put vs European Put &amp; Intrinsic Payoff</h2>
+    <canvas id="cVal" width="480" height="300"></canvas>
+    <div class="kpis" id="kVal"></div>
+  </div>
+  <div class="card">
+    <h2>Early-Exercise Free Boundary S*(tau) vs Time-to-Maturity</h2>
+    <canvas id="cFB" width="480" height="300"></canvas>
+    <div class="kpis" id="kFB"></div>
+  </div>
+</div>
+
+<script>
+(function() {
+  function erf(x) {
+    const s = x < 0 ? -1 : 1; x = Math.abs(x);
+    const t = 1 / (1 + 0.3275911 * x);
+    const y = 1 - (((((1.061405429*t - 1.453152027)*t) + 1.421413741)*t - 0.284496736)*t + 0.254829592)*t*Math.exp(-x*x);
+    return s * y;
+  }
+  function normCdf(x) { return 0.5 * (1 + erf(x / Math.SQRT2)); }
+  function bsEuroPut(S, K, r, sig, T) {
+    if (S <= 1e-9) return K * Math.exp(-r * T);
+    const st = sig * Math.sqrt(T);
+    const d1 = (Math.log(S / K) + (r + 0.5 * sig * sig) * T) / st;
+    const d2 = d1 - st;
+    return K * Math.exp(-r * T) * normCdf(-d2) - S * normCdf(-d1);
+  }
+
+  function solvePSOR(K, r, sig, T) {
+    const Nx = 140, Nt = 100, Xmax = 1.6;
+    const dx = 2 * Xmax / Nx, dt = T / Nt;
+    const x = new Float64Array(Nx + 1);
+    const S = new Float64Array(Nx + 1);
+    const pay = new Float64Array(Nx + 1);
+    const V = new Float64Array(Nx + 1);
+    for (let i = 0; i <= Nx; i++) {
+      x[i] = -Xmax + i * dx;
+      S[i] = K * Math.exp(x[i]);
+      pay[i] = Math.max(0, K - S[i]);
+      V[i] = pay[i];
+    }
+    const aC = 0.5 * sig * sig / (dx * dx);
+    const bC = (r - 0.5 * sig * sig) / (2 * dx);
+    const alpha = 0.5 * dt * (aC - bC);
+    const beta = 0.5 * dt * (2 * aC + r);
+    const gamma = 0.5 * dt * (aC + bC);
+    const diag = 1 + beta, omega = 1.32;
+    const rhs = new Float64Array(Nx - 1);
+    const Vn = new Float64Array(Nx - 1);
+    const fb = [];
+    for (let n = 1; n <= Nt; n++) {
+      for (let i = 0; i < Nx - 1; i++) {
+        rhs[i] = alpha * V[i] + (1 - beta) * V[i + 1] + gamma * V[i + 2];
+        Vn[i] = V[i + 1];
+      }
+      const vl = Math.max(0, K - S[0]);
+      rhs[0] += alpha * vl;
+      for (let it = 0; it < 60; it++) {
+        let md = 0;
+        for (let i = 0; i < Nx - 1; i++) {
+          const left = i === 0 ? vl : Vn[i - 1];
+          const right = i === Nx - 2 ? 0 : Vn[i + 1];
+          const gs = (rhs[i] + alpha * left + gamma * right) / diag;
+          const nv = Math.max(pay[i + 1], Vn[i] + omega * (gs - Vn[i]));
+          const d = Math.abs(nv - Vn[i]);
+          if (d > md) md = d;
+          Vn[i] = nv;
+        }
+        if (md < 1e-8) break;
+      }
+      V[0] = vl; V[Nx] = 0;
+      for (let i = 0; i < Nx - 1; i++) V[i + 1] = Vn[i];
+      let sStar = S[0];
+      for (let i = 0; i <= Nx; i++) {
+        if (pay[i] > 0 && V[i] <= pay[i] + 1e-4) sStar = S[i];
+      }
+      fb.push({ tau: n * dt, sStar });
+    }
+    return { S, V, pay, fb, Nx };
+  }
+
+  const cVal = document.getElementById("cVal").getContext("2d");
+  const cFB  = document.getElementById("cFB").getContext("2d");
+
+  function render() {
+    const K = +document.getElementById("sK").value;
+    const sig = +document.getElementById("sSig").value / 100;
+    const r = +document.getElementById("sR").value / 100;
+    const T = +document.getElementById("sT").value;
+    document.getElementById("vK").textContent = K;
+    document.getElementById("vSig").textContent = (sig * 100).toFixed(0) + "%";
+    document.getElementById("vR").textContent = (r * 100).toFixed(1) + "%";
+    document.getElementById("vT").textContent = T.toFixed(2);
+
+    const { S, V, pay, fb, Nx } = solvePSOR(K, r, sig, T);
+    const sMin = 0.4 * K, sMax = 1.5 * K, yMax = 0.62 * K;
+
+    // 1. Value curves
+    const W = 480, H = 300, pL = 44, pR = 16, pT = 18, pB = 34;
+    cVal.clearRect(0, 0, W, H);
+    cVal.strokeStyle = "#222c40"; cVal.lineWidth = 1;
+    for (let k = 0; k <= 5; k++) {
+      const py = H - pB - (k / 5) * (H - pT - pB);
+      cVal.beginPath(); cVal.moveTo(pL, py); cVal.lineTo(W - pR, py); cVal.stroke();
+      cVal.fillStyle = "#8a9bb5"; cVal.font = "10px sans-serif"; cVal.textAlign = "right";
+      cVal.fillText("$" + ((k / 5) * yMax).toFixed(0), pL - 6, py + 3);
+    }
+    const mapX = s => pL + ((s - sMin) / (sMax - sMin)) * (W - pL - pR);
+    const mapY = v => H - pB - Math.min(1, v / yMax) * (H - pT - pB);
+
+    // Intrinsic payoff dashed
+    cVal.strokeStyle = "rgba(155,170,190,0.45)"; cVal.setLineDash([5, 4]); cVal.lineWidth = 1.6;
+    cVal.beginPath();
+    cVal.moveTo(mapX(sMin), mapY(Math.max(0, K - sMin)));
+    cVal.lineTo(mapX(K), mapY(0));
+    cVal.lineTo(mapX(sMax), mapY(0));
+    cVal.stroke(); cVal.setLineDash([]);
+
+    // Shaded early-exercise premium between American & European
+    cVal.fillStyle = "rgba(240,184,75,0.16)";
+    cVal.beginPath();
+    let started = false;
+    for (let i = 0; i <= Nx; i++) {
+      if (S[i] < sMin || S[i] > sMax) continue;
+      const px = mapX(S[i]), py = mapY(V[i]);
+      if (!started) { cVal.moveTo(px, py); started = true; } else cVal.lineTo(px, py);
+    }
+    for (let i = Nx; i >= 0; i--) {
+      if (S[i] < sMin || S[i] > sMax) continue;
+      cVal.lineTo(mapX(S[i]), mapY(bsEuroPut(S[i], K, r, sig, T)));
+    }
+    cVal.closePath(); cVal.fill();
+
+    // European Put curve
+    cVal.strokeStyle = "#58d0e8"; cVal.lineWidth = 2;
+    cVal.beginPath(); started = false;
+    for (let i = 0; i <= Nx; i++) {
+      if (S[i] < sMin || S[i] > sMax) continue;
+      const px = mapX(S[i]), py = mapY(bsEuroPut(S[i], K, r, sig, T));
+      if (!started) { cVal.moveTo(px, py); started = true; } else cVal.lineTo(px, py);
+    }
+    cVal.stroke();
+
+    // American Put curve
+    cVal.strokeStyle = "#f0b84b"; cVal.lineWidth = 2.6;
+    cVal.beginPath(); started = false;
+    for (let i = 0; i <= Nx; i++) {
+      if (S[i] < sMin || S[i] > sMax) continue;
+      const px = mapX(S[i]), py = mapY(V[i]);
+      if (!started) { cVal.moveTo(px, py); started = true; } else cVal.lineTo(px, py);
+    }
+    cVal.stroke();
+
+    // Free boundary marker S*(T)
+    const sStarT = fb[fb.length - 1].sStar;
+    cVal.fillStyle = "#ec6b82";
+    cVal.beginPath(); cVal.arc(mapX(sStarT), mapY(Math.max(0, K - sStarT)), 5.5, 0, Math.PI * 2); cVal.fill();
+
+    cVal.fillStyle = "#f0b84b"; cVal.font = "bold 11px sans-serif"; cVal.textAlign = "right";
+    cVal.fillText("American Put (CN-PSOR)", W - pR - 6, pT + 14);
+    cVal.fillStyle = "#58d0e8"; cVal.fillText("European Put (Exact BS)", W - pR - 6, pT + 30);
+    cVal.fillStyle = "#8a9bb5"; cVal.textAlign = "center";
+    cVal.fillText("Spot Price S (Pink dot = Exercise Boundary S*(T))", W / 2, H - 8);
+
+    // 2. Free Boundary curve S*(tau)
+    cFB.clearRect(0, 0, W, H);
+    const fbMin = 0.35 * K, fbMax = 1.05 * K;
+    cFB.strokeStyle = "#222c40"; cFB.lineWidth = 1;
+    for (let k = 0; k <= 5; k++) {
+      const sv = fbMin + (k / 5) * (fbMax - fbMin);
+      const py = H - pB - (k / 5) * (H - pT - pB);
+      cFB.beginPath(); cFB.moveTo(pL, py); cFB.lineTo(W - pR, py); cFB.stroke();
+      cFB.fillStyle = "#8a9bb5"; cFB.font = "10px sans-serif"; cFB.textAlign = "right";
+      cFB.fillText("$" + sv.toFixed(0), pL - 6, py + 3);
+    }
+    // Shade Exercise Region below S*(tau)
+    cFB.fillStyle = "rgba(236,107,130,0.18)";
+    cFB.beginPath();
+    cFB.moveTo(pL, H - pB);
+    for (let i = 0; i < fb.length; i++) {
+      const px = pL + (fb[i].tau / T) * (W - pL - pR);
+      const py = H - pB - Math.max(0, Math.min(1, (fb[i].sStar - fbMin) / (fbMax - fbMin))) * (H - pT - pB);
+      cFB.lineTo(px, py);
+    }
+    cFB.lineTo(W - pR, H - pB); cFB.closePath(); cFB.fill();
+
+    cFB.strokeStyle = "#ec6b82"; cFB.lineWidth = 2.6;
+    cFB.beginPath();
+    for (let i = 0; i < fb.length; i++) {
+      const px = pL + (fb[i].tau / T) * (W - pL - pR);
+      const py = H - pB - Math.max(0, Math.min(1, (fb[i].sStar - fbMin) / (fbMax - fbMin))) * (H - pT - pB);
+      if (i === 0) cFB.moveTo(px, py); else cFB.lineTo(px, py);
+    }
+    cFB.stroke();
+
+    cFB.fillStyle = "#e8effa"; cFB.font = "bold 11px sans-serif"; cFB.textAlign = "center";
+    cFB.fillText("Continuation Region (Hold Option)", W / 2 + 20, pT + 30);
+    cFB.fillStyle = "#ec6b82";
+    cFB.fillText("Optimal Early Exercise Region (S <= S*(tau))", W / 2 + 20, H - pB - 18);
+    cFB.fillStyle = "#8a9bb5"; cFB.font = "11px sans-serif";
+    cFB.fillText("Time to Maturity tau (0 -> " + T.toFixed(2) + " yrs)", W / 2, H - 8);
+
+    // ATM KPIs
+    const atmIdx = Nx >> 1;
+    const amerATM = V[atmIdx];
+    const euroATM = bsEuroPut(K, K, r, sig, T);
+    const gammaPerp = 2 * r / (sig * sig);
+    const sPerp = K * gammaPerp / (1 + gammaPerp); // Perpetual American Put closed-form limit!
+    document.getElementById("kVal").innerHTML = `
+      <div class="kpi"><div class="k">ATM American Put</div><div class="v">$${amerATM.toFixed(3)}</div></div>
+      <div class="kpi"><div class="k">ATM European Put</div><div class="v" style="color:#58d0e8">$${euroATM.toFixed(3)}</div></div>
+      <div class="kpi"><div class="k">Early-Ex Premium</div><div class="v" style="color:#ec6b82">+$${(amerATM - euroATM).toFixed(3)}</div></div>`;
+    document.getElementById("kFB").innerHTML = `
+      <div class="kpi"><div class="k">Boundary S*(T)</div><div class="v" style="color:#ec6b82">$${sStarT.toFixed(2)}</div></div>
+      <div class="kpi"><div class="k">Perpetual Limit S*(inf)</div><div class="v">$${sPerp.toFixed(2)}</div></div>
+      <div class="kpi"><div class="k">Discount Ratio S*(T)/K</div><div class="v">${(sStarT / K * 100).toFixed(1)}%</div></div>`;
+  }
+
+  ["sK", "sSig", "sR", "sT"].forEach(id => document.getElementById(id).addEventListener("input", render));
+  render();
+})();
+</script>
+</body>
+</html>
