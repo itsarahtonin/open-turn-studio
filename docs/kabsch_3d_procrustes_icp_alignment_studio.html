@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Act 2,170: Kabsch-Umeyama 3D Procrustes &amp; ICP Alignment Studio</title>
+<style>
+:root{--bg:#0a0f18;--panel:#121a28;--border:#263752;--cyan:#53d2ff;--gold:#f4c15d;--rose:#f26b8a;--green:#4cd98c;--text:#ebf2fa;--muted:#8fa5bf}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:radial-gradient(circle at 25% 15%,#16233a,#0a0f18 68%);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,sans-serif;padding:16px;min-height:100vh}
+.wrap{max-width:1280px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+header{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:14px 18px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px}
+h1{font-size:1.25rem;color:var(--cyan)}
+.sub{font-size:.84rem;color:var(--muted);margin-top:3px}
+.ctrls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button,select{background:#1b283d;color:var(--text);border:1px solid #354f75;border-radius:8px;padding:7px 12px;font-size:.83rem;font-weight:600;cursor:pointer}
+button:hover{border-color:var(--cyan)}
+button.primary{background:linear-gradient(135deg,#2178ba,#164b7d);border-color:var(--cyan)}
+.grid{display:grid;grid-template-columns:1.35fr 1fr;gap:14px}
+@media(max-width:920px){.grid{grid-template-columns:1fr}}
+.panel{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.pt{font-size:.88rem;font-weight:700;color:var(--gold);display:flex;justify-content:space-between;align-items:center}
+canvas{width:100%;border-radius:8px;background:#070b12;border:1px solid #1f304a;display:block}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+@media(max-width:640px){.metrics{grid-template-columns:repeat(2,1fr)}}
+.mbox{background:#0d1420;border:1px solid #22344d;border-radius:9px;padding:9px;text-align:center}
+.mval{font-size:1.1rem;font-weight:800;margin-top:3px;font-family:ui-monospace,Consolas,monospace}
+.mlbl{font-size:.72rem;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 2,170: Kabsch-Umeyama 3D Procrustes &amp; ICP Alignment Studio</h1>
+      <div class="sub">Volume CCXVI Finale | Drag the 3D viewport to orbit | Snap exact SO(3) Procrustes or watch unlabelled ICP align rotated 3D point clouds</div>
+    </div>
+    <div class="ctrls">
+      <select id="selShape">
+        <option value="trefoil" selected>3D Trefoil Knot (96 pts)</option>
+        <option value="helix">Double Helix (96 pts)</option>
+        <option value="torus">Lissajous Torus Curve (96 pts)</option>
+      </select>
+      <button id="btnScramble">Random Pose</button>
+      <button id="btnKabsch" class="primary">Exact Kabsch (Labelled)</button>
+      <button id="btnIcpStep">ICP Step</button>
+      <button id="btnIcpRun">Auto ICP</button>
+    </div>
+  </header>
+
+  <div class="metrics">
+    <div class="mbox"><div class="mlbl">Current RMSE</div><div class="mval" id="mRmse" style="color:var(--green)">-</div></div>
+    <div class="mbox"><div class="mlbl">det(R) SO(3) Guard</div><div class="mval" id="mDet" style="color:var(--cyan)">+1.000000</div></div>
+    <div class="mbox"><div class="mlbl">ICP Iteration</div><div class="mval" id="mIter" style="color:var(--gold)">0</div></div>
+    <div class="mbox"><div class="mlbl">Estimated Scale</div><div class="mval" id="mScale" style="color:var(--rose)">1.000</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="panel">
+      <div class="pt"><span>Interactive 3D Point Clouds (Cyan = Moving Source, Rose = Fixed Target)</span><span style="font-size:.74rem;color:var(--muted)">Drag to rotate view</span></div>
+      <canvas id="view3d" width="660" height="460" style="cursor:grab"></canvas>
+    </div>
+    <div class="panel">
+      <div class="pt"><span>Log10 RMSE Alignment Convergence</span><span id="statusTxt" style="font-size:.74rem;color:var(--green)">Ready</span></div>
+      <canvas id="rmseChart" width="460" height="460"></canvas>
+    </div>
+  </div>
+</div>
+
+<script>
+let srcPts = [], tgtPts = [], curPts = [], rmseHist = [], icpIter = 0, lastDet = 1.0, lastScale = 1.0;
+let camYaw = 0.55, camPitch = 0.35, dragging = false, lx = 0, ly = 0, icpTimer = null;
+
+function mat3Mul(A,B){
+  const C=[[0,0,0],[0,0,0],[0,0,0]];
+  for(let i=0;i<3;i++) for(let j=0;j<3;j++) for(let k=0;k<3;k++) C[i][j]+=A[i][k]*B[k][j];
+  return C;
+}
+function mat3T(A){ return [[A[0][0],A[1][0],A[2][0]],[A[0][1],A[1][1],A[2][1]],[A[0][2],A[1][2],A[2][2]]]; }
+function mat3Det(A){
+  return A[0][0]*(A[1][1]*A[2][2]-A[1][2]*A[2][1])
+       - A[0][1]*(A[1][0]*A[2][2]-A[1][2]*A[2][0])
+       + A[0][2]*(A[1][0]*A[2][1]-A[1][1]*A[2][0]);
+}
+function mat3Vec(A,v){
+  return [A[0][0]*v[0]+A[0][1]*v[1]+A[0][2]*v[2], A[1][0]*v[0]+A[1][1]*v[1]+A[1][2]*v[2], A[2][0]*v[0]+A[2][1]*v[1]+A[2][2]*v[2]];
+}
+function rotAxis(ax,th){
+  const n=Math.hypot(ax[0],ax[1],ax[2]); const ux=ax[0]/n,uy=ax[1]/n,uz=ax[2]/n;
+  const c=Math.cos(th),s=Math.sin(th),oc=1-c;
+  return [
+    [c+ux*ux*oc, ux*uy*oc-uz*s, ux*uz*oc+uy*s],
+    [uy*ux*oc+uz*s, c+uy*uy*oc, uy*uz*oc-ux*s],
+    [uz*ux*oc-uy*s, uz*uy*oc+ux*s, c+uz*uz*oc]
+  ];
+}
+function jacobiSym3(S){
+  const A=S.map(r=>r.slice()), V=[[1,0,0],[0,1,0],[0,0,1]];
+  for(let it=0;it<45;it++){
+    let p=0,q=1,mx=Math.abs(A[0][1]);
+    for(const [i,j] of [[0,2],[1,2]]) if(Math.abs(A[i][j])>mx){p=i;q=j;mx=Math.abs(A[i][j]);}
+    if(mx<1e-14) break;
+    const tau=(A[q][q]-A[p][p])/(2*A[p][q]);
+    const t=(tau>=0?1:-1)/(Math.abs(tau)+Math.hypot(1,tau));
+    const c=1/Math.hypot(1,t), s=t*c;
+    const app=A[p][p],aqq=A[q][q],apq=A[p][q];
+    A[p][p]=app-t*apq; A[q][q]=aqq+t*apq; A[p][q]=A[q][p]=0;
+    for(let r=0;r<3;r++) if(r!==p&&r!==q){
+      const arp=A[r][p],arq=A[r][q];
+      A[r][p]=A[p][r]=c*arp-s*arq; A[r][q]=A[q][r]=s*arp+c*arq;
+    }
+    for(let r=0;r<3;r++){
+      const vrp=V[r][p],vrq=V[r][q];
+      V[r][p]=c*vrp-s*vrq; V[r][q]=s*vrp+c*vrq;
+    }
+  }
+  const ord=[0,1,2].sort((a,b)=>A[b][b]-A[a][a]);
+  return {evals:ord.map(i=>A[i][i]), V:[0,1,2].map(r=>ord.map(c=>V[r][c]))};
+}
+function svd3(H){
+  const {evals,V}=jacobiSym3(mat3Mul(mat3T(H),H));
+  const sig=evals.map(e=>Math.sqrt(Math.max(0,e)));
+  const ucols=[];
+  for(let k=0;k<3;k++){
+    const hv=mat3Vec(H,[V[0][k],V[1][k],V[2][k]]);
+    if(sig[k]>1e-11) ucols.push([hv[0]/sig[k],hv[1]/sig[k],hv[2]/sig[k]]);
+    else if(ucols.length===2){
+      const a=ucols[0],b=ucols[1];
+      ucols.push([a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]);
+    } else ucols.push([k===0?1:0,k===1?1:0,k===2?1:0]);
+  }
+  for(let k=0;k<3;k++){
+    for(let j=0;j<k;j++){
+      const d=ucols[k][0]*ucols[j][0]+ucols[k][1]*ucols[j][1]+ucols[k][2]*ucols[j][2];
+      for(let r=0;r<3;r++) ucols[k][r]-=d*ucols[j][r];
+    }
+    const nm=Math.hypot(...ucols[k])||1;
+    ucols[k]=ucols[k].map(v=>v/nm);
+  }
+  const U=[0,1,2].map(r=>[ucols[0][r],ucols[1][r],ucols[2][r]]);
+  return {U,sig,V};
+}
+function kabsch(P,Q,withScale){
+  const n=P.length;
+  const mp=[0,0,0], mq=[0,0,0];
+  for(let i=0;i<n;i++) for(let k=0;k<3;k++){ mp[k]+=P[i][k]/n; mq[k]+=Q[i][k]/n; }
+  const Sig=[[0,0,0],[0,0,0],[0,0,0]];
+  let vp=0;
+  for(let i=0;i<n;i++){
+    const pc=[P[i][0]-mp[0],P[i][1]-mp[1],P[i][2]-mp[2]];
+    const qc=[Q[i][0]-mq[0],Q[i][1]-mq[1],Q[i][2]-mq[2]];
+    vp+=pc[0]*pc[0]+pc[1]*pc[1]+pc[2]*pc[2];
+    for(let r=0;r<3;r++) for(let c=0;c<3;c++) Sig[r][c]+=qc[r]*pc[c]/n;
+  }
+  vp/=n;
+  const {U,sig,V}=svd3(Sig);
+  const d = mat3Det(U)*mat3Det(V)>=0 ? 1 : -1;
+  const D=[[1,0,0],[0,1,0],[0,0,d]];
+  const R=mat3Mul(mat3Mul(U,D),mat3T(V));
+  const scale = withScale ? (sig[0]+sig[1]+d*sig[2])/vp : 1.0;
+  const rm=mat3Vec(R,mp);
+  const t=[mq[0]-scale*rm[0], mq[1]-scale*rm[1], mq[2]-scale*rm[2]];
+  return {R,scale,t};
+}
+
+function makeShape(kind){
+  const pts=[], n=96;
+  for(let i=0;i<n;i++){
+    const u=2*Math.PI*i/n;
+    if(kind==='trefoil'){
+      pts.push([Math.sin(u)+2*Math.sin(2*u), Math.cos(u)-2*Math.cos(2*u), -Math.sin(3*u)]);
+    } else if(kind==='helix'){
+      const arm=(i%2===0)?1:-1, z=-2.2+4.4*(i/n), a=3.5*u;
+      pts.push([arm*1.4*Math.cos(a), arm*1.4*Math.sin(a), z]);
+    } else {
+      const R=2.0, r=0.85;
+      pts.push([(R+r*Math.cos(5*u))*Math.cos(2*u), (R+r*Math.cos(5*u))*Math.sin(2*u), r*Math.sin(5*u)]);
+    }
+  }
+  return pts;
+}
+
+function computeNearestPairs(){
+  return curPts.map(p=>{
+    let best=tgtPts[0], bd=1e18;
+    for(const q of tgtPts){
+      const d=(p[0]-q[0])**2+(p[1]-q[1])**2+(p[2]-q[2])**2;
+      if(d<bd){bd=d; best=q;}
+    }
+    return best;
+  });
+}
+function calcRmse(A,B){
+  let s=0;
+  for(let i=0;i<A.length;i++) s+=(A[i][0]-B[i][0])**2+(A[i][1]-B[i][1])**2+(A[i][2]-B[i][2])**2;
+  return Math.sqrt(s/A.length);
+}
+
+function scramble(){
+  if(icpTimer){ clearInterval(icpTimer); icpTimer=null; }
+  srcPts = makeShape(document.getElementById('selShape').value);
+  const ax=[Math.random()-0.5, Math.random()-0.5, Math.random()-0.5];
+  const th=0.35 + Math.random()*0.45;
+  const R=rotAxis(ax, th);
+  const sc=1.0;
+  const t=[(Math.random()-0.5)*1.4, (Math.random()-0.5)*1.4, (Math.random()-0.5)*1.0];
+  tgtPts = srcPts.map(p=>{ const r=mat3Vec(R,p); return [sc*r[0]+t[0], sc*r[1]+t[1], sc*r[2]+t[2]]; });
+  curPts = srcPts.map(p=>p.slice());
+  icpIter=0; lastDet=1.0; lastScale=1.0;
+  rmseHist=[calcRmse(curPts, tgtPts)];
+  document.getElementById('statusTxt').textContent='Scrambled target ready';
+  render();
+}
+
+function doExactKabsch(){
+  if(icpTimer){ clearInterval(icpTimer); icpTimer=null; }
+  const {R,scale,t}=kabsch(curPts, tgtPts, true);
+  curPts = curPts.map(p=>{ const r=mat3Vec(R,p); return [scale*r[0]+t[0], scale*r[1]+t[1], scale*r[2]+t[2]]; });
+  lastDet=mat3Det(R); lastScale=scale;
+  icpIter++;
+  rmseHist.push(calcRmse(curPts, tgtPts));
+  document.getElementById('statusTxt').textContent='Exact Kabsch SO(3) snapped!';
+  render();
+}
+
+function doIcpStep(){
+  const matched = computeNearestPairs();
+  const {R,scale,t}=kabsch(curPts, matched, false);
+  curPts = curPts.map(p=>{ const r=mat3Vec(R,p); return [scale*r[0]+t[0], scale*r[1]+t[1], scale*r[2]+t[2]]; });
+  lastDet=mat3Det(R); lastScale=scale;
+  icpIter++;
+  const rm=calcRmse(curPts, computeNearestPairs());
+  rmseHist.push(rm);
+  document.getElementById('statusTxt').textContent = rm<1e-6 ? 'ICP converged!' : `ICP step ${icpIter}`;
+  render();
+  if(rm<1e-7 && icpTimer){ clearInterval(icpTimer); icpTimer=null; }
+}
+
+function project(p, W, H){
+  const cy=Math.cos(camYaw), sy=Math.sin(camYaw), cp=Math.cos(camPitch), sp=Math.sin(camPitch);
+  const x1=cy*p[0]-sy*p[2], z1=sy*p[0]+cy*p[2];
+  const y2=cp*p[1]-sp*z1, z2=sp*p[1]+cp*z1;
+  const f=520/(z2+9.5);
+  return [W/2 + x1*f, H/2 - y2*f, z2];
+}
+
+function render(){
+  const rm = rmseHist[rmseHist.length-1];
+  document.getElementById('mRmse').textContent = rm<1e-3 ? rm.toExponential(2) : rm.toFixed(4);
+  document.getElementById('mDet').textContent = (lastDet>=0?'+':'')+lastDet.toFixed(6);
+  document.getElementById('mIter').textContent = icpIter;
+  document.getElementById('mScale').textContent = lastScale.toFixed(4);
+
+  const cv=document.getElementById('view3d'), ctx=cv.getContext('2d');
+  const W=cv.width, H=cv.height;
+  ctx.clearRect(0,0,W,H);
+
+  // Subtle 3D axes
+  const O=project([0,0,0],W,H);
+  for(const [v,col] of [[[2.5,0,0],'#f26b8a'],[[0,2.5,0],'#4cd98c'],[[0,0,2.5],'#53d2ff']]){
+    const P=project(v,W,H);
+    ctx.strokeStyle=col; ctx.globalAlpha=0.35; ctx.lineWidth=1.2;
+    ctx.beginPath(); ctx.moveTo(O[0],O[1]); ctx.lineTo(P[0],P[1]); ctx.stroke();
+  }
+  ctx.globalAlpha=1;
+
+  // Correspondence rays
+  const matched = computeNearestPairs();
+  ctx.strokeStyle='rgba(244,193,93,0.22)'; ctx.lineWidth=1;
+  ctx.beginPath();
+  for(let i=0;i<curPts.length;i+=2){
+    const a=project(curPts[i],W,H), b=project(matched[i],W,H);
+    ctx.moveTo(a[0],a[1]); ctx.lineTo(b[0],b[1]);
+  }
+  ctx.stroke();
+
+  // Draw curves + dots
+  const drawCloud = (pts, col) => {
+    ctx.strokeStyle=col; ctx.globalAlpha=0.55; ctx.lineWidth=1.6;
+    ctx.beginPath();
+    pts.forEach((p,i)=>{
+      const q=project(p,W,H);
+      if(i===0) ctx.moveTo(q[0],q[1]); else ctx.lineTo(q[0],q[1]);
+    });
+    ctx.stroke();
+    ctx.globalAlpha=1; ctx.fillStyle=col;
+    for(const p of pts){
+      const q=project(p,W,H);
+      ctx.beginPath(); ctx.arc(q[0],q[1],3.1,0,Math.PI*2); ctx.fill();
+    }
+  };
+  drawCloud(tgtPts, '#f26b8a');
+  drawCloud(curPts, '#53d2ff');
+
+  // RMSE convergence chart
+  const cc=document.getElementById('rmseChart'), c2=cc.getContext('2d');
+  const cw=cc.width, ch=cc.height, pad={l:50,r:18,t:24,b:36};
+  c2.clearRect(0,0,cw,ch);
+  const minY=-15, maxY=1;
+  const maxX=Math.max(10, rmseHist.length-1);
+  const sx=k=>pad.l+(k/maxX)*(cw-pad.l-pad.r);
+  const sy=lg=>pad.t+((maxY-lg)/(maxY-minY))*(ch-pad.t-pad.b);
+  c2.strokeStyle='#1c2b40'; c2.font='11px ui-monospace,Consolas,monospace'; c2.fillStyle='#8fa5bf';
+  for(let lg=0;lg>=-14;lg-=2){
+    const y=sy(lg);
+    c2.beginPath(); c2.moveTo(pad.l,y); c2.lineTo(cw-pad.r,y); c2.stroke();
+    c2.fillText(`1e${lg}`, 6, y+4);
+  }
+  c2.strokeStyle='#4cd98c'; c2.lineWidth=2.5; c2.beginPath();
+  rmseHist.forEach((v,k)=>{
+    const lg=Math.max(minY, Math.log10(Math.max(1e-16,v)));
+    const x=sx(k), y=sy(lg);
+    if(k===0) c2.moveTo(x,y); else c2.lineTo(x,y);
+  });
+  c2.stroke();
+  c2.fillStyle='#f4c15d';
+  rmseHist.forEach((v,k)=>{
+    const lg=Math.max(minY, Math.log10(Math.max(1e-16,v)));
+    c2.beginPath(); c2.arc(sx(k),sy(lg),3.5,0,Math.PI*2); c2.fill();
+  });
+}
+
+const v3=document.getElementById('view3d');
+v3.addEventListener('mousedown', e=>{ dragging=true; lx=e.clientX; ly=e.clientY; });
+window.addEventListener('mouseup', ()=>{ dragging=false; });
+window.addEventListener('mousemove', e=>{
+  if(!dragging) return;
+  camYaw += (e.clientX-lx)*0.01;
+  camPitch = Math.max(-1.4, Math.min(1.4, camPitch + (e.clientY-ly)*0.01));
+  lx=e.clientX; ly=e.clientY;
+  render();
+});
+document.getElementById('selShape').onchange = scramble;
+document.getElementById('btnScramble').onclick = scramble;
+document.getElementById('btnKabsch').onclick = doExactKabsch;
+document.getElementById('btnIcpStep').onclick = doIcpStep;
+document.getElementById('btnIcpRun').onclick = ()=>{
+  if(icpTimer){ clearInterval(icpTimer); icpTimer=null; return; }
+  icpTimer = setInterval(doIcpStep, 220);
+};
+scramble();
+</script>
+</body>
+</html>

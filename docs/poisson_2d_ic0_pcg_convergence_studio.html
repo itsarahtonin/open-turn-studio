@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Act 2,160: 2D Poisson IC(0)-PCG vs CG &amp; SOR Convergence Studio</title>
+<style>
+:root{--bg:#0b1017;--panel:#131b26;--border:#26364c;--accent:#5bc0f8;--gold:#f4c15d;--green:#4cd98c;--rose:#f06d8c;--text:#eaf1f8;--muted:#90a6bf}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:radial-gradient(circle at 18% 12%,#162436,#0b1017 65%);color:var(--text);font-family:system-ui,-apple-system,Segoe UI,sans-serif;padding:16px;min-height:100vh}
+.wrap{max-width:1280px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+header{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:14px 18px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px}
+h1{font-size:1.25rem;color:var(--accent)}
+.sub{font-size:.84rem;color:var(--muted);margin-top:3px}
+.ctrls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button,select{background:#1b2838;color:var(--text);border:1px solid #354c6b;border-radius:8px;padding:7px 12px;font-size:.83rem;font-weight:600;cursor:pointer}
+button:hover{border-color:var(--accent)}
+button.primary{background:linear-gradient(135deg,#2574b8,#1a4f82);border-color:var(--accent)}
+.grid{display:grid;grid-template-columns:1fr 1.15fr;gap:14px}
+@media(max-width:920px){.grid{grid-template-columns:1fr}}
+.panel{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.pt{font-size:.88rem;font-weight:700;color:var(--gold);display:flex;justify-content:space-between;align-items:center}
+canvas{width:100%;border-radius:8px;background:#080c12;border:1px solid #203044;display:block}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+@media(max-width:640px){.metrics{grid-template-columns:repeat(2,1fr)}}
+.mbox{background:#0e151f;border:1px solid #233349;border-radius:9px;padding:9px;text-align:center}
+.mval{font-size:1.15rem;font-weight:800;margin-top:3px}
+.mlbl{font-size:.72rem;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Act 2,160: 2D Poisson IC(0)-PCG vs CG, SOR &amp; Gauss-Seidel Studio</h1>
+      <div class="sub">Volume CCXV Finale | Click the 2D field to drop positive/negative charge sources, then race 4 classical &amp; Krylov solvers to 1e-12 residual</div>
+    </div>
+    <div class="ctrls">
+      <select id="selGrid">
+        <option value="20">20x20 Grid (400 vars)</option>
+        <option value="30" selected>30x30 Grid (900 vars)</option>
+        <option value="40">40x40 Grid (1,600 vars)</option>
+      </select>
+      <select id="selPreset">
+        <option value="dipole" selected>Quadrupole + Dipole Charges</option>
+        <option value="eigen">Exact Harmonic Modes</option>
+        <option value="ring">Circular Charged Ring</option>
+      </select>
+      <button id="btnRun" class="primary">Solve &amp; Race All 4</button>
+      <button id="btnClear">Reset Sources</button>
+    </div>
+  </header>
+
+  <div class="metrics">
+    <div class="mbox"><div class="mlbl">IC(0)-PCG Iters</div><div class="mval" id="mPcg" style="color:var(--green)">-</div></div>
+    <div class="mbox"><div class="mlbl">Unprecond. CG Iters</div><div class="mval" id="mCg" style="color:var(--accent)">-</div></div>
+    <div class="mbox"><div class="mlbl">Optimal SOR Iters</div><div class="mval" id="mSor" style="color:var(--gold)">-</div></div>
+    <div class="mbox"><div class="mlbl">Gauss-Seidel Iters</div><div class="mval" id="mGs" style="color:var(--rose)">-</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="panel">
+      <div class="pt"><span>2D Potential Solution u(x, y)</span><span style="font-size:.74rem;color:var(--muted)">Left click: +charge | Shift+click: -charge</span></div>
+      <canvas id="fieldCanvas" width="460" height="460" style="cursor:crosshair"></canvas>
+    </div>
+    <div class="panel">
+      <div class="pt"><span>Log10 Relative Residual ||r_k|| / ||b|| vs Iteration</span><span id="ratioLbl" style="font-size:.76rem;color:var(--green)"></span></div>
+      <canvas id="convCanvas" width="560" height="460"></canvas>
+    </div>
+  </div>
+</div>
+
+<script>
+let M = 30;
+let customCharges = [];
+
+function buildRHS(m, preset){
+  const n = m*m;
+  const b = new Float64Array(n);
+  const h = 1/(m+1);
+  if(preset==='eigen'){
+    for(let r=0;r<m;r++){
+      const y=(r+1)*h;
+      for(let c=0;c<m;c++){
+        const x=(c+1)*h;
+        const f = (5*Math.PI*Math.PI)*Math.sin(Math.PI*x)*Math.sin(2*Math.PI*y)
+                + 0.5*(10*Math.PI*Math.PI)*Math.sin(3*Math.PI*x)*Math.sin(Math.PI*y);
+        b[r*m+c] = h*h*f;
+      }
+    }
+  } else if(preset==='dipole'){
+    const pts = [[0.28,0.32,12],[0.72,0.68,-12],[0.30,0.72,-8],[0.70,0.28,8]];
+    for(const [px,py,q] of pts){
+      const cr=Math.min(m-1,Math.max(0,Math.floor(py*m)));
+      const cc=Math.min(m-1,Math.max(0,Math.floor(px*m)));
+      b[cr*m+cc] += q;
+    }
+  } else if(preset==='ring'){
+    for(let r=0;r<m;r++){
+      const y=(r+1)*h-0.5;
+      for(let c=0;c<m;c++){
+        const x=(c+1)*h-0.5;
+        const rad=Math.hypot(x,y);
+        if(Math.abs(rad-0.28)<0.045) b[r*m+c]=3.0;
+        if(rad<0.07) b[r*m+c]=-8.0;
+      }
+    }
+  }
+  for(const [px,py,q] of customCharges){
+    const cr=Math.min(m-1,Math.max(0,Math.floor(py*m)));
+    const cc=Math.min(m-1,Math.max(0,Math.floor(px*m)));
+    b[cr*m+cc] += q;
+  }
+  return b;
+}
+
+function matvec(m,x){
+  const n=m*m, y=new Float64Array(n);
+  for(let r=0;r<m;r++){
+    const base=r*m;
+    for(let c=0;c<m;c++){
+      const i=base+c;
+      let v=4*x[i];
+      if(c>0) v-=x[i-1];
+      if(c+1<m) v-=x[i+1];
+      if(r>0) v-=x[i-m];
+      if(r+1<m) v-=x[i+m];
+      y[i]=v;
+    }
+  }
+  return y;
+}
+function dot(a,b){ let s=0; for(let i=0;i<a.length;i++) s+=a[i]*b[i]; return s; }
+function norm(a){ return Math.sqrt(dot(a,a)); }
+
+function buildIC0(m){
+  const n=m*m, ld=new Float64Array(n), lw=new Float64Array(n), ls=new Float64Array(n);
+  for(let r=0;r<m;r++){
+    const base=r*m;
+    for(let c=0;c<m;c++){
+      const i=base+c;
+      let acc=4.0;
+      if(c>0){ const vw=-1/ld[i-1]; lw[i]=vw; acc-=vw*vw; }
+      if(r>0){ const vs=-1/ld[i-m]; ls[i]=vs; acc-=vs*vs; }
+      ld[i]=Math.sqrt(acc);
+    }
+  }
+  return {ld,lw,ls};
+}
+function ic0Solve(m,ic,rv){
+  const n=m*m, y=new Float64Array(n), z=new Float64Array(n);
+  const {ld,lw,ls}=ic;
+  for(let r=0;r<m;r++){
+    const base=r*m;
+    for(let c=0;c<m;c++){
+      const i=base+c; let s=rv[i];
+      if(c>0) s-=lw[i]*y[i-1];
+      if(r>0) s-=ls[i]*y[i-m];
+      y[i]=s/ld[i];
+    }
+  }
+  for(let r=m-1;r>=0;r--){
+    const base=r*m;
+    for(let c=m-1;c>=0;c--){
+      const i=base+c; let s=y[i];
+      if(c+1<m) s-=lw[i+1]*z[i+1];
+      if(r+1<m) s-=ls[i+m]*z[i+m];
+      z[i]=s/ld[i];
+    }
+  }
+  return z;
+}
+
+function solveCG(m,b,precond){
+  const n=m*m, x=new Float64Array(n), r=new Float64Array(b);
+  const bn=norm(b)||1;
+  const ic=precond?buildIC0(m):null;
+  let z=precond?ic0Solve(m,ic,r):new Float64Array(r);
+  const p=new Float64Array(z);
+  let rz=dot(r,z);
+  const hist=[1.0];
+  let it=0;
+  for(it=1;it<=600;it++){
+    const Ap=matvec(m,p);
+    const alpha=rz/dot(p,Ap);
+    for(let i=0;i<n;i++){ x[i]+=alpha*p[i]; r[i]-=alpha*Ap[i]; }
+    const rel=norm(r)/bn;
+    hist.push(rel);
+    if(rel<1e-12) break;
+    z=precond?ic0Solve(m,ic,r):new Float64Array(r);
+    const rzn=dot(r,z), beta=rzn/rz;
+    for(let i=0;i<n;i++) p[i]=z[i]+beta*p[i];
+    rz=rzn;
+  }
+  return {x,iters:it,hist};
+}
+
+function solveSOR(m,b,omega,maxIt){
+  const n=m*m, x=new Float64Array(n), bn=norm(b)||1;
+  const hist=[1.0];
+  let it=0;
+  for(it=1;it<=maxIt;it++){
+    for(let r=0;r<m;r++){
+      const base=r*m;
+      for(let c=0;c<m;c++){
+        const i=base+c; let rhs=b[i];
+        if(c>0) rhs+=x[i-1];
+        if(c+1<m) rhs+=x[i+1];
+        if(r>0) rhs+=x[i-m];
+        if(r+1<m) rhs+=x[i+m];
+        x[i]=(1-omega)*x[i]+0.25*omega*rhs;
+      }
+    }
+    const Ax=matvec(m,x);
+    let ss=0; for(let i=0;i<n;i++){ const d=b[i]-Ax[i]; ss+=d*d; }
+    const rel=Math.sqrt(ss)/bn;
+    hist.push(rel);
+    if(rel<1e-12) break;
+  }
+  return {x,iters:it,hist};
+}
+
+function renderField(m,u){
+  const cv=document.getElementById('fieldCanvas'), ctx=cv.getContext('2d');
+  const W=cv.width, H=cv.height;
+  let mx=1e-9;
+  for(let i=0;i<u.length;i++) if(Math.abs(u[i])>mx) mx=Math.abs(u[i]);
+  const cellW=W/m, cellH=H/m;
+  for(let r=0;r<m;r++){
+    for(let c=0;c<m;c++){
+      const v=u[r*m+c]/mx;
+      let R,G,B;
+      if(v>=0){
+        R=Math.round(20+235*Math.pow(v,0.7));
+        G=Math.round(35+175*Math.pow(v,0.85));
+        B=Math.round(55+60*(1-v));
+      } else {
+        const t=-v;
+        R=Math.round(25+45*(1-t));
+        G=Math.round(50+145*Math.pow(t,0.75));
+        B=Math.round(80+175*Math.pow(t,0.65));
+      }
+      ctx.fillStyle=`rgb(${R},${G},${B})`;
+      ctx.fillRect(c*cellW, r*cellH, Math.ceil(cellW), Math.ceil(cellH));
+    }
+  }
+  // Subtle isolines
+  ctx.strokeStyle='rgba(255,255,255,0.22)';
+  ctx.lineWidth=1;
+  for(const lvl of [-0.6,-0.3,0,0.3,0.6]){
+    ctx.beginPath();
+    for(let r=0;r<m-1;r++){
+      for(let c=0;c<m-1;c++){
+        const a=u[r*m+c]/mx-lvl, b=u[r*m+c+1]/mx-lvl, d=u[(r+1)*m+c]/mx-lvl;
+        if((a>0)!==(b>0)){ ctx.moveTo((c+0.5)*cellW,r*cellH); ctx.lineTo((c+0.5)*cellW,(r+1)*cellH); }
+        if((a>0)!==(d>0)){ ctx.moveTo(c*cellW,(r+0.5)*cellH); ctx.lineTo((c+1)*cellW,(r+0.5)*cellH); }
+      }
+    }
+    ctx.stroke();
+  }
+}
+
+function renderCurves(res){
+  const cv=document.getElementById('convCanvas'), ctx=cv.getContext('2d');
+  const W=cv.width, H=cv.height, pad={l:52,r:20,t:24,b:40};
+  ctx.clearRect(0,0,W,H);
+  const maxX = Math.max(res.sor.iters, res.cg.iters, 120);
+  const minY = -12.5, maxY = 0.5;
+  const sx = k => pad.l + (Math.min(k,maxX)/maxX)*(W-pad.l-pad.r);
+  const sy = lg => pad.t + ((maxY-lg)/(maxY-minY))*(H-pad.t-pad.b);
+
+  // Grid lines
+  ctx.strokeStyle='#1c2b3d'; ctx.lineWidth=1;
+  ctx.font='11px ui-monospace,Consolas,monospace'; ctx.fillStyle='#8aa0b8';
+  for(let lg=0;lg>=-12;lg-=2){
+    const y=sy(lg);
+    ctx.beginPath(); ctx.moveTo(pad.l,y); ctx.lineTo(W-pad.r,y); ctx.stroke();
+    ctx.fillText(`1e${lg}`, 6, y+4);
+  }
+  ctx.strokeStyle='#39526e'; ctx.beginPath();
+  ctx.moveTo(pad.l,pad.t); ctx.lineTo(pad.l,H-pad.b); ctx.lineTo(W-pad.r,H-pad.b); ctx.stroke();
+  ctx.fillText('Iteration k', W/2-30, H-10);
+
+  const series = [
+    ['IC(0)-PCG', res.pcg.hist, '#4cd98c'],
+    ['Unprecond. CG', res.cg.hist, '#5bc0f8'],
+    ['Optimal SOR', res.sor.hist, '#f4c15d'],
+    ['Gauss-Seidel', res.gs.hist, '#f06d8c']
+  ];
+  for(const [,hist,col] of series){
+    ctx.strokeStyle=col; ctx.lineWidth=2.4; ctx.beginPath();
+    let started=false;
+    for(let k=0;k<hist.length && k<=maxX;k++){
+      const lg=Math.max(minY, Math.log10(Math.max(1e-15,hist[k])));
+      const x=sx(k), y=sy(lg);
+      if(!started){ ctx.moveTo(x,y); started=true; } else ctx.lineTo(x,y);
+    }
+    ctx.stroke();
+  }
+  let ly=pad.t+14;
+  for(const [lbl,hist,col] of series){
+    ctx.fillStyle=col; ctx.fillRect(W-170, ly-9, 12, 10);
+    ctx.fillStyle='#e4eef7'; ctx.fillText(`${lbl} (${hist.length-1})`, W-152, ly);
+    ly+=18;
+  }
+}
+
+function runAll(){
+  M = parseInt(document.getElementById('selGrid').value, 10);
+  const preset = document.getElementById('selPreset').value;
+  const b = buildRHS(M, preset);
+  const pcg = solveCG(M, b, true);
+  const cg = solveCG(M, b, false);
+  const omega = 2/(1+Math.sin(Math.PI/(M+1)));
+  const sor = solveSOR(M, b, omega, 400);
+  const gs = solveSOR(M, b, 1.0, 450);
+
+  document.getElementById('mPcg').textContent = pcg.iters;
+  document.getElementById('mCg').textContent = cg.iters;
+  document.getElementById('mSor').textContent = sor.iters;
+  document.getElementById('mGs').textContent = gs.iters >= 450 ? '450+' : gs.iters;
+  document.getElementById('ratioLbl').textContent = `IC(0)-PCG is ${(cg.iters/pcg.iters).toFixed(2)}x fewer iters than CG`;
+  renderField(M, pcg.x);
+  renderCurves({pcg,cg,sor,gs});
+}
+
+document.getElementById('fieldCanvas').addEventListener('click', e=>{
+  const r=e.target.getBoundingClientRect();
+  const px=(e.clientX-r.left)/r.width, py=(e.clientY-r.top)/r.height;
+  customCharges.push([px, py, e.shiftKey ? -14 : 14]);
+  runAll();
+});
+document.getElementById('btnRun').onclick = runAll;
+document.getElementById('selGrid').onchange = runAll;
+document.getElementById('selPreset').onchange = ()=>{ customCharges=[]; runAll(); };
+document.getElementById('btnClear').onclick = ()=>{ customCharges=[]; runAll(); };
+runAll();
+</script>
+</body>
+</html>
