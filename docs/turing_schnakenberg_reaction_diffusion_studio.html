@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Act 2,470 - 2D Schnakenberg Turing Instability &amp; Morphogenesis Studio</title>
+<style>
+  :root{--bg:#090d14;--panel:#111a27;--panel2:#182538;--border:#2b4160;--text:#ebf3ff;--muted:#93acc9;--gold:#f59e0b;--emerald:#34d399;--cyan:#38bdf8;--coral:#fb7185;}
+  *{box-sizing:border-box;}
+  body{margin:0;padding:14px;font-family:'Segoe UI',system-ui,sans-serif;background:radial-gradient(circle at top,#1a2335 0%,#090d14 70%);color:var(--text);}
+  .wrap{max-width:1100px;margin:0 auto;display:flex;flex-direction:column;gap:12px;}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:13px 16px;}
+  h1{margin:0;font-size:1.24rem;}
+  .sub{font-size:0.8rem;color:var(--muted);margin-top:3px;}
+  .ctrl{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:10px;font-size:0.8rem;}
+  button{background:var(--panel2);color:var(--text);border:1px solid var(--border);padding:6px 11px;border-radius:8px;font-weight:700;cursor:pointer;}
+  button.primary{background:#059669;border-color:#34d399;color:#fff;}
+  input[type=range]{accent-color:#34d399;}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+  @media(max-width:820px){.grid{grid-template-columns:1fr;}}
+  canvas{width:100%;background:#060a10;border:1px solid #243b59;border-radius:10px;display:block;}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;}
+  .kpi{background:var(--panel2);border:1px solid #253d5f;border-radius:9px;padding:8px 10px;}
+  .kpi .k{font-size:0.7rem;color:var(--muted);text-transform:uppercase;}
+  .kpi .v{font-size:1.02rem;font-weight:800;font-family:Consolas,monospace;margin-top:2px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>Act 2,470 - 2D Schnakenberg Turing Instability &amp; Morphogenesis Studio</h1>
+    <div class="sub">Diffusion-driven instability: a uniform state stable at k=0 spontaneously breaks symmetry into Turing spots and labyrinths when inhibitor diffusion Dv exceeds activator diffusion Du!</div>
+    <div class="ctrl">
+      <label>Inhibitor Dv: <strong id="dvLbl">20</strong> <input id="dvRange" type="range" min="6" max="36" step="1" value="20"></label>
+      <label>Feed a: <strong id="aLbl">0.10</strong> <input id="aRange" type="range" min="0.04" max="0.22" step="0.01" value="0.10"></label>
+      <button id="toggleBtn" class="primary">Pause</button>
+      <button id="seedBtn">Re-Seed Noise</button>
+      <button id="spotBtn">Leopard Spots (a=0.10)</button>
+      <button id="stripeBtn">Stripes (a=0.16)</button>
+    </div>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><div class="k">Uniform State (u*, v*)</div><div id="kEq" class="v" style="color:var(--cyan);">(1.00, 0.90)</div></div>
+    <div class="kpi"><div class="k">Unstable Turing Band</div><div id="kBand" class="v" style="color:var(--emerald);">[0.27, 0.82]</div></div>
+    <div class="kpi"><div class="k">Peak Growth Rate</div><div id="kPeak" class="v" style="color:var(--gold);">+0.250</div></div>
+    <div class="kpi"><div class="k">Pattern Contrast (u)</div><div id="kAmp" class="v" style="color:var(--coral);">0.020</div></div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div style="font-size:0.84rem;font-weight:700;color:var(--emerald);margin-bottom:6px;">Live 2D Activator Concentration u(x,y) (Click canvas to perturb!)</div>
+      <canvas id="cvPat" width="460" height="360"></canvas>
+    </div>
+    <div class="card">
+      <div style="font-size:0.84rem;font-weight:700;color:var(--gold);margin-bottom:6px;">Linear Dispersion Relation Re(lambda(k)) - Positive Green Arch = Turing Band</div>
+      <canvas id="cvDisp" width="460" height="360"></canvas>
+    </div>
+  </div>
+</div>
+
+<script>
+const cvPat = document.getElementById("cvPat");
+const ctxP = cvPat.getContext("2d");
+const cvDisp = document.getElementById("cvDisp");
+const ctxD = cvDisp.getContext("2d");
+
+const N = 64;
+const L = 56.0;
+const dx = L / N;
+const invDx2 = 1 / (dx * dx);
+let a = 0.10, b = 0.90, Du = 1.0, Dv = 20.0;
+let u = new Float32Array(N * N);
+let v = new Float32Array(N * N);
+let u2 = new Float32Array(N * N);
+let v2 = new Float32Array(N * N);
+let running = true;
+
+function idx(i, j) {
+  return ((i + N) % N) * N + ((j + N) % N);
+}
+
+function dispersionInfo() {
+  const us = a + b;
+  const vs = b / (us * us);
+  const fu = -1 + 2 * us * vs;
+  const fv = us * us;
+  const gu = -2 * us * vs;
+  const gv = -us * us;
+  const tr0 = fu + gv;
+  const det0 = fu * gv - fv * gu;
+  const B = Dv * fu + Du * gv;
+  const disc = B * B - 4 * Du * Dv * det0;
+  let kmin = 0, kmax = 0;
+  if (B > 0 && disc > 0) {
+    kmin = Math.sqrt((B - Math.sqrt(disc)) / (2 * Du * Dv));
+    kmax = Math.sqrt((B + Math.sqrt(disc)) / (2 * Du * Dv));
+  }
+  const curve = [];
+  let maxL = -1e9, kPeak = 0;
+  for (let m = 0; m <= 120; m++) {
+    const k = (m / 120) * 1.2;
+    const k2 = k * k;
+    const trk = tr0 - (Du + Dv) * k2;
+    const detk = det0 - B * k2 + Du * Dv * k2 * k2;
+    const d = trk * trk - 4 * detk;
+    const lam = d >= 0 ? 0.5 * (trk + Math.sqrt(d)) : 0.5 * trk;
+    curve.push([k, lam]);
+    if (lam > maxL) { maxL = lam; kPeak = k; }
+  }
+  return {us, vs, kmin, kmax, maxL, kPeak, curve};
+}
+
+function seedNoise() {
+  const us = a + b;
+  const vs = b / (us * us);
+  for (let i = 0; i < N * N; i++) {
+    u[i] = us + (Math.random() - 0.5) * 0.08;
+    v[i] = vs + (Math.random() - 0.5) * 0.08;
+  }
+}
+
+function stepPDE(substeps) {
+  // Explicit stability dt <= dx^2 / (4 * Dv)
+  const dt = Math.min(0.015, 0.19 * dx * dx / Math.max(Dv, 1));
+  for (let s = 0; s < substeps; s++) {
+    for (let i = 0; i < N; i++) {
+      const im = ((i - 1 + N) % N) * N;
+      const i0 = i * N;
+      const ip = ((i + 1) % N) * N;
+      for (let j = 0; j < N; j++) {
+        const jm = (j - 1 + N) % N;
+        const jp = (j + 1) % N;
+        const id = i0 + j;
+        const uc = u[id], vc = v[id];
+        const lapU = (u[im + j] + u[ip + j] + u[i0 + jm] + u[i0 + jp] - 4 * uc) * invDx2;
+        const lapV = (v[im + j] + v[ip + j] + v[i0 + jm] + v[i0 + jp] - 4 * vc) * invDx2;
+        const u2v = uc * uc * vc;
+        u2[id] = Math.max(0.01, uc + dt * (Du * lapU + a - uc + u2v));
+        v2[id] = Math.max(0.01, vc + dt * (Dv * lapV + b - u2v));
+      }
+    }
+    const tu = u; u = u2; u2 = tu;
+    const tv = v; v = v2; v2 = tv;
+  }
+}
+
+function drawPattern() {
+  const W = cvPat.width, H = cvPat.height;
+  let umin = 1e9, umax = -1e9;
+  for (let i = 0; i < N * N; i++) {
+    if (u[i] < umin) umin = u[i];
+    if (u[i] > umax) umax = u[i];
+  }
+  const span = Math.max(0.05, umax - umin);
+  const cw = W / N, ch = H / N;
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+      const t = (u[i * N + j] - umin) / span;
+      const r = Math.round(14 + 235 * Math.pow(t, 1.25));
+      const g = Math.round(28 + 195 * Math.sin(t * Math.PI * 0.92));
+      const bl = Math.round(62 + 165 * (1 - t));
+      ctxP.fillStyle = "rgb(" + r + "," + g + "," + bl + ")";
+      ctxP.fillRect(j * cw, i * ch, cw + 0.6, ch + 0.6);
+    }
+  }
+  document.getElementById("kAmp").textContent = (umax - umin).toFixed(3);
+}
+
+function drawDispersion() {
+  const info = dispersionInfo();
+  document.getElementById("kEq").textContent = "(" + info.us.toFixed(2) + ", " + info.vs.toFixed(2) + ")";
+  document.getElementById("kBand").textContent = info.kmax > 0 ? "[" + info.kmin.toFixed(2) + ", " + info.kmax.toFixed(2) + "]" : "Stable (None)";
+  document.getElementById("kPeak").textContent = (info.maxL >= 0 ? "+" : "") + info.maxL.toFixed(3) + " @ k=" + info.kPeak.toFixed(2);
+
+  const W = cvDisp.width, H = cvDisp.height;
+  ctxD.fillStyle = "#060a10";
+  ctxD.fillRect(0, 0, W, H);
+  const padL = 48, padR = 16, padT = 20, padB = 34;
+  const pw = W - padL - padR, ph = H - padT - padB;
+  const yMin = -0.6, yMax = 0.5;
+  const mapX = (k) => padL + (k / 1.2) * pw;
+  const mapY = (y) => padT + ((yMax - Math.max(yMin, Math.min(yMax, y))) / (yMax - yMin)) * ph;
+
+  // Shaded Turing unstable band
+  if (info.kmax > info.kmin) {
+    ctxD.fillStyle = "rgba(52,211,153,0.14)";
+    ctxD.fillRect(mapX(info.kmin), padT, mapX(info.kmax) - mapX(info.kmin), mapY(0) - padT);
+  }
+  // Zero line
+  const y0 = mapY(0);
+  ctxD.strokeStyle = "rgba(255,255,255,0.35)";
+  ctxD.setLineDash([4, 3]);
+  ctxD.beginPath(); ctxD.moveTo(padL, y0); ctxD.lineTo(W - padR, y0); ctxD.stroke();
+  ctxD.setLineDash([]);
+
+  // Curve
+  ctxD.strokeStyle = "#34d399";
+  ctxD.lineWidth = 2.6;
+  ctxD.beginPath();
+  info.curve.forEach(([k, lam], i) => {
+    const x = mapX(k), y = mapY(lam);
+    if (i === 0) ctxD.moveTo(x, y); else ctxD.lineTo(x, y);
+  });
+  ctxD.stroke();
+
+  if (info.maxL > 0) {
+    ctxD.fillStyle = "#f59e0b";
+    ctxD.beginPath();
+    ctxD.arc(mapX(info.kPeak), mapY(info.maxL), 5, 0, Math.PI * 2);
+    ctxD.fill();
+  }
+  ctxD.fillStyle = "#93accb";
+  ctxD.font = "11px Consolas,monospace";
+  ctxD.fillText("Re(lambda)=0", 4, y0 - 4);
+  ctxD.fillText("Wavenumber k (0 .. 1.2)", padL + pw * 0.34, H - 10);
+}
+
+function tick() {
+  if (running) {
+    stepPDE(18);
+    drawPattern();
+  }
+  requestAnimationFrame(tick);
+}
+
+cvPat.onclick = (e) => {
+  const rect = cvPat.getBoundingClientRect();
+  const cj = Math.floor(((e.clientX - rect.left) / rect.width) * N);
+  const ci = Math.floor(((e.clientY - rect.top) / rect.height) * N);
+  for (let di = -2; di <= 2; di++) {
+    for (let dj = -2; dj <= 2; dj++) {
+      u[idx(ci + di, cj + dj)] += 0.9;
+    }
+  }
+  drawPattern();
+};
+
+document.getElementById("dvRange").oninput = (e) => {
+  Dv = parseFloat(e.target.value);
+  document.getElementById("dvLbl").textContent = String(Dv);
+  drawDispersion();
+};
+document.getElementById("aRange").oninput = (e) => {
+  a = parseFloat(e.target.value);
+  document.getElementById("aLbl").textContent = a.toFixed(2);
+  drawDispersion();
+};
+document.getElementById("toggleBtn").onclick = (e) => {
+  running = !running;
+  e.target.textContent = running ? "Pause" : "Resume";
+};
+document.getElementById("seedBtn").onclick = () => { seedNoise(); drawPattern(); };
+document.getElementById("spotBtn").onclick = () => {
+  a = 0.10; Dv = 20;
+  document.getElementById("aRange").value = "0.10"; document.getElementById("aLbl").textContent = "0.10";
+  document.getElementById("dvRange").value = "20"; document.getElementById("dvLbl").textContent = "20";
+  seedNoise(); drawDispersion(); drawPattern();
+};
+document.getElementById("stripeBtn").onclick = () => {
+  a = 0.16; Dv = 18;
+  document.getElementById("aRange").value = "0.16"; document.getElementById("aLbl").textContent = "0.16";
+  document.getElementById("dvRange").value = "18"; document.getElementById("dvLbl").textContent = "18";
+  seedNoise(); drawDispersion(); drawPattern();
+};
+
+seedNoise();
+drawDispersion();
+drawPattern();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Act 2,420 - 1D Advection TVD Flux-Limiter vs Upwind &amp; Lax-Wendroff Studio</title>
+<style>
+  :root { --bg:#080d15; --panel:#101b2c; --border:#253d61; --text:#eaf2ff; --muted:#91aac9; --cyan:#38bdf8; --gold:#f59e0b; --jade:#34d399; --ruby:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:16px; font-family:'Segoe UI',system-ui,sans-serif; background:radial-gradient(circle at top,#152845 0%,#080d15 70%); color:var(--text); }
+  .wrap { max-width:1020px; margin:0 auto; display:flex; flex-direction:column; gap:12px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:14px 18px; }
+  h1 { margin:0; font-size:1.3rem; }
+  .sub { color:var(--muted); font-size:0.84rem; margin-top:3px; }
+  .ctrl { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-top:10px; }
+  label { font-size:0.82rem; color:var(--muted); display:flex; align-items:center; gap:6px; }
+  select, button { background:#182a45; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:6px 12px; font-weight:700; font-size:0.82rem; cursor:pointer; }
+  button.primary { background:#047857; border-color:#34d399; color:#fff; }
+  canvas { width:100%; background:#060a12; border:1px solid #1f3454; border-radius:10px; display:block; }
+  .stats { display:flex; flex-wrap:wrap; gap:8px; font-family:Consolas,monospace; font-size:0.8rem; }
+  .pill { background:#142238; border:1px solid #284269; border-radius:8px; padding:4px 9px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>Act 2,420 - 1D Linear Advection: Upwind vs Lax-Wendroff vs TVD Flux-Limiter Studio</h1>
+    <div class="sub">Advect a square pulse + Gaussian wave around [0, 1] and watch Lax-Wendroff ring with Gibbs oscillations while Van Leer / Superbee TVD stays oscillation-free!</div>
+    <div class="ctrl">
+      <label>CFL: <input id="cfl" type="range" min="0.15" max="0.95" step="0.05" value="0.60"><span id="cflv">0.60</span></label>
+      <label>Limiter:
+        <select id="lim">
+          <option value="vanleer">Van Leer</option>
+          <option value="superbee">Superbee</option>
+          <option value="minmod">Minmod</option>
+        </select>
+      </label>
+      <button id="playBtn" class="primary">Pause</button>
+      <button id="resetBtn">Reset Wave</button>
+    </div>
+  </div>
+  <div class="card">
+    <div id="stats" class="stats"></div>
+    <canvas id="cv" width="960" height="390" style="margin-top:10px;"></canvas>
+  </div>
+</div>
+<script>
+const N = 220;
+let uUp, uLW, uTVD, stepCnt = 0, shift = 0, playing = true;
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+const cflEl = document.getElementById("cfl"), limEl = document.getElementById("lim");
+
+function exactAt(x) {
+  const xm = ((x % 1) + 1) % 1;
+  const sq = (xm >= 0.14 && xm <= 0.34) ? 1.0 : 0.0;
+  const g = Math.exp(-Math.pow((xm - 0.70) / 0.06, 2));
+  return sq + g;
+}
+function reset() {
+  uUp = new Float64Array(N); uLW = new Float64Array(N); uTVD = new Float64Array(N);
+  for (let i = 0; i < N; i++) { const v = exactAt((i + 0.5) / N); uUp[i] = uLW[i] = uTVD[i] = v; }
+  stepCnt = 0; shift = 0;
+  document.getElementById("cflv").textContent = parseFloat(cflEl.value).toFixed(2);
+}
+function limiter(r, mode) {
+  if (r <= 0) return 0;
+  if (mode === "vanleer") return (2 * r) / (1 + r);
+  if (mode === "minmod") return Math.min(1, r);
+  return Math.max(Math.min(2 * r, 1), Math.min(r, 2));
+}
+function step() {
+  const c = parseFloat(cflEl.value), mode = limEl.value;
+  const nUp = new Float64Array(N), nLW = new Float64Array(N), nTVD = new Float64Array(N), fl = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    const im = (i - 1 + N) % N, ip = (i + 1) % N;
+    nUp[i] = uUp[i] - c * (uUp[i] - uUp[im]);
+    nLW[i] = uLW[i] - 0.5 * c * (uLW[ip] - uLW[im]) + 0.5 * c * c * (uLW[ip] - 2 * uLW[i] + uLW[im]);
+    const dp = uTVD[ip] - uTVD[i], dm = uTVD[i] - uTVD[im];
+    const r = Math.abs(dp) > 1e-12 ? dm / dp : 0;
+    fl[i] = uTVD[i] + 0.5 * (1 - c) * limiter(r, mode) * dp;
+  }
+  for (let i = 0; i < N; i++) nTVD[i] = uTVD[i] - c * (fl[i] - fl[(i - 1 + N) % N]);
+  uUp = nUp; uLW = nLW; uTVD = nTVD;
+  stepCnt++; shift += c / N;
+}
+function tv(a) { let s = 0; for (let i = 0; i < N; i++) s += Math.abs(a[(i + 1) % N] - a[i]); return s; }
+function l1(a) { let s = 0; for (let i = 0; i < N; i++) s += Math.abs(a[i] - exactAt((i + 0.5) / N - shift)); return s / N; }
+function drawCurve(arr, col, lw, dash) {
+  const W = cv.width, H = cv.height;
+  ctx.beginPath(); ctx.setLineDash(dash || []);
+  for (let i = 0; i < N; i++) {
+    const x = ((i + 0.5) / N) * W;
+    const y = H - 70 - arr[i] * 240;
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.stroke(); ctx.setLineDash([]);
+}
+function loop() {
+  if (playing) step();
+  const W = cv.width, H = cv.height;
+  ctx.fillStyle = "#060b14"; ctx.fillRect(0, 0, W, H);
+  // Zero line
+  ctx.strokeStyle = "#1d324f"; ctx.beginPath(); ctx.moveTo(0, H - 70); ctx.lineTo(W, H - 70); ctx.stroke();
+  const ex = new Float64Array(N);
+  for (let i = 0; i < N; i++) ex[i] = exactAt((i + 0.5) / N - shift);
+  drawCurve(ex, "rgba(255,255,255,0.45)", 1.5, [5, 4]);
+  drawCurve(uUp, "#f59e0b", 1.8);
+  drawCurve(uLW, "#fb7185", 1.8);
+  drawCurve(uTVD, "#34d399", 2.5);
+  document.getElementById("stats").innerHTML =
+    `<span class="pill">Steps: ${stepCnt} (Rev: ${shift.toFixed(2)})</span>` +
+    `<span class="pill" style="color:#f59e0b">Upwind L1=${l1(uUp).toFixed(4)} TV=${tv(uUp).toFixed(2)}</span>` +
+    `<span class="pill" style="color:#fb7185">Lax-Wendroff L1=${l1(uLW).toFixed(4)} TV=${tv(uLW).toFixed(2)}</span>` +
+    `<span class="pill" style="color:#34d399">TVD (${limEl.value}) L1=${l1(uTVD).toFixed(4)} TV=${tv(uTVD).toFixed(2)}</span>`;
+  requestAnimationFrame(loop);
+}
+cflEl.oninput = reset; limEl.onchange = reset;
+document.getElementById("resetBtn").onclick = reset;
+document.getElementById("playBtn").onclick = () => { playing = !playing; document.getElementById("playBtn").textContent = playing ? "Pause" : "Play"; };
+reset(); loop();
+</script>
+</body>
+</html>

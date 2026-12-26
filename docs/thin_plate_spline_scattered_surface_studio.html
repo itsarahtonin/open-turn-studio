@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Act 2,480 - 2D Thin-Plate Spline (TPS) Biharmonic Surface Sculptor</title>
+<style>
+  :root{--bg:#081016;--panel:#101c28;--panel2:#162738;--border:#294661;--text:#ebf4ff;--muted:#93b0cb;--gold:#f59e0b;--emerald:#34d399;--cyan:#38bdf8;--coral:#fb7185;}
+  *{box-sizing:border-box;}
+  body{margin:0;padding:14px;font-family:'Segoe UI',system-ui,sans-serif;background:radial-gradient(circle at top,#132b3e 0%,#081016 70%);color:var(--text);}
+  .wrap{max-width:1080px;margin:0 auto;display:flex;flex-direction:column;gap:12px;}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:13px 16px;}
+  h1{margin:0;font-size:1.24rem;}
+  .sub{font-size:0.8rem;color:var(--muted);margin-top:3px;}
+  .ctrl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px;font-size:0.8rem;}
+  button{background:var(--panel2);color:var(--text);border:1px solid var(--border);padding:6px 11px;border-radius:8px;font-weight:700;cursor:pointer;}
+  button.primary{background:#0284c7;border-color:#38bdf8;color:#fff;}
+  button.active{outline:2px solid var(--gold);border-color:var(--gold);}
+  canvas{width:100%;background:#060c12;border:1px solid #243e59;border-radius:10px;display:block;cursor:grab;}
+  .grid{display:grid;grid-template-columns:1.5fr 1fr;gap:12px;align-items:start;}
+  @media(max-width:860px){.grid{grid-template-columns:1fr;}}
+  .stat{background:var(--panel2);border:1px solid #264360;border-radius:9px;padding:9px 11px;font-size:0.8rem;margin-bottom:8px;}
+  .stat b{font-family:Consolas,monospace;color:var(--emerald);}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>Act 2,480 - 2D Thin-Plate Spline (r^2 ln r) Biharmonic Surface Sculptor</h1>
+    <div class="sub">Drag any elevation pin (or click empty terrain to add a pin!) and watch the exact minimum-bending-energy Thin-Plate Spline surface update live vs Shepard IDW bullseyes!</div>
+    <div class="ctrl">
+      <button id="tpsBtn" class="primary active">Thin-Plate Spline (Biharmonic)</button>
+      <button id="idwBtn">Shepard IDW (p=2)</button>
+      <button id="cascBtn">Preset: Cascade Peaks</button>
+      <button id="saddleBtn">Preset: Mountain Pass Saddle</button>
+      <button id="planeBtn">Preset: Exact Affine Plane</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <canvas id="cv" width="640" height="440"></canvas>
+    </div>
+    <div class="card">
+      <h2 style="margin:0 0 8px 0;font-size:0.98rem;color:var(--gold);">Live Surface Telemetry</h2>
+      <div class="stat">Interpolator: <b id="sMode">Thin-Plate Spline</b></div>
+      <div class="stat">Control Pins: <b id="sPins">12</b></div>
+      <div class="stat">Bending Energy (w^T K w): <b id="sEnergy">0.000</b></div>
+      <div class="stat">Affine Tilt (a0, ax, ay): <b id="sAff">0.00, 0.00, 0.00</b></div>
+      <div class="stat">Max Pin Residual: <b id="sRes">0.00e+0</b></div>
+      <p style="font-size:0.78rem;color:var(--muted);line-height:1.5;margin:10px 0 0 0;">
+        <strong>Why TPS beats IDW:</strong> Shepard Inverse-Distance Weighting forces zero gradient at every pin, creating unnatural circular dimples. The Thin-Plate Spline solves the exact biharmonic saddle-point system <code>[K P; P^T 0][w; a] = [z; 0]</code> with kernel <code>phi(r) = r^2 ln(r)</code>, reproducing planes with zero bending energy and flowing smoothly over ridges and saddles!
+        <br><br><em>Tip: Drag any numbered pin to warp the terrain, or Shift-click a pin to flip its elevation sign (+/-)!</em>
+      </p>
+    </div>
+  </div>
+</div>
+
+<script>
+const cv = document.getElementById("cv");
+const ctx = cv.getContext("2d");
+let mode = "TPS";
+let pins = [];
+let dragIdx = -1;
+
+function tpsPhi(r) { return r > 1e-12 ? r * r * Math.log(r) : 0; }
+
+function solveLinear(A, b) {
+  const n = b.length;
+  const M = A.map((row, i) => row.concat([b[i]]));
+  for (let col = 0; col < n; col++) {
+    let piv = col;
+    for (let r = col + 1; r < n; r++) {
+      if (Math.abs(M[r][col]) > Math.abs(M[piv][col])) piv = r;
+    }
+    const tmp = M[col]; M[col] = M[piv]; M[piv] = tmp;
+    const d = M[col][col];
+    if (Math.abs(d) < 1e-13) continue;
+    for (let c = col; c <= n; c++) M[col][c] /= d;
+    for (let r = 0; r < n; r++) {
+      if (r === col) continue;
+      const f = M[r][col];
+      for (let c = col; c <= n; c++) M[r][c] -= f * M[col][c];
+    }
+  }
+  return M.map(row => row[n]);
+}
+
+function fitTPS() {
+  const n = pins.length;
+  const N = n + 3;
+  const A = Array.from({length: N}, () => new Array(N).fill(0));
+  const b = new Array(N).fill(0);
+  for (let i = 0; i < n; i++) {
+    b[i] = pins[i].z;
+    for (let j = 0; j < n; j++) {
+      const r = Math.hypot(pins[i].x - pins[j].x, pins[i].y - pins[j].y);
+      A[i][j] = tpsPhi(r);
+    }
+    A[i][n] = 1; A[i][n + 1] = pins[i].x; A[i][n + 2] = pins[i].y;
+    A[n][i] = 1; A[n + 1][i] = pins[i].x; A[n + 2][i] = pins[i].y;
+  }
+  const sol = solveLinear(A, b);
+  const w = sol.slice(0, n);
+  const a = sol.slice(n);
+  let energy = 0;
+  for (let i = 0; i < n; i++) {
+    let kw = 0;
+    for (let j = 0; j < n; j++) kw += A[i][j] * w[j];
+    energy += w[i] * kw;
+  }
+  return {w, a, energy: Math.abs(energy)};
+}
+
+function evalSurface(x, y, fit) {
+  if (mode === "TPS") {
+    let v = fit.a[0] + fit.a[1] * x + fit.a[2] * y;
+    for (let i = 0; i < pins.length; i++) {
+      v += fit.w[i] * tpsPhi(Math.hypot(x - pins[i].x, y - pins[i].y));
+    }
+    return v;
+  }
+  let num = 0, den = 0;
+  for (let i = 0; i < pins.length; i++) {
+    const d2 = (x - pins[i].x) ** 2 + (y - pins[i].y) ** 2;
+    if (d2 < 1e-10) return pins[i].z;
+    const wt = 1 / d2;
+    num += wt * pins[i].z;
+    den += wt;
+  }
+  return num / den;
+}
+
+function colorForZ(z) {
+  const t = Math.max(0, Math.min(1, (z + 1.2) / 2.4));
+  const r = Math.round(16 + 225 * Math.pow(t, 1.35));
+  const g = Math.round(48 + 175 * Math.sin(t * Math.PI * 0.9));
+  const b = Math.round(115 + 125 * (1 - t));
+  return [r, g, b];
+}
+
+function render() {
+  const fit = fitTPS();
+  const W = cv.width, H = cv.height;
+  const GW = 128, GH = 88;
+  const grid = new Float32Array(GW * GH);
+  for (let gy = 0; gy < GH; gy++) {
+    const y = (gy / (GH - 1)) * 2 - 1;
+    for (let gx = 0; gx < GW; gx++) {
+      const x = (gx / (GW - 1)) * 2 - 1;
+      grid[gy * GW + gx] = evalSurface(x, y, fit);
+    }
+  }
+
+  const cw = W / GW, ch = H / GH;
+  for (let gy = 0; gy < GH; gy++) {
+    for (let gx = 0; gx < GW; gx++) {
+      const z = grid[gy * GW + gx];
+      const [r, g, b] = colorForZ(z);
+      // Subtle contour bands every 0.25 elevation units
+      const frac = Math.abs(((z + 10) % 0.25) - 0.125);
+      const shade = frac < 0.014 ? 0.72 : 1.0;
+      ctx.fillStyle = "rgb(" + Math.round(r * shade) + "," + Math.round(g * shade) + "," + Math.round(b * shade) + ")";
+      ctx.fillRect(gx * cw, gy * ch, cw + 0.6, ch + 0.6);
+    }
+  }
+
+  // Draw pins
+  let maxRes = 0;
+  pins.forEach((p, i) => {
+    const res = Math.abs(evalSurface(p.x, p.y, fit) - p.z);
+    if (res > maxRes) maxRes = res;
+    const px = ((p.x + 1) * 0.5) * W;
+    const py = ((p.y + 1) * 0.5) * H;
+    ctx.beginPath();
+    ctx.arc(px, py, 9, 0, Math.PI * 2);
+    ctx.fillStyle = p.z >= 0 ? "#f59e0b" : "#38bdf8";
+    ctx.fill();
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = "#081016";
+    ctx.font = "bold 9px Consolas,monospace";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(p.z >= 0 ? "+" : "-", px, py + 0.5);
+  });
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+
+  document.getElementById("sMode").textContent = mode === "TPS" ? "Thin-Plate Spline" : "Shepard IDW (p=2)";
+  document.getElementById("sPins").textContent = String(pins.length);
+  document.getElementById("sEnergy").textContent = fit.energy.toFixed(4);
+  document.getElementById("sAff").textContent = fit.a.map(v => v.toFixed(2)).join(", ");
+  document.getElementById("sRes").textContent = maxRes.toExponential(2);
+}
+
+function loadCascades() {
+  pins = [
+    {x:-0.78, y:-0.72, z:-0.3}, {x:0.0, y:-0.82, z:-0.2}, {x:0.78, y:-0.72, z:-0.3},
+    {x:-0.82, y:0.05, z:-0.25}, {x:0.82, y:0.05, z:-0.25},
+    {x:-0.75, y:0.75, z:-0.35}, {x:0.0, y:0.82, z:-0.2}, {x:0.75, y:0.75, z:-0.35},
+    {x:-0.32, y:-0.22, z:1.05}, {x:0.35, y:0.25, z:0.95},
+    {x:-0.22, y:0.35, z:-0.85}, {x:0.28, y:-0.32, z:-0.75},
+  ];
+  render();
+}
+function loadSaddle() {
+  pins = [];
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2;
+    const x = 0.72 * Math.cos(a), y = 0.72 * Math.sin(a);
+    pins.push({x, y, z: x * x - y * y});
+  }
+  pins.push({x:0, y:0, z:0});
+  render();
+}
+function loadPlane() {
+  pins = [
+    {x:-0.7, y:-0.6, z:0}, {x:0.65, y:-0.55, z:0}, {x:-0.6, y:0.65, z:0},
+    {x:0.7, y:0.6, z:0}, {x:0.0, y:0.0, z:0}, {x:-0.25, y:0.2, z:0},
+    {x:0.3, y:-0.15, z:0}, {x:0.1, y:0.5, z:0},
+  ].map(p => ({x:p.x, y:p.y, z: 0.75 * p.x - 0.55 * p.y + 0.1}));
+  render();
+}
+
+function evtCoords(e) {
+  const rect = cv.getBoundingClientRect();
+  return [
+    ((e.clientX - rect.left) / rect.width) * 2 - 1,
+    ((e.clientY - rect.top) / rect.height) * 2 - 1,
+  ];
+}
+
+cv.onmousedown = (e) => {
+  const [x, y] = evtCoords(e);
+  for (let i = 0; i < pins.length; i++) {
+    if (Math.hypot(pins[i].x - x, pins[i].y - y) < 0.08) {
+      if (e.shiftKey) { pins[i].z = -pins[i].z; render(); return; }
+      dragIdx = i; return;
+    }
+  }
+  if (pins.length < 22) {
+    pins.push({x, y, z: e.shiftKey ? -0.9 : 0.9});
+    render();
+  }
+};
+window.onmousemove = (e) => {
+  if (dragIdx < 0) return;
+  const [x, y] = evtCoords(e);
+  pins[dragIdx].x = Math.max(-0.95, Math.min(0.95, x));
+  pins[dragIdx].y = Math.max(-0.95, Math.min(0.95, y));
+  render();
+};
+window.onmouseup = () => { dragIdx = -1; };
+
+document.getElementById("tpsBtn").onclick = (e) => {
+  mode = "TPS";
+  e.target.classList.add("active"); document.getElementById("idwBtn").classList.remove("active");
+  render();
+};
+document.getElementById("idwBtn").onclick = (e) => {
+  mode = "IDW";
+  e.target.classList.add("active"); document.getElementById("tpsBtn").classList.remove("active");
+  render();
+};
+document.getElementById("cascBtn").onclick = loadCascades;
+document.getElementById("saddleBtn").onclick = loadSaddle;
+document.getElementById("planeBtn").onclick = loadPlane;
+
+loadCascades();
+</script>
+</body>
+</html>

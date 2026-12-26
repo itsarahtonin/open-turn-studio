@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Act 2,410 - 1D Quantum Tunneling Crank-Nicolson Unitary Studio</title>
+<style>
+  :root { --bg:#070b14; --panel:#10192b; --border:#243a5e; --text:#eaf2ff; --muted:#8fa7c7; --cyan:#38bdf8; --gold:#f59e0b; --jade:#34d399; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:16px; font-family:'Segoe UI',system-ui,sans-serif; background:radial-gradient(circle at top,#142544 0%,#070b14 70%); color:var(--text); }
+  .wrap { max-width:1020px; margin:0 auto; display:flex; flex-direction:column; gap:12px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:14px 18px; }
+  h1 { margin:0; font-size:1.3rem; color:#f8fafc; }
+  .sub { color:var(--muted); font-size:0.84rem; margin-top:3px; }
+  .ctrl { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-top:10px; }
+  label { font-size:0.82rem; color:var(--muted); display:flex; align-items:center; gap:6px; }
+  button { background:#0284c7; color:#fff; border:1px solid #38bdf8; border-radius:8px; padding:7px 14px; cursor:pointer; font-weight:700; font-size:0.82rem; }
+  button.alt { background:#182740; border-color:#2e4a73; }
+  canvas { width:100%; background:#060a12; border:1px solid #1f3454; border-radius:10px; display:block; }
+  .stats { display:flex; flex-wrap:wrap; gap:10px; font-family:Consolas,monospace; font-size:0.84rem; }
+  .pill { background:#152238; border:1px solid #284269; border-radius:8px; padding:5px 10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>Act 2,410 - 1D Quantum Tunneling Studio (Exact Unitary Crank-Nicolson Cayley Propagator)</h1>
+    <div class="sub">Gaussian wavepacket scattering off a rectangular barrier V0 with O(N) complex Thomas tridiagonal evolution &amp; live probability conservation</div>
+    <div class="ctrl">
+      <label>Barrier V0: <input id="v0" type="range" min="0" max="14" step="0.5" value="9.0"><span id="v0v">9.0</span></label>
+      <label>Momentum k0: <input id="k0" type="range" min="2.5" max="5.5" step="0.25" value="4.0"><span id="k0v">4.00</span></label>
+      <label>Width a: <input id="wa" type="range" min="0.4" max="2.4" step="0.2" value="1.2"><span id="wav">1.2</span></label>
+      <button id="playBtn">Pause</button>
+      <button id="resetBtn" class="alt">Relaunch Packet</button>
+    </div>
+  </div>
+  <div class="card">
+    <div class="stats" id="stats"></div>
+    <canvas id="cv" width="960" height="400" style="margin-top:10px;"></canvas>
+  </div>
+</div>
+<script>
+const N = 260, L = 36.0, dx = L / (N + 1), dt = 0.018;
+const xs = Array.from({length:N}, (_,i) => -L/2 + (i+1)*dx);
+let pr = new Float64Array(N), pi = new Float64Array(N), V = new Float64Array(N);
+let playing = true, tSim = 0;
+
+const v0El = document.getElementById("v0"), k0El = document.getElementById("k0"), waEl = document.getElementById("wa");
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+
+function initPacket() {
+  const V0 = parseFloat(v0El.value), k0 = parseFloat(k0El.value), wa = parseFloat(waEl.value);
+  document.getElementById("v0v").textContent = V0.toFixed(1);
+  document.getElementById("k0v").textContent = k0.toFixed(2);
+  document.getElementById("wav").textContent = wa.toFixed(1);
+  tSim = 0;
+  let norm2 = 0;
+  for (let i = 0; i < N; i++) {
+    const x = xs[i];
+    V[i] = (x >= 0 && x <= wa) ? V0 : 0.0;
+    const env = Math.exp(-((x + 7.5) * (x + 7.5)) / (4 * 1.5 * 1.5));
+    pr[i] = env * Math.cos(k0 * x);
+    pi[i] = env * Math.sin(k0 * x);
+    norm2 += (pr[i]*pr[i] + pi[i]*pi[i]) * dx;
+  }
+  const inv = 1 / Math.sqrt(norm2);
+  for (let i = 0; i < N; i++) { pr[i] *= inv; pi[i] *= inv; }
+}
+
+function stepCN() {
+  const aIm = dt / (4 * dx * dx);
+  const cpr = new Float64Array(N), cpi = new Float64Array(N);
+  const dpr = new Float64Array(N), dpi = new Float64Array(N);
+  const rhR = new Float64Array(N), rhI = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    const lR = i > 0 ? pr[i-1] : 0, lI = i > 0 ? pi[i-1] : 0;
+    const rR = i < N-1 ? pr[i+1] : 0, rI = i < N-1 ? pi[i+1] : 0;
+    const bI = -2 * aIm - 0.5 * dt * V[i];
+    // (1 + i bI)*psi + i*aIm*(left + right)
+    rhR[i] = pr[i] - bI * pi[i] - aIm * (lI + rI);
+    rhI[i] = pi[i] + bI * pr[i] + aIm * (lR + rR);
+  }
+  for (let i = 0; i < N; i++) {
+    const diagR = 1.0, diagI = 2 * aIm + 0.5 * dt * V[i];
+    let denR = diagR, denI = diagI;
+    let numR = rhR[i], numI = rhI[i];
+    if (i > 0) {
+      // subdiag a = -i*aIm -> a * cp[i-1] = (aIm*cpi, -aIm*cpr)
+      denR -= aIm * cpi[i-1];
+      denI -= -aIm * cpr[i-1];
+      numR -= aIm * dpi[i-1];
+      numI -= -aIm * dpr[i-1];
+    }
+    const d2 = denR*denR + denI*denI;
+    dpr[i] = (numR*denR + numI*denI) / d2;
+    dpi[i] = (numI*denR - numR*denI) / d2;
+    if (i < N - 1) {
+      // superdiag c = -i*aIm
+      cpr[i] = (-aIm * denI) / d2;
+      cpi[i] = (-aIm * denR) / d2;
+    }
+  }
+  pr[N-1] = dpr[N-1]; pi[N-1] = dpi[N-1];
+  for (let i = N - 2; i >= 0; i--) {
+    pr[i] = dpr[i] - (cpr[i]*pr[i+1] - cpi[i]*pi[i+1]);
+    pi[i] = dpi[i] - (cpr[i]*pi[i+1] + cpi[i]*pr[i+1]);
+  }
+  tSim += dt;
+}
+
+function render() {
+  if (playing) { stepCN(); stepCN(); }
+  const W = cv.width, H = cv.height, wa = parseFloat(waEl.value), V0 = parseFloat(v0El.value), k0 = parseFloat(k0El.value);
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#060b14"; ctx.fillRect(0, 0, W, H);
+
+  // Barrier rectangle
+  const xToPx = x => ((x + L/2) / L) * W;
+  const bH = Math.min(H - 60, (V0 / 15) * (H - 80));
+  ctx.fillStyle = "rgba(245,158,11,0.22)";
+  ctx.fillRect(xToPx(0), H - 35 - bH, xToPx(wa) - xToPx(0), bH);
+  ctx.strokeStyle = "#f59e0b"; ctx.strokeRect(xToPx(0), H - 35 - bH, xToPx(wa) - xToPx(0), bH);
+
+  // Energy line E = k0^2 / 2
+  const E = 0.5 * k0 * k0;
+  const eY = H - 35 - Math.min(H - 60, (E / 15) * (H - 80));
+  ctx.strokeStyle = "rgba(52,211,153,0.45)"; ctx.setLineDash([5,4]);
+  ctx.beginPath(); ctx.moveTo(0, eY); ctx.lineTo(W, eY); ctx.stroke(); ctx.setLineDash([]);
+
+  // Probability density |psi|^2
+  let T = 0, R = 0, norm = 0;
+  ctx.beginPath();
+  for (let i = 0; i < N; i++) {
+    const dens = pr[i]*pr[i] + pi[i]*pi[i];
+    norm += dens * dx;
+    if (xs[i] > wa) T += dens * dx;
+    else if (xs[i] < 0) R += dens * dx;
+    const px = xToPx(xs[i]), py = H - 35 - dens * 620;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2.4; ctx.stroke();
+  ctx.lineTo(W, H - 35); ctx.lineTo(0, H - 35); ctx.closePath();
+  ctx.fillStyle = "rgba(56,189,248,0.18)"; ctx.fill();
+
+  // Real part Re(psi) overlay
+  ctx.beginPath();
+  for (let i = 0; i < N; i++) {
+    const px = xToPx(xs[i]), py = H - 35 - pr[i] * 110 - 95;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.strokeStyle = "rgba(167,139,250,0.42)"; ctx.lineWidth = 1.1; ctx.stroke();
+
+  document.getElementById("stats").innerHTML =
+    `<span class="pill">t = ${tSim.toFixed(2)}</span>` +
+    `<span class="pill">E = ${E.toFixed(2)} vs V0 = ${V0.toFixed(1)} (${E < V0 ? "TUNNELING" : "OVER-BARRIER"})</span>` +
+    `<span class="pill" style="color:#34d399">Transmitted T = ${(100*T).toFixed(2)}%</span>` +
+    `<span class="pill" style="color:#fb7185">Reflected R = ${(100*R).toFixed(2)}%</span>` +
+    `<span class="pill" style="color:#38bdf8">Norm ||psi||^2 = ${norm.toFixed(8)}</span>`;
+  requestAnimationFrame(render);
+}
+
+[v0El, k0El, waEl].forEach(el => el.oninput = initPacket);
+document.getElementById("resetBtn").onclick = initPacket;
+document.getElementById("playBtn").onclick = () => { playing = !playing; document.getElementById("playBtn").textContent = playing ? "Pause" : "Play"; };
+initPacket();
+render();
+</script>
+</body>
+</html>

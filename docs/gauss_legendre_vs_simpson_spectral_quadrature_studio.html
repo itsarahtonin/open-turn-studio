@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Act 2,430 - Gauss-Legendre Spectral Quadrature vs Simpson Studio</title>
+<style>
+  :root { --bg:#080e17; --panel:#101b2d; --border:#253d61; --text:#eaf2ff; --muted:#91aac9; --cyan:#38bdf8; --gold:#f59e0b; --jade:#34d399; --ruby:#fb7185; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:16px; font-family:'Segoe UI',system-ui,sans-serif; background:radial-gradient(circle at top,#142847 0%,#080e17 70%); color:var(--text); }
+  .wrap { max-width:1040px; margin:0 auto; display:flex; flex-direction:column; gap:12px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:14px 18px; }
+  h1 { margin:0; font-size:1.3rem; }
+  .sub { color:var(--muted); font-size:0.84rem; margin-top:3px; }
+  .ctrl { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-top:10px; }
+  label { font-size:0.82rem; color:var(--muted); display:flex; align-items:center; gap:6px; }
+  select { background:#182a45; color:var(--text); border:1px solid var(--border); border-radius:8px; padding:6px 10px; font-weight:700; }
+  .grid { display:grid; grid-template-columns:1.15fr 1fr; gap:12px; }
+  @media (max-width:860px) { .grid { grid-template-columns:1fr; } }
+  canvas { width:100%; background:#060b14; border:1px solid #1f3454; border-radius:10px; display:block; }
+  .stats { display:flex; flex-wrap:wrap; gap:8px; font-family:Consolas,monospace; font-size:0.8rem; margin-bottom:10px; }
+  .pill { background:#142238; border:1px solid #284269; border-radius:8px; padding:4px 9px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>Act 2,430 - Gauss-Legendre Spectral Quadrature vs Simpson &amp; Trapezoid Studio</h1>
+    <div class="sub">Live Newton-Raphson P_n(x) quadrature nodes &amp; weights comparing geometric exponential convergence against O(h^4) Simpson and O(h^2) Trapezoid</div>
+    <div class="ctrl">
+      <label>Integrand:
+        <select id="fnSel">
+          <option value="osc">e^x * cos(4x) (Analytic Oscillatory)</option>
+          <option value="runge">1 / (1 + 25 x^2) (Runge Lorentzian)</option>
+          <option value="poly">x^10 - 0.5 x^6 + 0.3 x^2 (Degree-10 Polynomial)</option>
+        </select>
+      </label>
+      <label>Nodes N: <input id="nEl" type="range" min="4" max="24" step="2" value="14"><span id="nv">14</span></label>
+    </div>
+  </div>
+  <div class="card">
+    <div id="stats" class="stats"></div>
+    <div class="grid">
+      <canvas id="cv1" width="520" height="330"></canvas>
+      <canvas id="cv2" width="460" height="330"></canvas>
+    </div>
+  </div>
+</div>
+<script>
+const FNS = {
+  osc: {
+    f: x => Math.exp(x) * Math.cos(4 * x),
+    exact: (Math.exp(1)*(Math.cos(4)+4*Math.sin(4)) - Math.exp(-1)*(Math.cos(-4)+4*Math.sin(-4))) / 17,
+    ymin: -2.6, ymax: 2.6
+  },
+  runge: {
+    f: x => 1 / (1 + 25 * x * x),
+    exact: 0.4 * Math.atan(5),
+    ymin: -0.1, ymax: 1.15
+  },
+  poly: {
+    f: x => Math.pow(x, 10) - 0.5 * Math.pow(x, 6) + 0.3 * x * x,
+    exact: 2/11 - 1/7 + 0.6/3,
+    ymin: -0.1, ymax: 1.1
+  }
+};
+
+function legendre(n, x) {
+  let p0 = 1, p1 = x;
+  for (let k = 2; k <= n; k++) {
+    const p2 = ((2 * k - 1) * x * p1 - (k - 1) * p0) / k;
+    p0 = p1; p1 = p2;
+  }
+  const dp = n * (x * p1 - p0) / (x * x - 1);
+  return [p1, dp];
+}
+
+function gaussLegendre(n) {
+  const xs = new Array(n), ws = new Array(n), m = Math.floor((n + 1) / 2);
+  for (let i = 0; i < m; i++) {
+    let x = Math.cos(Math.PI * (i + 0.75) / (n + 0.5));
+    for (let it = 0; it < 25; it++) {
+      const [p, dp] = legendre(n, x);
+      const dx = p / dp; x -= dx;
+      if (Math.abs(dx) < 1e-15) break;
+    }
+    const [, dp] = legendre(n, x);
+    const w = 2 / ((1 - x * x) * dp * dp);
+    xs[i] = -x; xs[n - 1 - i] = x;
+    ws[i] = w; ws[n - 1 - i] = w;
+  }
+  return [xs, ws];
+}
+
+function evalGL(f, n) {
+  const [xs, ws] = gaussLegendre(n);
+  let s = 0; for (let i = 0; i < n; i++) s += ws[i] * f(xs[i]);
+  return [s, xs, ws];
+}
+function evalSimp(f, n) {
+  const panels = Math.max(2, n % 2 === 0 ? n : n - 1), h = 2 / panels;
+  let s = f(-1) + f(1);
+  for (let i = 1; i < panels; i++) s += (i % 2 ? 4 : 2) * f(-1 + i * h);
+  return s * h / 3;
+}
+function evalTrap(f, n) {
+  const panels = Math.max(1, n - 1), h = 2 / panels;
+  let s = 0.5 * (f(-1) + f(1));
+  for (let i = 1; i < panels; i++) s += f(-1 + i * h);
+  return s * h;
+}
+
+const fnSel = document.getElementById("fnSel"), nEl = document.getElementById("nEl");
+const cv1 = document.getElementById("cv1"), c1 = cv1.getContext("2d");
+const cv2 = document.getElementById("cv2"), c2 = cv2.getContext("2d");
+
+function draw() {
+  const spec = FNS[fnSel.value], N = parseInt(nEl.value, 10);
+  document.getElementById("nv").textContent = String(N);
+  const [glV, xs, ws] = evalGL(spec.f, N);
+  const spV = evalSimp(spec.f, N), trV = evalTrap(spec.f, N);
+  const eGL = Math.abs(glV - spec.exact), eSP = Math.abs(spV - spec.exact), eTR = Math.abs(trV - spec.exact);
+
+  document.getElementById("stats").innerHTML =
+    `<span class="pill">Exact = ${spec.exact.toFixed(10)}</span>` +
+    `<span class="pill" style="color:#34d399">Gauss-Legendre(${N}) err = ${eGL.toExponential(2)}</span>` +
+    `<span class="pill" style="color:#f59e0b">Simpson(${N}) err = ${eSP.toExponential(2)}</span>` +
+    `<span class="pill" style="color:#fb7185">Trapezoid(${N}) err = ${eTR.toExponential(2)}</span>`;
+
+  // Left canvas: function + weighted Gauss-Legendre nodes
+  const W1 = cv1.width, H1 = cv1.height;
+  c1.fillStyle = "#060b14"; c1.fillRect(0, 0, W1, H1);
+  const tx = x => 36 + ((x + 1) / 2) * (W1 - 56);
+  const ty = y => H1 - 30 - ((y - spec.ymin) / (spec.ymax - spec.ymin)) * (H1 - 54);
+  c1.strokeStyle = "#1d324f"; c1.beginPath(); c1.moveTo(36, ty(0)); c1.lineTo(W1 - 20, ty(0)); c1.stroke();
+  c1.beginPath();
+  for (let i = 0; i <= 200; i++) {
+    const x = -1 + 2 * i / 200, y = spec.f(x);
+    if (i === 0) c1.moveTo(tx(x), ty(y)); else c1.lineTo(tx(x), ty(y));
+  }
+  c1.strokeStyle = "#38bdf8"; c1.lineWidth = 2.2; c1.stroke();
+  for (let i = 0; i < N; i++) {
+    const px = tx(xs[i]), py = ty(spec.f(xs[i]));
+    c1.strokeStyle = "rgba(52,211,153,0.4)"; c1.beginPath(); c1.moveTo(px, ty(0)); c1.lineTo(px, py); c1.stroke();
+    c1.fillStyle = "#34d399"; c1.beginPath(); c1.arc(px, py, 3 + ws[i] * 14, 0, Math.PI * 2); c1.fill();
+  }
+  c1.fillStyle = "#91aac9"; c1.font = "11px Consolas,monospace";
+  c1.fillText("Gauss-Legendre Nodes (radius ~ weight w_i)", 38, 18);
+
+  // Right canvas: log10 error vs N = 4..24
+  const W2 = cv2.width, H2 = cv2.height;
+  c2.fillStyle = "#060b14"; c2.fillRect(0, 0, W2, H2);
+  const nx = n => 48 + ((n - 4) / 20) * (W2 - 68);
+  const ly = err => {
+    const lg = Math.max(-16, Math.min(0, Math.log10(Math.max(1e-16, err))));
+    return 28 + ((-lg) / 16) * (H2 - 58);
+  };
+  for (let p = 0; p >= -16; p -= 4) {
+    const y = ly(Math.pow(10, p));
+    c2.strokeStyle = "#192d47"; c2.beginPath(); c2.moveTo(48, y); c2.lineTo(W2 - 16, y); c2.stroke();
+    c2.fillStyle = "#7a95b5"; c2.font = "10px Consolas,monospace"; c2.fillText("1e" + p, 6, y + 3);
+  }
+  const plotErr = (fn, col) => {
+    c2.beginPath();
+    for (let n = 4; n <= 24; n += 2) {
+      const e = fn(n), px = nx(n), py = ly(e);
+      if (n === 4) c2.moveTo(px, py); else c2.lineTo(px, py);
+    }
+    c2.strokeStyle = col; c2.lineWidth = 2.2; c2.stroke();
+  };
+  plotErr(n => Math.abs(evalTrap(spec.f, n) - spec.exact), "#fb7185");
+  plotErr(n => Math.abs(evalSimp(spec.f, n) - spec.exact), "#f59e0b");
+  plotErr(n => Math.abs(evalGL(spec.f, n)[0] - spec.exact), "#34d399");
+  c2.strokeStyle = "rgba(255,255,255,0.35)"; c2.setLineDash([3,3]);
+  c2.beginPath(); c2.moveTo(nx(N), 24); c2.lineTo(nx(N), H2 - 26); c2.stroke(); c2.setLineDash([]);
+  c2.fillStyle = "#91aac9"; c2.font = "11px Consolas,monospace";
+  c2.fillText("log10(|Error|) vs N=4..24 (Green=GL, Gold=Simp, Red=Trap)", 48, 16);
+}
+fnSel.onchange = draw; nEl.oninput = draw; draw();
+</script>
+</body>
+</html>
