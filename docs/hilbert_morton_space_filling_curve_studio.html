@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 2,680 - Hilbert vs Morton Z-Order Space-Filling Curve Studio</title>
+<style>
+  :root {
+    --bg: #0a0e17; --panel: #131a2a; --border: #2b3854;
+    --gold: #facc15; --cyan: #38bdf8; --emerald: #34d399; --rose: #fb7185;
+    --text: #e2e8f0; --muted: #94a3b8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: 'Segoe UI', system-ui, sans-serif;
+    background: radial-gradient(circle at top, #18233d, var(--bg) 70%);
+    color: var(--text); padding: 16px;
+  }
+  header {
+    max-width: 1120px; margin: 0 auto 14px; padding: 14px 18px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+  }
+  h1 { margin: 0; font-size: 1.24rem; color: var(--gold); }
+  .sub { font-size: 0.84rem; color: var(--muted); margin-top: 3px; }
+  .layout {
+    max-width: 1120px; margin: 0 auto; display: grid;
+    grid-template-columns: 520px 1fr; gap: 14px;
+  }
+  @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  canvas { width: 100%; height: auto; background: #060912; border-radius: 10px; border: 1px solid #24304a; display: block; cursor: crosshair; }
+  .ctrl { margin-bottom: 10px; font-size: 0.85rem; }
+  select, input[type=range] { margin-top: 4px; }
+  select { background: #1e293b; color: var(--text); border: 1px solid #475569; border-radius: 7px; padding: 5px 10px; }
+  input[type=range] { width: 100%; accent-color: var(--gold); }
+  .stat {
+    background: #0b101d; border: 1px solid #25314d; border-radius: 8px;
+    padding: 10px 12px; margin-top: 10px; font-size: 0.83rem; line-height: 1.55;
+  }
+  .bar-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 0.8rem; }
+  .bar-bg { flex: 1; height: 14px; background: #1e293b; border-radius: 7px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 7px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act 2,680: Hilbert vs Morton Z-Order Space-Filling Curve &amp; 2D Locality Studio</h1>
+  <div class="sub">Click or drag anywhere on the grid to position a 2D spatial query box and compare contiguous 1D disk-seek runs!</div>
+</header>
+
+<div class="layout">
+  <div class="card">
+    <canvas id="cv" width="490" height="490"></canvas>
+  </div>
+  <div class="card">
+    <div class="ctrl">
+      <label>Curve Family:
+        <select id="curveSel">
+          <option value="hilbert" selected>Hilbert Curve (100% unit-step local!)</option>
+          <option value="morton">Morton Z-Order (bit-interleaved jumps)</option>
+          <option value="row">Row-Major Scan (naive baseline)</option>
+        </select>
+      </label>
+    </div>
+    <div class="ctrl">
+      <label>Order k = <strong id="ordLbl">4</strong> (<span id="gridLbl">16x16 = 256</span> cells)</label>
+      <input id="ordSl" type="range" min="2" max="6" step="1" value="4">
+    </div>
+    <div class="ctrl">
+      <label>2D Query Box Size: <strong id="boxLbl">4 x 4</strong></label>
+      <input id="boxSl" type="range" min="2" max="12" step="1" value="4">
+    </div>
+    <div class="stat" id="curveStat"></div>
+    <div class="stat" id="boxStat"></div>
+    <div class="stat">
+      <strong style="color:#facc15;">1D Seek-Cluster Comparison (fewer = better cache locality!):</strong>
+      <div class="bar-row"><span style="width:88px;">Hilbert</span><div class="bar-bg"><div id="bH" class="bar-fill" style="background:#34d399;"></div></div><strong id="vH">0</strong></div>
+      <div class="bar-row"><span style="width:88px;">Morton Z</span><div class="bar-bg"><div id="bM" class="bar-fill" style="background:#38bdf8;"></div></div><strong id="vM">0</strong></div>
+      <div class="bar-row"><span style="width:88px;">Row-Major</span><div class="bar-bg"><div id="bR" class="bar-fill" style="background:#fb7185;"></div></div><strong id="vR">0</strong></div>
+    </div>
+  </div>
+</div>
+
+<script>
+function hilbertD2XY(n, d) {
+  let x = 0, y = 0, t = d;
+  for (let s = 1; s < n; s *= 2) {
+    const rx = 1 & Math.floor(t / 2);
+    const ry = 1 & (t ^ rx);
+    if (ry === 0) {
+      if (rx === 1) { x = s - 1 - x; y = s - 1 - y; }
+      [x, y] = [y, x];
+    }
+    x += s * rx; y += s * ry;
+    t = Math.floor(t / 4);
+  }
+  return [x, y];
+}
+function hilbertXY2D(n, x, y) {
+  let d = 0;
+  for (let s = n >> 1; s > 0; s >>= 1) {
+    const rx = (x & s) > 0 ? 1 : 0;
+    const ry = (y & s) > 0 ? 1 : 0;
+    d += s * s * ((3 * rx) ^ ry);
+    if (ry === 0) {
+      if (rx === 1) { x = s - 1 - x; y = s - 1 - y; }
+      [x, y] = [y, x];
+    }
+  }
+  return d;
+}
+function mortonXY2D(x, y, bits) {
+  let d = 0;
+  for (let b = 0; b < bits; b++) {
+    d |= ((x >> b) & 1) << (2 * b);
+    d |= ((y >> b) & 1) << (2 * b + 1);
+  }
+  return d;
+}
+function mortonD2XY(d, bits) {
+  let x = 0, y = 0;
+  for (let b = 0; b < bits; b++) {
+    x |= ((d >> (2 * b)) & 1) << b;
+    y |= ((d >> (2 * b + 1)) & 1) << b;
+  }
+  return [x, y];
+}
+function countRuns(arr) {
+  if (!arr.length) return 0;
+  arr.sort((a, b) => a - b);
+  let r = 1;
+  for (let i = 1; i < arr.length; i++) if (arr[i] !== arr[i - 1] + 1) r++;
+  return r;
+}
+
+let boxX = 3, boxY = 5;
+
+function render() {
+  const k = parseInt(document.getElementById("ordSl").value, 10);
+  const n = 1 << k;
+  const total = n * n;
+  let bsz = Math.min(n, parseInt(document.getElementById("boxSl").value, 10));
+  boxX = Math.max(0, Math.min(n - bsz, boxX));
+  boxY = Math.max(0, Math.min(n - bsz, boxY));
+  const family = document.getElementById("curveSel").value;
+
+  document.getElementById("ordLbl").textContent = k;
+  document.getElementById("gridLbl").textContent = `${n}x${n} = ${total}`;
+  document.getElementById("boxLbl").textContent = `${bsz} x ${bsz}`;
+
+  const cv = document.getElementById("cv");
+  const ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const pad = 16, span = cv.width - 2 * pad, cell = span / n;
+
+  // Highlight query box
+  ctx.fillStyle = "rgba(250, 204, 21, 0.16)";
+  ctx.fillRect(pad + boxX * cell, pad + boxY * cell, bsz * cell, bsz * cell);
+  ctx.strokeStyle = "#facc15"; ctx.lineWidth = 2;
+  ctx.strokeRect(pad + boxX * cell, pad + boxY * cell, bsz * cell, bsz * cell);
+
+  // Draw curve segments colored along 1D index d
+  let maxJump = 0, sumJump = 0, prev = null;
+  ctx.lineWidth = Math.max(1.1, Math.min(3.0, 28 / n));
+  for (let d = 0; d < total; d++) {
+    const pt = family === "hilbert" ? hilbertD2XY(n, d)
+             : family === "morton"  ? mortonD2XY(d, k)
+             : [d % n, Math.floor(d / n)];
+    const px = pad + (pt[0] + 0.5) * cell;
+    const py = pad + (pt[1] + 0.5) * cell;
+    if (prev) {
+      const dist = Math.abs(pt[0] - prev[2]) + Math.abs(pt[1] - prev[3]);
+      if (dist > maxJump) maxJump = dist;
+      sumJump += dist;
+      const hue = (d / total) * 280;
+      ctx.strokeStyle = dist > 1 ? "rgba(251,113,133,0.42)" : `hsl(${hue}, 88%, 58%)`;
+      ctx.beginPath(); ctx.moveTo(prev[0], prev[1]); ctx.lineTo(px, py); ctx.stroke();
+    }
+    prev = [px, py, pt[0], pt[1]];
+  }
+
+  // Compute 1D seek runs for query box across ALL 3 curves
+  const hIds = [], mIds = [], rIds = [];
+  for (let x = boxX; x < boxX + bsz; x++) {
+    for (let y = boxY; y < boxY + bsz; y++) {
+      hIds.push(hilbertXY2D(n, x, y));
+      mIds.push(mortonXY2D(x, y, k));
+      rIds.push(y * n + x);
+    }
+  }
+  const rH = countRuns(hIds), rM = countRuns(mIds), rR = countRuns(rIds);
+  const mxR = Math.max(rH, rM, rR, 1);
+
+  document.getElementById("curveStat").innerHTML =
+    `<b>Active Curve (${family.toUpperCase()}):</b> ${total} exact bijective cells<br>` +
+    `Max Manhattan Step Jump: <b style="color:${maxJump === 1 ? '#34d399' : '#fb7185'};">${maxJump}</b> | ` +
+    `Avg Step Length: <b>${(sumJump / (total - 1)).toFixed(3)}</b>`;
+  document.getElementById("boxStat").innerHTML =
+    `<b>Query Box:</b> x=[${boxX}..${boxX + bsz - 1}], y=[${boxY}..${boxY + bsz - 1}] (${bsz * bsz} cells)<br>` +
+    `Hilbert cuts 1D seek clusters by <b style="color:#facc15;">${((1 - rH / rR) * 100).toFixed(1)}%</b> vs Row-Major!`;
+
+  document.getElementById("bH").style.width = `${(rH / mxR) * 100}%`; document.getElementById("vH").textContent = rH;
+  document.getElementById("bM").style.width = `${(rM / mxR) * 100}%`; document.getElementById("vM").textContent = rM;
+  document.getElementById("bR").style.width = `${(rR / mxR) * 100}%`; document.getElementById("vR").textContent = rR;
+}
+
+const cvEl = document.getElementById("cv");
+let dragging = false;
+function moveBox(ev) {
+  const rect = cvEl.getBoundingClientRect();
+  const k = parseInt(document.getElementById("ordSl").value, 10);
+  const n = 1 << k;
+  const bsz = Math.min(n, parseInt(document.getElementById("boxSl").value, 10));
+  const fx = (ev.clientX - rect.left) / rect.width;
+  const fy = (ev.clientY - rect.top) / rect.height;
+  boxX = Math.floor(fx * n - bsz / 2);
+  boxY = Math.floor(fy * n - bsz / 2);
+  render();
+}
+cvEl.onmousedown = ev => { dragging = true; moveBox(ev); };
+cvEl.onmousemove = ev => { if (dragging) moveBox(ev); };
+window.onmouseup = () => { dragging = false; };
+document.getElementById("curveSel").onchange = render;
+document.getElementById("ordSl").oninput = render;
+document.getElementById("boxSl").oninput = render;
+render();
+</script>
+</body>
+</html>

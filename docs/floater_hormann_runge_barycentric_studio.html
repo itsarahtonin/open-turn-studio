@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 2,690 - Floater-Hormann Barycentric Rational Interpolation Studio</title>
+<style>
+  :root {
+    --bg: #090d16; --panel: #131b2c; --border: #2a3958;
+    --gold: #facc15; --cyan: #38bdf8; --emerald: #34d399; --rose: #fb7185;
+    --text: #e2e8f0; --muted: #94a3b8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: 'Segoe UI', system-ui, sans-serif;
+    background: radial-gradient(circle at top, #172440, var(--bg) 72%);
+    color: var(--text); padding: 16px;
+  }
+  header {
+    max-width: 1120px; margin: 0 auto 14px; padding: 14px 18px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+  }
+  h1 { margin: 0; font-size: 1.24rem; color: var(--gold); }
+  .sub { font-size: 0.84rem; color: var(--muted); margin-top: 3px; }
+  .wrap { max-width: 1120px; margin: 0 auto; display: grid; grid-template-columns: 1fr 320px; gap: 14px; }
+  @media (max-width: 880px) { .wrap { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  canvas { width: 100%; height: 430px; background: #060912; border-radius: 10px; border: 1px solid #24314f; display: block; }
+  .ctrl { margin-bottom: 10px; font-size: 0.85rem; }
+  select { background: #1e293b; color: var(--text); border: 1px solid #475569; border-radius: 7px; padding: 5px 10px; }
+  input[type=range] { width: 100%; accent-color: var(--gold); }
+  .metric {
+    background: #0b111e; border: 1px solid #253350; border-radius: 8px;
+    padding: 10px 12px; margin-top: 9px; font-size: 0.82rem; line-height: 1.55;
+  }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act 2,690: Floater-Hormann Barycentric Rational Interpolation Studio</h1>
+  <div class="sub">Pole-Free O(h^(d+1)) Rational Blending Defeats Runge's Phenomenon on Equispaced Grids!</div>
+</header>
+
+<div class="wrap">
+  <div class="card">
+    <canvas id="cv" width="760" height="430"></canvas>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:0.79rem;color:var(--muted);margin-top:8px;">
+      <span><i class="swatch" style="background:#facc15;"></i>True Function f(x)</span>
+      <span><i class="swatch" style="background:#34d399;"></i>Floater-Hormann Rational r_d(x) (pole-free!)</span>
+      <span><i class="swatch" style="background:#fb7185;"></i>Equispaced Polynomial p(x) (Runge edge blowup!)</span>
+    </div>
+  </div>
+  <div class="card">
+    <div class="ctrl">
+      <label>Test Function:
+        <select id="fnSel">
+          <option value="runge" selected>Runge: 1 / (1 + 25 x^2)</option>
+          <option value="tanh">Steep Front: tanh(6 x)</option>
+          <option value="abs">Corner C^0: |x|</option>
+        </select>
+      </label>
+    </div>
+    <div class="ctrl">
+      <label>Equispaced Nodes N = <strong id="nLbl">21</strong></label>
+      <input id="nSl" type="range" min="7" max="41" step="2" value="21">
+    </div>
+    <div class="ctrl">
+      <label>Floater-Hormann Order d = <strong id="dLbl">4</strong> (O(h^<span id="ordLbl">5</span>))</label>
+      <input id="dSl" type="range" min="0" max="8" step="1" value="4">
+    </div>
+    <div class="metric" id="errBox"></div>
+    <div class="metric" id="gainBox"></div>
+    <div class="metric" style="color:var(--muted);font-size:0.78rem;">
+      Unlike classical Lagrange polynomials whose Lebesgue constant grows as 2^N / (e N log N) on equispaced grids, Floater-Hormann weights blend local degree-d polynomials with strictly alternating signs so the rational denominator has ZERO real poles!
+    </div>
+  </div>
+</div>
+
+<script>
+function evalFn(kind, x) {
+  if (kind === "runge") return 1 / (1 + 25 * x * x);
+  if (kind === "tanh") return Math.tanh(6 * x);
+  return Math.abs(x);
+}
+function fhWeights(xs, d) {
+  const n = xs.length - 1;
+  const w = new Float64Array(n + 1);
+  for (let k = 0; k <= n; k++) {
+    const iMin = Math.max(0, k - d), iMax = Math.min(k, n - d);
+    let s = 0;
+    for (let i = iMin; i <= iMax; i++) {
+      let prod = 1;
+      for (let j = i; j <= i + d; j++) if (j !== k) prod /= (xs[k] - xs[j]);
+      s += (i % 2 === 0 ? 1 : -1) * prod;
+    }
+    w[k] = s;
+  }
+  return w;
+}
+function polyWeights(xs) {
+  const n = xs.length;
+  const w = new Float64Array(n);
+  for (let j = 0; j < n; j++) {
+    let p = 1;
+    for (let k = 0; k < n; k++) if (k !== j) p *= (xs[j] - xs[k]);
+    w[j] = 1 / p;
+  }
+  return w;
+}
+function baryEval(xs, ys, w, x) {
+  let num = 0, den = 0;
+  for (let i = 0; i < xs.length; i++) {
+    const d = x - xs[i];
+    if (Math.abs(d) < 1e-13) return ys[i];
+    const t = w[i] / d;
+    num += t * ys[i]; den += t;
+  }
+  return num / den;
+}
+
+function render() {
+  const kind = document.getElementById("fnSel").value;
+  const N = parseInt(document.getElementById("nSl").value, 10);
+  const d = Math.min(N - 1, parseInt(document.getElementById("dSl").value, 10));
+  document.getElementById("nLbl").textContent = N;
+  document.getElementById("dLbl").textContent = d;
+  document.getElementById("ordLbl").textContent = d + 1;
+
+  const xs = Array.from({ length: N }, (_, i) => -1 + (2 * i) / (N - 1));
+  const ys = xs.map(x => evalFn(kind, x));
+  const wFH = fhWeights(xs, d);
+  const wPoly = polyWeights(xs);
+
+  const M = 500;
+  const xGrid = Array.from({ length: M + 1 }, (_, i) => -1 + (2 * i) / M);
+  let errFH = 0, errPoly = 0;
+  const yTrue = [], yFH = [], yPoly = [];
+  for (const x of xGrid) {
+    const yt = evalFn(kind, x), yf = baryEval(xs, ys, wFH, x), yp = baryEval(xs, ys, wPoly, x);
+    yTrue.push(yt); yFH.push(yf); yPoly.push(yp);
+    errFH = Math.max(errFH, Math.abs(yf - yt));
+    errPoly = Math.max(errPoly, Math.abs(yp - yt));
+  }
+
+  const cv = document.getElementById("cv");
+  const ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const padL = 44, padR = 18, padT = 22, padB = 26;
+  const W = cv.width - padL - padR, H = cv.height - padT - padB;
+  const yMin = kind === "tanh" ? -1.4 : -0.35, yMax = 1.45;
+  const toX = x => padL + ((x + 1) / 2) * W;
+  const toY = y => padT + ((yMax - Math.max(yMin - 0.5, Math.min(yMax + 0.5, y))) / (yMax - yMin)) * H;
+
+  // Axes
+  ctx.strokeStyle = "#1e293b"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(padL, toY(0)); ctx.lineTo(cv.width - padR, toY(0)); ctx.moveTo(toX(0), padT); ctx.lineTo(toX(0), cv.height - padB); ctx.stroke();
+
+  function drawLine(arr, color, width) {
+    ctx.strokeStyle = color; ctx.lineWidth = width;
+    ctx.beginPath();
+    arr.forEach((yv, i) => {
+      const px = toX(xGrid[i]), py = toY(yv);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+  }
+  drawLine(yPoly, "rgba(251,113,133,0.8)", 1.7);
+  drawLine(yTrue, "#facc15", 2.4);
+  drawLine(yFH, "#34d399", 2.2);
+
+  // Interpolation nodes
+  ctx.fillStyle = "#38bdf8";
+  for (let i = 0; i < N; i++) {
+    ctx.beginPath(); ctx.arc(toX(xs[i]), toY(ys[i]), 3.2, 0, Math.PI * 2); ctx.fill();
+  }
+
+  document.getElementById("errBox").innerHTML =
+    `<b style="color:#34d399;">Floater-Hormann (d=${d}) Max Error:</b> <b>${errFH.toExponential(3)}</b><br>` +
+    `<b style="color:#fb7185;">Equispaced Poly Max Error:</b> <b>${errPoly.toExponential(3)}</b>`;
+  document.getElementById("gainBox").innerHTML =
+    `<strong style="color:#facc15;">Accuracy Advantage:</strong> ` +
+    `<b>${(errPoly / Math.max(errFH, 1e-16)).toExponential(2)}x</b> tighter than classical equispaced polynomial!`;
+}
+
+document.getElementById("fnSel").onchange = render;
+document.getElementById("nSl").oninput = render;
+document.getElementById("dSl").oninput = render;
+render();
+</script>
+</body>
+</html>

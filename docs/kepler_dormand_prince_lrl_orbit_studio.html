@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 2,670 - Dormand-Prince RK45 Adaptive Kepler Orbit &amp; LRL Vector Studio</title>
+<style>
+  :root {
+    --bg: #080b14; --panel: #111829; --border: #283552;
+    --gold: #facc15; --cyan: #38bdf8; --emerald: #34d399; --rose: #fb7185;
+    --text: #e2e8f0; --muted: #94a3b8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: 'Segoe UI', system-ui, sans-serif;
+    background: radial-gradient(circle at top, #17203a, var(--bg) 72%);
+    color: var(--text); padding: 16px;
+  }
+  header {
+    max-width: 1120px; margin: 0 auto 14px; padding: 14px 18px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px;
+  }
+  h1 { margin: 0; font-size: 1.24rem; color: var(--gold); }
+  .sub { font-size: 0.84rem; color: var(--muted); margin-top: 3px; }
+  .wrap {
+    max-width: 1120px; margin: 0 auto; display: grid;
+    grid-template-columns: 1fr 330px; gap: 14px;
+  }
+  @media (max-width: 880px) { .wrap { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  canvas { width: 100%; height: 470px; background: #050810; border-radius: 10px; border: 1px solid #22304c; display: block; }
+  .ctrl { margin-bottom: 10px; font-size: 0.85rem; }
+  input[type=range] { width: 100%; accent-color: var(--gold); }
+  button {
+    background: #1e293b; color: var(--text); border: 1px solid #475569;
+    border-radius: 8px; padding: 7px 12px; cursor: pointer; font-weight: 600;
+  }
+  button.primary { background: #0369a1; border-color: var(--cyan); color: #fff; }
+  .metric {
+    background: #0b101d; border: 1px solid #222e48; border-radius: 8px;
+    padding: 9px 11px; margin-top: 8px; font-size: 0.81rem; line-height: 1.55;
+  }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Act 2,670: Dormand-Prince RK45(5,4) Adaptive Kepler Orbit &amp; Laplace-Runge-Lenz Studio</h1>
+  <div class="sub">High-Eccentricity 2-Body Dynamics | Adaptive Step-Size Clustering at Perihelion vs Equal-Budget Fixed RK4</div>
+</header>
+
+<div class="wrap">
+  <div class="card">
+    <canvas id="cv" width="760" height="470"></canvas>
+    <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:0.79rem;color:var(--muted);margin-top:8px;">
+      <span><i class="swatch" style="background:#38bdf8;"></i>Adaptive Dormand-Prince RK45 (dots = adaptive steps)</span>
+      <span><i class="swatch" style="background:#fb7185;"></i>Equal-Budget Fixed RK4 (drifts &amp; precesses!)</span>
+      <span><i class="swatch" style="background:#facc15;"></i>Laplace-Runge-Lenz Vector (points to perihelion)</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="ctrl">
+      <label>Eccentricity e = <strong id="eLbl">0.85</strong></label>
+      <input id="eSl" type="range" min="0.10" max="0.93" step="0.01" value="0.85">
+    </div>
+    <div class="ctrl">
+      <label>Orbits Integrated = <strong id="oLbl">5</strong></label>
+      <input id="oSl" type="range" min="1" max="10" step="1" value="5">
+    </div>
+    <div class="ctrl">
+      <label>RK45 Tolerance (10^-k): k = <strong id="tLbl">8</strong></label>
+      <input id="tSl" type="range" min="5" max="11" step="1" value="8">
+    </div>
+    <div style="display:flex;gap:8px;margin-bottom:8px;">
+      <button class="primary" id="runBtn">Integrate Orbits</button>
+      <button id="animBtn">Toggle Flyby</button>
+    </div>
+    <div class="metric" id="dpBox"></div>
+    <div class="metric" id="rk4Box"></div>
+    <div class="metric" id="gainBox"></div>
+  </div>
+</div>
+
+<script>
+function rhs(y) {
+  const [x, yp, vx, vy] = y;
+  const r2 = x * x + yp * yp;
+  const inv = 1 / (r2 * Math.sqrt(r2));
+  return [vx, vy, -x * inv, -yp * inv];
+}
+function inv(y) {
+  const [x, yp, vx, vy] = y;
+  const r = Math.hypot(x, yp);
+  const E = 0.5 * (vx * vx + vy * vy) - 1 / r;
+  const L = x * vy - yp * vx;
+  const ex = vy * L - x / r, ey = -vx * L - yp / r;
+  return { E, L, ex, ey };
+}
+function addScaled(y, terms) {
+  const out = y.slice();
+  for (const [c, k] of terms) for (let i = 0; i < 4; i++) out[i] += c * k[i];
+  return out;
+}
+
+function runDopri5(y0, tEnd, tol) {
+  const B1 = 35/384, B3 = 500/1113, B4 = 125/192, B5 = -2187/6784, B6 = 11/84;
+  const E1 = B1 - 5179/57600, E3 = B3 - 7571/16695, E4 = B4 - 393/640;
+  const E5 = B5 + 92097/339200, E6 = B6 - 187/2100, E7 = -1/40;
+  let t = 0, y = y0.slice(), k1 = rhs(y), h = 0.005, evals = 1, steps = 0, minH = 1e9, maxH = 0;
+  const pts = [{ x: y[0], y: y[1], h: 0.005 }];
+  while (t < tEnd - 1e-12 && steps < 30000) {
+    if (t + h > tEnd) h = tEnd - t;
+    const k2 = rhs(addScaled(y, [[h/5, k1]]));
+    const k3 = rhs(addScaled(y, [[h*3/40, k1], [h*9/40, k2]]));
+    const k4 = rhs(addScaled(y, [[h*44/45, k1], [-h*56/15, k2], [h*32/9, k3]]));
+    const k5 = rhs(addScaled(y, [[h*19372/6561, k1], [-h*25360/2187, k2], [h*64448/6561, k3], [-h*212/729, k4]]));
+    const k6 = rhs(addScaled(y, [[h*9017/3168, k1], [-h*355/33, k2], [h*46732/5247, k3], [h*49/176, k4], [-h*5103/18656, k5]]));
+    const yNew = addScaled(y, [[h*B1, k1], [h*B3, k3], [h*B4, k4], [h*B5, k5], [h*B6, k6]]);
+    const k7 = rhs(yNew);
+    evals += 6;
+    let err2 = 0;
+    for (let i = 0; i < 4; i++) {
+      const e = h * (E1*k1[i] + E3*k3[i] + E4*k4[i] + E5*k5[i] + E6*k6[i] + E7*k7[i]);
+      const sc = tol * 0.1 + tol * Math.max(Math.abs(y[i]), Math.abs(yNew[i]));
+      err2 += (e / sc) ** 2;
+    }
+    const err = Math.sqrt(err2 / 4);
+    if (err <= 1) {
+      t += h; y = yNew; k1 = k7; steps++;
+      if (t < tEnd - 1e-9) { minH = Math.min(minH, h); maxH = Math.max(maxH, h); }
+      pts.push({ x: y[0], y: y[1], h });
+      h *= err === 0 ? 4 : Math.min(4, Math.max(0.25, 0.9 * Math.pow(err, -0.2)));
+    } else {
+      h *= Math.max(0.1, Math.min(0.5, 0.9 * Math.pow(err, -0.2)));
+    }
+  }
+  return { y, pts, steps, evals, minH, maxH };
+}
+
+function runFixedRK4(y0, tEnd, nSteps) {
+  const h = tEnd / nSteps;
+  let y = y0.slice();
+  const pts = [{ x: y[0], y: y[1] }];
+  const stride = Math.max(1, Math.floor(nSteps / 600));
+  for (let s = 0; s < nSteps; s++) {
+    const k1 = rhs(y);
+    const k2 = rhs(addScaled(y, [[0.5*h, k1]]));
+    const k3 = rhs(addScaled(y, [[0.5*h, k2]]));
+    const k4 = rhs(addScaled(y, [[h, k3]]));
+    y = addScaled(y, [[h/6, k1], [h/3, k2], [h/3, k3], [h/6, k4]]);
+    if (s % stride === 0 || s === nSteps - 1) pts.push({ x: y[0], y: y[1] });
+  }
+  return { y, pts };
+}
+
+let state = null, animId = null, animIdx = 0;
+
+function computeAndDraw() {
+  const e = parseFloat(document.getElementById("eSl").value);
+  const orbs = parseInt(document.getElementById("oSl").value, 10);
+  const tolPow = parseInt(document.getElementById("tSl").value, 10);
+  document.getElementById("eLbl").textContent = e.toFixed(2);
+  document.getElementById("oLbl").textContent = orbs;
+  document.getElementById("tLbl").textContent = tolPow;
+
+  const y0 = [1 - e, 0, 0, Math.sqrt((1 + e) / (1 - e))];
+  const tEnd = orbs * 2 * Math.PI;
+  const dp = runDopri5(y0, tEnd, Math.pow(10, -tolPow));
+  const rk4Steps = Math.max(4, Math.floor(dp.evals / 4));
+  const rk4 = runFixedRK4(y0, tEnd, rk4Steps);
+
+  const i0 = inv(y0), idp = inv(dp.y), irk = inv(rk4.y);
+  const retDp = Math.hypot(dp.y[0] - y0[0], dp.y[1] - y0[1], dp.y[2] - y0[2], dp.y[3] - y0[3]);
+  const retRk = Math.hypot(rk4.y[0] - y0[0], rk4.y[1] - y0[1], rk4.y[2] - y0[2], rk4.y[3] - y0[3]);
+  const dEDp = Math.abs(idp.E - i0.E), dERk = Math.abs(irk.E - i0.E);
+  const dLrlDp = Math.hypot(idp.ex - i0.ex, idp.ey - i0.ey);
+
+  document.getElementById("dpBox").innerHTML =
+    `<strong style="color:#38bdf8;">Dormand-Prince RK45(5,4)</strong><br>` +
+    `Steps: <b>${dp.steps}</b> | RHS Evals: <b>${dp.evals}</b> | h_max/h_min: <b>${(dp.maxH / dp.minH).toFixed(1)}x</b><br>` +
+    `|dE|: <b>${dEDp.toExponential(2)}</b> | |d(LRL)|: <b>${dLrlDp.toExponential(2)}</b><br>` +
+    `Return Err: <b>${retDp.toExponential(2)}</b>`;
+  document.getElementById("rk4Box").innerHTML =
+    `<strong style="color:#fb7185;">Equal-Budget Fixed RK4 (${rk4Steps} steps)</strong><br>` +
+    `|dE|: <b>${dERk.toExponential(2)}</b> | Return Err: <b>${retRk.toExponential(2)}</b>`;
+  document.getElementById("gainBox").innerHTML =
+    `<strong style="color:#34d399;">Adaptive Precision Gain:</strong> ` +
+    `<b style="color:#facc15;">${(retRk / Math.max(retDp, 1e-16)).toExponential(2)}x</b> tighter orbit return at identical compute budget!`;
+
+  state = { e, dp, rk4, i0 };
+  animIdx = dp.pts.length - 1;
+  draw();
+}
+
+function draw() {
+  if (!state) return;
+  const cv = document.getElementById("cv");
+  const ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  const cx = cv.width * 0.72, cy = cv.height * 0.5, sc = 215;
+  const toX = x => cx + x * sc, toY = y => cy - y * sc;
+
+  // Grid axes
+  ctx.strokeStyle = "#172033"; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(0, cy); ctx.lineTo(cv.width, cy); ctx.moveTo(cx, 0); ctx.lineTo(cx, cv.height); ctx.stroke();
+
+  // Fixed RK4 path (rose)
+  ctx.strokeStyle = "rgba(251,113,133,0.75)"; ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  state.rk4.pts.forEach((p, idx) => {
+    const px = toX(p.x), py = toY(p.y);
+    if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  });
+  ctx.stroke();
+
+  // Adaptive RK45 path (cyan)
+  ctx.strokeStyle = "#38bdf8"; ctx.lineWidth = 2.1;
+  ctx.beginPath();
+  const lim = Math.min(animIdx + 1, state.dp.pts.length);
+  for (let i = 0; i < lim; i++) {
+    const p = state.dp.pts[i];
+    const px = toX(p.x), py = toY(p.y);
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+
+  // Plot adaptive step markers for first orbit
+  const firstOrb = Math.min(lim, Math.ceil(state.dp.pts.length / parseInt(document.getElementById("oSl").value, 10)) + 2);
+  for (let i = 0; i < firstOrb; i++) {
+    const p = state.dp.pts[i];
+    ctx.fillStyle = p.h < state.dp.minH * 3 ? "#facc15" : "#34d399";
+    ctx.beginPath(); ctx.arc(toX(p.x), toY(p.y), 2.5, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Sun focus at (0,0)
+  ctx.fillStyle = "#fde047";
+  ctx.beginPath(); ctx.arc(cx, cy, 7.5, 0, Math.PI * 2); ctx.fill();
+
+  // Laplace-Runge-Lenz vector arrow
+  ctx.strokeStyle = "#facc15"; ctx.lineWidth = 2.4;
+  ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(toX(state.i0.ex * 0.55), toY(state.i0.ey * 0.55)); ctx.stroke();
+
+  // Current satellite body
+  const cur = state.dp.pts[Math.min(animIdx, state.dp.pts.length - 1)];
+  ctx.fillStyle = "#ffffff";
+  ctx.beginPath(); ctx.arc(toX(cur.x), toY(cur.y), 5, 0, Math.PI * 2); ctx.fill();
+}
+
+document.getElementById("runBtn").onclick = computeAndDraw;
+document.getElementById("eSl").oninput = computeAndDraw;
+document.getElementById("oSl").oninput = computeAndDraw;
+document.getElementById("tSl").oninput = computeAndDraw;
+document.getElementById("animBtn").onclick = () => {
+  if (animId) { cancelAnimationFrame(animId); animId = null; return; }
+  animIdx = 0;
+  function tick() {
+    if (!state) return;
+    animIdx = (animIdx + Math.max(1, Math.floor(state.dp.pts.length / 260))) % state.dp.pts.length;
+    draw();
+    animId = requestAnimationFrame(tick);
+  }
+  animId = requestAnimationFrame(tick);
+};
+
+computeAndDraw();
+</script>
+</body>
+</html>
