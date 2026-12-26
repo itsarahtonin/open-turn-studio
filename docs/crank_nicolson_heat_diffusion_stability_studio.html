@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act MMCCCXXX (2,330) | Crank-Nicolson vs Explicit FTCS Heat Diffusion Studio</title>
+<style>
+  :root { --bg:#0c0f18; --panel:#151b2b; --panel2:#1e263d; --border:#2e3859; --text:#eef2ff; --muted:#97a3c4; --gold:#f5c351; --sky:#38bdf8; --emerald:#34d399; --rose:#fb7185; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:radial-gradient(circle at 15% 10%,#19223d,#0c0f18 65%); color:var(--text); padding:14px; }
+  header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:12px 16px; margin-bottom:12px; }
+  header h1 { font-size:1.1rem; color:var(--gold); }
+  header .sub { font-size:0.8rem; color:var(--muted); margin-top:2px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:12px; margin-bottom:12px; }
+  canvas { width:100%; height:auto; display:block; border-radius:9px; background:#080b13; border:1px solid #263050; }
+  .controls { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:10px; font-size:0.82rem; color:var(--muted); }
+  button, select { background:var(--panel2); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:6px 12px; font-size:0.8rem; cursor:pointer; }
+  button:hover { border-color:var(--gold); }
+  button.primary { background:#0284c7; border-color:#38bdf8; color:#fff; font-weight:600; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:8px; margin-top:10px; }
+  .kpi { background:var(--panel2); border:1px solid var(--border); border-radius:8px; padding:8px; }
+  .kpi .k { font-size:0.7rem; color:var(--muted); text-transform:uppercase; }
+  .kpi .v { font-size:1.05rem; font-weight:700; margin-top:2px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act MMCCCXXX (2,330): Crank-Nicolson Implicit vs Explicit FTCS Heat Diffusion</h1>
+    <div class="sub">Slide diffusion number r = alpha*dt/dx^2 past the r = 0.50 stability cliff to watch FTCS explode while Crank-Nicolson (O(N) Thomas) stays rock-solid!</div>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <button id="btnStep" class="primary">Step +1</button>
+    <button id="btnPlay">Auto Run</button>
+    <button id="btnReset">Reset t = 0</button>
+  </div>
+</header>
+
+<div class="card">
+  <canvas id="heatCanvas" width="900" height="410"></canvas>
+  <div class="controls">
+    <label>Initial Profile:
+      <select id="selProfile">
+        <option value="modes" selected>Fourier Modes: sin(pi x) + 0.45 sin(3 pi x)</option>
+        <option value="square">Square Heat Pulse (Sharp Discontinuity)</option>
+        <option value="twin">Twin Gaussian Hotspots</option>
+      </select>
+    </label>
+    <label>Diffusion Number r = alpha*dt/dx^2: <input type="range" id="slR" min="0.10" max="6.00" step="0.05" value="0.55"> <strong id="valR">0.55</strong></label>
+  </div>
+  <div class="kpis">
+    <div class="kpi"><div class="k">Time Step n</div><div class="v" id="kStep">0</div></div>
+    <div class="kpi"><div class="k">CN Error vs Analytical</div><div class="v" id="kErrCN" style="color:var(--emerald)">0.00e+0</div></div>
+    <div class="kpi"><div class="k">FTCS Error vs Analytical</div><div class="v" id="kErrFTCS" style="color:var(--rose)">0.00e+0</div></div>
+    <div class="kpi"><div class="k">FTCS Stability Regime</div><div class="v" id="kRegime" style="color:var(--rose)">UNSTABLE (r &gt; 0.50)</div></div>
+    <div class="kpi"><div class="k">CN Discrete L2 Energy</div><div class="v" id="kEnergy" style="color:var(--gold)">0.0000</div></div>
+  </div>
+</div>
+
+<script>
+const N = 64; // interior nodes 1..N-1 (dx = 1/N)
+const dx = 1.0 / N;
+const alpha = 0.05;
+let rVal = 0.55;
+let profile = 'modes';
+let uCN = new Float64Array(N + 1);
+let uFT = new Float64Array(N + 1);
+let uExact = new Float64Array(N + 1);
+let stepN = 0;
+let timer = null;
+
+function initVal(x) {
+  if (profile === 'modes') return Math.sin(Math.PI * x) + 0.45 * Math.sin(3 * Math.PI * x);
+  if (profile === 'square') return (x >= 0.30 && x <= 0.70) ? 1.1 : 0.0;
+  return 1.15 * Math.exp(-Math.pow((x - 0.30) / 0.07, 2)) + 0.95 * Math.exp(-Math.pow((x - 0.72) / 0.07, 2));
+}
+
+function exactFourier(x, t) {
+  if (profile === 'modes') {
+    return Math.sin(Math.PI * x) * Math.exp(-alpha * Math.PI * Math.PI * t)
+         + 0.45 * Math.sin(3 * Math.PI * x) * Math.exp(-alpha * 9 * Math.PI * Math.PI * t);
+  }
+  // High-precision 45-term sine series for square/twin profiles
+  let s = 0;
+  for (let k = 1; k <= 45; k++) {
+    // Numeric Fourier sine coeff b_k = 2 * int_0^1 f(y) sin(k pi y) dy (64-pt midpoint)
+    let bk = 0;
+    const M = 64;
+    for (let j = 0; j < M; j++) {
+      const y = (j + 0.5) / M;
+      bk += initVal(y) * Math.sin(k * Math.PI * y);
+    }
+    bk *= (2 / M);
+    s += bk * Math.sin(k * Math.PI * x) * Math.exp(-alpha * k * k * Math.PI * Math.PI * t);
+  }
+  return s;
+}
+
+function resetSim() {
+  stopAuto();
+  stepN = 0;
+  for (let i = 0; i <= N; i++) {
+    const x = i * dx;
+    const v = (i === 0 || i === N) ? 0 : initVal(x);
+    uCN[i] = v; uFT[i] = v; uExact[i] = v;
+  }
+  draw();
+}
+
+function thomasSolve(lam, rhs) {
+  const m = N - 1;
+  const cp = new Float64Array(m);
+  const dp = new Float64Array(m);
+  const b = 1 + 2 * lam;
+  const a = -lam, c = -lam;
+  cp[0] = c / b;
+  dp[0] = rhs[0] / b;
+  for (let i = 1; i < m; i++) {
+    const den = b - a * cp[i - 1];
+    if (i < m - 1) cp[i] = c / den;
+    dp[i] = (rhs[i] - a * dp[i - 1]) / den;
+  }
+  const x = new Float64Array(m);
+  x[m - 1] = dp[m - 1];
+  for (let i = m - 2; i >= 0; i--) x[i] = dp[i] - cp[i] * x[i + 1];
+  return x;
+}
+
+function stepOnce() {
+  stepN++;
+  const dt = rVal * dx * dx / alpha;
+  const t = stepN * dt;
+
+  // Crank-Nicolson
+  const lam = 0.5 * rVal;
+  const rhs = new Float64Array(N - 1);
+  for (let i = 1; i < N; i++) {
+    rhs[i - 1] = lam * uCN[i - 1] + (1 - 2 * lam) * uCN[i] + lam * uCN[i + 1];
+  }
+  const sol = thomasSolve(lam, rhs);
+  for (let i = 1; i < N; i++) uCN[i] = sol[i - 1];
+
+  // Explicit FTCS
+  const nextFT = new Float64Array(N + 1);
+  for (let i = 1; i < N; i++) {
+    let v = uFT[i] + rVal * (uFT[i - 1] - 2 * uFT[i] + uFT[i + 1]);
+    if (!isFinite(v) || Math.abs(v) > 1e8) v = Math.sign(v || 1) * 1e8;
+    nextFT[i] = v;
+  }
+  uFT = nextFT;
+
+  // Analytical
+  for (let i = 1; i < N; i++) uExact[i] = exactFourier(i * dx, t);
+  draw();
+}
+
+function draw() {
+  const cv = document.getElementById('heatCanvas');
+  const ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  const pad = {l:54, r:20, t:30, b:40};
+  const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+
+  const yMin = -0.6, yMax = 1.6;
+  const mapX = (i) => pad.l + (i / N) * pw;
+  const mapY = (v) => pad.t + ph * (1 - (Math.max(yMin - 0.4, Math.min(yMax + 0.4, v)) - yMin) / (yMax - yMin));
+
+  // Grid & axes
+  ctx.strokeStyle = '#1e2742'; ctx.lineWidth = 1;
+  for (const gv of [-0.5, 0.0, 0.5, 1.0, 1.5]) {
+    const y = mapY(gv);
+    ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(W - pad.r, y); ctx.stroke();
+    ctx.fillStyle = '#94a3b8'; ctx.font = '11px Segoe UI'; ctx.textAlign = 'right';
+    ctx.fillText(gv.toFixed(1), pad.l - 8, y + 4);
+  }
+
+  // Draw curves: Exact (dashed gold), FTCS (rose), Crank-Nicolson (emerald)
+  const plot = (arr, color, width, dash = []) => {
+    ctx.save(); ctx.setLineDash(dash); ctx.strokeStyle = color; ctx.lineWidth = width;
+    ctx.beginPath();
+    for (let i = 0; i <= N; i++) {
+      const x = mapX(i), y = mapY(arr[i]);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke(); ctx.restore();
+  };
+  plot(uFT, '#fb7185', 2.0);
+  plot(uCN, '#34d399', 2.8);
+  plot(uExact, '#f5c351', 1.8, [6, 4]);
+
+  ctx.fillStyle = '#cbd5e1'; ctx.font = '12px Segoe UI'; ctx.textAlign = 'left';
+  ctx.fillText('Emerald: Crank-Nicolson (Unconditionally Stable)   |   Gold Dashed: Exact Analytical   |   Rose: Explicit FTCS (Blows up for r > 0.50!)', pad.l, 18);
+
+  let errCN = 0, errFT = 0, eCN = 0;
+  for (let i = 1; i < N; i++) {
+    errCN = Math.max(errCN, Math.abs(uCN[i] - uExact[i]));
+    errFT = Math.max(errFT, Math.abs(uFT[i] - uExact[i]));
+    eCN += uCN[i] * uCN[i] * dx;
+  }
+  document.getElementById('kStep').textContent = String(stepN);
+  document.getElementById('kErrCN').textContent = errCN.toExponential(2);
+  document.getElementById('kErrFTCS').textContent = errFT > 1e6 ? '> 1e+6 BLOWUP' : errFT.toExponential(2);
+  document.getElementById('kEnergy').textContent = eCN.toFixed(5);
+  const reg = document.getElementById('kRegime');
+  if (rVal <= 0.50) { reg.textContent = 'STABLE (r <= 0.50)'; reg.style.color = '#34d399'; }
+  else { reg.textContent = 'UNSTABLE (r > 0.50)'; reg.style.color = '#fb7185'; }
+}
+
+function stopAuto() { if (timer) { clearInterval(timer); timer = null; } document.getElementById('btnPlay').textContent = 'Auto Run'; }
+document.getElementById('btnPlay').onclick = () => {
+  if (timer) { stopAuto(); return; }
+  document.getElementById('btnPlay').textContent = 'Pause';
+  timer = setInterval(stepOnce, 120);
+};
+document.getElementById('btnStep').onclick = stepOnce;
+document.getElementById('btnReset').onclick = resetSim;
+document.getElementById('selProfile').onchange = (e) => { profile = e.target.value; resetSim(); };
+document.getElementById('slR').oninput = (e) => { rVal = parseFloat(e.target.value); document.getElementById('valR').textContent = rVal.toFixed(2); resetSim(); };
+
+resetSim();
+</script>
+</body>
+</html>

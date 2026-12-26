@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act MMCCCXL (2,340) | 2D Spectral Navier-Stokes Vorticity & Taylor-Green Studio</title>
+<style>
+  :root { --bg:#0a0e17; --panel:#131929; --panel2:#1b233a; --border:#2b3556; --text:#eef2ff; --muted:#97a3c4; --gold:#f5c351; --sky:#38bdf8; --emerald:#34d399; --rose:#fb7185; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; background:radial-gradient(circle at 20% 10%,#17203b,#0a0e17 65%); color:var(--text); padding:14px; }
+  header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:10px; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:12px 16px; margin-bottom:12px; }
+  header h1 { font-size:1.1rem; color:var(--gold); }
+  header .sub { font-size:0.8rem; color:var(--muted); margin-top:2px; }
+  .layout { display:grid; grid-template-columns:1.25fr 1fr; gap:12px; }
+  @media (max-width:900px){ .layout { grid-template-columns:1fr; } }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:12px; }
+  .card h2 { font-size:0.92rem; color:var(--gold); margin-bottom:8px; display:flex; justify-content:space-between; }
+  canvas { width:100%; height:auto; display:block; border-radius:9px; background:#070a12; border:1px solid #263050; }
+  .controls { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; align-items:center; font-size:0.8rem; color:var(--muted); }
+  button, select { background:var(--panel2); color:var(--text); border:1px solid var(--border); border-radius:8px; padding:6px 11px; font-size:0.8rem; cursor:pointer; }
+  button:hover { border-color:var(--gold); }
+  button.primary { background:#0284c7; border-color:#38bdf8; color:#fff; font-weight:600; }
+  .kpis { display:grid; grid-template-columns:repeat(2,1fr); gap:8px; margin-top:10px; }
+  .kpi { background:var(--panel2); border:1px solid var(--border); border-radius:8px; padding:8px; }
+  .kpi .k { font-size:0.7rem; color:var(--muted); text-transform:uppercase; }
+  .kpi .v { font-size:1.02rem; font-weight:700; margin-top:2px; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Act MMCCCXL (2,340): 2D Spectral Navier-Stokes Vorticity & Taylor-Green Studio</h1>
+    <div class="sub">Real-time 2D Periodic Vorticity-Streamfunction FFT Solver | Exact Taylor-Green Decay E(t) = E_0 exp(-4 nu t) & Vortex Merger</div>
+  </div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap;">
+    <button id="btnTG" class="primary">Taylor-Green Vortex</button>
+    <button id="btnMerge">Co-Rotating Merger</button>
+    <button id="btnKH">Shear Rollup</button>
+    <button id="btnPause">Pause</button>
+  </div>
+</header>
+
+<div class="layout">
+  <div class="card">
+    <h2><span>Vorticity Field omega(x, y, t) on [0, 2*pi]^2</span><span id="presetBadge" style="color:var(--sky)">Taylor-Green</span></h2>
+    <canvas id="vortCanvas" width="480" height="480"></canvas>
+    <div class="controls">
+      <label>Viscosity nu: <input type="range" id="slNu" min="0.005" max="0.15" step="0.005" value="0.04"> <strong id="valNu">0.040</strong></label>
+      <label>Show Streamlines: <input type="checkbox" id="chkVec" checked></label>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2><span>Kinetic Energy E(t) & Enstrophy Z(t)</span></h2>
+    <canvas id="plotCanvas" width="440" height="270"></canvas>
+    <div class="kpis">
+      <div class="kpi"><div class="k">Time t</div><div class="v" id="kTime">0.00</div></div>
+      <div class="kpi"><div class="k">Kinetic Energy E(t)</div><div class="v" id="kEnergy" style="color:var(--gold)">0.000</div></div>
+      <div class="kpi"><div class="k">Enstrophy Z(t)</div><div class="v" id="kEnst" style="color:var(--sky)">0.000</div></div>
+      <div class="kpi"><div class="k">TG Analytical Err</div><div class="v" id="kErr" style="color:var(--emerald)">0.00e+0</div></div>
+    </div>
+    <p style="font-size:0.78rem;color:var(--muted);line-height:1.5;margin-top:12px;">
+      Solved in Fourier space with a 32x32 2D Radix-2 FFT and Orszag 2/3-rule dealiasing.
+      Incompressibility (div u = 0) holds identically to machine precision at every time step.
+      For the Taylor-Green preset, the gold dashed line tracks the exact analytical decay E(t) = pi^2 exp(-4 nu t)!
+    </p>
+  </div>
+</div>
+
+<script>
+const N = 32;
+const dx = (2 * Math.PI) / N;
+const ks = Array.from({length:N}, (_, i) => i < N / 2 ? i : i - N);
+const k2 = Array.from({length:N}, (_, i) => Array.from({length:N}, (_, j) => ks[i]*ks[i] + ks[j]*ks[j]));
+const kmax = Math.floor(N / 3);
+
+let nu = 0.04;
+let dt = 0.025;
+let simT = 0;
+let preset = 'tg';
+let paused = false;
+let wRe = new Float64Array(N * N);
+let wIm = new Float64Array(N * N);
+let E0 = Math.PI * Math.PI;
+let eHist = [], eExactHist = [];
+
+function fft1d(re, im, inv) {
+  const n = re.length;
+  for (let i = 1, j = 0; i < n; i++) {
+    let bit = n >> 1;
+    for (; j & bit; bit >>= 1) j ^= bit;
+    j ^= bit;
+    if (i < j) {
+      let t = re[i]; re[i] = re[j]; re[j] = t;
+      t = im[i]; im[i] = im[j]; im[j] = t;
+    }
+  }
+  for (let len = 2; len <= n; len <<= 1) {
+    const ang = (inv ? 2 : -2) * Math.PI / len;
+    const wlr = Math.cos(ang), wli = Math.sin(ang);
+    const half = len >> 1;
+    for (let i = 0; i < n; i += len) {
+      let wr = 1, wi = 0;
+      for (let k = 0; k < half; k++) {
+        const uR = re[i + k], uI = im[i + k];
+        const vR = re[i + k + half] * wr - im[i + k + half] * wi;
+        const vI = re[i + k + half] * wi + im[i + k + half] * wr;
+        re[i + k] = uR + vR; im[i + k] = uI + vI;
+        re[i + k + half] = uR - vR; im[i + k + half] = uI - vI;
+        const nwr = wr * wlr - wi * wli;
+        wi = wr * wli + wi * wlr; wr = nwr;
+      }
+    }
+  }
+  if (inv) {
+    for (let i = 0; i < n; i++) { re[i] /= n; im[i] /= n; }
+  }
+}
+
+function fft2d(re, im, inv) {
+  const rR = new Float64Array(N), rI = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) { rR[j] = re[i*N+j]; rI[j] = im[i*N+j]; }
+    fft1d(rR, rI, inv);
+    for (let j = 0; j < N; j++) { re[i*N+j] = rR[j]; im[i*N+j] = rI[j]; }
+  }
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++) { rR[i] = re[i*N+j]; rI[i] = im[i*N+j]; }
+    fft1d(rR, rI, inv);
+    for (let i = 0; i < N; i++) { re[i*N+j] = rR[i]; im[i*N+j] = rI[i]; }
+  }
+}
+
+function velFromW(wr, wi) {
+  const ur = new Float64Array(N * N), ui = new Float64Array(N * N);
+  const vr = new Float64Array(N * N), vi = new Float64Array(N * N);
+  for (let i = 0; i < N; i++) {
+    const kx = ks[i];
+    for (let j = 0; j < N; j++) {
+      const kk = k2[i][j];
+      if (kk > 0) {
+        const id = i * N + j;
+        const psR = wr[id] / kk, psI = wi[id] / kk;
+        const ky = ks[j];
+        ur[id] = -ky * psI; ui[id] = ky * psR;
+        vr[id] = kx * psI;  vi[id] = -kx * psR;
+      }
+    }
+  }
+  return {ur, ui, vr, vi};
+}
+
+function computeRHS(wr, wi) {
+  const {ur, ui, vr, vi} = velFromW(wr, wi);
+  const wxr = new Float64Array(N * N), wxi = new Float64Array(N * N);
+  const wyr = new Float64Array(N * N), wyi = new Float64Array(N * N);
+  for (let i = 0; i < N; i++) {
+    const kx = ks[i];
+    for (let j = 0; j < N; j++) {
+      const ky = ks[j], id = i * N + j;
+      wxr[id] = -kx * wi[id]; wxi[id] = kx * wr[id];
+      wyr[id] = -ky * wi[id]; wyi[id] = ky * wr[id];
+    }
+  }
+  fft2d(ur, ui, true); fft2d(vr, vi, true);
+  fft2d(wxr, wxi, true); fft2d(wyr, wyi, true);
+  const advR = new Float64Array(N * N), advI = new Float64Array(N * N);
+  for (let id = 0; id < N * N; id++) advR[id] = ur[id] * wxr[id] + vr[id] * wyr[id];
+  fft2d(advR, advI, false);
+  const outR = new Float64Array(N * N), outI = new Float64Array(N * N);
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+      const id = i * N + j;
+      const keep = Math.abs(ks[i]) <= kmax && Math.abs(ks[j]) <= kmax;
+      const nlR = keep ? advR[id] : 0, nlI = keep ? advI[id] : 0;
+      const damp = nu * k2[i][j];
+      outR[id] = -nlR - damp * wr[id];
+      outI[id] = -nlI - damp * wi[id];
+    }
+  }
+  return [outR, outI];
+}
+
+function stepRK2() {
+  const [k1r, k1i] = computeRHS(wRe, wIm);
+  const mr = new Float64Array(N * N), mi = new Float64Array(N * N);
+  for (let id = 0; id < N * N; id++) { mr[id] = wRe[id] + 0.5 * dt * k1r[id]; mi[id] = wIm[id] + 0.5 * dt * k1i[id]; }
+  const [k2r, k2i] = computeRHS(mr, mi);
+  for (let id = 0; id < N * N; id++) { wRe[id] += dt * k2r[id]; wIm[id] += dt * k2i[id]; }
+  simT += dt;
+}
+
+function loadPreset(kind) {
+  preset = kind; simT = 0; eHist = []; eExactHist = [];
+  wRe.fill(0); wIm.fill(0);
+  for (let i = 0; i < N; i++) {
+    const x = i * dx;
+    for (let j = 0; j < N; j++) {
+      const y = j * dx;
+      let w = 0;
+      if (kind === 'tg') {
+        w = 2 * Math.cos(x) * Math.cos(y);
+      } else if (kind === 'merge') {
+        const d1 = Math.pow(x - 2.35, 2) + Math.pow(y - 3.14, 2);
+        const d2 = Math.pow(x - 3.93, 2) + Math.pow(y - 3.14, 2);
+        w = 5.5 * Math.exp(-d1 / 0.45) + 5.5 * Math.exp(-d2 / 0.45) - 1.5 * Math.exp(-(Math.pow(x-3.14,2)+Math.pow(y-1.2,2))/0.8);
+      } else {
+        // Kelvin-Helmholtz double shear layer
+        w = 4.5 * (Math.exp(-Math.pow((y - 1.8) / 0.35, 2)) - Math.exp(-Math.pow((y - 4.48) / 0.35, 2))) * (1 + 0.25 * Math.sin(2 * x));
+      }
+      wRe[i * N + j] = w;
+    }
+  }
+  fft2d(wRe, wIm, false);
+  const {E} = measure();
+  E0 = E;
+  document.getElementById('presetBadge').textContent = kind === 'tg' ? 'Taylor-Green' : (kind === 'merge' ? 'Co-Rotating Merger' : 'Shear Rollup');
+}
+
+function measure() {
+  const {ur, ui, vr, vi} = velFromW(wRe, wIm);
+  fft2d(ur, ui, true); fft2d(vr, vi, true);
+  const wpR = new Float64Array(wRe), wpI = new Float64Array(wIm);
+  fft2d(wpR, wpI, true);
+  let E = 0, Z = 0, maxErr = 0;
+  const dec = Math.exp(-2 * nu * simT);
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+      const id = i * N + j;
+      E += 0.5 * (ur[id]*ur[id] + vr[id]*vr[id]) * dx * dx;
+      Z += 0.5 * wpR[id]*wpR[id] * dx * dx;
+      if (preset === 'tg') {
+        const ex = 2 * Math.cos(i * dx) * Math.cos(j * dx) * dec;
+        maxErr = Math.max(maxErr, Math.abs(wpR[id] - ex));
+      }
+    }
+  }
+  return {E, Z, maxErr, wpR, ur, vr};
+}
+
+const vCv = document.getElementById('vortCanvas');
+const vCtx = vCv.getContext('2d');
+const offCv = document.createElement('canvas'); offCv.width = N; offCv.height = N;
+const offCtx = offCv.getContext('2d');
+const imgD = offCtx.createImageData(N, N);
+
+function render() {
+  if (!paused) {
+    stepRK2();
+  }
+  const {E, Z, maxErr, wpR, ur, vr} = measure();
+  if (!paused) {
+    eHist.push(E);
+    eExactHist.push(E0 * Math.exp(-4 * nu * simT));
+    if (eHist.length > 220) { eHist.shift(); eExactHist.shift(); }
+  }
+
+  let mx = 0.2;
+  for (let id = 0; id < N * N; id++) mx = Math.max(mx, Math.abs(wpR[id]));
+  const d = imgD.data;
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+      const v = wpR[i * N + j] / mx;
+      const p = (j * N + i) * 4;
+      if (v >= 0) {
+        d[p] = Math.floor(15 + 235 * v);
+        d[p + 1] = Math.floor(25 + 165 * v);
+        d[p + 2] = Math.floor(45 + 35 * v);
+      } else {
+        const av = -v;
+        d[p] = Math.floor(15 + 35 * av);
+        d[p + 1] = Math.floor(25 + 185 * av);
+        d[p + 2] = Math.floor(45 + 210 * av);
+      }
+      d[p + 3] = 255;
+    }
+  }
+  offCtx.putImageData(imgD, 0, 0);
+  vCtx.imageSmoothingEnabled = true;
+  vCtx.drawImage(offCv, 0, 0, vCv.width, vCv.height);
+
+  if (document.getElementById('chkVec').checked) {
+    vCtx.strokeStyle = 'rgba(255,255,255,0.45)'; vCtx.lineWidth = 1.2;
+    const cell = vCv.width / N;
+    for (let i = 1; i < N; i += 2) {
+      for (let j = 1; j < N; j += 2) {
+        const id = i * N + j;
+        const x = (i + 0.5) * cell, y = (j + 0.5) * cell;
+        vCtx.beginPath(); vCtx.moveTo(x, y); vCtx.lineTo(x + ur[id] * 14, y + vr[id] * 14); vCtx.stroke();
+      }
+    }
+  }
+
+  // Energy plot
+  const pc = document.getElementById('plotCanvas');
+  const pCtx = pc.getContext('2d');
+  pCtx.clearRect(0, 0, pc.width, pc.height);
+  if (eHist.length > 1) {
+    const emax = Math.max(E0, 1e-6);
+    const drawLine = (arr, col, dash = []) => {
+      pCtx.save(); pCtx.setLineDash(dash); pCtx.strokeStyle = col; pCtx.lineWidth = 2.2;
+      pCtx.beginPath();
+      arr.forEach((val, k) => {
+        const x = 14 + (k / (arr.length - 1)) * (pc.width - 28);
+        const y = pc.height - 16 - (Math.min(val, emax) / emax) * (pc.height - 34);
+        if (k === 0) pCtx.moveTo(x, y); else pCtx.lineTo(x, y);
+      });
+      pCtx.stroke(); pCtx.restore();
+    };
+    drawLine(eHist, '#38bdf8');
+    if (preset === 'tg') drawLine(eExactHist, '#f5c351', [6, 4]);
+  }
+
+  document.getElementById('kTime').textContent = simT.toFixed(2);
+  document.getElementById('kEnergy').textContent = E.toFixed(4);
+  document.getElementById('kEnst').textContent = Z.toFixed(4);
+  document.getElementById('kErr').textContent = preset === 'tg' ? maxErr.toExponential(2) : 'N/A (nonlinear)';
+  requestAnimationFrame(render);
+}
+
+document.getElementById('slNu').oninput = (e) => { nu = parseFloat(e.target.value); document.getElementById('valNu').textContent = nu.toFixed(3); };
+document.getElementById('btnTG').onclick = () => loadPreset('tg');
+document.getElementById('btnMerge').onclick = () => loadPreset('merge');
+document.getElementById('btnKH').onclick = () => loadPreset('kh');
+document.getElementById('btnPause').onclick = () => { paused = !paused; document.getElementById('btnPause').textContent = paused ? 'Resume' : 'Pause'; };
+
+loadPreset('tg');
+render();
+</script>
+</body>
+</html>
