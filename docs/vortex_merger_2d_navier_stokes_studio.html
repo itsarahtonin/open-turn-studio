@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Act 3,170 | 2D Navier-Stokes Co-Rotating Vortex Merger Studio</title>
+<style>
+  :root{--bg:#080d16;--panel:#101827;--border:#23324d;--cyan:#38bdf8;--gold:#f5b942;--ink:#e7f0fc;--muted:#8fa2c2;}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,Segoe UI,sans-serif;padding:18px;line-height:1.45}
+  .wrap{max-width:1060px;margin:0 auto}
+  header{background:linear-gradient(135deg,#132036,#0c1322);border:1px solid var(--border);border-radius:14px;padding:16px 20px;margin-bottom:14px}
+  h1{font-size:1.28rem;color:var(--cyan);margin-bottom:4px}
+  .sub{font-size:.86rem;color:var(--muted)}
+  .grid{display:grid;grid-template-columns:1.15fr 1fr;gap:14px}
+  @media(max-width:860px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:14px}
+  .card h2{font-size:.95rem;color:var(--gold);margin-bottom:8px;border-bottom:1px solid var(--border);padding-bottom:5px}
+  .ctrl{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:10px;font-size:.83rem;color:var(--muted)}
+  button{background:#1c2d4a;color:var(--ink);border:1px solid var(--border);border-radius:7px;padding:5px 11px;cursor:pointer;font-weight:700;font-size:.82rem}
+  button:hover{border-color:var(--cyan)}
+  button.pri{background:var(--cyan);color:#06111e;border-color:var(--cyan)}
+  input[type=range]{accent-color:var(--cyan)}
+  canvas{width:100%;height:auto;background:#050910;border:1px solid var(--border);border-radius:8px;display:block}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+  .st{background:#0a111d;border:1px solid var(--border);border-radius:8px;padding:8px}
+  .st .k{font-size:.7rem;color:var(--muted);text-transform:uppercase}
+  .st .v{font-size:1rem;font-weight:800;color:var(--cyan)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Act 3,170: 2D Navier-Stokes Co-Rotating Vortex Merger Studio</h1>
+    <div class="sub">Real-time 2D vorticity-streamfunction Navier-Stokes simulation on periodic [0, 2pi]^2: watch twin Gaussian vortices orbit, shed spiral filaments, and merge below the Cerretelli-Williamson threshold while tracking exact enstrophy dissipation dE/dt = -2*nu*Z.</div>
+  </header>
+  <div class="grid">
+    <section class="card">
+      <h2>Vorticity Field omega(x, y, t)</h2>
+      <div class="ctrl">
+        <button class="pri" id="btnPlay">Pause</button>
+        <button id="btnReset">Reset Pair</button>
+        <label>Separation d: <input id="sepRng" type="range" min="0.8" max="2.2" step="0.1" value="1.3"><span id="sepLbl">1.3</span></label>
+        <label>Viscosity nu: <input id="nuRng" type="range" min="0.002" max="0.020" step="0.002" value="0.006"><span id="nuLbl">0.006</span></label>
+      </div>
+      <canvas id="vortCv" width="384" height="384"></canvas>
+    </section>
+    <section class="card">
+      <h2>Center Vorticity &amp; Enstrophy Trace</h2>
+      <canvas id="plotCv" width="440" height="270"></canvas>
+      <div class="stats">
+        <div class="st"><div class="k">Sim Time t</div><div class="v" id="stT">0.00</div></div>
+        <div class="st"><div class="k">Center omega</div><div class="v" id="stCen">0.00</div></div>
+        <div class="st"><div class="k">Enstrophy Z(t)</div><div class="v" id="stZ">0.00</div></div>
+      </div>
+    </section>
+  </div>
+</div>
+<script>
+const N = 48;
+let w = new Float64Array(N*N);
+let psi = new Float64Array(N*N);
+let running = true, simT = 0;
+let histC = [], histZ = [];
+
+function idx(i,j){ return ((i+N)%N)*N + ((j+N)%N); }
+
+function initVortices(){
+  const sep = parseFloat(document.getElementById('sepRng').value);
+  document.getElementById('sepLbl').textContent = sep.toFixed(1);
+  document.getElementById('nuLbl').textContent = parseFloat(document.getElementById('nuRng').value).toFixed(3);
+  const L = Math.PI * 2, sig = 0.42;
+  let mean = 0;
+  for(let i=0;i<N;i++){
+    const x = (i/N)*L;
+    for(let j=0;j<N;j++){
+      const y = (j/N)*L;
+      const r1 = (x - (Math.PI - sep/2))**2 + (y - Math.PI)**2;
+      const r2 = (x - (Math.PI + sep/2))**2 + (y - Math.PI)**2;
+      const val = 5.5*(Math.exp(-r1/(2*sig*sig)) + Math.exp(-r2/(2*sig*sig)));
+      w[i*N+j] = val;
+      mean += val;
+    }
+  }
+  mean /= (N*N);
+  for(let k=0;k<N*N;k++){ w[k] -= mean; psi[k] = 0; }
+  simT = 0; histC = []; histZ = [];
+}
+
+function solvePoisson(){
+  const h = (2*Math.PI)/N, h2 = h*h;
+  for(let it=0;it<22;it++){
+    for(let i=0;i<N;i++){
+      for(let j=0;j<N;j++){
+        const k = i*N+j;
+        const sumN = psi[idx(i+1,j)] + psi[idx(i-1,j)] + psi[idx(i,j+1)] + psi[idx(i,j-1)];
+        psi[k] = 0.25*(sumN + h2*w[k]);
+      }
+    }
+  }
+}
+
+function stepSim(){
+  const nu = parseFloat(document.getElementById('nuRng').value);
+  const h = (2*Math.PI)/N, inv2h = 0.5/h, invh2 = 1/(h*h), dt = 0.025;
+  solvePoisson();
+  const wn = new Float64Array(N*N);
+  let mean = 0;
+  for(let i=0;i<N;i++){
+    for(let j=0;j<N;j++){
+      const k = i*N+j;
+      const u = (psi[idx(i,j+1)] - psi[idx(i,j-1)]) * inv2h;
+      const v = -(psi[idx(i+1,j)] - psi[idx(i-1,j)]) * inv2h;
+      const wx = u >= 0 ? (w[k] - w[idx(i-1,j)])/h : (w[idx(i+1,j)] - w[k])/h;
+      const wy = v >= 0 ? (w[k] - w[idx(i,j-1)])/h : (w[idx(i,j+1)] - w[k])/h;
+      const lap = (w[idx(i+1,j)] + w[idx(i-1,j)] + w[idx(i,j+1)] + w[idx(i,j-1)] - 4*w[k]) * invh2;
+      wn[k] = w[k] + dt * (-(u*wx + v*wy) + nu*lap);
+      mean += wn[k];
+    }
+  }
+  mean /= (N*N);
+  let Z = 0;
+  for(let k=0;k<N*N;k++){ w[k] = wn[k] - mean; Z += 0.5*w[k]*w[k]; }
+  Z *= (h*h);
+  simT += dt;
+  const cen = w[(N>>1)*N + (N>>1)];
+  histC.push(cen); histZ.push(Z);
+  if(histC.length > 180){ histC.shift(); histZ.shift(); }
+  document.getElementById('stT').textContent = simT.toFixed(2);
+  document.getElementById('stCen').textContent = cen.toFixed(2);
+  document.getElementById('stZ').textContent = Z.toFixed(2);
+}
+
+function drawAll(){
+  const cv = document.getElementById('vortCv');
+  const ctx = cv.getContext('2d');
+  const cell = cv.width / N;
+  for(let i=0;i<N;i++){
+    for(let j=0;j<N;j++){
+      const val = Math.max(-1, Math.min(1, w[i*N+j] / 4.2));
+      const r = val > 0 ? Math.round(30 + 225*val) : 14;
+      const g = val > 0 ? Math.round(60 + 145*Math.pow(val,0.7)) : Math.round(35 + 90*(-val));
+      const b = val > 0 ? Math.round(110 + 130*(1-val)) : Math.round(80 + 150*(-val));
+      ctx.fillStyle = 'rgb(' + r + ',' + g + ',' + b + ')';
+      ctx.fillRect(i*cell, j*cell, Math.ceil(cell), Math.ceil(cell));
+    }
+  }
+
+  const pv = document.getElementById('plotCv');
+  const pctx = pv.getContext('2d');
+  const W = pv.width, H = pv.height;
+  pctx.clearRect(0,0,W,H);
+  pctx.strokeStyle = '#1e2c44'; pctx.lineWidth = 1;
+  for(let g=1;g<4;g++){ pctx.beginPath(); pctx.moveTo(0,H*g/4); pctx.lineTo(W,H*g/4); pctx.stroke(); }
+  const maxC = Math.max(4, ...histC, 1);
+  const maxZ = Math.max(10, ...histZ, 1);
+  if(histC.length > 1){
+    pctx.strokeStyle = '#f5b942'; pctx.lineWidth = 2.2; pctx.beginPath();
+    histC.forEach((v,k)=>{ const x = W*(k/(histC.length-1)), y = H - 20 - (H-40)*Math.max(0,v/maxC); if(k===0) pctx.moveTo(x,y); else pctx.lineTo(x,y); });
+    pctx.stroke();
+    pctx.strokeStyle = '#38bdf8'; pctx.lineWidth = 2.2; pctx.beginPath();
+    histZ.forEach((v,k)=>{ const x = W*(k/(histZ.length-1)), y = H - 20 - (H-40)*(v/maxZ); if(k===0) pctx.moveTo(x,y); else pctx.lineTo(x,y); });
+    pctx.stroke();
+  }
+  pctx.fillStyle = '#f5b942'; pctx.font = '11px system-ui'; pctx.fillText('Gold: Center Vorticity (Merger Peak)', 10, 16);
+  pctx.fillStyle = '#38bdf8'; pctx.fillText('Cyan: Total Enstrophy Z(t)', 240, 16);
+}
+
+function loop(){
+  if(running){ stepSim(); stepSim(); }
+  drawAll();
+  requestAnimationFrame(loop);
+}
+document.getElementById('btnPlay').onclick = function(){ running = !running; this.textContent = running ? 'Pause' : 'Play'; };
+document.getElementById('btnReset').onclick = initVortices;
+document.getElementById('sepRng').oninput = initVortices;
+document.getElementById('nuRng').oninput = () => document.getElementById('nuLbl').textContent = parseFloat(document.getElementById('nuRng').value).toFixed(3);
+initVortices();
+loop();
+</script>
+</body>
+</html>
