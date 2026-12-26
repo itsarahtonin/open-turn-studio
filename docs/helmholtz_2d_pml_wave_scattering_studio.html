@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Act 3,140 - 2D Wave Scattering &amp; Berenger PML Absorbing Boundary Studio</title>
+<style>
+  :root { --bg:#090e1a; --panel:#121b30; --gold:#f59e0b; --cyan:#38bdf8; --ivory:#f1f5f9; --muted:#94a3b8; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:'Segoe UI',system-ui,sans-serif; background:radial-gradient(circle at top,#182644,#090e1a 65%); color:var(--ivory); }
+  .wrap { max-width:980px; margin:0 auto; padding:22px 16px 44px; }
+  .card { background:var(--panel); border:1px solid rgba(56,189,248,0.28); border-radius:14px; padding:18px; }
+  h1 { margin:0 0 6px; font-size:22px; color:#fde047; }
+  .sub { color:var(--muted); font-size:13px; margin-bottom:14px; }
+  .ctrl { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin-bottom:12px; }
+  label { font-size:12.5px; color:var(--muted); }
+  button { background:#1d3557; color:var(--ivory); border:1px solid rgba(56,189,248,0.4); border-radius:8px; padding:6px 12px; font-weight:700; cursor:pointer; }
+  button.active { background:#b45309; border-color:#fde047; }
+  canvas { width:100%; max-width:560px; height:auto; border-radius:10px; border:1px solid rgba(56,189,248,0.35); display:block; margin:0 auto; cursor:crosshair; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:10px; margin-top:12px; }
+  .kpi { background:#0a1120; border:1px solid rgba(255,255,255,0.1); border-radius:9px; padding:8px 11px; }
+  .kpi .v { font-size:17px; font-weight:800; color:#fde047; }
+  .kpi .l { font-size:11px; color:var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>2D Wave Scattering &amp; Berenger PML Absorbing Boundary Studio</h1>
+    <div class="sub">Act 3,140 | Click anywhere to relocate the harmonic point source! Toggle the outer quadratic damping PML ON vs Hard Reflective Box OFF to watch outgoing cylindrical waves absorb cleanly without boundary echoes.</div>
+    <div class="ctrl">
+      <button id="btnPML" class="active">PML Sponge: ON</button>
+      <button id="btnScat" class="active">Cylinder Scatterer: ON</button>
+      <label>Frequency: <strong id="lblFreq">0.26</strong> <input id="slFreq" type="range" min="0.12" max="0.40" step="0.02" value="0.26"></label>
+      <button id="btnClear">Clear Wave</button>
+    </div>
+    <canvas id="cv" width="140" height="140"></canvas>
+    <div class="kpis">
+      <div class="kpi"><div class="v" id="kStep">0</div><div class="l">FDTD Time Steps</div></div>
+      <div class="kpi"><div class="v" id="kIntE">0.000</div><div class="l">Interior Wave Energy</div></div>
+      <div class="kpi"><div class="v" id="kEdgeE">0.000</div><div class="l">Boundary Layer Energy</div></div>
+      <div class="kpi"><div class="v" id="kMode">PML ON</div><div class="l">Boundary Condition</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const N = 140;
+const PML = 22;
+let uPrev = new Float32Array(N * N);
+let uCur = new Float32Array(N * N);
+let uNext = new Float32Array(N * N);
+let damp = new Float32Array(N * N);
+let pmlOn = true;
+let scatOn = true;
+let freq = 0.26;
+let srcX = 48, srcY = 70;
+let step = 0;
+
+const cv = document.getElementById("cv"), ctx = cv.getContext("2d");
+const img = ctx.createImageData(N, N);
+
+function buildDamping() {
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      let dx = 0, dy = 0;
+      if (pmlOn) {
+        if (x < PML) dx = (PML - x) / PML;
+        else if (x >= N - PML) dx = (x - (N - PML - 1)) / PML;
+        if (y < PML) dy = (PML - y) / PML;
+        else if (y >= N - PML) dy = (y - (N - PML - 1)) / PML;
+      }
+      damp[y * N + x] = 0.28 * (dx * dx + dy * dy);
+    }
+  }
+}
+
+function clearWave() {
+  uPrev.fill(0); uCur.fill(0); uNext.fill(0); step = 0;
+}
+
+function advance() {
+  const c2 = 0.22;
+  for (let y = 1; y < N - 1; y++) {
+    const row = y * N;
+    for (let x = 1; x < N - 1; x++) {
+      const i = row + x;
+      if (scatOn && (x - 86) * (x - 86) + (y - 70) * (y - 70) <= 100) {
+        uNext[i] = 0;
+        continue;
+      }
+      const lap = uCur[i - 1] + uCur[i + 1] + uCur[i - N] + uCur[i + N] - 4 * uCur[i];
+      const d = damp[i];
+      uNext[i] = ((2 - d) * uCur[i] - (1 - d) * uPrev[i] + c2 * lap) / (1 + d);
+    }
+  }
+  uNext[srcY * N + srcX] += 0.9 * Math.sin(freq * step);
+  const tmp = uPrev; uPrev = uCur; uCur = uNext; uNext = tmp;
+  step++;
+}
+
+function render() {
+  const data = img.data;
+  let intE = 0, edgeE = 0;
+  for (let y = 0; y < N; y++) {
+    const inEdgeY = y < PML || y >= N - PML;
+    for (let x = 0; x < N; x++) {
+      const i = y * N + x;
+      const v = uCur[i];
+      const e = v * v;
+      const inEdge = inEdgeY || x < PML || x >= N - PML;
+      if (inEdge) edgeE += e; else intE += e;
+      const p = i * 4;
+      if (scatOn && (x - 86) * (x - 86) + (y - 70) * (y - 70) <= 100) {
+        data[p] = 234; data[p + 1] = 179; data[p + 2] = 8; data[p + 3] = 255;
+      } else {
+        const s = Math.max(-1, Math.min(1, v * 1.8));
+        const r = s > 0 ? Math.floor(255 * s) : 10;
+        const g = Math.floor(25 + 140 * Math.abs(s));
+        const b = s < 0 ? Math.floor(255 * (-s)) : 32;
+        const fade = (pmlOn && inEdge) ? 0.65 : 1.0;
+        data[p] = Math.floor(r * fade);
+        data[p + 1] = Math.floor(g * fade);
+        data[p + 2] = Math.floor(b * fade);
+        data[p + 3] = 255;
+      }
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  if (pmlOn) {
+    ctx.strokeStyle = "rgba(253,224,71,0.55)";
+    ctx.strokeRect(PML, PML, N - 2 * PML, N - 2 * PML);
+  }
+  document.getElementById("kStep").textContent = String(step);
+  document.getElementById("kIntE").textContent = intE.toFixed(2);
+  document.getElementById("kEdgeE").textContent = edgeE.toFixed(2);
+  document.getElementById("kMode").textContent = pmlOn ? "PML ON" : "Hard Box";
+}
+
+function tick() {
+  for (let k = 0; k < 2; k++) advance();
+  render();
+  requestAnimationFrame(tick);
+}
+
+cv.onclick = e => {
+  const rect = cv.getBoundingClientRect();
+  srcX = Math.max(PML + 2, Math.min(N - PML - 2, Math.floor((e.clientX - rect.left) / rect.width * N)));
+  srcY = Math.max(PML + 2, Math.min(N - PML - 2, Math.floor((e.clientY - rect.top) / rect.height * N)));
+};
+document.getElementById("btnPML").onclick = function() {
+  pmlOn = !pmlOn; this.textContent = "PML Sponge: " + (pmlOn ? "ON" : "OFF");
+  this.classList.toggle("active", pmlOn); buildDamping();
+};
+document.getElementById("btnScat").onclick = function() {
+  scatOn = !scatOn; this.textContent = "Cylinder Scatterer: " + (scatOn ? "ON" : "OFF");
+  this.classList.toggle("active", scatOn);
+};
+document.getElementById("slFreq").oninput = function() {
+  freq = parseFloat(this.value); document.getElementById("lblFreq").textContent = freq.toFixed(2);
+};
+document.getElementById("btnClear").onclick = clearWave;
+buildDamping();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

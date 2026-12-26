@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Act 3,120 - 1D Allen-Cahn Phase-Field Metastability &amp; Free Energy Studio</title>
+<style>
+  :root { --bg:#0a101d; --panel:#121b2e; --gold:#f59e0b; --cyan:#38bdf8; --emerald:#34d399; --ivory:#f1f5f9; --muted:#94a3b8; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:'Segoe UI',system-ui,sans-serif; background:radial-gradient(circle at top,#182440,#0a101d 65%); color:var(--ivory); }
+  .wrap { max-width:1080px; margin:0 auto; padding:22px 16px 44px; }
+  .card { background:var(--panel); border:1px solid rgba(56,189,248,0.28); border-radius:14px; padding:18px; margin-bottom:14px; }
+  h1 { margin:0 0 6px; font-size:22px; color:#fde047; }
+  .sub { color:var(--muted); font-size:13px; margin-bottom:12px; }
+  .ctrl { display:flex; flex-wrap:wrap; gap:14px; align-items:center; margin-bottom:12px; }
+  label { font-size:12.5px; color:var(--muted); }
+  input[type=range] { accent-color:var(--gold); vertical-align:middle; }
+  button { background:#1d3557; color:var(--ivory); border:1px solid rgba(56,189,248,0.4); border-radius:8px; padding:6px 12px; font-weight:700; cursor:pointer; }
+  button:hover { background:#274775; border-color:#fde047; }
+  .grid { display:grid; grid-template-columns:1.35fr 1fr; gap:14px; }
+  @media (max-width:860px) { .grid { grid-template-columns:1fr; } }
+  canvas { width:100%; height:auto; border-radius:10px; background:#070c17; border:1px solid rgba(56,189,248,0.25); display:block; }
+  .kpis { display:flex; flex-wrap:wrap; gap:10px; margin-top:10px; }
+  .kpi { flex:1; min-width:140px; background:#090f1d; border:1px solid rgba(255,255,255,0.1); border-radius:9px; padding:8px 11px; }
+  .kpi .v { font-size:17px; font-weight:800; color:#fde047; }
+  .kpi .l { font-size:11px; color:var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>1D Allen-Cahn Phase-Field Metastability &amp; Ginzburg-Landau Free Energy Studio</h1>
+    <div class="sub">Act 3,120 | Semi-implicit convex-splitting solver for u_t = eps^2 u_xx + u - u^3: watch domain walls sharpen to tanh((x-x0)/(eps*sqrt(2))), annihilate, and strictly dissipate Lyapunov free energy E[u]!</div>
+    <div class="ctrl">
+      <label>Interface eps: <strong id="lblEps">0.055</strong> <input id="slEps" type="range" min="0.025" max="0.14" step="0.005" value="0.055"></label>
+      <label>Initial Mode:
+        <select id="selInit" style="background:#0a1120;color:#f1f5f9;border:1px solid rgba(56,189,248,0.4);border-radius:6px;padding:4px 6px;">
+          <option value="triple">3-Domain Wave (Coarsening -> 1 Kink)</option>
+          <option value="meta">Asymmetric Single Kink (Metastability!)</option>
+          <option value="five">5-Domain Ripples (Fast Annihilation)</option>
+        </select>
+      </label>
+      <button id="btnRun">Pause</button>
+      <button id="btnReset">Reset</button>
+    </div>
+    <div class="grid">
+      <canvas id="cvField" width="600" height="320"></canvas>
+      <canvas id="cvEnergy" width="420" height="320"></canvas>
+    </div>
+    <div class="kpis">
+      <div class="kpi"><div class="v" id="kTime">0.00</div><div class="l">Simulation Time t</div></div>
+      <div class="kpi"><div class="v" id="kE">0.0000</div><div class="l">Free Energy E[u(t)]</div></div>
+      <div class="kpi"><div class="v" id="kEstar">0.0000</div><div class="l">1-Kink Exact E* = 2*sqrt(2)/3 * eps</div></div>
+      <div class="kpi"><div class="v" id="kKinks">0</div><div class="l">Active Domain Walls</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const N = 160;
+const dx = 2.0 / N;
+const dt = 0.015;
+const S = 2.0;
+let eps = 0.055;
+let u = new Float64Array(N + 1);
+let tSim = 0;
+let eHist = [];
+let running = true;
+
+const cvF = document.getElementById("cvField"), ctxF = cvF.getContext("2d");
+const cvE = document.getElementById("cvEnergy"), ctxE = cvE.getContext("2d");
+
+function initField() {
+  eps = parseFloat(document.getElementById("slEps").value);
+  document.getElementById("lblEps").textContent = eps.toFixed(3);
+  const mode = document.getElementById("selInit").value;
+  tSim = 0;
+  eHist = [];
+  for (let i = 0; i <= N; i++) {
+    const x = -1.0 + i * dx;
+    if (mode === "triple") u[i] = Math.sin(0.5 * Math.PI * x) + 0.65 * Math.sin(1.5 * Math.PI * x) - 0.12 * (1 - x * x);
+    else if (mode === "meta") u[i] = Math.sin(0.5 * Math.PI * x) - 0.25 * (1 - x * x);
+    else u[i] = Math.sin(0.5 * Math.PI * x) + 0.85 * Math.sin(2.5 * Math.PI * x);
+  }
+  u[0] = -1.0; u[N] = 1.0;
+  eHist.push(computeEnergy());
+}
+
+function computeEnergy() {
+  let s = 0;
+  for (let i = 0; i < N; i++) {
+    const ux = (u[i + 1] - u[i]) / dx;
+    const um = 0.5 * (u[i] + u[i + 1]);
+    const w = 0.5 * eps * eps * ux * ux + 0.25 * Math.pow(um * um - 1.0, 2);
+    s += w * dx;
+  }
+  return s;
+}
+
+function stepIMEX() {
+  // Tridiagonal Thomas solve for (1 + S*dt + 2*r) u_i - r u_{i-1} - r u_{i+1} = rhs_i
+  const r = dt * eps * eps / (dx * dx);
+  const a = -r, b = 1.0 + S * dt + 2.0 * r, c = -r;
+  const m = N - 1;
+  const rhs = new Float64Array(m);
+  for (let i = 1; i < N; i++) {
+    const ui = u[i];
+    rhs[i - 1] = ui + dt * (ui - ui * ui * ui + S * ui);
+  }
+  rhs[0] -= a * (-1.0);
+  rhs[m - 1] -= c * (1.0);
+  const cp = new Float64Array(m), dp = new Float64Array(m);
+  cp[0] = c / b; dp[0] = rhs[0] / b;
+  for (let i = 1; i < m; i++) {
+    const denom = b - a * cp[i - 1];
+    cp[i] = c / denom;
+    dp[i] = (rhs[i] - a * dp[i - 1]) / denom;
+  }
+  u[N - 1] = dp[m - 1];
+  for (let i = m - 2; i >= 0; i--) u[i + 1] = dp[i] - cp[i] * u[i + 2];
+  u[0] = -1.0; u[N] = 1.0;
+  tSim += dt;
+}
+
+function draw() {
+  const W = cvF.width, H = cvF.height;
+  ctxF.clearRect(0, 0, W, H);
+  ctxF.strokeStyle = "rgba(148,163,184,0.22)"; ctxF.lineWidth = 1;
+  ctxF.beginPath(); ctxF.moveTo(40, H * 0.5); ctxF.lineTo(W - 16, H * 0.5); ctxF.stroke();
+  for (const lv of [-1, 1]) {
+    const y = H * 0.5 - lv * (H * 0.36);
+    ctxF.setLineDash([4, 4]);
+    ctxF.beginPath(); ctxF.moveTo(40, y); ctxF.lineTo(W - 16, y); ctxF.stroke();
+  }
+  ctxF.setLineDash([]);
+  ctxF.strokeStyle = "#38bdf8"; ctxF.lineWidth = 2.6;
+  ctxF.beginPath();
+  for (let i = 0; i <= N; i++) {
+    const px = 40 + (i / N) * (W - 56);
+    const py = H * 0.5 - u[i] * (H * 0.36);
+    if (i === 0) ctxF.moveTo(px, py); else ctxF.lineTo(px, py);
+  }
+  ctxF.stroke();
+  ctxF.fillStyle = "#fde047"; ctxF.font = "bold 12px 'Segoe UI', sans-serif";
+  ctxF.fillText("Phase Field u(x, t) in [-1, +1]", 46, 22);
+
+  // Energy plot
+  const WE = cvE.width, HE = cvE.height;
+  ctxE.clearRect(0, 0, WE, HE);
+  const eMax = Math.max(eHist[0] || 1, 0.1);
+  const eStar = (2 * Math.SQRT2 / 3) * eps;
+  const yStar = HE - 34 - (eStar / eMax) * (HE - 64);
+  ctxE.strokeStyle = "rgba(52,211,153,0.6)"; ctxE.setLineDash([5, 4]);
+  ctxE.beginPath(); ctxE.moveTo(44, yStar); ctxE.lineTo(WE - 14, yStar); ctxE.stroke();
+  ctxE.setLineDash([]);
+
+  ctxE.strokeStyle = "#f59e0b"; ctxE.lineWidth = 2.4;
+  ctxE.beginPath();
+  for (let i = 0; i < eHist.length; i++) {
+    const px = 44 + (i / Math.max(1, eHist.length - 1)) * (WE - 58);
+    const py = HE - 34 - (eHist[i] / eMax) * (HE - 64);
+    if (i === 0) ctxE.moveTo(px, py); else ctxE.lineTo(px, py);
+  }
+  ctxE.stroke();
+  ctxE.fillStyle = "#fde047"; ctxE.font = "bold 12px 'Segoe UI', sans-serif";
+  ctxE.fillText("Lyapunov Free Energy E[u(t)] (Green = 1-Kink E*)", 44, 22);
+
+  let kinks = 0;
+  for (let i = 0; i < N; i++) if (u[i] * u[i + 1] <= 0) kinks++;
+  document.getElementById("kTime").textContent = tSim.toFixed(2);
+  document.getElementById("kE").textContent = (eHist[eHist.length - 1] || 0).toFixed(5);
+  document.getElementById("kEstar").textContent = eStar.toFixed(5);
+  document.getElementById("kKinks").textContent = String(kinks);
+}
+
+function tick() {
+  if (running) {
+    for (let k = 0; k < 4; k++) stepIMEX();
+    eHist.push(computeEnergy());
+    if (eHist.length > 350) eHist.shift();
+  }
+  draw();
+  requestAnimationFrame(tick);
+}
+
+document.getElementById("slEps").oninput = initField;
+document.getElementById("selInit").onchange = initField;
+document.getElementById("btnReset").onclick = initField;
+document.getElementById("btnRun").onclick = function() {
+  running = !running;
+  this.textContent = running ? "Pause" : "Resume";
+};
+initField();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
