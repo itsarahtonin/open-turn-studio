@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Act 2,790 | Adaptive RKF45 Kepler Orbit Studio</title>
+<style>
+  :root {
+    --bg: #080d17; --panel: #111a2c; --border: #243454;
+    --text: #e6eefc; --muted: #8ea3c6;
+    --gold: #fbbf24; --cyan: #38bdf8; --emerald: #34d399; --rose: #fb7185;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg); color: var(--text); padding: 18px; }
+  .wrap { max-width: 1100px; margin: 0 auto; }
+  h1 { margin: 0 0 6px; font-size: 1.45rem; }
+  .sub { color: var(--muted); font-size: 0.9rem; margin-bottom: 14px; }
+  .grid { display: grid; grid-template-columns: 1fr 315px; gap: 14px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+  canvas { width: 100%; display: block; border-radius: 8px; background: #050911; border: 1px solid #1d2b45; }
+  .ctrl { margin-bottom: 12px; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); margin-bottom: 4px; }
+  .ctrl strong { color: var(--text); }
+  input[type=range] { width: 100%; accent-color: var(--gold); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+  button { background: #1c2c4a; color: var(--text); border: 1px solid #354e7c; border-radius: 8px; padding: 7px 11px; cursor: pointer; font-size: 0.84rem; }
+  button:hover { background: #273c63; }
+  button.active { background: #422006; border-color: var(--gold); color: #fef3c7; }
+  .kpis { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+  .kpi { background: #0a1220; border: 1px solid #1d2c48; border-radius: 8px; padding: 8px 10px; }
+  .kpi .lbl { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .kpi .val { font-size: 0.98rem; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Act 2,790: Adaptive RKF45 Kepler Orbit &amp; Conservation Law Studio</h1>
+  <div class="sub">Fehlberg 4(5) Adaptive Step-Size Control vs Equal-Step Fixed RK4: Live Periapsis Step Clustering, Laplace-Runge-Lenz Vector, and Energy Conservation.</div>
+  <div class="grid">
+    <div class="card">
+      <canvas id="orbCanvas" width="720" height="460"></canvas>
+      <div style="margin-top:10px;font-size:0.8rem;color:var(--muted);">
+        Adaptive step dots cluster densely near periapsis (fast gravity well) and stretch smoothly near apoapsis (slow coast). Toggle equal-step Fixed RK4 (rose) to watch fixed steps spiral and leak energy at high eccentricity.
+      </div>
+    </div>
+    <div class="card">
+      <div class="ctrl">
+        <label><span>Eccentricity e</span><strong id="eVal">0.72</strong></label>
+        <input id="eSlider" type="range" min="0.00" max="0.88" step="0.02" value="0.72">
+      </div>
+      <div class="ctrl">
+        <label><span>RKF45 Tolerance (10^-k)</span><strong id="tVal">1e-8</strong></label>
+        <input id="tSlider" type="range" min="4" max="10" step="1" value="8">
+      </div>
+      <div class="ctrl">
+        <label><span>Orbits Integrated</span><strong id="oVal">3</strong></label>
+        <input id="oSlider" type="range" min="1" max="6" step="1" value="3">
+      </div>
+      <div class="row">
+        <button id="rk4Btn" class="active">Show Fixed RK4: ON</button>
+        <button id="animBtn" class="active">Play Orbit</button>
+      </div>
+      <div class="kpis">
+        <div class="kpi"><div class="lbl">RKF45 Steps</div><div class="val" id="kSteps" style="color:var(--emerald)">-</div></div>
+        <div class="kpi"><div class="lbl">h_max / h_min</div><div class="val" id="kRatio" style="color:var(--gold)">-</div></div>
+        <div class="kpi"><div class="lbl">RKF45 |dE / E|</div><div class="val" id="kDe" style="color:var(--emerald)">-</div></div>
+        <div class="kpi"><div class="lbl">RKF45 |dL / L|</div><div class="val" id="kDl" style="color:var(--cyan)">-</div></div>
+        <div class="kpi"><div class="lbl">RKF45 |d(LRL)|</div><div class="val" id="kLrl" style="color:var(--gold)">-</div></div>
+        <div class="kpi"><div class="lbl">Fixed RK4 |dE/E|</div><div class="val" id="kRk4" style="color:var(--rose)">-</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+(function() {
+  let showRk4 = true;
+  let animating = true;
+  let animIdx = 0;
+  let simData = null;
+
+  function rhs(y) {
+    const rx = y[0], ry = y[1], vx = y[2], vy = y[3];
+    const r2 = rx * rx + ry * ry;
+    const inv = 1.0 / (r2 * Math.sqrt(r2));
+    return [vx, vy, -rx * inv, -ry * inv];
+  }
+  function addScaled(y, terms) {
+    const out = y.slice();
+    for (let k = 0; k < terms.length; k++) {
+      const c = terms[k][0], v = terms[k][1];
+      for (let i = 0; i < 4; i++) out[i] += c * v[i];
+    }
+    return out;
+  }
+  function invs(y) {
+    const rx = y[0], ry = y[1], vx = y[2], vy = y[3];
+    const r = Math.hypot(rx, ry);
+    const E = 0.5 * (vx * vx + vy * vy) - 1.0 / r;
+    const L = rx * vy - ry * vx;
+    const ex = vy * L - rx / r;
+    const ey = -vx * L - ry / r;
+    return { E, L, ex, ey };
+  }
+
+  function recompute() {
+    const e = parseFloat(document.getElementById("eSlider").value);
+    const pow = parseInt(document.getElementById("tSlider").value, 10);
+    const tol = Math.pow(10, -pow);
+    const nOrbits = parseInt(document.getElementById("oSlider").value, 10);
+    document.getElementById("eVal").textContent = e.toFixed(2);
+    document.getElementById("tVal").textContent = "1e-" + pow;
+    document.getElementById("oVal").textContent = String(nOrbits);
+
+    const y0 = [1.0 - e, 0.0, 0.0, Math.sqrt((1.0 + e) / (1.0 - e))];
+    const inv0 = invs(y0);
+    const tEnd = nOrbits * 2 * Math.PI;
+    let t = 0, y = y0.slice(), h = 0.02;
+    let minH = 1e9, maxH = 0;
+    const pts = [{ x: y[0], y: y[1], h: h }];
+    let guard = 0;
+
+    while (t < tEnd - 1e-12 && guard < 3000) {
+      guard++;
+      if (t + h > tEnd) h = tEnd - t;
+      const k1 = rhs(y);
+      const k2 = rhs(addScaled(y, [[h / 4, k1]]));
+      const k3 = rhs(addScaled(y, [[3 * h / 32, k1], [9 * h / 32, k2]]));
+      const k4 = rhs(addScaled(y, [[1932 * h / 2197, k1], [-7200 * h / 2197, k2], [7296 * h / 2197, k3]]));
+      const k5 = rhs(addScaled(y, [[439 * h / 216, k1], [-8 * h, k2], [3680 * h / 513, k3], [-845 * h / 4104, k4]]));
+      const k6 = rhs(addScaled(y, [[-8 * h / 27, k1], [2 * h, k2], [-3544 * h / 2565, k3], [1859 * h / 4104, k4], [-11 * h / 40, k5]]));
+      const y4 = addScaled(y, [[25 * h / 216, k1], [1408 * h / 2565, k3], [2197 * h / 4104, k4], [-h / 5, k5]]);
+      const y5 = addScaled(y, [[16 * h / 135, k1], [6656 * h / 12825, k3], [28561 * h / 56430, k4], [-9 * h / 50, k5], [2 * h / 55, k6]]);
+      const err = Math.max(Math.abs(y5[0] - y4[0]), Math.abs(y5[1] - y4[1]), Math.abs(y5[2] - y4[2]), Math.abs(y5[3] - y4[3]));
+      if (err <= tol || h < 1e-6) {
+        t += h; y = y5;
+        if (h < minH) minH = h;
+        if (h > maxH) maxH = h;
+        pts.push({ x: y[0], y: y[1], h: h });
+        const sc = err < 1e-16 ? 2.0 : Math.min(2.0, 0.9 * Math.pow(tol / err, 0.2));
+        h *= Math.max(0.25, sc);
+      } else {
+        h *= Math.max(0.2, 0.9 * Math.pow(tol / err, 0.25));
+      }
+    }
+    const inv1 = invs(y);
+    const steps = pts.length - 1;
+
+    // Equal-step Fixed RK4
+    const hFix = tEnd / Math.max(1, steps);
+    let yf = y0.slice();
+    const rk4Pts = [{ x: yf[0], y: yf[1] }];
+    for (let s = 0; s < steps; s++) {
+      const k1 = rhs(yf);
+      const k2 = rhs(addScaled(yf, [[0.5 * hFix, k1]]));
+      const k3 = rhs(addScaled(yf, [[0.5 * hFix, k2]]));
+      const k4 = rhs(addScaled(yf, [[hFix, k3]]));
+      yf = addScaled(yf, [[hFix / 6, k1], [hFix / 3, k2], [hFix / 3, k3], [hFix / 6, k4]]);
+      if (Math.hypot(yf[0], yf[1]) > 8) break;
+      rk4Pts.push({ x: yf[0], y: yf[1] });
+    }
+    const invF = invs(yf);
+
+    const dE = Math.abs((inv1.E - inv0.E) / inv0.E);
+    const dL = Math.abs((inv1.L - inv0.L) / inv0.L);
+    const dLrl = Math.hypot(inv1.ex - inv0.ex, inv1.ey - inv0.ey);
+    const rk4De = Math.abs((invF.E - inv0.E) / inv0.E);
+
+    document.getElementById("kSteps").textContent = String(steps);
+    document.getElementById("kRatio").textContent = (maxH / Math.max(1e-9, minH)).toFixed(1) + "x";
+    document.getElementById("kDe").textContent = dE.toExponential(2);
+    document.getElementById("kDl").textContent = dL.toExponential(2);
+    document.getElementById("kLrl").textContent = dLrl.toExponential(2);
+    document.getElementById("kRk4").textContent = rk4De.toExponential(2);
+
+    simData = { e, pts, rk4Pts, inv1, minH, maxH };
+    animIdx = 0;
+    draw();
+  }
+
+  function draw() {
+    if (!simData) return;
+    const c = document.getElementById("orbCanvas");
+    const ctx = c.getContext("2d");
+    const W = c.width, H = c.height;
+    ctx.clearRect(0, 0, W, H);
+
+    const scale = 175;
+    const cx = W * 0.62, cy = H * 0.50;
+    const toX = x => cx + x * scale;
+    const toY = y => cy - y * scale;
+
+    // Subtle polar rings
+    ctx.strokeStyle = "#121e33";
+    ctx.lineWidth = 1;
+    [0.5, 1.0, 1.5, 2.0].forEach(r => {
+      ctx.beginPath(); ctx.arc(cx, cy, r * scale, 0, 2 * Math.PI); ctx.stroke();
+    });
+
+    // Fixed RK4 path
+    if (showRk4) {
+      ctx.strokeStyle = "rgba(251,113,133,0.55)";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      simData.rk4Pts.forEach((p, i) => {
+        if (i === 0) ctx.moveTo(toX(p.x), toY(p.y)); else ctx.lineTo(toX(p.x), toY(p.y));
+      });
+      ctx.stroke();
+    }
+
+    // RKF45 path
+    ctx.strokeStyle = "rgba(52,211,153,0.85)";
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    simData.pts.forEach((p, i) => {
+      if (i === 0) ctx.moveTo(toX(p.x), toY(p.y)); else ctx.lineTo(toX(p.x), toY(p.y));
+    });
+    ctx.stroke();
+
+    // Adaptive step dots colored by local step size
+    const logMin = Math.log(Math.max(1e-9, simData.minH));
+    const logSpan = Math.max(1e-6, Math.log(simData.maxH) - logMin);
+    const stride = Math.max(1, Math.floor(simData.pts.length / 260));
+    for (let i = 0; i < simData.pts.length; i += stride) {
+      const p = simData.pts[i];
+      const frac = Math.min(1, Math.max(0, (Math.log(p.h) - logMin) / logSpan));
+      ctx.fillStyle = frac < 0.45 ? "#fbbf24" : "#38bdf8";
+      ctx.beginPath();
+      ctx.arc(toX(p.x), toY(p.y), frac < 0.45 ? 2.4 : 2.0, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+
+    // Laplace-Runge-Lenz eccentricity vector arrow from focus
+    const lx = toX(simData.inv1.ex * 0.85), ly = toY(simData.inv1.ey * 0.85);
+    ctx.strokeStyle = "#fbbf24";
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(lx, ly); ctx.stroke();
+
+    // Central star at focus (0,0)
+    const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, 18);
+    grad.addColorStop(0, "#fef08a"); grad.addColorStop(0.5, "#f59e0b"); grad.addColorStop(1, "rgba(245,158,11,0)");
+    ctx.fillStyle = grad;
+    ctx.beginPath(); ctx.arc(cx, cy, 18, 0, 2 * Math.PI); ctx.fill();
+
+    // Orbiting planet marker
+    const cur = simData.pts[animIdx % simData.pts.length];
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath(); ctx.arc(toX(cur.x), toY(cur.y), 5.5, 0, 2 * Math.PI); ctx.fill();
+    ctx.strokeStyle = "#34d399"; ctx.lineWidth = 2; ctx.stroke();
+  }
+
+  function tick() {
+    if (animating && simData && simData.pts.length > 0) {
+      animIdx = (animIdx + 1) % simData.pts.length;
+      draw();
+    }
+    requestAnimationFrame(tick);
+  }
+
+  ["eSlider", "tSlider", "oSlider"].forEach(id => document.getElementById(id).addEventListener("input", recompute));
+  document.getElementById("rk4Btn").addEventListener("click", function() {
+    showRk4 = !showRk4;
+    this.classList.toggle("active", showRk4);
+    this.textContent = "Show Fixed RK4: " + (showRk4 ? "ON" : "OFF");
+    draw();
+  });
+  document.getElementById("animBtn").addEventListener("click", function() {
+    animating = !animating;
+    this.classList.toggle("active", animating);
+    this.textContent = animating ? "Pause Orbit" : "Play Orbit";
+  });
+
+  recompute();
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
