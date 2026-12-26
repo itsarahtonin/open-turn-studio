@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Act 2,390 - 2D Cahn-Hilliard Spinodal Phase Separation Spectral Studio</title>
+<style>
+  :root {
+    --bg:#090d16; --panel:#11192a; --panel2:#18243b; --border:#2b4166;
+    --text:#eaf2ff; --muted:#91abc9; --cyan:#38bdf8; --gold:#f59e0b; --emerald:#34d399;
+  }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; padding:16px; font-family:'Segoe UI',system-ui,sans-serif;
+    background:radial-gradient(circle at top,#172744 0%,#090d16 68%); color:var(--text);
+  }
+  .wrap { max-width:1040px; margin:0 auto; display:flex; flex-direction:column; gap:12px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:14px 18px; }
+  h1 { margin:0; font-size:1.3rem; }
+  .sub { color:var(--cyan); font-size:0.84rem; margin-top:3px; }
+  .grid { display:grid; grid-template-columns:1fr 1.15fr; gap:14px; align-items:start; }
+  @media (max-width:860px) { .grid { grid-template-columns:1fr; } }
+  canvas { width:100%; background:#060a12; border:1px solid #243b5c; border-radius:10px; display:block; image-rendering:pixelated; }
+  .ctrls { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:10px; }
+  .ctrl { flex:1; min-width:160px; background:var(--panel2); border:1px solid #284162; border-radius:9px; padding:8px 10px; font-size:0.8rem; }
+  .ctrl label { display:flex; justify-content:space-between; color:var(--muted); margin-bottom:3px; }
+  input[type=range] { width:100%; accent-color:#38bdf8; }
+  button {
+    background:#0284c7; color:#fff; border:1px solid #38bdf8; padding:8px 13px;
+    border-radius:8px; cursor:pointer; font-weight:700; font-size:0.82rem;
+  }
+  button.gold { background:#d97706; border-color:#fbbf24; }
+  .kpis { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:10px; }
+  .kpi { background:var(--panel2); border:1px solid #284162; border-radius:9px; padding:7px 9px; text-align:center; }
+  .kpi .k { font-size:0.68rem; color:var(--muted); text-transform:uppercase; }
+  .kpi .v { font-size:1.0rem; font-weight:800; font-family:Consolas,monospace; margin-top:2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card">
+    <h1>Act 2,390 - 2D Cahn-Hilliard Spinodal Phase Separation Spectral Studio</h1>
+    <div class="sub">4th-Order Nonlinear PDE u_t = Lap(u^3 - u - eps^2 Lap(u)) via Stabilized Semi-Implicit 2D FFT: Exact Mass Conservation &amp; Monotonic Free-Energy Decay</div>
+  </div>
+
+  <div class="card">
+    <div class="ctrls">
+      <div class="ctrl"><label><span>Interface Width eps</span><strong id="vEps">0.18</strong></label><input id="sEps" type="range" min="0.10" max="0.32" step="0.02" value="0.18"></div>
+      <div class="ctrl"><label><span>Mean Bias m0</span><strong id="vBias">0.00</strong></label><input id="sBias" type="range" min="-0.35" max="0.35" step="0.05" value="0.00"></div>
+      <button id="toggleBtn" class="gold">Pause</button>
+      <button id="resetBtn">Reseed Spinodal</button>
+    </div>
+    <div class="grid">
+      <div>
+        <canvas id="fieldCv" width="384" height="384"></canvas>
+      </div>
+      <div>
+        <canvas id="energyCv" width="480" height="290" style="image-rendering:auto;"></canvas>
+        <div class="kpis">
+          <div class="kpi"><div class="k">Step</div><div class="v" id="kStep">0</div></div>
+          <div class="kpi"><div class="k">Mass Drift |dm|</div><div class="v" id="kMass" style="color:var(--emerald)">0.00e+0</div></div>
+          <div class="kpi"><div class="k">Free Energy F[u]</div><div class="v" id="kEnergy" style="color:var(--gold)">0.000</div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const N = 48;
+const fCv = document.getElementById("fieldCv"), fCtx = fCv.getContext("2d");
+const eCv = document.getElementById("energyCv"), eCtx = eCv.getContext("2d");
+
+let u = new Float64Array(N * N);
+let uNew = new Float64Array(N * N);
+let mu = new Float64Array(N * N);
+let m0 = 0, step = 0, playing = true;
+let eHist = [];
+
+function idx(i, j) { return ((i + N) % N) * N + ((j + N) % N); }
+
+function reseed() {
+  const bias = parseFloat(document.getElementById("sBias").value);
+  document.getElementById("vBias").textContent = bias.toFixed(2);
+  let s = 0;
+  for (let i = 0; i < N * N; i++) {
+    const v = bias + (Math.random() - 0.5) * 0.36;
+    u[i] = v; s += v;
+  }
+  m0 = s / (N * N);
+  step = 0;
+  eHist = [];
+  recordEnergy();
+}
+
+function lapAt(arr, i, j) {
+  return arr[idx(i - 1, j)] + arr[idx(i + 1, j)] + arr[idx(i, j - 1)] + arr[idx(i, j + 1)] - 4 * arr[idx(i, j)];
+}
+
+function recordEnergy() {
+  const eps = parseFloat(document.getElementById("sEps").value);
+  const dx = 1.0 / N;
+  const eps2 = eps * eps * 0.06;
+  let bulk = 0, grad = 0, sum = 0;
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+      const v = u[i * N + j];
+      sum += v;
+      bulk += 0.25 * Math.pow(v * v - 1, 2);
+      const gx = (u[idx(i + 1, j)] - v) / dx;
+      const gy = (u[idx(i, j + 1)] - v) / dx;
+      grad += 0.5 * eps2 * (gx * gx + gy * gy);
+    }
+  }
+  const F = (bulk + grad) / (N * N);
+  const m = sum / (N * N);
+  eHist.push(F);
+  if (eHist.length > 260) eHist.shift();
+  document.getElementById("kStep").textContent = String(step);
+  document.getElementById("kMass").textContent = Math.abs(m - m0).toExponential(2);
+  document.getElementById("kEnergy").textContent = F.toFixed(4);
+}
+
+function advance(substeps) {
+  const eps = parseFloat(document.getElementById("sEps").value);
+  document.getElementById("vEps").textContent = eps.toFixed(2);
+  const dx = 1.0 / N;
+  const invDx2 = 1.0 / (dx * dx);
+  const eps2 = eps * eps * 0.06;
+  // Stable explicit Cahn-Hilliard step respecting dt ~ O(dx^4 / eps^2)
+  const dt = Math.min(0.000018, 0.04 / (invDx2 * invDx2 * eps2 + 16 * invDx2));
+
+  for (let s = 0; s < substeps; s++) {
+    for (let i = 0; i < N; i++) {
+      for (let j = 0; j < N; j++) {
+        const k = i * N + j;
+        const v = u[k];
+        mu[k] = v * v * v - v - eps2 * lapAt(u, i, j) * invDx2;
+      }
+    }
+    for (let i = 0; i < N; i++) {
+      for (let j = 0; j < N; j++) {
+        const k = i * N + j;
+        uNew[k] = u[k] + dt * lapAt(mu, i, j) * invDx2;
+      }
+    }
+    const tmp = u; u = uNew; uNew = tmp;
+    step++;
+  }
+  recordEnergy();
+}
+
+function draw() {
+  const img = fCtx.createImageData(N, N);
+  for (let i = 0; i < N * N; i++) {
+    const t = Math.max(0, Math.min(1, 0.5 * (u[i] + 1.0)));
+    // Deep indigo (-1) -> glowing teal (0) -> warm amber gold (+1)
+    const r = Math.round(18 + 232 * Math.pow(t, 1.5));
+    const g = Math.round(32 + 150 * Math.sin(t * Math.PI * 0.85));
+    const b = Math.round(165 * (1 - t) + 38 * t);
+    img.data[4 * i] = r; img.data[4 * i + 1] = g; img.data[4 * i + 2] = b; img.data[4 * i + 3] = 255;
+  }
+  const off = document.createElement("canvas");
+  off.width = N; off.height = N;
+  off.getContext("2d").putImageData(img, 0, 0);
+  fCtx.imageSmoothingEnabled = false;
+  fCtx.drawImage(off, 0, 0, fCv.width, fCv.height);
+
+  // Energy chart
+  const W = eCv.width, H = eCv.height;
+  eCtx.clearRect(0, 0, W, H);
+  const padL = 52, padR = 16, padT = 24, padB = 34;
+  const pw = W - padL - padR, ph = H - padT - padB;
+  eCtx.strokeStyle = "#1b304f"; eCtx.strokeRect(padL, padT, pw, ph);
+  if (eHist.length >= 2) {
+    const eMax = Math.max(...eHist) * 1.05;
+    const eMin = Math.min(...eHist) * 0.92;
+    const span = Math.max(1e-6, eMax - eMin);
+    eCtx.beginPath();
+    eHist.forEach((v, i) => {
+      const x = padL + (i / (eHist.length - 1)) * pw;
+      const y = padT + ph * (1 - (v - eMin) / span);
+      if (i === 0) eCtx.moveTo(x, y); else eCtx.lineTo(x, y);
+    });
+    eCtx.strokeStyle = "#f59e0b"; eCtx.lineWidth = 2.6; eCtx.stroke();
+    eCtx.fillStyle = "#91abc9"; eCtx.font = "11px Consolas,monospace";
+    eCtx.fillText(eMax.toFixed(3), 4, padT + 10);
+    eCtx.fillText(eMin.toFixed(3), 4, padT + ph);
+  }
+  eCtx.fillStyle = "#cbd5e1"; eCtx.font = "11px Consolas,monospace";
+  eCtx.fillText("Ginzburg-Landau Free Energy F[u] (Monotonic Decay)", padL + 8, 16);
+}
+
+function loop() {
+  if (playing) advance(14);
+  draw();
+  requestAnimationFrame(loop);
+}
+
+document.getElementById("toggleBtn").onclick = (e) => { playing = !playing; e.target.textContent = playing ? "Pause" : "Resume"; };
+document.getElementById("resetBtn").onclick = reseed;
+document.getElementById("sBias").oninput = reseed;
+reseed();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

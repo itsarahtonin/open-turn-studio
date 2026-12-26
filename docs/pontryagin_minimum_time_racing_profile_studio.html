@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Act 2,360 - Pontryagin Minimum-Time Grand Prix Racing &amp; Braking Studio</title>
+<style>
+  :root {
+    --bg:#090d14; --panel:#111927; --panel2:#192538; --border:#2b4160;
+    --text:#eaf2ff; --muted:#91abc9; --amber:#f59e0b; --cyan:#38bdf8;
+    --emerald:#34d399; --red:#f87171;
+  }
+  * { box-sizing:border-box; }
+  body {
+    margin:0; padding:16px; font-family:'Segoe UI',system-ui,sans-serif;
+    background:radial-gradient(circle at top,#1a263a 0%,#090d14 70%); color:var(--text);
+  }
+  .wrap { max-width:1080px; margin:0 auto; display:flex; flex-direction:column; gap:12px; }
+  .head, .card { background:var(--panel); border:1px solid var(--border); border-radius:14px; padding:14px 18px; }
+  h1 { margin:0; font-size:1.32rem; }
+  .sub { color:var(--amber); font-size:0.84rem; margin-top:3px; }
+  .ctrls { display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:10px; }
+  .ctrl { background:var(--panel2); border:1px solid #283f5e; border-radius:10px; padding:9px 11px; font-size:0.82rem; }
+  .ctrl label { display:flex; justify-content:space-between; color:var(--muted); margin-bottom:4px; }
+  input[type=range] { width:100%; accent-color:#f59e0b; }
+  canvas { width:100%; background:#070b12; border:1px solid #243b5a; border-radius:10px; display:block; }
+  .kpis { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-top:10px; }
+  .kpi { background:var(--panel2); border:1px solid #283f5e; border-radius:9px; padding:8px 10px; text-align:center; }
+  .kpi .k { font-size:0.7rem; color:var(--muted); text-transform:uppercase; }
+  .kpi .v { font-size:1.12rem; font-weight:800; font-family:Consolas,monospace; margin-top:2px; }
+  button {
+    background:#d97706; color:#fff; border:1px solid #fbbf24; padding:7px 14px;
+    border-radius:8px; cursor:pointer; font-weight:700; font-size:0.83rem;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+    <div>
+      <h1>Act 2,360 - Pontryagin Minimum-Time Grand Prix Racing &amp; Braking Studio</h1>
+      <div class="sub">Forward-Acceleration + Backward-Braking Bang-Bang Velocity Envelope v*(s) across 5 Curvature-Limited Corners (600 m Lap)</div>
+    </div>
+    <button id="raceBtn">Restart Ghost Race</button>
+  </div>
+
+  <div class="card">
+    <div class="ctrls">
+      <div class="ctrl"><label><span>Max Accel a_max</span><strong id="vAcc">6.5 m/s^2</strong></label><input id="sAcc" type="range" min="3.0" max="12.0" step="0.5" value="6.5"></div>
+      <div class="ctrl"><label><span>Max Braking b_max</span><strong id="vBrk">11.0 m/s^2</strong></label><input id="sBrk" type="range" min="4.0" max="18.0" step="0.5" value="11.0"></div>
+      <div class="ctrl"><label><span>Hairpin #4 Limit</span><strong id="vHair">10.0 m/s</strong></label><input id="sHair" type="range" min="6.0" max="22.0" step="1.0" value="10.0"></div>
+      <div class="ctrl"><label><span>Top Speed Cap</span><strong id="vTop">48.0 m/s</strong></label><input id="sTop" type="range" min="30.0" max="65.0" step="1.0" value="48.0"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <canvas id="cv" width="1020" height="390"></canvas>
+    <div class="kpis">
+      <div class="kpi"><div class="k">Pontryagin Lap Time</div><div class="v" id="kOpt" style="color:var(--emerald)">0.00 s</div></div>
+      <div class="kpi"><div class="k">Conservative Cruise</div><div class="v" id="kCon" style="color:var(--red)">0.00 s</div></div>
+      <div class="kpi"><div class="k">Time Saved</div><div class="v" id="kGain" style="color:var(--amber)">0.0%</div></div>
+      <div class="kpi"><div class="k">Peak Velocity</div><div class="v" id="kPeak" style="color:var(--cyan)">0.0 m/s</div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const L = 600.0, N = 600, ds = L / N;
+const cv = document.getElementById("cv");
+const ctx = cv.getContext("2d");
+
+let vCap = [], vFwd = [], vOpt = [], tCum = [];
+let tOpt = 0, tCon = 0, animT = 0, lastTs = 0;
+
+function recompute() {
+  const aMax = parseFloat(document.getElementById("sAcc").value);
+  const bMax = parseFloat(document.getElementById("sBrk").value);
+  const hair = parseFloat(document.getElementById("sHair").value);
+  const vTop = parseFloat(document.getElementById("sTop").value);
+
+  document.getElementById("vAcc").textContent = aMax.toFixed(1) + " m/s^2";
+  document.getElementById("vBrk").textContent = bMax.toFixed(1) + " m/s^2";
+  document.getElementById("vHair").textContent = hair.toFixed(1) + " m/s";
+  document.getElementById("vTop").textContent = vTop.toFixed(1) + " m/s";
+
+  const corners = [[110, 18], [230, 14], [350, 24], [460, hair], [560, 18]];
+  vCap = new Array(N + 1).fill(vTop);
+  for (let i = 0; i <= N; i++) {
+    const s = i * ds;
+    for (const [cs, lim] of corners) if (Math.abs(s - cs) <= 13) vCap[i] = Math.min(vCap[i], lim);
+  }
+  vFwd = vCap.slice();
+  vFwd[0] = Math.min(vFwd[0], 20.0);
+  for (let i = 0; i < N; i++) vFwd[i + 1] = Math.min(vFwd[i + 1], Math.sqrt(vFwd[i] * vFwd[i] + 2 * aMax * ds));
+  vOpt = vFwd.slice();
+  for (let i = N - 1; i >= 0; i--) vOpt[i] = Math.min(vOpt[i], Math.sqrt(vOpt[i + 1] * vOpt[i + 1] + 2 * bMax * ds));
+
+  tCum = new Array(N + 1).fill(0);
+  for (let i = 0; i < N; i++) tCum[i + 1] = tCum[i] + (2 * ds) / (vOpt[i] + vOpt[i + 1]);
+  tOpt = tCum[N];
+  const minLim = Math.min(14, hair);
+  tCon = L / minLim;
+
+  document.getElementById("kOpt").textContent = tOpt.toFixed(2) + " s";
+  document.getElementById("kCon").textContent = tCon.toFixed(2) + " s";
+  document.getElementById("kGain").textContent = (100 * (1 - tOpt / tCon)).toFixed(1) + "%";
+  document.getElementById("kPeak").textContent = Math.max(...vOpt).toFixed(1) + " m/s";
+}
+
+function posAtTime(t) {
+  if (t >= tOpt) return L;
+  let lo = 0, hi = N;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (tCum[mid] < t) lo = mid + 1; else hi = mid;
+  }
+  return lo * ds;
+}
+
+function render(ts) {
+  if (!lastTs) lastTs = ts;
+  const dt = Math.min(0.05, (ts - lastTs) / 1000);
+  lastTs = ts;
+  animT = (animT + dt * 2.4) % (tOpt + 2.5);
+
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  const padL = 56, padR = 24, padT = 26, padB = 74;
+  const pw = W - padL - padR, ph = H - padT - padB;
+  const maxV = 70.0;
+
+  // Grid
+  ctx.strokeStyle = "#1c2e47"; ctx.lineWidth = 1;
+  for (let v = 0; v <= 60; v += 10) {
+    const y = padT + ph * (1 - v / maxV);
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(padL + pw, y); ctx.stroke();
+    ctx.fillStyle = "#7a95b8"; ctx.font = "11px Consolas,monospace";
+    ctx.fillText(v + " m/s", 8, y + 4);
+  }
+  for (let s = 0; s <= 600; s += 100) {
+    const x = padL + (s / L) * pw;
+    ctx.beginPath(); ctx.moveTo(x, padT); ctx.lineTo(x, padT + ph); ctx.stroke();
+    ctx.fillStyle = "#7a95b8"; ctx.fillText(s + "m", x - 12, padT + ph + 16);
+  }
+
+  // Corner ceiling (red dashed)
+  ctx.beginPath();
+  for (let i = 0; i <= N; i++) {
+    const x = padL + (i / N) * pw, y = padT + ph * (1 - vCap[i] / maxV);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = "rgba(248,113,113,0.65)"; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Forward-only pass (amber thin)
+  ctx.beginPath();
+  for (let i = 0; i <= N; i++) {
+    const x = padL + (i / N) * pw, y = padT + ph * (1 - vFwd[i] / maxV);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.strokeStyle = "rgba(245,158,11,0.45)"; ctx.lineWidth = 1.6; ctx.stroke();
+
+  // Exact Pontryagin bang-bang v*(s) colored by Accel (emerald) vs Brake (red)
+  for (let i = 0; i < N; i++) {
+    const x1 = padL + (i / N) * pw, y1 = padT + ph * (1 - vOpt[i] / maxV);
+    const x2 = padL + ((i + 1) / N) * pw, y2 = padT + ph * (1 - vOpt[i + 1] / maxV);
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2);
+    ctx.strokeStyle = vOpt[i + 1] < vOpt[i] - 0.01 ? "#fb7185" : (vOpt[i + 1] > vOpt[i] + 0.01 ? "#34d399" : "#38bdf8");
+    ctx.lineWidth = 3; ctx.stroke();
+  }
+
+  // Live Ghost Race Strip at bottom
+  const ry = H - 36;
+  ctx.fillStyle = "#121f33"; ctx.fillRect(padL, ry - 12, pw, 24);
+  const sOpt = posAtTime(animT);
+  const minLim = Math.min(14, parseFloat(document.getElementById("sHair").value));
+  const sCon = Math.min(L, animT * minLim);
+
+  // Optimal car
+  const xOpt = padL + (sOpt / L) * pw;
+  ctx.fillStyle = "#34d399"; ctx.beginPath(); ctx.arc(xOpt, ry - 4, 7, 0, Math.PI * 2); ctx.fill();
+  // Conservative car
+  const xCon = padL + (sCon / L) * pw;
+  ctx.fillStyle = "#fb7185"; ctx.beginPath(); ctx.arc(xCon, ry + 5, 6, 0, Math.PI * 2); ctx.fill();
+
+  ctx.fillStyle = "#cbd5e1"; ctx.font = "11px Consolas,monospace";
+  ctx.fillText("GREEN = Pontryagin Bang-Bang Car | RED = Conservative Cruise | BLUE = Corner Limit Cruise", padL, H - 4);
+  requestAnimationFrame(render);
+}
+
+["sAcc","sBrk","sHair","sTop"].forEach(id => document.getElementById(id).oninput = recompute);
+document.getElementById("raceBtn").onclick = () => { animT = 0; };
+recompute();
+requestAnimationFrame(render);
+</script>
+</body>
+</html>
