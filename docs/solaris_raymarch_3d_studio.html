@@ -1,0 +1,568 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SOLARIS-RAY - Real-Time WebGL2 GPU 3D Raymarching &amp; Gravitational Lensing Studio</title>
+<style>
+  :root {
+    --bg: #05070e;
+    --panel: rgba(11, 16, 28, 0.90);
+    --border: rgba(56, 189, 248, 0.28);
+    --cyan: #38bdf8;
+    --amber: #fbbf24;
+    --mint: #34d399;
+    --text: #eaf2ff;
+    --muted: #8ea4c2;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #04060b;
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    overflow-x: hidden;
+  }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 14px 14px 30px; }
+  .top {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 12px 16px;
+  }
+  .top h1 { margin: 0; font-size: 20px; letter-spacing: 0.08em; color: var(--amber); }
+  .top .sub { font-size: 12px; color: var(--muted); }
+  .scene-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; align-items: center; }
+  button {
+    background: #142038; color: var(--text); border: 1px solid rgba(148,163,184,0.3);
+    border-radius: 8px; padding: 7px 12px; cursor: pointer; font-weight: 700; font-size: 12px;
+  }
+  button:hover { background: #1e3154; border-color: var(--cyan); }
+  button.active { background: linear-gradient(135deg, #0284c7, #0369a1); border-color: #7dd3fc; color: #fff; }
+  .stage-grid { display: grid; grid-template-columns: 1fr 290px; gap: 14px; margin-top: 12px; align-items: start; }
+  @media (max-width: 960px) { .stage-grid { grid-template-columns: 1fr; } }
+  .viewport {
+    position: relative; border-radius: 14px; overflow: hidden;
+    border: 1px solid var(--border); background: #020308;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.65);
+  }
+  canvas { width: 100%; height: 560px; display: block; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  .hud-pill {
+    position: absolute; top: 12px; left: 12px;
+    background: rgba(5, 8, 16, 0.72); backdrop-filter: blur(6px);
+    border: 1px solid rgba(255,255,255,0.14); border-radius: 999px;
+    padding: 5px 12px; font-size: 11.5px; color: #bae6fd; pointer-events: none;
+  }
+  .hud-hint {
+    position: absolute; bottom: 12px; left: 12px;
+    background: rgba(5, 8, 16, 0.68); border-radius: 8px; padding: 5px 10px;
+    font-size: 11px; color: var(--muted); pointer-events: none;
+  }
+  .sidebar {
+    background: var(--panel); border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 14px; padding: 14px;
+  }
+  .sidebar h2 { margin: 0 0 10px; font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cyan); }
+  .ctrl { margin-bottom: 11px; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-bottom: 3px; }
+  .ctrl label strong { color: var(--text); font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: var(--amber); cursor: pointer; }
+  .desc-box {
+    margin-top: 12px; padding: 10px; border-radius: 10px;
+    background: rgba(5,8,16,0.75); border: 1px solid rgba(255,255,255,0.08);
+    font-size: 12px; color: #cbd5e1; line-height: 1.48;
+  }
+  .err-banner {
+    display: none; padding: 24px; color: #fca5a5; text-align: center; font-size: 14px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <h1>SOLARIS-RAY // REAL-TIME WEBGL2 3D RAYMARCHING &amp; LENSING STUDIO</h1>
+      <div class="sub">GPU Fragment-Shader Signed Distance Fields, Soft Shadows, Orbit-Trap Coloring &amp; Relativistic Schwarzschild Black Hole Geodesics</div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <button id="btnOrbit">Auto-Orbit: ON</button>
+      <button id="btnReset">Reset Camera</button>
+      <button id="btnSnap">Save PNG</button>
+    </div>
+  </div>
+
+  <div class="scene-bar" id="sceneBar"></div>
+
+  <div class="stage-grid">
+    <div class="viewport">
+      <canvas id="glCanvas"></canvas>
+      <div class="hud-pill" id="hudFps">WebGL2 GPU | 60 fps</div>
+      <div class="hud-hint">Drag to Orbit Camera | Scroll Wheel to Zoom | Live GPU Raymarching</div>
+      <div class="err-banner" id="errBanner">WebGL2 context unavailable in this browser environment.</div>
+    </div>
+
+    <div class="sidebar">
+      <h2>SHADER &amp; SCULPTURE CONTROLS</h2>
+      <div class="ctrl"><label><span>Morph / Power / Spin</span><strong id="vParam1">8.00</strong></label><input id="slParam1" type="range" min="20" max="120" value="80"></div>
+      <div class="ctrl"><label><span>Detail / Iterations</span><strong id="vParam2">0.55</strong></label><input id="slParam2" type="range" min="10" max="100" value="55"></div>
+      <div class="ctrl"><label><span>Glow &amp; Specular</span><strong id="vGlow">0.70</strong></label><input id="slGlow" type="range" min="0" max="150" value="70"></div>
+      <div class="ctrl"><label><span>Color Palette Shift</span><strong id="vPal">0.15</strong></label><input id="slPal" type="range" min="0" max="100" value="15"></div>
+      <div class="ctrl"><label><span>Resolution Scale</span><strong id="vRes">0.85x</strong></label><input id="slRes" type="range" min="40" max="120" value="85"></div>
+      <div class="desc-box" id="descBox"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const SCENES = [
+  {
+    id: 0, name: "3D Mandelbulb Fractal",
+    p1Label: "Fractal Power p", p1Val: 80,
+    desc: "Spherical-coordinate 3D generalization of the Mandelbrot set (White & Nylander). Drag the Power slider smoothly from p=2 to p=12 to watch bulbs blossom with exact analytical distance estimation, soft raymarched shadows, and orbit-trap iridescence!"
+  },
+  {
+    id: 1, name: "Schwarzschild Black Hole",
+    p1Label: "Disk Spin & Lensing", p1Val: 72,
+    desc: "Real-time relativistic null-geodesic integration bending photons around a Schwarzschild photon sphere (r_ph = 1.5 r_s)! Orbit up and down to watch the backside of the glowing accretion disk bend over and under the event horizon into an Einstein ring!"
+  },
+  {
+    id: 2, name: "Gyroid Minimal Surface",
+    p1Label: "Lattice Frequency", p1Val: 55,
+    desc: "Alan Schoen's triply-periodic minimal surface sin(x)cos(y) + sin(y)cos(z) + sin(z)cos(x) = 0, sculpted in infinite 3D space with bioluminescent subsurface Fresnel glow and crisp specular reflections."
+  },
+  {
+    id: 3, name: "Menger Sponge Cathedral",
+    p1Label: "Twist & Carve", p1Val: 42,
+    desc: "Recursive 3D Menger Sponge fractal (Hausdorff dimension log(20)/log(3) = 2.7268) folded via iterative spatial symmetry with golden volumetric interior lighting and soft ambient occlusion."
+  },
+  {
+    id: 4, name: "Apollonian Sphere Gasket",
+    p1Label: "Inversion Scale", p1Val: 65,
+    desc: "3D Kleinian sphere-inversion fractal packing infinitely nested tangent metallic spheres via iterative fold-and-invert transformations in hyperbolic space."
+  }
+];
+
+const VS_SRC = `#version 300 es
+in vec2 aPos;
+out vec2 vUv;
+void main() {
+  vUv = aPos * 0.5 + 0.5;
+  gl_Position = vec4(aPos, 0.0, 1.0);
+}`;
+
+const FS_SRC = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform vec2 uRes;
+uniform float uTime;
+uniform int uScene;
+uniform vec2 uAngles;
+uniform float uZoom;
+uniform float uParam1;
+uniform float uParam2;
+uniform float uGlow;
+uniform float uPal;
+
+vec3 palette(float t) {
+  vec3 a = vec3(0.50, 0.52, 0.56);
+  vec3 b = vec3(0.48, 0.44, 0.46);
+  vec3 c = vec3(1.0, 1.0, 1.0);
+  vec3 d = vec3(0.02 + uPal, 0.30 + uPal * 0.7, 0.62 + uPal * 0.4);
+  return a + b * cos(6.28318 * (c * t + d));
+}
+
+mat2 rot2(float a) {
+  float c = cos(a), s = sin(a);
+  return mat2(c, -s, s, c);
+}
+
+// Returns vec2(distance, orbitTrapColor)
+vec2 mapScene(vec3 p) {
+  if (uScene == 0) {
+    // 3D Mandelbulb DE
+    float power = 2.0 + uParam1 * 10.0;
+    vec3 z = p;
+    float dr = 1.0;
+    float r = 0.0;
+    float trap = 1e6;
+    int iters = int(6.0 + uParam2 * 6.0);
+    for (int i = 0; i < 12; i++) {
+      if (i >= iters) break;
+      r = length(z);
+      if (r > 2.2) break;
+      float theta = acos(clamp(z.z / max(r, 1e-6), -1.0, 1.0));
+      float phi = atan(z.y, z.x);
+      dr = pow(r, power - 1.0) * power * dr + 1.0;
+      float zr = pow(r, power);
+      theta *= power;
+      phi *= power;
+      z = zr * vec3(sin(theta) * cos(phi), sin(phi) * sin(theta), cos(theta)) + p;
+      trap = min(trap, length(z - vec3(0.0, 0.25, 0.0)));
+    }
+    return vec2(0.5 * log(max(r, 1e-6)) * r / max(dr, 1e-6), trap);
+  }
+  if (uScene == 2) {
+    // Gyroid minimal surface bounded by smooth sphere shell
+    float freq = 2.6 + uParam1 * 4.5;
+    vec3 q = p * freq + vec3(0.0, 0.0, uTime * 0.25);
+    float g = abs(dot(sin(q), cos(q.yzx))) / freq - (0.04 + 0.08 * uParam2);
+    float bound = length(p) - 1.55;
+    return vec2(max(g, bound), 0.5 + 0.5 * sin(length(p) * 3.0 + g * 8.0));
+  }
+  if (uScene == 3) {
+    // Menger Sponge Cathedral
+    vec3 q = p;
+    float twist = (uParam1 - 0.35) * 1.4;
+    q.xz *= rot2(q.y * twist);
+    float d = max(max(abs(q.x), abs(q.y)), abs(q.z)) - 1.0;
+    float s = 1.0;
+    float trap = 1e5;
+    int iters = int(3.0 + uParam2 * 2.5);
+    for (int m = 0; m < 5; m++) {
+      if (m >= iters) break;
+      vec3 a = mod(q * s, 2.0) - 1.0;
+      s *= 3.0;
+      vec3 r = abs(1.0 - 3.0 * abs(a));
+      float da = max(r.x, r.y);
+      float db = max(r.y, r.z);
+      float dc = max(r.z, r.x);
+      float c = (min(da, min(db, dc)) - 1.0) / s;
+      d = max(d, c);
+      trap = min(trap, length(a));
+    }
+    return vec2(d, trap);
+  }
+  // Scene 4: Apollonian Sphere Gasket
+  vec3 z = p;
+  float scale = 1.0;
+  float kScale = 1.05 + uParam1 * 0.45;
+  float trap = 1e5;
+  int iters = int(6.0 + uParam2 * 5.0);
+  for (int i = 0; i < 11; i++) {
+    if (i >= iters) break;
+    z = -1.0 + 2.0 * fract(0.5 * z + 0.5);
+    float r2 = dot(z, z);
+    float k = kScale / max(r2, 0.14);
+    z *= k;
+    scale *= k;
+    trap = min(trap, r2);
+  }
+  float d = (length(z) - 0.28) / scale;
+  return vec2(max(d, length(p) - 1.65), trap);
+}
+
+vec3 calcNormal(vec3 p) {
+  vec2 e = vec2(0.0014, -0.0014);
+  return normalize(
+    e.xyy * mapScene(p + e.xyy).x +
+    e.yyx * mapScene(p + e.yyx).x +
+    e.yxy * mapScene(p + e.yxy).x +
+    e.xxx * mapScene(p + e.xxx).x
+  );
+}
+
+float calcAO(vec3 pos, vec3 nor) {
+  float occ = 0.0, sca = 1.0;
+  for (int i = 0; i < 5; i++) {
+    float h = 0.02 + 0.10 * float(i) / 4.0;
+    float d = mapScene(pos + h * nor).x;
+    occ += (h - d) * sca;
+    sca *= 0.72;
+  }
+  return clamp(1.0 - 2.6 * occ, 0.05, 1.0);
+}
+
+float softShadow(vec3 ro, vec3 rd) {
+  float res = 1.0;
+  float t = 0.03;
+  for (int i = 0; i < 28; i++) {
+    float h = mapScene(ro + rd * t).x;
+    if (h < 0.0008) return 0.0;
+    res = min(res, 10.0 * h / t);
+    t += clamp(h, 0.015, 0.25);
+    if (t > 4.0) break;
+  }
+  return clamp(res, 0.0, 1.0);
+}
+
+// Scene 1: Schwarzschild Black Hole Relativistic Geodesic Raytracer
+vec3 renderBlackHole(vec3 ro, vec3 rd) {
+  vec3 pos = ro;
+  vec3 vel = normalize(rd);
+  vec3 col = vec3(0.0);
+  float rs = 0.55;
+  float spin = 0.5 + uParam1 * 2.2;
+  float dt = 0.055;
+  bool captured = false;
+
+  for (int i = 0; i < 165; i++) {
+    float r = length(pos);
+    if (r < rs) { captured = true; break; }
+    if (r > 18.0) break;
+
+    // Relativistic gravitational acceleration a = -1.5 * rs * |L|^2 / r^5 * pos
+    vec3 L = cross(pos, vel);
+    float L2 = dot(L, L);
+    vec3 acc = -1.5 * rs * L2 * pos / pow(r, 5.0);
+    vec3 prevPos = pos;
+    float stepDt = dt * clamp(r * 0.45, 0.18, 1.8);
+    vel = normalize(vel + acc * stepDt);
+    pos += vel * stepDt;
+
+    // Accretion disk crossing around equatorial plane y = 0
+    if (prevPos.y * pos.y <= 0.0) {
+      float frac = abs(prevPos.y) / max(abs(prevPos.y - pos.y), 1e-5);
+      vec3 hit = mix(prevPos, pos, frac);
+      float dr = length(hit.xz);
+      if (dr > rs * 1.45 && dr < 4.6) {
+        float ang = atan(hit.z, hit.x) + uTime * spin * (1.8 / pow(dr, 0.85));
+        float rings = 0.55 + 0.45 * sin(dr * 11.0 - uTime * 2.2) * cos(ang * 3.0 + dr * 4.0);
+        float turb = 0.65 + 0.35 * sin(ang * 7.0 + dr * 9.0) * sin(dr * 17.0);
+        float radialFade = smoothstep(rs * 1.45, rs * 2.1, dr) * (1.0 - smoothstep(2.4, 4.6, dr));
+        // Relativistic Doppler beaming (approaching side brighter & bluer!)
+        vec3 tang = normalize(vec3(-hit.z, 0.0, hit.x));
+        float doppler = clamp(1.0 + 0.65 * dot(tang, -vel), 0.35, 1.85);
+        vec3 hotCol = mix(vec3(1.0, 0.32, 0.06), vec3(1.0, 0.88, 0.65), clamp(radialFade * doppler, 0.0, 1.0));
+        hotCol = mix(hotCol, palette(dr * 0.28 + 0.1), uPal * 0.65);
+        col += hotCol * radialFade * rings * turb * doppler * (0.85 + uGlow * 0.85);
+      }
+    }
+    // Subtle photon-sphere corona glow
+    float photon = exp(-abs(r - rs * 1.52) * 14.0) * 0.018 * (0.4 + uGlow);
+    col += vec3(0.45, 0.72, 1.0) * photon;
+  }
+
+  if (!captured) {
+    // Background lensed starfield
+    vec3 dir = normalize(vel);
+    vec3 cell = floor(dir * 130.0);
+    float h = fract(sin(dot(cell, vec3(127.1, 311.7, 74.7))) * 43758.5453);
+    float star = smoothstep(0.992, 0.9995, h);
+    vec3 nebula = palette(dir.y * 0.5 + 0.5) * 0.07 * pow(max(0.0, 1.0 - abs(dir.y)), 3.0);
+    col += nebula + vec3(0.85, 0.92, 1.0) * star * 1.3;
+  }
+  return col;
+}
+
+void main() {
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
+  float yaw = uAngles.x;
+  float pitch = clamp(uAngles.y, -1.35, 1.35);
+  float dist = (uScene == 1) ? (uZoom * 1.85) : uZoom;
+
+  vec3 ro = vec3(
+    dist * cos(pitch) * sin(yaw),
+    dist * sin(pitch),
+    dist * cos(pitch) * cos(yaw)
+  );
+  vec3 ta = vec3(0.0);
+  vec3 ww = normalize(ta - ro);
+  vec3 uu = normalize(cross(ww, vec3(0.0, 1.0, 0.0)));
+  vec3 vv = cross(uu, ww);
+  vec3 rd = normalize(uv.x * uu + uv.y * vv + 1.55 * ww);
+
+  vec3 col = vec3(0.0);
+  if (uScene == 1) {
+    col = renderBlackHole(ro, rd);
+  } else {
+    // Raymarch SDF scenes
+    float t = 0.0;
+    float trap = 0.0;
+    float glowAcc = 0.0;
+    bool hit = false;
+    for (int i = 0; i < 110; i++) {
+      vec3 p = ro + rd * t;
+      vec2 res = mapScene(p);
+      float d = res.x;
+      glowAcc += exp(-abs(d) * 18.0) * 0.015;
+      if (d < 0.0012) { hit = true; trap = res.y; break; }
+      t += d * 0.85;
+      if (t > 12.0) break;
+    }
+
+    vec3 bg = mix(vec3(0.02, 0.03, 0.07), vec3(0.06, 0.11, 0.20), clamp(uv.y + 0.5, 0.0, 1.0));
+    if (hit) {
+      vec3 pos = ro + rd * t;
+      vec3 nor = calcNormal(pos);
+      vec3 lig = normalize(vec3(0.75, 0.85, 0.55));
+      vec3 lig2 = normalize(vec3(-0.7, -0.3, -0.6));
+      float dif = max(dot(nor, lig), 0.0);
+      float dif2 = max(dot(nor, lig2), 0.0);
+      float sh = softShadow(pos + nor * 0.004, lig);
+      float ao = calcAO(pos, nor);
+      float fres = pow(1.0 - max(dot(nor, -rd), 0.0), 3.5);
+      vec3 hal = normalize(lig - rd);
+      float spec = pow(max(dot(nor, hal), 0.0), 42.0);
+
+      vec3 baseCol = palette(trap * 0.85 + 0.12);
+      col = baseCol * (0.14 * ao + 0.92 * dif * sh + 0.28 * dif2 * ao);
+      col += vec3(1.0, 0.92, 0.80) * spec * (0.45 + uGlow * 0.5) * sh;
+      col += palette(trap + 0.45) * fres * (0.35 + uGlow * 0.65);
+      col = mix(col, bg, 1.0 - exp(-0.045 * t * t));
+    } else {
+      col = bg;
+    }
+    col += palette(0.55) * glowAcc * uGlow * 0.6;
+  }
+
+  // ACES-like filmic tone mapping + gamma
+  col = (col * (2.51 * col + 0.03)) / (col * (2.43 * col + 0.59) + 0.14);
+  col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
+  fragColor = vec4(col, 1.0);
+}`;
+
+const canvas = document.getElementById("glCanvas");
+const gl = canvas.getContext("webgl2", { preserveDrawingBuffer: true, antialias: false });
+
+let sceneId = 0;
+let yaw = 0.55, pitch = 0.28, zoom = 2.85;
+let autoOrbit = true;
+let param1 = 0.60, param2 = 0.55, glow = 0.70, pal = 0.15, resScale = 0.85;
+let dragging = false, lastX = 0, lastY = 0;
+
+const sceneBar = document.getElementById("sceneBar");
+SCENES.forEach(sc => {
+  const b = document.createElement("button");
+  b.textContent = sc.name;
+  if (sc.id === 0) b.classList.add("active");
+  b.onclick = () => selectScene(sc.id);
+  sceneBar.appendChild(b);
+});
+
+function selectScene(id) {
+  sceneId = id;
+  const sc = SCENES[id];
+  Array.from(sceneBar.children).forEach((b, i) => b.classList.toggle("active", i === id));
+  document.getElementById("descBox").innerHTML = "<strong>" + sc.name + "</strong><br>" + sc.desc;
+  document.getElementById("slParam1").value = sc.p1Val;
+  param1 = (sc.p1Val - 20) / 100;
+  document.getElementById("vParam1").textContent = (id === 0 ? (2 + param1 * 10).toFixed(2) : param1.toFixed(2));
+  if (id === 1) { pitch = 0.16; zoom = 3.1; }
+  else { pitch = 0.28; zoom = 2.85; }
+}
+
+document.getElementById("slParam1").oninput = function() {
+  param1 = (parseInt(this.value, 10) - 20) / 100;
+  document.getElementById("vParam1").textContent = (sceneId === 0 ? (2 + param1 * 10).toFixed(2) : param1.toFixed(2));
+};
+document.getElementById("slParam2").oninput = function() {
+  param2 = parseInt(this.value, 10) / 100;
+  document.getElementById("vParam2").textContent = param2.toFixed(2);
+};
+document.getElementById("slGlow").oninput = function() {
+  glow = parseInt(this.value, 10) / 100;
+  document.getElementById("vGlow").textContent = glow.toFixed(2);
+};
+document.getElementById("slPal").oninput = function() {
+  pal = parseInt(this.value, 10) / 100;
+  document.getElementById("vPal").textContent = pal.toFixed(2);
+};
+document.getElementById("slRes").oninput = function() {
+  resScale = parseInt(this.value, 10) / 100;
+  document.getElementById("vRes").textContent = resScale.toFixed(2) + "x";
+  resizeCanvas();
+};
+document.getElementById("btnOrbit").onclick = function() {
+  autoOrbit = !autoOrbit;
+  this.textContent = "Auto-Orbit: " + (autoOrbit ? "ON" : "OFF");
+};
+document.getElementById("btnReset").onclick = () => { yaw = 0.55; pitch = sceneId === 1 ? 0.16 : 0.28; zoom = sceneId === 1 ? 3.1 : 2.85; };
+document.getElementById("btnSnap").onclick = () => {
+  const a = document.createElement("a");
+  a.download = "solaris_ray_" + SCENES[sceneId].name.toLowerCase().replace(/[^a-z0-9]+/g, "_") + ".png";
+  a.href = canvas.toDataURL("image/png");
+  a.click();
+};
+
+canvas.addEventListener("pointerdown", e => { dragging = true; lastX = e.clientX; lastY = e.clientY; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener("pointerup", () => { dragging = false; });
+canvas.addEventListener("pointermove", e => {
+  if (!dragging) return;
+  yaw -= (e.clientX - lastX) * 0.008;
+  pitch = Math.max(-1.32, Math.min(1.32, pitch + (e.clientY - lastY) * 0.008));
+  lastX = e.clientX; lastY = e.clientY;
+});
+canvas.addEventListener("wheel", e => {
+  e.preventDefault();
+  zoom = Math.max(1.5, Math.min(6.0, zoom * (1 + e.deltaY * 0.001)));
+}, { passive: false });
+
+function resizeCanvas() {
+  const rect = canvas.getBoundingClientRect();
+  const dpr = Math.min(2, window.devicePixelRatio || 1) * resScale;
+  canvas.width = Math.max(160, Math.floor(rect.width * dpr));
+  canvas.height = Math.max(120, Math.floor(rect.height * dpr));
+}
+
+selectScene(0);
+
+if (!gl) {
+  canvas.style.display = "none";
+  document.getElementById("errBanner").style.display = "block";
+} else {
+  function compile(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src);
+    gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  }
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS_SRC));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS_SRC));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+  gl.useProgram(prog);
+
+  const vbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
+  const loc = gl.getAttribLocation(prog, "aPos");
+  gl.enableVertexAttribArray(loc);
+  gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+  const uRes = gl.getUniformLocation(prog, "uRes");
+  const uTime = gl.getUniformLocation(prog, "uTime");
+  const uScene = gl.getUniformLocation(prog, "uScene");
+  const uAngles = gl.getUniformLocation(prog, "uAngles");
+  const uZoom = gl.getUniformLocation(prog, "uZoom");
+  const uP1 = gl.getUniformLocation(prog, "uParam1");
+  const uP2 = gl.getUniformLocation(prog, "uParam2");
+  const uGlow = gl.getUniformLocation(prog, "uGlow");
+  const uPal = gl.getUniformLocation(prog, "uPal");
+
+  resizeCanvas();
+  window.addEventListener("resize", resizeCanvas);
+
+  let frames = 0, fpsLast = performance.now(), tPrev = performance.now();
+  function render(now) {
+    const dt = (now - tPrev) * 0.001;
+    tPrev = now;
+    if (autoOrbit && !dragging) yaw += dt * 0.24;
+
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.uniform2f(uRes, canvas.width, canvas.height);
+    gl.uniform1f(uTime, now * 0.001);
+    gl.uniform1i(uScene, sceneId);
+    gl.uniform2f(uAngles, yaw, pitch);
+    gl.uniform1f(uZoom, zoom);
+    gl.uniform1f(uP1, param1);
+    gl.uniform1f(uP2, param2);
+    gl.uniform1f(uGlow, glow);
+    gl.uniform1f(uPal, pal);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+    frames++;
+    if (now - fpsLast >= 500) {
+      const fps = Math.round(frames * 1000 / (now - fpsLast));
+      document.getElementById("hudFps").textContent = "WebGL2 GPU | " + fps + " fps | " + canvas.width + "x" + canvas.height;
+      frames = 0; fpsLast = now;
+    }
+    requestAnimationFrame(render);
+  }
+  requestAnimationFrame(render);
+}
+</script>
+</body>
+</html>
