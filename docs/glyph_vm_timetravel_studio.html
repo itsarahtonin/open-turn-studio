@@ -1,0 +1,617 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GLYPH-VM - Miniature Stack/Turtle Language Compiler &amp; Time-Travel Visual Debugger</title>
+<style>
+  :root {
+    --bg: #090c14;
+    --panel: #111726;
+    --border: rgba(167, 139, 250, 0.28);
+    --violet: #a78bfa;
+    --cyan: #38bdf8;
+    --mint: #34d399;
+    --amber: #fbbf24;
+    --pink: #f472b6;
+    --text: #e8eef9;
+    --muted: #94a3b8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at top right, #1b1738 0%, #090c14 55%, #05070c 100%);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    line-height: 1.4;
+  }
+  .wrap { max-width: 1300px; margin: 0 auto; padding: 16px 16px 36px; }
+  .header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+    background: rgba(17,23,38,0.95); border: 1px solid var(--border); border-radius: 14px; padding: 14px 18px;
+  }
+  .header h1 { margin: 0; font-size: 21px; letter-spacing: 0.06em; color: var(--violet); }
+  .header .sub { font-size: 12px; color: var(--muted); }
+  .preset-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; align-items: center; }
+  button {
+    background: #1b2540; color: var(--text); border: 1px solid rgba(167,139,250,0.34);
+    border-radius: 8px; padding: 7px 12px; cursor: pointer; font-weight: 700; font-size: 12px;
+  }
+  button:hover { background: #27355c; border-color: var(--cyan); }
+  button.primary { background: linear-gradient(135deg, #8b5cf6, #6d28d9); border-color: #c4b5fd; color: #fff; }
+  button.preset.active { background: #2e1f5e; border-color: var(--violet); color: #ede9fe; }
+  .main-grid { display: grid; grid-template-columns: 340px 1fr 310px; gap: 14px; margin-top: 14px; align-items: start; }
+  @media (max-width: 1080px) { .main-grid { grid-template-columns: 1fr; } }
+  .card {
+    background: rgba(17,23,38,0.92); border: 1px solid rgba(255,255,255,0.09);
+    border-radius: 14px; padding: 13px 14px;
+  }
+  .card h2 {
+    margin: 0 0 9px; font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase;
+    color: var(--cyan); display: flex; justify-content: space-between; align-items: center;
+  }
+  textarea {
+    width: 100%; height: 340px; resize: vertical;
+    background: #070a11; color: #e2e8f0; border: 1px solid rgba(148,163,184,0.24);
+    border-radius: 9px; padding: 10px; font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace;
+    font-size: 12.5px; line-height: 1.48; outline: none;
+  }
+  textarea:focus { border-color: var(--violet); }
+  canvas {
+    width: 100%; height: auto; display: block; border-radius: 10px;
+    background: #05070e; border: 1px solid rgba(167,139,250,0.34);
+  }
+  .scrub-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
+  input[type=range] { flex: 1; min-width: 130px; accent-color: var(--violet); cursor: pointer; }
+  .code-list {
+    max-height: 225px; overflow-y: auto; font-family: Consolas, monospace; font-size: 11.5px;
+    background: #070a11; border-radius: 8px; padding: 6px; border: 1px solid rgba(255,255,255,0.08);
+  }
+  .bc-row { display: flex; justify-content: space-between; padding: 2px 6px; border-radius: 4px; color: #94a3b8; }
+  .bc-row.pc { background: rgba(139,92,246,0.34); color: #ffffff; font-weight: 700; }
+  .stack-box {
+    display: flex; flex-wrap: wrap; gap: 5px; min-height: 34px; padding: 6px;
+    background: #070a11; border-radius: 8px; border: 1px solid rgba(255,255,255,0.08);
+    font-family: Consolas, monospace; font-size: 12px;
+  }
+  .pill { background: rgba(52,211,153,0.16); color: #6ee7b7; border: 1px solid rgba(52,211,153,0.35); border-radius: 6px; padding: 2px 7px; }
+  .pill.frame { background: rgba(244,114,182,0.16); color: #f9a8d4; border-color: rgba(244,114,182,0.35); }
+  .err { color: #fca5a5; font-size: 12px; margin-top: 6px; min-height: 18px; }
+  .kv { display: flex; justify-content: space-between; font-size: 12px; padding: 3px 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
+  .help { margin-top: 8px; font-size: 11px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="header">
+    <div>
+      <h1>GLYPH-VM // BYTECODE COMPILER &amp; TIME-TRAVEL VISUAL DEBUGGER</h1>
+      <div class="sub">Write stack + recursive turtle programs, compile to annotated bytecode, and scrub backwards &amp; forwards through VM execution history!</div>
+    </div>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <button id="btnCompile" class="primary">COMPILE &amp; TRACE</button>
+      <span id="lblStatus" style="font-size:12px;color:var(--mint);font-weight:700;">Ready</span>
+    </div>
+  </div>
+
+  <div class="preset-row">
+    <span style="font-size:11px;font-weight:800;letter-spacing:0.1em;color:var(--amber);">PROGRAMS:</span>
+    <span id="presetBtns" style="display:flex;flex-wrap:wrap;gap:6px;"></span>
+  </div>
+
+  <div class="main-grid">
+    <div class="card">
+      <h2><span>GLYPH SOURCE CODE</span><span style="color:var(--muted);font-size:11px;">Editable</span></h2>
+      <textarea id="srcBox" spellcheck="false"></textarea>
+      <div class="err" id="errBox"></div>
+      <div class="help">
+        <strong>Commands:</strong> numbers, <code>+ - * / %</code>, <code>DUP DROP SWAP OVER</code>,
+        <code>LET x</code>, <code>@x</code>, <code>FD RT LT PU PD HUE WIDTH PUSH_T POP_T</code>,
+        <code>REPEAT n { ... }</code>, <code>IFGT { ... }</code> (pops b, a; runs if a &gt; b),
+        <code>DEF name { ... }</code>, <code>CALL name</code>.
+      </div>
+    </div>
+
+    <div class="card">
+      <h2><span>TURTLE GRAPHICS STAGE (TIME-TRAVEL SYNCED)</span><span id="lblStepInfo" style="color:var(--amber);">Tick 0 / 0</span></h2>
+      <canvas id="stage" width="600" height="460"></canvas>
+      <div class="scrub-bar">
+        <button id="btnStart">|&lt;</button>
+        <button id="btnBack">&lt; Step</button>
+        <button id="btnPlay">Play</button>
+        <button id="btnFwd">Step &gt;</button>
+        <button id="btnEnd">&gt;|</button>
+        <input id="scrub" type="range" min="0" max="0" value="0">
+        <select id="selSpeed" style="background:#141d2e;color:var(--text);border:1px solid rgba(255,255,255,0.16);border-radius:6px;padding:4px 6px;font-size:11.5px;">
+          <option value="1">1x</option>
+          <option value="5" selected>5x</option>
+          <option value="20">20x</option>
+          <option value="60">60x</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2><span>VM LIVE INSPECTOR</span><span id="lblPc" style="color:var(--violet);">PC 0</span></h2>
+      <div style="margin-bottom:8px;">
+        <div class="kv"><span>Turtle Pos</span><strong id="vPos">(0, 0)</strong></div>
+        <div class="kv"><span>Heading / Hue</span><strong id="vHead">0 deg / 180</strong></div>
+        <div class="kv"><span>Drawn Segments</span><strong id="vSegs">0</strong></div>
+        <div class="kv"><span>Variables</span><strong id="vVars">none</strong></div>
+      </div>
+      <div style="font-size:11px;color:var(--cyan);font-weight:700;margin-bottom:4px;">DATA STACK (BOTTOM -&gt; TOP)</div>
+      <div class="stack-box" id="stackBox"></div>
+      <div style="font-size:11px;color:var(--pink);font-weight:700;margin:8px 0 4px;">CALL STACK FRAMES</div>
+      <div class="stack-box" id="callBox"></div>
+      <div style="font-size:11px;color:var(--amber);font-weight:700;margin:8px 0 4px;">COMPILED BYTECODE</div>
+      <div class="code-list" id="bcBox"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const PROGRAMS = [
+  {
+    name: "Recursive Coral Tree",
+    code: `# Recursive branching coral using stack + turtle frames!
+DEF branch {
+  # Stack top holds branch length L
+  DUP 10 IFGT {
+    DUP 2.4 * HUE
+    DUP 0.06 * 1 + WIDTH
+    DUP FD
+    PUSH_T
+      25 RT
+      DUP 0.72 * CALL branch
+    POP_T
+    PUSH_T
+      27 LT
+      DUP 0.72 * CALL branch
+    POP_T
+  }
+  DROP
+}
+
+PU 180 RT 185 FD 180 RT PD
+105 CALL branch`
+  },
+  {
+    name: "Dragon Curve Fractal",
+    code: `# Heighway Dragon Curve (Order 9) via mutual recursion!
+DEF x_turn {
+  DUP 0 IFGT {
+    1 -
+    DUP CALL x_turn
+    90 RT
+    DUP CALL y_turn
+    9 FD
+    90 RT
+  }
+  DROP
+}
+
+DEF y_turn {
+  DUP 0 IFGT {
+    1 -
+    90 LT
+    9 FD
+    DUP CALL x_turn
+    90 LT
+    DUP CALL y_turn
+  }
+  DROP
+}
+
+195 HUE 2.2 WIDTH
+PU 90 LT 100 FD 90 RT 35 FD PD
+9 CALL x_turn`
+  },
+  {
+    name: "Spirograph Starflower",
+    code: `# Golden-angle harmonic starflower with dynamic hue drift
+0 LET a
+2 WIDTH
+REPEAT 72 {
+  @a 5 * 360 % HUE
+  REPEAT 5 {
+    115 FD
+    144 RT
+  }
+  @a 1 + LET a
+  5 RT
+}`
+  },
+  {
+    name: "Sierpinski Triangle",
+    code: `# Recursive Sierpinski Gasket (Depth 4) with turtle frame save/restore
+DEF draw_sierp {
+  # Stack: [size]
+  DUP 22 IFGT {
+    DUP 1.1 * 140 + HUE
+    PUSH_T
+      DUP 2 / CALL draw_sierp
+      PU DUP 2 / FD PD
+      DUP 2 / CALL draw_sierp
+      PU 120 LT DUP 2 / FD 120 RT PD
+      DUP 2 / CALL draw_sierp
+    POP_T
+  }
+  DUP 23 SWAP IFGT {
+    REPEAT 3 {
+      DUP FD
+      120 LT
+    }
+  }
+  DROP
+}
+
+2 WIDTH 180 HUE
+# Move to bottom-left corner and face East (right)
+PU 180 RT 155 FD 90 RT 165 FD 180 RT PD
+330 CALL draw_sierp`
+  },
+  {
+    name: "Golden Phyllotaxis",
+    code: `# Sunflower golden-angle (137.5 deg) spiral bursts
+1 LET n
+2 WIDTH
+REPEAT 96 {
+  @n 3.5 * 360 % HUE
+  PUSH_T
+    @n 137.5 * RT
+    PU @n 1.9 * FD PD
+    REPEAT 4 {
+      9 FD
+      90 RT
+    }
+  POP_T
+  @n 1 + LET n
+}`
+  },
+  {
+    name: "Prime Modulo Walk",
+    code: `# Stepped polygon walk turning by (k^2 mod 17) * 21 degrees!
+1 LET k
+2.2 WIDTH
+PU 90 RT 110 FD 90 LT PD
+REPEAT 140 {
+  @k 2.6 * 360 % HUE
+  15 FD
+  @k @k * 17 % 21 * RT
+  @k 1 + LET k
+}`
+  }
+];
+
+function tokenize(src) {
+  const lines = src.split("\n");
+  const tokens = [];
+  lines.forEach((line, li) => {
+    const clean = line.split("#")[0];
+    const parts = clean.match(/\{|\}|[^\s{}]+/g);
+    if (parts) parts.forEach(p => tokens.push({ val: p, line: li + 1 }));
+  });
+  return tokens;
+}
+
+function compileGlyph(src) {
+  const tokens = tokenize(src);
+  const bc = [];
+  const funcs = {};
+  let pos = 0;
+
+  function parseBlock(endBrace) {
+    while (pos < tokens.length) {
+      const tk = tokens[pos++];
+      const v = tk.val;
+      if (v === "}") {
+        if (endBrace) return;
+        throw new Error("Line " + tk.line + ": Unexpected '}'");
+      }
+      if (v === "DEF") {
+        if (pos >= tokens.length) throw new Error("Line " + tk.line + ": Expected function name after DEF");
+        const fname = tokens[pos++].val;
+        if (pos >= tokens.length || tokens[pos].val !== "{") throw new Error("Line " + tk.line + ": Expected '{' after DEF " + fname);
+        pos++;
+        const jmpOver = bc.length;
+        bc.push({ op: "JMP", arg: 0, line: tk.line });
+        funcs[fname] = bc.length;
+        parseBlock(true);
+        bc.push({ op: "RET", line: tk.line });
+        bc[jmpOver].arg = bc.length;
+      } else if (v === "REPEAT") {
+        if (pos >= tokens.length) throw new Error("Line " + tk.line + ": Expected count after REPEAT");
+        const cnt = parseInt(tokens[pos++].val, 10);
+        if (isNaN(cnt) || cnt < 0) throw new Error("Line " + tk.line + ": Invalid REPEAT count");
+        if (pos >= tokens.length || tokens[pos].val !== "{") throw new Error("Line " + tk.line + ": Expected '{' after REPEAT");
+        pos++;
+        bc.push({ op: "LOOP_START", arg: cnt, line: tk.line });
+        const bodyStart = bc.length;
+        parseBlock(true);
+        bc.push({ op: "LOOP_NEXT", arg: bodyStart, line: tk.line });
+      } else if (v === "IFGT") {
+        if (pos >= tokens.length || tokens[pos].val !== "{") throw new Error("Line " + tk.line + ": Expected '{' after IFGT");
+        pos++;
+        const jzIdx = bc.length;
+        bc.push({ op: "JLE", arg: 0, line: tk.line });
+        parseBlock(true);
+        bc[jzIdx].arg = bc.length;
+      } else if (v === "CALL") {
+        if (pos >= tokens.length) throw new Error("Line " + tk.line + ": Expected name after CALL");
+        bc.push({ op: "CALL", arg: tokens[pos++].val, line: tk.line });
+      } else if (v === "LET") {
+        if (pos >= tokens.length) throw new Error("Line " + tk.line + ": Expected var name after LET");
+        bc.push({ op: "STORE", arg: tokens[pos++].val, line: tk.line });
+      } else if (v.startsWith("@") && v.length > 1) {
+        bc.push({ op: "LOAD", arg: v.slice(1), line: tk.line });
+      } else if (!isNaN(Number(v))) {
+        bc.push({ op: "PUSH", arg: Number(v), line: tk.line });
+      } else {
+        const up = v.toUpperCase();
+        const valid = ["+","-","*","/","%","DUP","DROP","SWAP","OVER","FD","RT","LT","PU","PD","HUE","WIDTH","PUSH_T","POP_T"];
+        if (!valid.includes(up)) throw new Error("Line " + tk.line + ": Unknown token '" + v + "'");
+        bc.push({ op: up, line: tk.line });
+      }
+    }
+    if (endBrace) throw new Error("Unclosed '{' block");
+  }
+
+  parseBlock(false);
+  bc.push({ op: "HALT", line: 0 });
+  // Resolve CALL targets
+  bc.forEach(ins => {
+    if (ins.op === "CALL") {
+      if (!(ins.arg in funcs)) throw new Error("Line " + ins.line + ": Undefined function '" + ins.arg + "'");
+      ins.target = funcs[ins.arg];
+    }
+  });
+  return { bc, funcs };
+}
+
+function runAndTrace(bc, maxSteps = 14000) {
+  const stack = [];
+  const callStack = [];
+  const loopStack = [];
+  const turtleStack = [];
+  const vars = {};
+  const segments = [];
+  const snapshots = [];
+
+  let pc = 0;
+  let tx = 300, ty = 230, heading = -90, pen = true, hue = 190, width = 1.8;
+
+  function pop() {
+    if (stack.length === 0) throw new Error("Stack underflow at PC " + pc);
+    return stack.pop();
+  }
+
+  function snap() {
+    snapshots.push({
+      pc,
+      tx, ty, heading, pen, hue, width,
+      segCount: segments.length,
+      stack: stack.slice(-14).map(x => Number(x.toFixed(2))),
+      calls: callStack.map(c => c.name + "@" + c.ret),
+      vars: Object.assign({}, vars)
+    });
+  }
+
+  snap();
+  let steps = 0;
+  while (pc < bc.length && steps < maxSteps) {
+    const ins = bc[pc];
+    if (ins.op === "HALT") break;
+    steps++;
+    let nextPc = pc + 1;
+
+    switch (ins.op) {
+      case "PUSH": stack.push(ins.arg); break;
+      case "LOAD": stack.push(vars[ins.arg] ?? 0); break;
+      case "STORE": vars[ins.arg] = pop(); break;
+      case "+": { const b = pop(), a = pop(); stack.push(a + b); break; }
+      case "-": { const b = pop(), a = pop(); stack.push(a - b); break; }
+      case "*": { const b = pop(), a = pop(); stack.push(a * b); break; }
+      case "/": { const b = pop(), a = pop(); stack.push(Math.abs(b) < 1e-9 ? 0 : a / b); break; }
+      case "%": { const b = pop(), a = pop(); stack.push(Math.abs(b) < 1e-9 ? 0 : ((a % b) + b) % b); break; }
+      case "DUP": { const a = pop(); stack.push(a, a); break; }
+      case "DROP": pop(); break;
+      case "SWAP": { const b = pop(), a = pop(); stack.push(b, a); break; }
+      case "OVER": { const b = pop(), a = pop(); stack.push(a, b, a); break; }
+      case "FD": {
+        const d = pop();
+        const rad = heading * Math.PI / 180;
+        const nx = tx + d * Math.cos(rad), ny = ty + d * Math.sin(rad);
+        if (pen) segments.push({ x1: tx, y1: ty, x2: nx, y2: ny, hue, width });
+        tx = nx; ty = ny;
+        break;
+      }
+      case "RT": heading = (heading + pop()) % 360; break;
+      case "LT": heading = (heading - pop()) % 360; break;
+      case "PU": pen = false; break;
+      case "PD": pen = true; break;
+      case "HUE": hue = ((pop() % 360) + 360) % 360; break;
+      case "WIDTH": width = Math.max(0.5, Math.min(12, pop())); break;
+      case "PUSH_T": turtleStack.push({ tx, ty, heading, pen, hue, width }); break;
+      case "POP_T": {
+        const st = turtleStack.pop();
+        if (st) { tx = st.tx; ty = st.ty; heading = st.heading; pen = st.pen; hue = st.hue; width = st.width; }
+        break;
+      }
+      case "JMP": nextPc = ins.arg; break;
+      case "JLE": {
+        const b = pop(), a = pop();
+        if (!(a > b)) nextPc = ins.arg;
+        break;
+      }
+      case "CALL": {
+        if (callStack.length > 64) throw new Error("Call stack overflow");
+        callStack.push({ name: ins.arg, ret: pc + 1 });
+        nextPc = ins.target;
+        break;
+      }
+      case "RET": {
+        const fr = callStack.pop();
+        nextPc = fr ? fr.ret : bc.length;
+        break;
+      }
+      case "LOOP_START": {
+        if (ins.arg <= 0) {
+          // Skip matching LOOP_NEXT
+          let depth = 1;
+          while (nextPc < bc.length && depth > 0) {
+            if (bc[nextPc].op === "LOOP_START") depth++;
+            else if (bc[nextPc].op === "LOOP_NEXT") depth--;
+            nextPc++;
+          }
+        } else {
+          loopStack.push(ins.arg);
+        }
+        break;
+      }
+      case "LOOP_NEXT": {
+        const rem = loopStack[loopStack.length - 1] - 1;
+        if (rem > 0) {
+          loopStack[loopStack.length - 1] = rem;
+          nextPc = ins.arg;
+        } else {
+          loopStack.pop();
+        }
+        break;
+      }
+    }
+    pc = nextPc;
+    snap();
+  }
+  return { segments, snapshots };
+}
+
+let curBc = [];
+let curSegs = [];
+let curSnaps = [];
+let curTick = 0;
+let playTimer = null;
+
+const cv = document.getElementById("stage");
+const ctx = cv.getContext("2d");
+const scrub = document.getElementById("scrub");
+
+function renderBytecodeList(activePc) {
+  const box = document.getElementById("bcBox");
+  box.innerHTML = curBc.map((ins, i) => {
+    const argStr = ins.arg !== undefined ? " " + ins.arg : "";
+    const cls = i === activePc ? "bc-row pc" : "bc-row";
+    return "<div class='" + cls + "'><span>" + String(i).padStart(3, "0") + ": " + ins.op + argStr + "</span><span>L" + ins.line + "</span></div>";
+  }).join("");
+  const activeEl = box.querySelector(".pc");
+  if (activeEl) activeEl.scrollIntoView({ block: "nearest" });
+}
+
+function renderTick(idx) {
+  if (!curSnaps.length) return;
+  curTick = Math.max(0, Math.min(curSnaps.length - 1, idx));
+  scrub.value = String(curTick);
+  const s = curSnaps[curTick];
+  document.getElementById("lblStepInfo").textContent = "Tick " + curTick + " / " + (curSnaps.length - 1);
+  document.getElementById("lblPc").textContent = "PC " + s.pc;
+  document.getElementById("vPos").textContent = "(" + (s.tx - 300).toFixed(1) + ", " + (230 - s.ty).toFixed(1) + ")";
+  document.getElementById("vHead").textContent = Math.round(s.heading) + " deg / H" + Math.round(s.hue);
+  document.getElementById("vSegs").textContent = String(s.segCount);
+  const vEntries = Object.entries(s.vars);
+  document.getElementById("vVars").textContent = vEntries.length ? vEntries.map(([k, v]) => k + "=" + Number(v.toFixed(2))).join(", ") : "none";
+
+  document.getElementById("stackBox").innerHTML = s.stack.length
+    ? s.stack.map(v => "<span class='pill'>" + v + "</span>").join("")
+    : "<span style='color:#64748b;'>empty</span>";
+  document.getElementById("callBox").innerHTML = s.calls.length
+    ? s.calls.map(c => "<span class='pill frame'>" + c + "</span>").join("")
+    : "<span style='color:#64748b;'>main</span>";
+
+  renderBytecodeList(s.pc);
+
+  // Draw turtle canvas up to s.segCount
+  const W = cv.width, H = cv.height;
+  ctx.clearRect(0, 0, W, H);
+  ctx.strokeStyle = "rgba(255,255,255,0.035)";
+  ctx.lineWidth = 1;
+  for (let gx = 40; gx < W; gx += 40) { ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke(); }
+  for (let gy = 40; gy < H; gy += 40) { ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke(); }
+
+  ctx.lineCap = "round";
+  for (let i = 0; i < s.segCount; i++) {
+    const seg = curSegs[i];
+    ctx.strokeStyle = "hsl(" + seg.hue + ", 88%, 62%)";
+    ctx.lineWidth = seg.width;
+    ctx.beginPath(); ctx.moveTo(seg.x1, seg.y1); ctx.lineTo(seg.x2, seg.y2); ctx.stroke();
+  }
+
+  // Draw live glowing turtle cursor
+  const rad = s.heading * Math.PI / 180;
+  ctx.save();
+  ctx.translate(s.tx, s.ty);
+  ctx.rotate(rad);
+  ctx.fillStyle = s.pen ? "#34d399" : "#fbbf24";
+  ctx.strokeStyle = "#ffffff";
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(9, 0); ctx.lineTo(-6, -5.5); ctx.lineTo(-3, 0); ctx.lineTo(-6, 5.5); ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  ctx.restore();
+}
+
+function stopPlay() {
+  if (playTimer) { clearInterval(playTimer); playTimer = null; document.getElementById("btnPlay").textContent = "Play"; }
+}
+
+function compileAndRun(jumpToEnd = false) {
+  stopPlay();
+  document.getElementById("errBox").textContent = "";
+  try {
+    const { bc } = compileGlyph(document.getElementById("srcBox").value);
+    const { segments, snapshots } = runAndTrace(bc);
+    curBc = bc; curSegs = segments; curSnaps = snapshots;
+    scrub.max = String(snapshots.length - 1);
+    document.getElementById("lblStatus").textContent = bc.length + " ops | " + (snapshots.length - 1) + " ticks | " + segments.length + " segs";
+    renderTick(jumpToEnd ? snapshots.length - 1 : 0);
+  } catch (e) {
+    document.getElementById("errBox").textContent = String(e.message || e);
+    document.getElementById("lblStatus").textContent = "Compile/VM Error";
+  }
+}
+
+const pBox = document.getElementById("presetBtns");
+PROGRAMS.forEach((pr, idx) => {
+  const b = document.createElement("button");
+  b.className = "preset" + (idx === 0 ? " active" : "");
+  b.textContent = pr.name;
+  b.onclick = () => {
+    pBox.querySelectorAll(".preset").forEach((x, i) => x.classList.toggle("active", i === idx));
+    document.getElementById("srcBox").value = pr.code;
+    compileAndRun(true);
+  };
+  pBox.appendChild(b);
+});
+
+document.getElementById("btnCompile").onclick = () => compileAndRun(true);
+document.getElementById("btnStart").onclick = () => { stopPlay(); renderTick(0); };
+document.getElementById("btnEnd").onclick = () => { stopPlay(); renderTick(curSnaps.length - 1); };
+document.getElementById("btnBack").onclick = () => { stopPlay(); renderTick(curTick - 1); };
+document.getElementById("btnFwd").onclick = () => { stopPlay(); renderTick(curTick + 1); };
+document.getElementById("btnPlay").onclick = function() {
+  if (playTimer) { stopPlay(); }
+  else {
+    if (curTick >= curSnaps.length - 1) curTick = 0;
+    this.textContent = "Pause";
+    playTimer = setInterval(() => {
+      const sp = parseInt(document.getElementById("selSpeed").value, 10);
+      if (curTick >= curSnaps.length - 1) { stopPlay(); }
+      else renderTick(Math.min(curSnaps.length - 1, curTick + sp));
+    }, 30);
+  }
+};
+scrub.oninput = () => { stopPlay(); renderTick(parseInt(scrub.value, 10)); };
+
+document.getElementById("srcBox").value = PROGRAMS[0].code;
+compileAndRun(true);
+</script>
+</body>
+</html>
