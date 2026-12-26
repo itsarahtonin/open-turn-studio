@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Act 2,530 - Gillespie Exact SSA vs Deterministic ODE Bistable Toggle Switch Studio</title>
+<style>
+  :root {
+    --bg:#091114; --panel:#111f24; --panel2:#182d35; --border:#2b515e;
+    --text:#eaf7fa; --muted:#93bcc7; --gold:#f59e0b; --cyan:#38bdf8; --emerald:#34d399; --rose:#fb7185;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:16px; font-family:'Segoe UI',system-ui,sans-serif; background:radial-gradient(circle at top,#14303a 0%,#091114 70%); color:var(--text); }
+  .wrap { max-width:1100px; margin:0 auto; display:flex; flex-direction:column; gap:12px; }
+  .head { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px 18px; }
+  h1 { margin:0; font-size:1.3rem; color:#fde68a; }
+  .sub { color:var(--muted); font-size:0.84rem; margin-top:4px; }
+  .ctrl { display:flex; flex-wrap:wrap; gap:14px; align-items:center; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:12px 16px; }
+  .ctrl label { font-size:0.82rem; color:var(--muted); }
+  .ctrl strong { color:var(--cyan); font-family:Consolas,monospace; }
+  button { background:var(--panel2); color:var(--text); border:1px solid var(--border); padding:7px 12px; border-radius:8px; cursor:pointer; font-weight:700; font-size:0.8rem; }
+  button.primary { background:#0284c7; border-color:#38bdf8; color:#fff; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(185px,1fr)); gap:10px; }
+  .kpi { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:10px 14px; }
+  .kpi .k { font-size:0.72rem; color:var(--muted); text-transform:uppercase; }
+  .kpi .v { font-size:1.2rem; font-weight:800; font-family:Consolas,monospace; margin-top:2px; }
+  .grid { display:grid; grid-template-columns:1.35fr 1fr; gap:12px; }
+  @media (max-width:860px) { .grid { grid-template-columns:1fr; } }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:12px; }
+  .card h2 { margin:0 0 8px 0; font-size:0.92rem; color:var(--gold); text-transform:uppercase; }
+  canvas { width:100%; background:#060c0f; border:1px solid #244754; border-radius:8px; display:block; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <h1>Act 2,530 - Gillespie Exact SSA vs Deterministic ODE Bistable Genetic Toggle Switch</h1>
+    <div class="sub">Mutual Hill repression initialized in High-A basin: the continuous ODE stays trapped forever while discrete molecular shot noise tunnels spontaneously to High-B!</div>
+  </div>
+  <div class="ctrl">
+    <label>Synthesis alpha: <strong id="vA">14.0</strong> <input id="sA" type="range" min="9" max="22" step="0.5" value="14"></label>
+    <label>Hill K: <strong id="vK">4.5</strong> <input id="sK" type="range" min="3.0" max="6.5" step="0.25" value="4.5"></label>
+    <label>Hill n: <strong id="vN">2.5</strong> <input id="sN" type="range" min="1.8" max="3.5" step="0.1" value="2.5"></label>
+    <button id="btnRun" class="primary">Simulate New SSA Cell</button>
+    <button id="btnEns">Run 60-Cell Ensemble</button>
+  </div>
+  <div class="kpis" id="kpis"></div>
+  <div class="grid">
+    <div class="card"><h2>Time Traces: Gene A (Cyan) &amp; Gene B (Rose) vs Frozen ODE (Dashed)</h2><canvas id="cvTime" width="580" height="310"></canvas></div>
+    <div class="card"><h2>(A, B) Phase Portrait &amp; Stochastic Separatrix Crossing</h2><canvas id="cvPhase" width="420" height="310"></canvas></div>
+  </div>
+</div>
+
+<script>
+function odeRun(alpha, K, n, T) {
+  const dt = 0.05, steps = Math.floor(T / dt);
+  let a = alpha, b = 0;
+  const pts = [{t:0, a, b}];
+  for (let i = 1; i <= steps; i++) {
+    const f = (x, y) => [alpha / (1 + Math.pow(y / K, n)) - x, alpha / (1 + Math.pow(x / K, n)) - y];
+    const [k1a, k1b] = f(a, b);
+    const [k2a, k2b] = f(a + 0.5*dt*k1a, b + 0.5*dt*k1b);
+    const [k3a, k3b] = f(a + 0.5*dt*k2a, b + 0.5*dt*k2b);
+    const [k4a, k4b] = f(a + dt*k3a, b + dt*k3b);
+    a += (dt/6)*(k1a + 2*k2a + 2*k3a + k4a);
+    b += (dt/6)*(k1b + 2*k2b + 2*k3b + k4b);
+    if (i % 4 === 0) pts.push({t:i*dt, a, b});
+  }
+  return pts;
+}
+
+function ssaRun(alpha, K, n, T) {
+  let a = Math.round(alpha), b = 0, t = 0;
+  const pts = [{t:0, a, b}];
+  let switches = 0, state = 1; // 1 = High-A, -1 = High-B
+  while (t < T) {
+    const r1 = alpha / (1 + Math.pow(b / K, n));
+    const r2 = a;
+    const r3 = alpha / (1 + Math.pow(a / K, n));
+    const r4 = b;
+    const a0 = r1 + r2 + r3 + r4;
+    t += -Math.log(Math.max(Math.random(), 1e-12)) / a0;
+    if (t >= T) break;
+    const u = Math.random() * a0;
+    if (u < r1) a++; else if (u < r1 + r2) a--; else if (u < r1 + r2 + r3) b++; else b--;
+    if (state === 1 && b >= a + 6) { state = -1; switches++; }
+    else if (state === -1 && a >= b + 6) { state = 1; switches++; }
+    pts.push({t, a, b});
+  }
+  pts.push({t:T, a, b});
+  return {pts, switches, finalA:a, finalB:b};
+}
+
+let ensStats = {runs:0, tunneled:0, highB:0};
+
+function render(runEnsemble) {
+  const alpha = +document.getElementById("sA").value;
+  const K = +document.getElementById("sK").value;
+  const n = +document.getElementById("sN").value;
+  document.getElementById("vA").textContent = alpha.toFixed(1);
+  document.getElementById("vK").textContent = K.toFixed(2);
+  document.getElementById("vN").textContent = n.toFixed(1);
+
+  const T = 80;
+  const ode = odeRun(alpha, K, n, T);
+  const ssa = ssaRun(alpha, K, n, T);
+
+  if (runEnsemble) {
+    let tun = 0, hb = 0;
+    for (let i = 0; i < 60; i++) {
+      const r = ssaRun(alpha, K, n, T);
+      if (r.switches > 0) tun++;
+      if (r.finalB > r.finalA) hb++;
+    }
+    ensStats = {runs:60, tunneled:tun, highB:hb};
+  }
+
+  const lastOde = ode[ode.length - 1];
+  document.getElementById("kpis").innerHTML = `
+    <div class="kpi"><div class="k">Deterministic ODE Final</div><div class="v" style="color:#38bdf8">A=${lastOde.a.toFixed(1)}, B=${lastOde.b.toFixed(1)} (0 flips)</div></div>
+    <div class="kpi"><div class="k">This SSA Cell Switches</div><div class="v" style="color:${ssa.switches > 0 ? '#fb7185' : '#34d399'}">${ssa.switches} flips (Final B=${ssa.finalB})</div></div>
+    <div class="kpi"><div class="k">Ensemble Tunneling Rate</div><div class="v" style="color:#fbbf24">${ensStats.runs ? (100*ensStats.tunneled/ensStats.runs).toFixed(1) + "% (" + ensStats.tunneled + "/60)" : "Click 60-Cell"}</div></div>
+    <div class="kpi"><div class="k">Ensemble High-B Endings</div><div class="v" style="color:#34d399">${ensStats.runs ? (100*ensStats.highB/ensStats.runs).toFixed(1) + "%" : "Pending"}</div></div>
+  `;
+
+  // Time plot
+  const c1 = document.getElementById("cvTime"), x1 = c1.getContext("2d");
+  x1.clearRect(0, 0, c1.width, c1.height);
+  const pad = 38, W = c1.width - 54, H = c1.height - 56;
+  const maxM = Math.max(26, alpha * 1.65);
+  for (let g = 0; g <= 4; g++) {
+    const y = pad + H - (g / 4) * H;
+    x1.strokeStyle = "rgba(147,188,199,0.16)";
+    x1.beginPath(); x1.moveTo(pad, y); x1.lineTo(pad + W, y); x1.stroke();
+    x1.fillStyle = "#93bcc7"; x1.font = "10px Consolas,monospace";
+    x1.fillText(((g / 4) * maxM).toFixed(0), 6, y + 3);
+  }
+  const drawLine = (pts, key, col, dash) => {
+    x1.strokeStyle = col; x1.lineWidth = dash ? 2 : 1.7;
+    x1.setLineDash(dash ? [6, 5] : []);
+    x1.beginPath();
+    pts.forEach((p, i) => {
+      const px = pad + (p.t / T) * W, py = pad + H - (p[key] / maxM) * H;
+      if (i === 0) x1.moveTo(px, py); else x1.lineTo(px, py);
+    });
+    x1.stroke(); x1.setLineDash([]);
+  };
+  drawLine(ode, "a", "rgba(56,189,248,0.6)", true);
+  drawLine(ode, "b", "rgba(251,113,133,0.6)", true);
+  drawLine(ssa.pts, "a", "#38bdf8", false);
+  drawLine(ssa.pts, "b", "#fb7185", false);
+  x1.fillStyle = "#93bcc7"; x1.font = "11px Consolas,monospace";
+  x1.fillText("Time t in [0, 80] | Solid = Discrete Gillespie SSA | Dashed = Frozen ODE", pad, 18);
+
+  // Phase portrait
+  const c2 = document.getElementById("cvPhase"), x2 = c2.getContext("2d");
+  x2.clearRect(0, 0, c2.width, c2.height);
+  const S = 248, ox = 46, oy = 24;
+  // Separatrix A = B diagonal
+  x2.strokeStyle = "rgba(245,158,11,0.55)"; x2.setLineDash([5, 5]); x2.lineWidth = 1.4;
+  x2.beginPath(); x2.moveTo(ox, oy + S); x2.lineTo(ox + S, oy); x2.stroke();
+  x2.setLineDash([]);
+  x2.strokeStyle = "#34d399"; x2.lineWidth = 1.2; x2.beginPath();
+  ssa.pts.forEach((p, i) => {
+    const px = ox + Math.min(1, p.a / maxM) * S;
+    const py = oy + S - Math.min(1, p.b / maxM) * S;
+    if (i === 0) x2.moveTo(px, py); else x2.lineTo(px, py);
+  });
+  x2.stroke();
+  // ODE attractor marker
+  const oxF = ox + (lastOde.a / maxM) * S, oyF = oy + S - (lastOde.b / maxM) * S;
+  x2.beginPath(); x2.arc(oxF, oyF, 6, 0, Math.PI * 2);
+  x2.fillStyle = "#38bdf8"; x2.fill(); x2.strokeStyle = "#fff"; x2.stroke();
+  x2.fillStyle = "#93bcc7"; x2.font = "11px Consolas,monospace";
+  x2.fillText("Gene A molecules ->", ox + 65, oy + S + 24);
+  x2.fillStyle = "#fde68a";
+  x2.fillText("Gold dashed: Separatrix A=B", ox, 15);
+}
+
+document.getElementById("btnRun").onclick = () => render(false);
+document.getElementById("btnEns").onclick = () => render(true);
+["sA","sK","sN"].forEach(id => document.getElementById(id).addEventListener("input", () => render(false)));
+render(true);
+</script>
+</body>
+</html>

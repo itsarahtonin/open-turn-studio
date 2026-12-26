@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>Act 2,520 - 2D Chebyshev Spectral Collocation vs 5-Point FD2 Poisson Studio</title>
+<style>
+  :root {
+    --bg:#08101c; --panel:#101c2f; --panel2:#182942; --border:#2b476e;
+    --text:#eaf3ff; --muted:#91aecf; --gold:#f59e0b; --cyan:#38bdf8; --emerald:#34d399; --rose:#fb7185;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:16px; font-family:'Segoe UI',system-ui,sans-serif; background:radial-gradient(circle at top,#142847 0%,#08101c 70%); color:var(--text); }
+  .wrap { max-width:1120px; margin:0 auto; display:flex; flex-direction:column; gap:12px; }
+  .head { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px 18px; }
+  h1 { margin:0; font-size:1.32rem; color:#fde68a; }
+  .sub { color:var(--muted); font-size:0.84rem; margin-top:4px; }
+  .ctrl { display:flex; flex-wrap:wrap; gap:14px; align-items:center; background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:12px 16px; }
+  select, input[type=range] { accent-color:#38bdf8; }
+  select { background:var(--panel2); color:var(--text); border:1px solid var(--border); padding:6px 10px; border-radius:7px; font-weight:600; }
+  .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:10px; }
+  .kpi { background:var(--panel); border:1px solid var(--border); border-radius:10px; padding:10px 14px; }
+  .kpi .k { font-size:0.72rem; color:var(--muted); text-transform:uppercase; }
+  .kpi .v { font-size:1.2rem; font-weight:800; font-family:Consolas,monospace; margin-top:2px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; }
+  @media (max-width:920px) { .grid { grid-template-columns:1fr; } }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:12px; }
+  .card h2 { margin:0 0 8px 0; font-size:0.9rem; color:var(--gold); text-transform:uppercase; }
+  canvas { width:100%; background:#060c16; border:1px solid #243d61; border-radius:8px; display:block; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head">
+    <h1>Act 2,520 - 2D Chebyshev-Gauss-Lobatto Spectral Collocation vs 5-Point FD2 Poisson Studio</h1>
+    <div class="sub">Live exact linear solve of -(u_xx + u_yy) = f on [-1,1]^2 comparing clustered Chebyshev nodes against uniform 5-point finite differences</div>
+  </div>
+  <div class="ctrl">
+    <label>Grid Order N: <strong id="vN" style="color:#38bdf8;font-family:Consolas,monospace;">12</strong></label>
+    <input id="sN" type="range" min="4" max="16" step="2" value="12" style="width:180px;">
+    <label>Analytic Field:
+      <select id="selMode">
+        <option value="expcos">Twisted Wave (1-x^2)(1-y^2) e^(0.6x-0.5y) cos(0.8x+0.7y)</option>
+        <option value="sine">Harmonic Mode sin(pi x) sin(pi y)</option>
+        <option value="bump">Gaussian Dome (1-x^2)(1-y^2) e^(-2.2(x^2+y^2))</option>
+      </select>
+    </label>
+  </div>
+  <div class="kpis" id="kpis"></div>
+  <div class="grid">
+    <div class="card"><h2>2D Solution u(x,y) &amp; Chebyshev Nodes</h2><canvas id="cvSol" width="320" height="300"></canvas></div>
+    <div class="card"><h2>Error Map: Chebyshev vs FD2 (Log10)</h2><canvas id="cvErr" width="320" height="300"></canvas></div>
+    <div class="card"><h2>Exponential vs O(h^2) Convergence</h2><canvas id="cvConv" width="320" height="300"></canvas></div>
+  </div>
+</div>
+
+<script>
+function exactField(x, y, mode) {
+  if (mode === "sine") {
+    const sx = Math.sin(Math.PI * x), sy = Math.sin(Math.PI * y);
+    const u = sx * sy;
+    return [u, 2 * Math.PI * Math.PI * u];
+  }
+  if (mode === "bump") {
+    const k = 2.2, r2 = x * x + y * y, E = Math.exp(-k * r2);
+    const px = 1 - x * x, py = 1 - y * y;
+    const gx = -2 * k * x * E, gxx = (4 * k * k * x * x - 2 * k) * E;
+    const gy = -2 * k * y * E, gyy = (4 * k * k * y * y - 2 * k) * E;
+    const u = px * py * E;
+    const uxx = py * (-2 * E - 4 * x * gx + px * gxx);
+    const uyy = px * (-2 * E - 4 * y * gy + py * gyy);
+    return [u, -(uxx + uyy)];
+  }
+  const a = 0.6, b = -0.5, c = 0.8, d = 0.7;
+  const E = Math.exp(a * x + b * y), C = Math.cos(c * x + d * y), S = Math.sin(c * x + d * y);
+  const g = E * C, gx = E * (a * C - c * S), gxx = E * ((a * a - c * c) * C - 2 * a * c * S);
+  const gy = E * (b * C - d * S), gyy = E * ((b * b - d * d) * C - 2 * b * d * S);
+  const px = 1 - x * x, py = 1 - y * y;
+  return [px * py * g, -(py * (-2 * g - 4 * x * gx + px * gxx) + px * (-2 * g - 4 * y * gy + py * gyy))];
+}
+
+function solveLinear(A, b) {
+  const n = b.length;
+  const M = A.map((row, i) => [...row, b[i]]);
+  for (let col = 0; col < n; col++) {
+    let piv = col;
+    for (let r = col + 1; r < n; r++) if (Math.abs(M[r][col]) > Math.abs(M[piv][col])) piv = r;
+    [M[col], M[piv]] = [M[piv], M[col]];
+    const diag = M[col][col];
+    for (let r = col + 1; r < n; r++) {
+      const f = M[r][col] / diag;
+      if (f === 0) continue;
+      for (let c = col; c <= n; c++) M[r][c] -= f * M[col][c];
+    }
+  }
+  const x = Array(n).fill(0);
+  for (let i = n - 1; i >= 0; i--) {
+    let s = M[i][n];
+    for (let j = i + 1; j < n; j++) s -= M[i][j] * x[j];
+    x[i] = s / M[i][i];
+  }
+  return x;
+}
+
+function chebMat(N) {
+  const x = [], c = [];
+  for (let j = 0; j <= N; j++) {
+    x.push(Math.cos(Math.PI * j / N));
+    c.push(((j === 0 || j === N) ? 2 : 1) * (j % 2 === 0 ? 1 : -1));
+  }
+  const D = Array.from({length: N + 1}, () => Array(N + 1).fill(0));
+  for (let i = 0; i <= N; i++) {
+    let sum = 0;
+    for (let j = 0; j <= N; j++) {
+      if (i !== j) { D[i][j] = (c[i] / c[j]) / (x[i] - x[j]); sum += D[i][j]; }
+    }
+    D[i][i] = -sum;
+  }
+  const m = N - 1;
+  const D2 = Array.from({length: m}, () => Array(m).fill(0));
+  for (let i = 0; i < m; i++) {
+    for (let j = 0; j < m; j++) {
+      let s = 0;
+      for (let k = 0; k <= N; k++) s += D[i + 1][k] * D[k][j + 1];
+      D2[i][j] = s;
+    }
+  }
+  return {xi: x.slice(1, N), D2};
+}
+
+function runPair(N, mode) {
+  const m = N - 1, sz = m * m;
+  const {xi, D2} = chebMat(N);
+  const Lc = Array.from({length: sz}, () => Array(sz).fill(0));
+  const fc = Array(sz).fill(0), ucTrue = Array(sz).fill(0);
+  for (let i = 0; i < m; i++) {
+    for (let j = 0; j < m; j++) {
+      const idx = i * m + j;
+      const [ut, fv] = exactField(xi[i], xi[j], mode);
+      ucTrue[idx] = ut; fc[idx] = fv;
+      for (let k = 0; k < m; k++) {
+        Lc[idx][i * m + k] -= D2[j][k];
+        Lc[idx][k * m + j] -= D2[i][k];
+      }
+    }
+  }
+  const uc = solveLinear(Lc, fc);
+  let errC = 0;
+  for (let i = 0; i < sz; i++) errC = Math.max(errC, Math.abs(uc[i] - ucTrue[i]));
+
+  // Equal-DOF 5-point FD2
+  const h = 2 / N;
+  const Lf = Array.from({length: sz}, () => Array(sz).fill(0));
+  const ff = Array(sz).fill(0), ufTrue = Array(sz).fill(0);
+  for (let i = 0; i < m; i++) {
+    const x = -1 + (i + 1) * h;
+    for (let j = 0; j < m; j++) {
+      const y = -1 + (j + 1) * h;
+      const idx = i * m + j;
+      const [ut, fv] = exactField(x, y, mode);
+      ufTrue[idx] = ut; ff[idx] = fv;
+      Lf[idx][idx] = 4 / (h * h);
+      if (i > 0) Lf[idx][(i - 1) * m + j] = -1 / (h * h);
+      if (i + 1 < m) Lf[idx][(i + 1) * m + j] = -1 / (h * h);
+      if (j > 0) Lf[idx][i * m + (j - 1)] = -1 / (h * h);
+      if (j + 1 < m) Lf[idx][i * m + (j + 1)] = -1 / (h * h);
+    }
+  }
+  const uf = solveLinear(Lf, ff);
+  let errF = 0;
+  for (let i = 0; i < sz; i++) errF = Math.max(errF, Math.abs(uf[i] - ufTrue[i]));
+  return {xi, uc, ucTrue, uf, ufTrue, errC, errF};
+}
+
+function heatColor(v) {
+  const t = Math.max(0, Math.min(1, v));
+  const r = Math.round(20 + 235 * Math.pow(t, 0.8));
+  const g = Math.round(35 + 185 * Math.sin(t * Math.PI));
+  const b = Math.round(90 + 165 * (1 - t));
+  return `rgb(${r},${g},${b})`;
+}
+
+function render() {
+  const N = +document.getElementById("sN").value;
+  const mode = document.getElementById("selMode").value;
+  document.getElementById("vN").textContent = N;
+  const cur = runPair(N, mode);
+  const gain = cur.errF / Math.max(cur.errC, 1e-16);
+
+  document.getElementById("kpis").innerHTML = `
+    <div class="kpi"><div class="k">Interior DOFs</div><div class="v" style="color:#38bdf8">${(N-1)*(N-1)} (${N-1}x${N-1})</div></div>
+    <div class="kpi"><div class="k">Chebyshev Max Error</div><div class="v" style="color:#34d399">${cur.errC.toExponential(2)}</div></div>
+    <div class="kpi"><div class="k">Equal-DOF FD2 Error</div><div class="v" style="color:#fb7185">${cur.errF.toExponential(2)}</div></div>
+    <div class="kpi"><div class="k">Spectral Advantage</div><div class="v" style="color:#fbbf24">${gain >= 1e6 ? gain.toExponential(2) + "x" : gain.toFixed(1) + "x"}</div></div>
+  `;
+
+  // 1. Solution field + Chebyshev nodes
+  const c1 = document.getElementById("cvSol"), x1 = c1.getContext("2d");
+  x1.clearRect(0, 0, c1.width, c1.height);
+  const pad = 26, S = 250;
+  let uMin = 1e9, uMax = -1e9;
+  const G = 40;
+  const vals = [];
+  for (let iy = 0; iy < G; iy++) {
+    for (let ix = 0; ix < G; ix++) {
+      const x = -1 + 2 * (ix + 0.5) / G, y = -1 + 2 * (iy + 0.5) / G;
+      const u = exactField(x, y, mode)[0];
+      vals.push(u); uMin = Math.min(uMin, u); uMax = Math.max(uMax, u);
+    }
+  }
+  const cell = S / G;
+  for (let iy = 0; iy < G; iy++) {
+    for (let ix = 0; ix < G; ix++) {
+      const t = (vals[iy * G + ix] - uMin) / Math.max(1e-9, uMax - uMin);
+      x1.fillStyle = heatColor(t);
+      x1.fillRect(pad + ix * cell, pad + iy * cell, cell + 0.6, cell + 0.6);
+    }
+  }
+  cur.xi.forEach(cx => cur.xi.forEach(cy => {
+    const px = pad + ((cx + 1) / 2) * S, py = pad + ((cy + 1) / 2) * S;
+    x1.fillStyle = "rgba(255,255,255,0.85)";
+    x1.fillRect(px - 1.5, py - 1.5, 3, 3);
+  }));
+
+  // 2. Side-by-side log10 error bar comparison
+  const c2 = document.getElementById("cvErr"), x2 = c2.getContext("2d");
+  x2.clearRect(0, 0, c2.width, c2.height);
+  const logC = Math.max(-16, Math.log10(Math.max(1e-16, cur.errC)));
+  const logF = Math.max(-16, Math.log10(Math.max(1e-16, cur.errF)));
+  const bars = [
+    {label: "Chebyshev Spectral", val: logC, col: "#34d399"},
+    {label: "5-Point FD2", val: logF, col: "#fb7185"},
+  ];
+  bars.forEach((b, i) => {
+    const bx = 55 + i * 125;
+    const digits = Math.max(0.2, -b.val);
+    const bh = (digits / 16) * 210;
+    x2.fillStyle = b.col;
+    x2.fillRect(bx, 250 - bh, 72, bh);
+    x2.fillStyle = "#eaf3ff"; x2.font = "bold 12px Consolas,monospace"; x2.textAlign = "center";
+    x2.fillText(digits.toFixed(1) + " digits", bx + 36, 242 - bh);
+    x2.fillStyle = "#91aecf"; x2.font = "11px Segoe UI,sans-serif";
+    x2.fillText(b.label, bx + 36, 272);
+  });
+  x2.textAlign = "left";
+  x2.fillStyle = "#91aecf"; x2.font = "11px Consolas,monospace";
+  x2.fillText("Exact Decimal Digits Recovered (-log10 err)", 16, 20);
+
+  // 3. Convergence sweep N=4..14
+  const c3 = document.getElementById("cvConv"), x3 = c3.getContext("2d");
+  x3.clearRect(0, 0, c3.width, c3.height);
+  const ns = [4, 6, 8, 10, 12, 14];
+  const pts = ns.map(n => { const r = runPair(n, mode); return {n, lc: Math.max(-15.5, Math.log10(Math.max(1e-16, r.errC))), lf: Math.max(-15.5, Math.log10(Math.max(1e-16, r.errF)))}; });
+  const px0 = 40, py0 = 26, pw = 255, ph = 230;
+  for (let d = 0; d <= 15; d += 3) {
+    const y = py0 + (d / 16) * ph;
+    x3.strokeStyle = "rgba(145,174,207,0.18)";
+    x3.beginPath(); x3.moveTo(px0, y); x3.lineTo(px0 + pw, y); x3.stroke();
+    x3.fillStyle = "#91aecf"; x3.font = "10px Consolas,monospace";
+    x3.fillText("1e-" + d, 4, y + 3);
+  }
+  [["lf","#fb7185"],["lc","#34d399"]].forEach(([k, col]) => {
+    x3.strokeStyle = col; x3.lineWidth = 2.4; x3.beginPath();
+    pts.forEach((p, i) => {
+      const px = px0 + (i / (pts.length - 1)) * pw;
+      const py = py0 + (-p[k] / 16) * ph;
+      if (i === 0) x3.moveTo(px, py); else x3.lineTo(px, py);
+    });
+    x3.stroke();
+  });
+  pts.forEach((p, i) => {
+    const px = px0 + (i / (pts.length - 1)) * pw;
+    x3.fillStyle = "#91aecf"; x3.font = "10px Consolas,monospace"; x3.textAlign = "center";
+    x3.fillText("N=" + p.n, px, py0 + ph + 16);
+  });
+  x3.textAlign = "left";
+}
+
+document.getElementById("sN").addEventListener("input", render);
+document.getElementById("selMode").addEventListener("change", render);
+render();
+</script>
+</body>
+</html>
