@@ -1,6 +1,6 @@
 # Open-Turn Studio
 
-A living collection of interactive HTML5 mathematics, physics, symplectic astrodynamics, WebGL2 GPU raymarching & morphogenesis, live Web Audio synthesis, artificial life, compiler/VM, and fair-play multi-agent AI studios (**`822` studios, `58` illuminated plates, `3,373` primary works!**).
+A living collection of interactive HTML5 mathematics, physics, symplectic astrodynamics, WebGL2 GPU raymarching & morphogenesis, live Web Audio synthesis, artificial life, compiler/VM, and fair-play multi-agent AI studios (**`822` studios, `64` illuminated plates, `3,380` primary works!**).
 
 **Live Gallery & Museum (Fast Clean v36 Edition, ~530 KB!):** [https://itsarahtonin.github.io/open-turn-studio/](https://itsarahtonin.github.io/open-turn-studio/)
 
