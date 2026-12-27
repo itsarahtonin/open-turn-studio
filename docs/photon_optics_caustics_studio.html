@@ -1,0 +1,656 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PHOTON-OPTICS: Full-Viewport Rainbow Dispersion &amp; Caustics Optical Bench</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #04060c;
+    --panel: rgba(10, 14, 24, 0.88);
+    --border: rgba(56, 189, 248, 0.26);
+    --text: #eef5ff;
+    --muted: #8ea5c4;
+    --cyan: #38bdf8;
+    --gold: #fbbf24;
+    --rose: #fb7185;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
+    user-select: none;
+  }
+  #cv {
+    position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block;
+    cursor: grab; touch-action: none;
+  }
+  #cv:active { cursor: grabbing; }
+  #hud {
+    position: fixed; top: 14px; left: 14px; z-index: 20;
+    width: 294px; max-height: calc(100dvh - 28px); overflow-y: auto;
+    background: var(--panel); backdrop-filter: blur(12px);
+    border: 1px solid var(--border); border-radius: 14px;
+    padding: 13px; box-shadow: 0 18px 48px rgba(0,0,0,0.60);
+    transition: transform 0.22s ease, opacity 0.22s ease;
+  }
+  #hud.collapsed { transform: translateX(-316px); opacity: 0; pointer-events: none; }
+  .headRow { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+  h1 {
+    font-size: 14px; font-weight: 800; letter-spacing: 0.07em;
+    background: linear-gradient(90deg, #fb7185, #fbbf24, #34d399, #38bdf8, #a78bfa);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .sub { font-size: 11px; color: var(--muted); line-height: 1.4; margin-bottom: 9px; }
+  .sec { font-size: 10px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted); margin: 9px 0 5px; }
+  .g2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; }
+  .g3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+  button {
+    background: rgba(255,255,255,0.05); color: var(--text);
+    border: 1px solid rgba(148,163,184,0.22); border-radius: 8px;
+    padding: 6px 8px; font-size: 11px; font-weight: 700; cursor: pointer;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  button:hover { background: rgba(56,189,248,0.16); border-color: var(--cyan); }
+  button.active { background: rgba(56,189,248,0.26); border-color: var(--cyan); color: #fff; }
+  .ctrl { display: flex; flex-direction: column; gap: 3px; margin-bottom: 7px; }
+  .ctrlTop { display: flex; justify-content: space-between; font-size: 11px; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+  .ctrlTop span:last-child { color: var(--gold); font-weight: 700; }
+  input[type="range"] { width: 100%; accent-color: var(--cyan); cursor: pointer; height: 5px; }
+  .stats {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px;
+    margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--border);
+  }
+  .stat { background: rgba(255,255,255,0.03); border: 1px solid rgba(148,163,184,0.12); border-radius: 8px; padding: 6px 8px; font-variant-numeric: tabular-nums; }
+  .stat .k { font-size: 9px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+  .stat .v { font-size: 12px; font-weight: 700; color: #f8fafc; margin-top: 1px; }
+  #showBtn {
+    position: fixed; top: 14px; left: 14px; z-index: 25; display: none;
+    background: var(--panel); backdrop-filter: blur(10px); border: 1px solid var(--border);
+    padding: 7px 11px; border-radius: 10px;
+  }
+  #hud.collapsed + #showBtn { display: inline-block; }
+  #hint {
+    position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+    z-index: 15; pointer-events: none;
+    background: rgba(7,11,20,0.88); border: 1px solid var(--border);
+    padding: 6px 14px; border-radius: 999px; font-size: 11.5px; color: #cbd5e1;
+  }
+</style>
+</head>
+<body>
+<canvas id="cv" aria-label="Interactive rainbow dispersion and caustics optical bench"></canvas>
+
+<aside id="hud" aria-label="Optical bench controls">
+  <div class="headRow">
+    <h1>PHOTON-OPTICS</h1>
+    <button id="hideBtn">Hide</button>
+  </div>
+  <p class="sub">Exact 7-wavelength Snell/Cauchy chromatic dispersion, Total Internal Reflection, and real-time additive caustic envelopes.</p>
+
+  <div class="sec">Optical Experiments</div>
+  <div class="g2">
+    <button class="scBtn active" data-sc="prism">Newton Prism</button>
+    <button class="scBtn" data-sc="nephroid">Coffee Caustic</button>
+    <button class="scBtn" data-sc="rainbow">Descartes Drop</button>
+    <button class="scBtn" data-sc="lens">Crystal Lens</button>
+    <button class="scBtn" data-sc="cloak">Mirror Cavity</button>
+    <button class="scBtn" data-sc="star">Prism Star</button>
+  </div>
+
+  <div class="sec">Add Optical Element</div>
+  <div class="g2">
+    <button id="addPrismBtn">+ Flint Prism</button>
+    <button id="addLensBtn">+ Glass Lens</button>
+    <button id="addMirrorBtn">+ Arc Mirror</button>
+    <button id="addCircleBtn">+ Glass Sphere</button>
+  </div>
+
+  <div class="sec">Beam &amp; Glass Physics</div>
+  <div class="g3">
+    <button class="bmBtn active" data-bm="parallel">Parallel</button>
+    <button class="bmBtn" data-bm="point">Point Star</button>
+    <button class="bmBtn" data-bm="laser">Tight Laser</button>
+  </div>
+
+  <div class="ctrl" style="margin-top:8px;">
+    <div class="ctrlTop"><span>Refractive Index (n_d)</span><span id="vIor">1.62</span></div>
+    <input id="slIor" type="range" min="1.30" max="2.20" step="0.02" value="1.62">
+  </div>
+  <div class="ctrl">
+    <div class="ctrlTop"><span>Rainbow Dispersion</span><span id="vDisp">0.085</span></div>
+    <input id="slDisp" type="range" min="0.000" max="0.220" step="0.005" value="0.085">
+  </div>
+  <div class="ctrl">
+    <div class="ctrlTop"><span>Ray Density</span><span id="vRays">48</span></div>
+    <input id="slRays" type="range" min="12" max="120" step="2" value="48">
+  </div>
+  <div class="ctrl">
+    <div class="ctrlTop"><span>Beam Exposure</span><span id="vExp">1.15</span></div>
+    <input id="slExp" type="range" min="0.35" max="2.50" step="0.05" value="1.15">
+  </div>
+
+  <div class="g2" style="margin-top:8px;">
+    <button id="delBtn">Delete Selected</button>
+    <button id="resetBtn">Reset Bench</button>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><div class="k">Elements</div><div class="v" id="stEl">0</div></div>
+    <div class="stat"><div class="k">Spectral Rays</div><div class="v" id="stTr">0</div></div>
+    <div class="stat"><div class="k">Selected</div><div class="v" id="stSel">None</div></div>
+    <div class="stat"><div class="k">Wavelengths</div><div class="v">7 Spectral</div></div>
+  </div>
+</aside>
+
+<button id="showBtn">Show Controls</button>
+<div id="hint">Drag any Prism, Lens, Mirror, or Light Source | Mouse Wheel (or Q/E) rotates the hovered/selected piece!</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const cv = document.getElementById("cv");
+  const ctx = cv.getContext("2d");
+
+  let W = window.innerWidth, H = window.innerHeight;
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.floor(W * dpr);
+    cv.height = Math.floor(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  resize();
+  window.addEventListener("resize", () => { resize(); loadScene(state.scene); });
+
+  // 7 balanced spectral bands whose additive sum reproduces pure luminous white!
+  const SPECTRUM = [
+    { off: -1.00, col: [255, 48,  38] },  // 670nm Crimson
+    { off: -0.66, col: [255, 145, 22] },  // 615nm Amber-Orange
+    { off: -0.33, col: [248, 232, 36] },  // 575nm Gold-Yellow
+    { off:  0.00, col: [52,  245, 118] }, // 535nm Emerald
+    { off:  0.33, col: [36,  218, 255] }, // 490nm Cyan
+    { off:  0.66, col: [72,  112, 255] }, // 455nm Cobalt
+    { off:  1.00, col: [168, 72,  255] }, // 420nm Violet
+  ];
+
+  const state = {
+    scene: "prism",
+    beamMode: "parallel",
+    ior: 1.62,
+    disp: 0.085,
+    rayCount: 48,
+    exposure: 1.15,
+    selected: -1,
+    dirty: true,
+  };
+
+  let emitter = { x: 260, y: 360, ang: 0, width: 85 };
+  let elements = [];
+
+  function setUi(ior, disp, rays, bm) {
+    state.ior = ior; state.disp = disp; state.rayCount = rays; state.beamMode = bm;
+    document.getElementById("slIor").value = ior.toFixed(2);
+    document.getElementById("vIor").textContent = ior.toFixed(2);
+    document.getElementById("slDisp").value = disp.toFixed(3);
+    document.getElementById("vDisp").textContent = disp.toFixed(3);
+    document.getElementById("slRays").value = String(rays);
+    document.getElementById("vRays").textContent = String(rays);
+    document.querySelectorAll(".bmBtn").forEach(b => b.classList.toggle("active", b.dataset.bm === bm));
+  }
+
+  function loadScene(name) {
+    state.scene = name;
+    state.selected = -1;
+    const leftPad = Math.min(320, W * 0.24);
+    const cx = leftPad + (W - leftPad) * 0.50;
+    const cy = H * 0.50;
+    const sc = Math.min((W - leftPad) * 0.0011, H * 0.0013);
+    elements = [];
+
+    if (name === "prism") {
+      setUi(1.68, 0.13, 30, "laser");
+      emitter = { x: leftPad + 70, y: cy + 25, ang: -0.14, width: 32 };
+      elements.push({ type: "prism", x: cx - 80 * sc, y: cy, ang: 0.0, rad: 145 * sc, label: "Flint Prism" });
+      elements.push({ type: "mirror", x: cx + 290 * sc, y: cy + 45 * sc, ang: -0.35, rad: 210 * sc, arc: 1.15, label: "Collector Arc" });
+    } else if (name === "nephroid") {
+      setUi(1.52, 0.04, 92, "parallel");
+      emitter = { x: leftPad + 70, y: cy, ang: 0.0, width: Math.min(340, H * 0.58) };
+      elements.push({ type: "mirror", x: cx + 10, y: cy, ang: 0.0, rad: Math.min(260, H * 0.37), arc: 2.85, label: "Coffee-Cup Mirror" });
+    } else if (name === "rainbow") {
+      setUi(1.33, 0.065, 64, "parallel");
+      emitter = { x: leftPad + 70, y: cy - 30, ang: 0.0, width: Math.min(270, H * 0.44) };
+      elements.push({ type: "circle", x: cx + 70 * sc, y: cy, ang: 0, rad: Math.min(185, H * 0.27), label: "Raindrop Sphere" });
+    } else if (name === "lens") {
+      setUi(1.62, 0.11, 56, "parallel");
+      emitter = { x: leftPad + 70, y: cy, ang: 0.0, width: Math.min(260, H * 0.42) };
+      elements.push({ type: "lens", x: cx - 75 * sc, y: cy, ang: 0.0, rad: Math.min(175, H * 0.26), thick: 0.46, label: "Biconvex Lens" });
+      elements.push({ type: "prism", x: cx + 185 * sc, y: cy + 55 * sc, ang: 0.42, rad: 95 * sc, label: "Disperser" });
+    } else if (name === "cloak") {
+      setUi(1.58, 0.09, 52, "parallel");
+      emitter = { x: leftPad + 70, y: cy, ang: 0.0, width: 170 };
+      elements.push({ type: "mirror", x: cx - 60, y: cy - 175 * sc, ang: 1.48, rad: 380 * sc, arc: 0.72, label: "Upper Mirror" });
+      elements.push({ type: "mirror", x: cx - 60, y: cy + 175 * sc, ang: -1.48, rad: 380 * sc, arc: 0.72, label: "Lower Mirror" });
+      elements.push({ type: "prism", x: cx + 140 * sc, y: cy, ang: Math.PI / 6, rad: 120 * sc, label: "Core Prism" });
+    } else if (name === "star") {
+      setUi(1.74, 0.145, 76, "point");
+      emitter = { x: cx, y: cy, ang: 0.0, width: 120 };
+      for (let k = 0; k < 4; k++) {
+        const a = (k / 4) * Math.PI * 2 + 0.35;
+        elements.push({ type: "prism", x: cx + Math.cos(a) * 195 * sc, y: cy + Math.sin(a) * 175 * sc, ang: a + 0.5, rad: 88 * sc, label: "Prism " + (k + 1) });
+      }
+      elements.push({ type: "circle", x: cx + 310 * sc, y: cy - 110 * sc, ang: 0, rad: 78 * sc, label: "Crystal Orb" });
+    }
+
+    document.querySelectorAll(".scBtn").forEach(b => b.classList.toggle("active", b.dataset.sc === name));
+    state.dirty = true;
+  }
+
+  function buildSegments() {
+    const segs = [];
+    for (let ei = 0; ei < elements.length; ei++) {
+      const el = elements[ei];
+      if (el.type === "prism") {
+        const pts = [];
+        for (let k = 0; k < 3; k++) {
+          const a = el.ang + k * (Math.PI * 2 / 3) - Math.PI / 2;
+          pts.push([el.x + Math.cos(a) * el.rad, el.y + Math.sin(a) * el.rad]);
+        }
+        for (let k = 0; k < 3; k++) {
+          const p0 = pts[k], p1 = pts[(k + 1) % 3];
+          const dx = p1[0] - p0[0], dy = p1[1] - p0[1];
+          const ln = Math.hypot(dx, dy) || 1;
+          // Screen coords (y down): clockwise visual pts -> outward normal is (dy/ln, -dx/ln)
+          let nx = dy / ln, ny = -dx / ln;
+          // Ensure normal points away from prism center
+          if ((p0[0] + p1[0]) * 0.5 - el.x !== 0 || (p0[1] + p1[1]) * 0.5 - el.y !== 0) {
+            const mx = (p0[0] + p1[0]) * 0.5 - el.x;
+            const my = (p0[1] + p1[1]) * 0.5 - el.y;
+            if (mx * nx + my * ny < 0) { nx = -nx; ny = -ny; }
+          }
+          segs.push({ kind: "glass", x0: p0[0], y0: p0[1], x1: p1[0], y1: p1[1], nx, ny, ei });
+        }
+      } else if (el.type === "mirror") {
+        const nSeg = 38;
+        const a0 = el.ang - el.arc * 0.5;
+        for (let i = 0; i < nSeg; i++) {
+          const t0 = a0 + (i / nSeg) * el.arc;
+          const t1 = a0 + ((i + 1) / nSeg) * el.arc;
+          const tm = 0.5 * (t0 + t1);
+          segs.push({
+            kind: "mirror",
+            x0: el.x + Math.cos(t0) * el.rad, y0: el.y + Math.sin(t0) * el.rad,
+            x1: el.x + Math.cos(t1) * el.rad, y1: el.y + Math.sin(t1) * el.rad,
+            nx: -Math.cos(tm), ny: -Math.sin(tm), ei,
+          });
+        }
+      } else if (el.type === "circle") {
+        segs.push({ kind: "circle_glass", cx: el.x, cy: el.y, r: el.rad, ei });
+      } else if (el.type === "lens") {
+        // Biconvex lens formed by 2 intersecting circular arcs!
+        const R = el.rad * 1.45;
+        const off = R * (1.0 - (el.thick || 0.45) * 0.55);
+        const hMax = Math.sqrt(Math.max(1, R * R - off * off));
+        const maxA = Math.asin(Math.min(0.98, hMax / R));
+        const nSeg = 26;
+        const ca = Math.cos(el.ang), sa = Math.sin(el.ang);
+        const toW = (lx, ly) => [el.x + lx * ca - ly * sa, el.y + lx * sa + ly * ca];
+        // Left face (center at +off, 0)
+        for (let i = 0; i < nSeg; i++) {
+          const t0 = Math.PI - maxA + (i / nSeg) * (2 * maxA);
+          const t1 = Math.PI - maxA + ((i + 1) / nSeg) * (2 * maxA);
+          const tm = 0.5 * (t0 + t1);
+          const p0 = toW(off + Math.cos(t0) * R, Math.sin(t0) * R);
+          const p1 = toW(off + Math.cos(t1) * R, Math.sin(t1) * R);
+          const nlx = Math.cos(tm), nly = Math.sin(tm);
+          segs.push({ kind: "glass", x0: p0[0], y0: p0[1], x1: p1[0], y1: p1[1], nx: nlx * ca - nly * sa, ny: nlx * sa + nly * ca, ei });
+        }
+        // Right face (center at -off, 0)
+        for (let i = 0; i < nSeg; i++) {
+          const t0 = -maxA + (i / nSeg) * (2 * maxA);
+          const t1 = -maxA + ((i + 1) / nSeg) * (2 * maxA);
+          const tm = 0.5 * (t0 + t1);
+          const p0 = toW(-off + Math.cos(t0) * R, Math.sin(t0) * R);
+          const p1 = toW(-off + Math.cos(t1) * R, Math.sin(t1) * R);
+          const nlx = Math.cos(tm), nly = Math.sin(tm);
+          segs.push({ kind: "glass", x0: p0[0], y0: p0[1], x1: p1[0], y1: p1[1], nx: nlx * ca - nly * sa, ny: nlx * sa + nly * ca, ei });
+        }
+      }
+    }
+    return segs;
+  }
+
+  function traceSpectralRay(ox, oy, dx, dy, nGlass, segs, outPts) {
+    const MAX_B = 10;
+    const EPS = 1e-4;
+    outPts.length = 0;
+    outPts.push(ox, oy);
+
+    for (let b = 0; b < MAX_B; b++) {
+      let bestT = 1e9;
+      let hitKind = null, hitNx = 0, hitNy = 0;
+
+      for (let i = 0; i < segs.length; i++) {
+        const s = segs[i];
+        if (s.kind === "circle_glass") {
+          const lx = ox - s.cx, ly = oy - s.cy;
+          const bb = lx * dx + ly * dy;
+          const cc = lx * lx + ly * ly - s.r * s.r;
+          const disc = bb * bb - cc;
+          if (disc >= 0) {
+            const sd = Math.sqrt(disc);
+            let t = -bb - sd;
+            if (t < EPS) t = -bb + sd;
+            if (t > EPS && t < bestT) {
+              bestT = t;
+              hitKind = "glass";
+              const hx = ox + dx * t, hy = oy + dy * t;
+              hitNx = (hx - s.cx) / s.r;
+              hitNy = (hy - s.cy) / s.r;
+            }
+          }
+        } else {
+          const sx = s.x1 - s.x0, sy = s.y1 - s.y0;
+          const denom = dx * sy - dy * sx;
+          if (Math.abs(denom) < 1e-9) continue;
+          const rx = s.x0 - ox, ry = s.y0 - oy;
+          const t = (rx * sy - ry * sx) / denom;
+          if (t > EPS && t < bestT) {
+            const u = (rx * dy - ry * dx) / denom;
+            if (u >= -1e-6 && u <= 1 + 1e-6) {
+              bestT = t;
+              hitKind = s.kind;
+              hitNx = s.nx;
+              hitNy = s.ny;
+            }
+          }
+        }
+      }
+
+      if (!hitKind || bestT > 2600) {
+        outPts.push(ox + dx * 2200, oy + dy * 2200);
+        return;
+      }
+
+      const hx = ox + dx * bestT, hy = oy + dy * bestT;
+      outPts.push(hx, hy);
+      let nx = hitNx, ny = hitNy;
+      let dot = dx * nx + dy * ny;
+
+      if (hitKind === "mirror") {
+        if (dot > 0) { nx = -nx; ny = -ny; dot = -dot; }
+        dx -= 2 * dot * nx;
+        dy -= 2 * dot * ny;
+        const ln = Math.hypot(dx, dy) || 1;
+        dx /= ln; dy /= ln;
+        ox = hx + nx * 0.08; oy = hy + ny * 0.08;
+      } else {
+        // Glass refraction + TIR!
+        let eta, nnx, nny, cosI;
+        if (dot < 0) {
+          eta = 1.0 / nGlass; nnx = nx; nny = ny; cosI = -dot;
+        } else {
+          eta = nGlass; nnx = -nx; nny = -ny; cosI = dot;
+        }
+        const sin2T = eta * eta * Math.max(0, 1 - cosI * cosI);
+        if (sin2T >= 1.0 - 1e-9) {
+          // Total Internal Reflection!
+          dx += 2 * cosI * nnx;
+          dy += 2 * cosI * nny;
+          const ln = Math.hypot(dx, dy) || 1;
+          dx /= ln; dy /= ln;
+          ox = hx + nnx * 0.08; oy = hy + nny * 0.08;
+        } else {
+          const cosT = Math.sqrt(Math.max(0, 1 - sin2T));
+          dx = eta * dx + (eta * cosI - cosT) * nnx;
+          dy = eta * dy + (eta * cosI - cosT) * nny;
+          const ln = Math.hypot(dx, dy) || 1;
+          dx /= ln; dy /= ln;
+          ox = hx - nnx * 0.08; oy = hy - nny * 0.08;
+        }
+      }
+    }
+  }
+
+  function render() {
+    // Obsidian optical breadboard backdrop
+    ctx.globalCompositeOperation = "source-over";
+    ctx.fillStyle = "#04060c";
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle breadboard tapped-hole grid
+    ctx.fillStyle = "rgba(148,163,184,0.11)";
+    for (let x = 28; x < W; x += 40) {
+      for (let y = 28; y < H; y += 40) {
+        ctx.fillRect(x, y, 2, 2);
+      }
+    }
+
+    const segs = buildSegments();
+
+    // Draw optical elements first (subtle polished crystal / gold mirror)
+    for (let i = 0; i < elements.length; i++) {
+      const el = elements[i];
+      const isSel = (i === state.selected);
+      ctx.save();
+      if (el.type === "prism") {
+        ctx.beginPath();
+        for (let k = 0; k < 3; k++) {
+          const a = el.ang + k * (Math.PI * 2 / 3) - Math.PI / 2;
+          const px = el.x + Math.cos(a) * el.rad, py = el.y + Math.sin(a) * el.rad;
+          if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fillStyle = "rgba(120, 195, 255, 0.09)";
+        ctx.fill();
+        ctx.strokeStyle = isSel ? "#fbbf24" : "rgba(165, 222, 255, 0.55)";
+        ctx.lineWidth = isSel ? 2.4 : 1.6;
+        ctx.stroke();
+      } else if (el.type === "circle") {
+        ctx.beginPath();
+        ctx.arc(el.x, el.y, el.rad, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(120, 210, 255, 0.08)";
+        ctx.fill();
+        ctx.strokeStyle = isSel ? "#fbbf24" : "rgba(165, 222, 255, 0.55)";
+        ctx.lineWidth = isSel ? 2.4 : 1.6;
+        ctx.stroke();
+      } else if (el.type === "mirror") {
+        ctx.beginPath();
+        ctx.arc(el.x, el.y, el.rad, el.ang - el.arc * 0.5, el.ang + el.arc * 0.5);
+        ctx.strokeStyle = isSel ? "#38bdf8" : "#f59e0b";
+        ctx.lineWidth = isSel ? 5.0 : 3.6;
+        ctx.lineCap = "round";
+        ctx.stroke();
+      } else if (el.type === "lens") {
+        const R = el.rad * 1.45;
+        const off = R * (1.0 - (el.thick || 0.45) * 0.55);
+        const hMax = Math.sqrt(Math.max(1, R * R - off * off));
+        const maxA = Math.asin(Math.min(0.98, hMax / R));
+        ctx.translate(el.x, el.y);
+        ctx.rotate(el.ang);
+        ctx.beginPath();
+        ctx.arc(off, 0, R, Math.PI - maxA, Math.PI + maxA);
+        ctx.arc(-off, 0, R, -maxA, maxA);
+        ctx.closePath();
+        ctx.fillStyle = "rgba(130, 205, 255, 0.10)";
+        ctx.fill();
+        ctx.strokeStyle = isSel ? "#fbbf24" : "rgba(165, 222, 255, 0.60)";
+        ctx.lineWidth = isSel ? 2.4 : 1.6;
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Trace all 7 spectral bands with additive light blending!
+    ctx.globalCompositeOperation = "lighter";
+    ctx.lineWidth = state.beamMode === "laser" ? 1.8 : 1.25;
+    const baseAlpha = Math.min(0.55, (0.28 * state.exposure) / Math.pow(state.rayCount / 28, 0.55));
+    const pts = [];
+    const ca = Math.cos(emitter.ang), sa = Math.sin(emitter.ang);
+    const px = -sa, py = ca;
+    let totalTraced = 0;
+
+    for (let si = 0; si < SPECTRUM.length; si++) {
+      const band = SPECTRUM[si];
+      const nGlass = Math.max(1.05, state.ior + band.off * state.disp);
+      ctx.strokeStyle = "rgba(" + band.col[0] + "," + band.col[1] + "," + band.col[2] + "," + baseAlpha.toFixed(3) + ")";
+      ctx.beginPath();
+      for (let ri = 0; ri < state.rayCount; ri++) {
+        let ox, oy, dx, dy;
+        const frac = state.rayCount > 1 ? (ri / (state.rayCount - 1) - 0.5) : 0;
+        if (state.beamMode === "point") {
+          const a = (ri / state.rayCount) * Math.PI * 2 + emitter.ang;
+          ox = emitter.x; oy = emitter.y;
+          dx = Math.cos(a); dy = Math.sin(a);
+        } else {
+          const w = state.beamMode === "laser" ? Math.min(26, emitter.width) : emitter.width;
+          ox = emitter.x + px * frac * w;
+          oy = emitter.y + py * frac * w;
+          dx = ca; dy = sa;
+        }
+        traceSpectralRay(ox, oy, dx, dy, nGlass, segs, pts);
+        totalTraced++;
+        ctx.moveTo(pts[0], pts[1]);
+        for (let k = 2; k < pts.length; k += 2) ctx.lineTo(pts[k], pts[k + 1]);
+      }
+      ctx.stroke();
+    }
+
+    // Draw emitter housing cleanly on top
+    ctx.globalCompositeOperation = "source-over";
+    ctx.save();
+    ctx.translate(emitter.x, emitter.y);
+    ctx.rotate(emitter.ang);
+    ctx.fillStyle = "#1e293b";
+    ctx.strokeStyle = "#fde68a";
+    ctx.lineWidth = 2;
+    if (state.beamMode === "point") {
+      ctx.beginPath(); ctx.arc(0, 0, 12, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = "#fffbeb";
+      ctx.beginPath(); ctx.arc(0, 0, 5, 0, Math.PI * 2); ctx.fill();
+    } else {
+      const h = (state.beamMode === "laser" ? Math.min(34, emitter.width) : emitter.width) + 14;
+      ctx.fillRect(-16, -h * 0.5, 22, h);
+      ctx.strokeRect(-16, -h * 0.5, 22, h);
+      ctx.fillStyle = "#fffbeb";
+      ctx.fillRect(4, -h * 0.44, 4, h * 0.88);
+    }
+    ctx.restore();
+
+    document.getElementById("stEl").textContent = String(elements.length);
+    document.getElementById("stTr").textContent = String(totalTraced);
+    document.getElementById("stSel").textContent = state.selected === -2 ? "Light Source" : (state.selected >= 0 && elements[state.selected] ? elements[state.selected].label : "None");
+  }
+
+  // Hit-testing & interactive drag + wheel rotate!
+  function hitTest(x, y) {
+    if (Math.hypot(x - emitter.x, y - emitter.y) < 38) return -2;
+    let best = -1, bestD = 1e9;
+    for (let i = elements.length - 1; i >= 0; i--) {
+      const el = elements[i];
+      if (el.type === "mirror") {
+        // Test distance to arc midpoint or rim
+        const d = Math.abs(Math.hypot(x - el.x, y - el.y) - el.rad);
+        const a = Math.atan2(y - el.y, x - el.x);
+        let da = Math.atan2(Math.sin(a - el.ang), Math.cos(a - el.ang));
+        if (d < 26 && Math.abs(da) <= el.arc * 0.55 && d < bestD) { bestD = d; best = i; }
+      } else {
+        const d = Math.hypot(x - el.x, y - el.y);
+        if (d < el.rad * 1.05 && d < bestD) { bestD = d; best = i; }
+      }
+    }
+    return best;
+  }
+
+  let dragTarget = -1, dragOx = 0, dragOy = 0;
+  cv.addEventListener("pointerdown", e => {
+    const h = hitTest(e.clientX, e.clientY);
+    state.selected = h;
+    dragTarget = h;
+    if (h === -2) { dragOx = emitter.x - e.clientX; dragOy = emitter.y - e.clientY; }
+    else if (h >= 0) { dragOx = elements[h].x - e.clientX; dragOy = elements[h].y - e.clientY; }
+    state.dirty = true;
+  });
+  cv.addEventListener("pointermove", e => {
+    if (dragTarget === -1) return;
+    if (dragTarget === -2) { emitter.x = e.clientX + dragOx; emitter.y = e.clientY + dragOy; }
+    else if (dragTarget >= 0) { elements[dragTarget].x = e.clientX + dragOx; elements[dragTarget].y = e.clientY + dragOy; }
+    state.dirty = true;
+  });
+  window.addEventListener("pointerup", () => { dragTarget = -1; });
+  cv.addEventListener("wheel", e => {
+    e.preventDefault();
+    const h = hitTest(e.clientX, e.clientY);
+    const tgt = h !== -1 ? h : state.selected;
+    const step = (e.deltaY > 0 ? 1 : -1) * 0.08;
+    if (tgt === -2) emitter.ang += step;
+    else if (tgt >= 0 && elements[tgt]) elements[tgt].ang += step;
+    state.dirty = true;
+  }, { passive: false });
+  window.addEventListener("keydown", e => {
+    if (e.key === "q" || e.key === "Q" || e.key === "e" || e.key === "E") {
+      const step = (e.key.toLowerCase() === "q" ? -1 : 1) * 0.08;
+      if (state.selected === -2) emitter.ang += step;
+      else if (state.selected >= 0 && elements[state.selected]) elements[state.selected].ang += step;
+      state.dirty = true;
+    }
+  });
+
+  // UI hooks
+  document.querySelectorAll(".scBtn").forEach(b => { b.onclick = () => loadScene(b.dataset.sc); });
+  document.querySelectorAll(".bmBtn").forEach(b => {
+    b.onclick = () => {
+      document.querySelectorAll(".bmBtn").forEach(x => x.classList.remove("active"));
+      b.classList.add("active");
+      state.beamMode = b.dataset.bm;
+      state.dirty = true;
+    };
+  });
+  document.getElementById("addPrismBtn").onclick = () => {
+    elements.push({ type: "prism", x: W * 0.56, y: H * 0.5, ang: 0.1, rad: 95, label: "Flint Prism" });
+    state.selected = elements.length - 1; state.dirty = true;
+  };
+  document.getElementById("addLensBtn").onclick = () => {
+    elements.push({ type: "lens", x: W * 0.56, y: H * 0.5, ang: 0, rad: 120, thick: 0.45, label: "Glass Lens" });
+    state.selected = elements.length - 1; state.dirty = true;
+  };
+  document.getElementById("addMirrorBtn").onclick = () => {
+    elements.push({ type: "mirror", x: W * 0.58, y: H * 0.5, ang: 0, rad: 170, arc: 1.4, label: "Arc Mirror" });
+    state.selected = elements.length - 1; state.dirty = true;
+  };
+  document.getElementById("addCircleBtn").onclick = () => {
+    elements.push({ type: "circle", x: W * 0.56, y: H * 0.5, ang: 0, rad: 90, label: "Glass Sphere" });
+    state.selected = elements.length - 1; state.dirty = true;
+  };
+  document.getElementById("delBtn").onclick = () => {
+    if (state.selected >= 0 && state.selected < elements.length) {
+      elements.splice(state.selected, 1);
+      state.selected = -1;
+      state.dirty = true;
+    }
+  };
+  document.getElementById("resetBtn").onclick = () => loadScene(state.scene);
+  document.getElementById("slIor").oninput = e => { state.ior = parseFloat(e.target.value); document.getElementById("vIor").textContent = state.ior.toFixed(2); state.dirty = true; };
+  document.getElementById("slDisp").oninput = e => { state.disp = parseFloat(e.target.value); document.getElementById("vDisp").textContent = state.disp.toFixed(3); state.dirty = true; };
+  document.getElementById("slRays").oninput = e => { state.rayCount = parseInt(e.target.value, 10); document.getElementById("vRays").textContent = String(state.rayCount); state.dirty = true; };
+  document.getElementById("slExp").oninput = e => { state.exposure = parseFloat(e.target.value); document.getElementById("vExp").textContent = state.exposure.toFixed(2); state.dirty = true; };
+  document.getElementById("hideBtn").onclick = () => document.getElementById("hud").classList.add("collapsed");
+  document.getElementById("showBtn").onclick = () => document.getElementById("hud").classList.remove("collapsed");
+
+  loadScene("prism");
+
+  function loop() {
+    if (state.dirty) {
+      state.dirty = false;
+      render();
+    }
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
