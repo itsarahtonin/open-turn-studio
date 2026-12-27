@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ASTRAL-ORBIT - Interactive 4th-Order Symplectic N-Body &amp; Gravity-Slingshot Sandbox</title>
+<style>
+  :root {
+    --bg: #040710;
+    --panel: #0b1222;
+    --border: rgba(251, 191, 36, 0.28);
+    --gold: #fbbf24;
+    --cyan: #38bdf8;
+    --mint: #34d399;
+    --pink: #fb7185;
+    --text: #eaf2ff;
+    --muted: #8ea5c4;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at 50% 0%, #101d38 0%, #040710 55%, #020308 100%);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    line-height: 1.45;
+  }
+  .wrap { max-width: 1280px; margin: 0 auto; padding: 14px 14px 36px; }
+  .top {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+    background: rgba(11,18,34,0.95); border: 1px solid var(--border); border-radius: 14px; padding: 12px 16px;
+  }
+  .top h1 { margin: 0; font-size: 20px; letter-spacing: 0.08em; color: var(--gold); }
+  .top .sub { font-size: 12px; color: var(--muted); }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; align-items: center; }
+  button {
+    background: #13203b; color: var(--text); border: 1px solid rgba(148,163,184,0.3);
+    border-radius: 8px; padding: 7px 11px; cursor: pointer; font-weight: 700; font-size: 12px;
+  }
+  button:hover { background: #1e335c; border-color: var(--cyan); }
+  button.active { background: linear-gradient(135deg, #d97706, #b45309); border-color: #fde68a; color: #fff8eb; }
+  button.burn { background: #1a2d24; border-color: rgba(52,211,153,0.45); color: #a7f3d0; }
+  button.burn:hover { background: #065f46; }
+  .grid { display: grid; grid-template-columns: 1fr 315px; gap: 14px; margin-top: 12px; align-items: start; }
+  @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+  .stage-box {
+    position: relative; border-radius: 14px; overflow: hidden;
+    border: 1px solid var(--border); background: #02040a;
+    box-shadow: 0 20px 55px rgba(0,0,0,0.6);
+  }
+  canvas { width: 100%; height: 610px; display: block; cursor: crosshair; }
+  .hud {
+    position: absolute; top: 10px; left: 10px; pointer-events: none;
+    background: rgba(4,7,16,0.75); border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 10px; padding: 7px 11px; font-size: 11.5px; color: #bae6fd;
+  }
+  .hint {
+    position: absolute; bottom: 10px; left: 10px; pointer-events: none;
+    background: rgba(4,7,16,0.72); border-radius: 8px; padding: 5px 10px;
+    font-size: 11px; color: var(--muted);
+  }
+  .side {
+    background: rgba(11,18,34,0.94); border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 14px; padding: 14px;
+  }
+  .side h2 { margin: 0 0 8px; font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cyan); }
+  .kv { display: flex; justify-content: space-between; font-size: 12px; padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,0.06); }
+  .burn-pad { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 8px 0 12px; }
+  .ctrl { margin-bottom: 10px; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-bottom: 3px; }
+  input[type=range] { width: 100%; accent-color: var(--gold); }
+  .info { font-size: 12px; color: #cbd5e1; background: rgba(4,7,16,0.75); border-radius: 9px; padding: 9px 10px; border: 1px solid rgba(255,255,255,0.08); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <h1>ASTRAL-ORBIT // SYMPLECTIC N-BODY &amp; GRAVITY-SLINGSHOT STUDIO</h1>
+      <div class="sub">4th-Order Yoshida Symplectic Physics | Click-and-Drag to Launch Probes or Planets | Live Delta-V Maneuver Thrusters | Rotating Frame Mode</div>
+    </div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+      <button id="btnPause">Pause</button>
+      <button id="btnReset">Reset World</button>
+      <button id="btnRot">Rotating Frame: OFF</button>
+      <button id="btnClearTr">Clear Trails</button>
+    </div>
+  </div>
+
+  <div class="bar" id="presetBar"></div>
+
+  <div class="grid">
+    <div class="stage-box">
+      <canvas id="cv" width="900" height="610"></canvas>
+      <div class="hud" id="hudBox">t = 0.00 yr | Energy dE/E0 = 0.00e+0</div>
+      <div class="hint">Click &amp; Drag anywhere to sling a new probe (live predicted trajectory ghost!) | Scroll to zoom</div>
+    </div>
+
+    <div class="side">
+      <h2>ACTIVE PROBE MANEUVER THRUSTERS</h2>
+      <div class="burn-pad">
+        <button class="burn" id="btnPro">+ Prograde</button>
+        <button class="burn" id="btnRet">- Retrograde</button>
+        <button class="burn" id="btnRadOut">Radial Out</button>
+        <button class="burn" id="btnRadIn">Radial In</button>
+      </div>
+      <div class="ctrl">
+        <label><span>Burn Impulse Size</span><strong id="vDv">350 m/s</strong></label>
+        <input id="slDv" type="range" min="50" max="2500" step="50" value="350">
+      </div>
+      <div class="ctrl">
+        <label><span>Time Warp</span><strong id="vWarp">1.0x</strong></label>
+        <input id="slWarp" type="range" min="1" max="80" value="16">
+      </div>
+      <div class="ctrl">
+        <label><span>Drag-Launch Mass</span><strong id="vLaunchMass">Probe (0)</strong></label>
+        <select id="selMass" style="width:100%;background:#13203b;color:var(--text);border:1px solid rgba(255,255,255,0.18);border-radius:6px;padding:5px;font-size:12px;">
+          <option value="0">Test Probe (m = 0)</option>
+          <option value="0.001">Jupiter Planet (0.001 M_sun)</option>
+          <option value="0.02">Brown Dwarf (0.02 M_sun)</option>
+          <option value="0.35">Companion Star (0.35 M_sun)</option>
+        </select>
+      </div>
+
+      <h2 style="margin-top:10px;">ORBITAL TELEMETRY</h2>
+      <div style="margin-bottom:10px;">
+        <div class="kv"><span>Total Probe dV Spent</span><strong id="tDv">0 m/s</strong></div>
+        <div class="kv"><span>Heliocentric Radius</span><strong id="tR">1.00 AU</strong></div>
+        <div class="kv"><span>Speed</span><strong id="tV">29.8 km/s</strong></div>
+        <div class="kv"><span>Specific Energy E</span><strong id="tE">-19.7 AU2/yr2</strong></div>
+        <div class="kv"><span>Bodies / Probes</span><strong id="tCnt">3</strong></div>
+      </div>
+
+      <div class="info" id="worldDesc"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const G = 4 * Math.PI * Math.PI;
+const AU_YR_TO_MS = 4740.47;
+const CBRT2 = Math.cbrt(2);
+const W1 = 1 / (2 - CBRT2), W0 = -CBRT2 * W1;
+const Y_C = [0.5 * W1, 0.5 * (W0 + W1), 0.5 * (W0 + W1), 0.5 * W1];
+const Y_D = [W1, W0, W1, 0];
+
+function circ(r, deg, mCentral = 1.0) {
+  const th = deg * Math.PI / 180;
+  const v = Math.sqrt(G * mCentral / r);
+  return { x: r * Math.cos(th), y: r * Math.sin(th), vx: -v * Math.sin(th), vy: v * Math.cos(th) };
+}
+
+const WORLDS = [
+  {
+    name: "Voyager Jupiter Slingshot",
+    scale: 42, dt: 0.0022, rotIdx: 1,
+    desc: "Launch a probe from 1 AU into Jupiter's trailing gravity well! Hit +Prograde near perihelion or click-drag a new probe toward Jupiter to steal orbital energy and slingshot past Saturn into interstellar space!",
+    build() {
+      const e = circ(1.0, 0), j = circ(5.204, 96), s = circ(9.537, 152);
+      // Pre-loaded near-slingshot probe velocity!
+      const dv = 1.85;
+      return [
+        { name:"Sun", m:1.0, x:0, y:0, vx:0, vy:0, r:11, col:"#fbbf24", trail:[] },
+        { name:"Jupiter", m:0.0028, x:j.x, y:j.y, vx:j.vx, vy:j.vy, r:7.5, col:"#fb923c", trail:[] },
+        { name:"Saturn", m:0.0008, x:s.x, y:s.y, vx:s.vx, vy:s.vy, r:6.5, col:"#fde68a", trail:[] },
+        { name:"Voyager Probe", m:0.0, x:e.x, y:e.y, vx:e.vx, vy:e.vy + dv, r:4.2, col:"#38bdf8", isProbe:true, trail:[] }
+      ];
+    }
+  },
+  {
+    name: "Earth-Mars Hohmann",
+    scale: 155, dt: 0.0014, rotIdx: 1,
+    desc: "Classic optimal Hohmann transfer from Earth (1.0 AU) to Mars (1.524 AU)! Watch the blue probe kiss Mars's orbit at apoapsis, then fire +Prograde (~2,650 m/s) right at encounter to circularize!",
+    build() {
+      const e = circ(1.0, 0), m = circ(1.524, 44.3);
+      const a = 0.5 * (1.0 + 1.524);
+      const vp = Math.sqrt(G * (2.0 - 1.0 / a));
+      return [
+        { name:"Sun", m:1.0, x:0, y:0, vx:0, vy:0, r:13, col:"#fbbf24", trail:[] },
+        { name:"Earth", m:0.0, x:e.x, y:e.y, vx:e.vx, vy:e.vy, r:6, col:"#34d399", trail:[] },
+        { name:"Mars", m:0.0, x:m.x, y:m.y, vx:m.vx, vy:m.vy, r:5.5, col:"#fb7185", trail:[] },
+        { name:"Mars Transfer Probe", m:0.0, x:e.x, y:e.y, vx:0, vy:vp, r:4.2, col:"#38bdf8", isProbe:true, trail:[] }
+      ];
+    }
+  },
+  {
+    name: "Trojan L4/L5 Tadpole Lab",
+    scale: 52, dt: 0.003, rotIdx: 1,
+    desc: "Toggle 'Rotating Frame: ON' to watch two Trojan probes dance in stable tadpole & horseshoe libration orbits around Jupiter's L4 (+60 deg) and L5 (-60 deg) Lagrange points!",
+    build() {
+      const mj = 0.004, rj = 5.204, vr = Math.sqrt(G * (1 + mj) / rj);
+      const rs = -rj * mj / (1 + mj), rp = rj / (1 + mj);
+      const vs = -vr * mj / (1 + mj), vp = vr / (1 + mj);
+      const l4 = circ(rj, 64, 1 + mj);
+      const l5 = circ(rj, -56, 1 + mj);
+      return [
+        { name:"Sun", m:1.0, x:rs, y:0, vx:0, vy:vs, r:11, col:"#fbbf24", trail:[] },
+        { name:"Jupiter", m:mj, x:rp, y:0, vx:0, vy:vp, r:8, col:"#fb923c", trail:[] },
+        { name:"Trojan L4", m:0.0, x:l4.x, y:l4.y, vx:l4.vx * 1.008, vy:l4.vy * 1.008, r:4.2, col:"#38bdf8", isProbe:true, trail:[] },
+        { name:"Trojan L5", m:0.0, x:l5.x, y:l5.y, vx:l5.vx * 0.992, vy:l5.vy * 0.992, r:4.2, col:"#34d399", trail:[] }
+      ];
+    }
+  },
+  {
+    name: "Binary Star Slingshot",
+    scale: 92, dt: 0.0014, rotIdx: 0,
+    desc: "Equal-mass binary stars (0.5 + 0.5 M_sun) whipping around their barycenter! Fire retrograde to dive between the twin suns for wild chaotic gravity assists or sling new probes across the figure-8 saddle!",
+    build() {
+      const rb = 0.45, vb = Math.sqrt(G * 0.5 / (4 * rb));
+      const p = circ(2.4, 0, 1.0);
+      return [
+        { name:"Star Alpha", m:0.5, x:rb, y:0, vx:0, vy:vb, r:10, col:"#fbbf24", trail:[] },
+        { name:"Star Beta", m:0.5, x:-rb, y:0, vx:0, vy:-vb, r:10, col:"#38bdf8", trail:[] },
+        { name:"Relay Probe", m:0.0, x:p.x, y:p.y, vx:p.vx, vy:p.vy * 0.56, r:4.5, col:"#34d399", isProbe:true, trail:[] }
+      ];
+    }
+  },
+  {
+    name: "3-Body Figure-8 Choreography",
+    scale: 165, dt: 0.0009, rotIdx: -1,
+    desc: "Chenciner & Montgomery's legendary 2000 exact equal-mass 3-body Figure-8 choreography! Three equal suns chase each other forever along a single infinity loop - try slinging a test probe right through the center!",
+    build() {
+      const sc = Math.sqrt(G);
+      const x1 = 0.97000436, y1 = -0.24308753;
+      const vx3 = -0.93240737 * sc, vy3 = -0.86473146 * sc;
+      return [
+        { name:"Body A", m:1.0, x:x1, y:y1, vx:-vx3/2, vy:-vy3/2, r:8.5, col:"#fbbf24", trail:[] },
+        { name:"Body B", m:1.0, x:-x1, y:-y1, vx:-vx3/2, vy:-vy3/2, r:8.5, col:"#38bdf8", trail:[] },
+        { name:"Body C", m:1.0, x:0, y:0, vx:vx3, vy:vy3, r:8.5, col:"#fb7185", trail:[] },
+        { name:"Observer Probe", m:0.0, x:0.0, y:1.15, vx:4.1, vy:0.0, r:4.0, col:"#34d399", isProbe:true, trail:[] }
+      ];
+    }
+  }
+];
+
+let worldIdx = 0;
+let bodies = [];
+let simTime = 0;
+let paused = false;
+let rotFrame = false;
+let scale = 42;
+let totalDvMs = 0;
+let initSysE = 0;
+let dragStart = null, dragNow = null;
+
+function computeAcc(arr) {
+  const n = arr.length;
+  const ax = new Float64Array(n), ay = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < n; j++) {
+      if (i === j || arr[j].m === 0) continue;
+      const dx = arr[j].x - arr[i].x, dy = arr[j].y - arr[i].y;
+      const r2 = dx * dx + dy * dy + 1e-5;
+      const f = G * arr[j].m / (r2 * Math.sqrt(r2));
+      ax[i] += f * dx; ay[i] += f * dy;
+    }
+  }
+  return [ax, ay];
+}
+
+function stepYoshida(arr, dt) {
+  const n = arr.length;
+  for (let k = 0; k < 4; k++) {
+    const ck = Y_C[k] * dt;
+    for (let i = 0; i < n; i++) { arr[i].x += arr[i].vx * ck; arr[i].y += arr[i].vy * ck; }
+    const dk = Y_D[k] * dt;
+    if (dk !== 0) {
+      const [ax, ay] = computeAcc(arr);
+      for (let i = 0; i < n; i++) { arr[i].vx += ax[i] * dk; arr[i].vy += ay[i] * dk; }
+    }
+  }
+}
+
+function systemEnergy(arr) {
+  let K = 0, U = 0;
+  for (let i = 0; i < arr.length; i++) {
+    if (arr[i].m === 0) continue;
+    K += 0.5 * arr[i].m * (arr[i].vx * arr[i].vx + arr[i].vy * arr[i].vy);
+    for (let j = i + 1; j < arr.length; j++) {
+      if (arr[j].m === 0) continue;
+      const r = Math.hypot(arr[j].x - arr[i].x, arr[j].y - arr[i].y) + 1e-5;
+      U -= G * arr[i].m * arr[j].m / r;
+    }
+  }
+  return K + U;
+}
+
+function loadWorld(idx) {
+  worldIdx = idx;
+  const w = WORLDS[idx];
+  bodies = w.build();
+  scale = w.scale;
+  simTime = 0;
+  totalDvMs = 0;
+  initSysE = systemEnergy(bodies);
+  Array.from(document.getElementById("presetBar").children).forEach((b, i) => b.classList.toggle("active", i === idx));
+  document.getElementById("worldDesc").innerHTML = "<strong>" + w.name + "</strong><br>" + w.desc;
+}
+
+function getActiveProbe() {
+  for (let i = bodies.length - 1; i >= 0; i--) if (bodies[i].isProbe) return bodies[i];
+  return bodies[bodies.length - 1];
+}
+
+function applyBurn(mode) {
+  const p = getActiveProbe();
+  if (!p) return;
+  const dvMs = parseFloat(document.getElementById("slDv").value);
+  const dvAu = dvMs / AU_YR_TO_MS;
+  const vmag = Math.hypot(p.vx, p.vy) || 1;
+  const rmag = Math.hypot(p.x, p.y) || 1;
+  if (mode === "PRO") { p.vx += (p.vx / vmag) * dvAu; p.vy += (p.vy / vmag) * dvAu; }
+  else if (mode === "RET") { p.vx -= (p.vx / vmag) * dvAu; p.vy -= (p.vy / vmag) * dvAu; }
+  else if (mode === "OUT") { p.vx += (p.x / rmag) * dvAu; p.vy += (p.y / rmag) * dvAu; }
+  else if (mode === "IN") { p.vx -= (p.x / rmag) * dvAu; p.vy -= (p.y / rmag) * dvAu; }
+  totalDvMs += dvMs;
+}
+
+const cv = document.getElementById("cv");
+const ctx = cv.getContext("2d");
+
+function frameAngle() {
+  const ri = WORLDS[worldIdx].rotIdx;
+  if (!rotFrame || ri < 0 || ri >= bodies.length) return 0;
+  return Math.atan2(bodies[ri].y, bodies[ri].x);
+}
+
+function worldToScreen(wx, wy, ang) {
+  const c = Math.cos(-ang), s = Math.sin(-ang);
+  const rx = wx * c - wy * s, ry = wx * s + wy * c;
+  return [cv.width * 0.5 + rx * scale, cv.height * 0.5 - ry * scale];
+}
+
+function screenToWorld(sx, sy, ang) {
+  const rx = (sx - cv.width * 0.5) / scale, ry = (cv.height * 0.5 - sy) / scale;
+  const c = Math.cos(ang), s = Math.sin(ang);
+  return [rx * c - ry * s, rx * s + ry * c];
+}
+
+cv.addEventListener("pointerdown", e => {
+  const r = cv.getBoundingClientRect();
+  dragStart = [(e.clientX - r.left) * (cv.width / r.width), (e.clientY - r.top) * (cv.height / r.height)];
+  dragNow = dragStart;
+});
+cv.addEventListener("pointermove", e => {
+  if (!dragStart) return;
+  const r = cv.getBoundingClientRect();
+  dragNow = [(e.clientX - r.left) * (cv.width / r.width), (e.clientY - r.top) * (cv.height / r.height)];
+});
+cv.addEventListener("pointerup", () => {
+  if (!dragStart || !dragNow) return;
+  const ang = frameAngle();
+  const [wx, wy] = screenToWorld(dragStart[0], dragStart[1], ang);
+  const [wx2, wy2] = screenToWorld(dragNow[0], dragNow[1], ang);
+  // Slingshot vector = dragStart -> dragNow scaled into AU/yr
+  const vx = (wx2 - wx) * 2.2, vy = (wy2 - wy) * 2.2;
+  const mass = parseFloat(document.getElementById("selMass").value);
+  bodies.push({
+    name: mass > 0 ? "Custom Body" : "Launched Probe",
+    m: mass, x: wx, y: wy, vx, vy,
+    r: mass > 0.1 ? 8.5 : (mass > 0 ? 6.0 : 4.0),
+    col: mass > 0 ? "#c084fc" : "#f472b6",
+    isProbe: mass === 0,
+    trail: []
+  });
+  initSysE = systemEnergy(bodies);
+  dragStart = null; dragNow = null;
+});
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  scale = Math.max(12, Math.min(360, scale * (e.deltaY > 0 ? 0.9 : 1.11)));
+}, { passive: false });
+
+function predictGhost(wx, wy, vx, vy) {
+  const clone = bodies.map(b => ({ m: b.m, x: b.x, y: b.y, vx: b.vx, vy: b.vy }));
+  clone.push({ m: parseFloat(document.getElementById("selMass").value), x: wx, y: wy, vx, vy });
+  const pts = [];
+  const dt = WORLDS[worldIdx].dt * 2.5;
+  for (let i = 0; i < 120; i++) {
+    stepYoshida(clone, dt);
+    const last = clone[clone.length - 1];
+    pts.push([last.x, last.y]);
+  }
+  return pts;
+}
+
+// Wire controls
+const pBar = document.getElementById("presetBar");
+WORLDS.forEach((w, idx) => {
+  const b = document.createElement("button");
+  b.textContent = w.name;
+  b.onclick = () => loadWorld(idx);
+  pBar.appendChild(b);
+});
+document.getElementById("btnPause").onclick = function() { paused = !paused; this.textContent = paused ? "Resume" : "Pause"; };
+document.getElementById("btnReset").onclick = () => loadWorld(worldIdx);
+document.getElementById("btnRot").onclick = function() {
+  rotFrame = !rotFrame;
+  this.textContent = "Rotating Frame: " + (rotFrame ? "ON" : "OFF");
+  bodies.forEach(b => { b.trail = []; });
+};
+document.getElementById("btnClearTr").onclick = () => bodies.forEach(b => { b.trail = []; });
+document.getElementById("btnPro").onclick = () => applyBurn("PRO");
+document.getElementById("btnRet").onclick = () => applyBurn("RET");
+document.getElementById("btnRadOut").onclick = () => applyBurn("OUT");
+document.getElementById("btnRadIn").onclick = () => applyBurn("IN");
+document.getElementById("slDv").oninput = function() { document.getElementById("vDv").textContent = this.value + " m/s"; };
+document.getElementById("slWarp").oninput = function() { document.getElementById("vWarp").textContent = (parseInt(this.value, 10) / 16).toFixed(2) + "x"; };
+document.getElementById("selMass").onchange = function() { document.getElementById("vLaunchMass").textContent = this.options[this.selectedIndex].text.split(" ")[0]; };
+
+// Subtle background starfield
+const STARS = Array.from({length: 130}, (_, i) => [((i * 197 + 31) % 900), ((i * 353 + 73) % 610), (i % 3 === 0 ? 1.5 : 0.9)]);
+
+function loop() {
+  requestAnimationFrame(loop);
+  const w = WORLDS[worldIdx];
+  const substeps = paused ? 0 : Math.max(1, Math.round(parseInt(document.getElementById("slWarp").value, 10) / 4));
+  for (let s = 0; s < substeps; s++) {
+    stepYoshida(bodies, w.dt);
+    simTime += w.dt;
+  }
+  const ang = frameAngle();
+  if (!paused) {
+    bodies.forEach(b => {
+      const [sx, sy] = worldToScreen(b.x, b.y, ang);
+      b.trail.push([sx, sy]);
+      if (b.trail.length > 340) b.trail.shift();
+    });
+  }
+
+  ctx.fillStyle = "#02040a";
+  ctx.fillRect(0, 0, cv.width, cv.height);
+  ctx.fillStyle = "rgba(226,232,240,0.45)";
+  STARS.forEach(([x, y, r]) => { ctx.fillRect(x, y, r, r); });
+
+  // Reference AU rings
+  ctx.strokeStyle = "rgba(56,189,248,0.08)";
+  ctx.lineWidth = 1;
+  [1, 2, 5.2, 9.5].forEach(au => {
+    const px = au * scale;
+    if (px > 12 && px < 800) { ctx.beginPath(); ctx.arc(cv.width/2, cv.height/2, px, 0, Math.PI*2); ctx.stroke(); }
+  });
+
+  // Trails
+  bodies.forEach(b => {
+    if (b.trail.length < 2) return;
+    ctx.strokeStyle = b.col;
+    ctx.globalAlpha = b.isProbe ? 0.8 : 0.42;
+    ctx.lineWidth = b.isProbe ? 1.8 : 1.2;
+    ctx.beginPath();
+    b.trail.forEach(([x, y], i) => i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y));
+    ctx.stroke();
+  });
+  ctx.globalAlpha = 1.0;
+
+  // Live predicted ghost arc when click-dragging a new probe!
+  if (dragStart && dragNow) {
+    const [wx, wy] = screenToWorld(dragStart[0], dragStart[1], ang);
+    const [wx2, wy2] = screenToWorld(dragNow[0], dragNow[1], ang);
+    const ghost = predictGhost(wx, wy, (wx2 - wx) * 2.2, (wy2 - wy) * 2.2);
+    ctx.strokeStyle = "rgba(244,114,182,0.8)";
+    ctx.setLineDash([5, 4]); ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ghost.forEach(([gx, gy], i) => {
+      const [sx, sy] = worldToScreen(gx, gy, ang);
+      if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+    });
+    ctx.stroke(); ctx.setLineDash([]);
+    ctx.strokeStyle = "#fde047"; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(dragStart[0], dragStart[1]); ctx.lineTo(dragNow[0], dragNow[1]); ctx.stroke();
+  }
+
+  // Bodies
+  bodies.forEach(b => {
+    const [sx, sy] = worldToScreen(b.x, b.y, ang);
+    ctx.fillStyle = b.col;
+    ctx.globalAlpha = 0.25;
+    ctx.beginPath(); ctx.arc(sx, sy, b.r * 2.2, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1.0;
+    ctx.beginPath(); ctx.arc(sx, sy, b.r, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = "#e2e8f0"; ctx.font = "10.5px sans-serif";
+    ctx.fillText(b.name, sx + b.r + 5, sy + 3);
+  });
+
+  // Telemetry
+  const curE = systemEnergy(bodies);
+  const relE = Math.abs(initSysE) > 1e-9 ? Math.abs((curE - initSysE) / initSysE) : 0;
+  document.getElementById("hudBox").textContent =
+    "t = " + simTime.toFixed(2) + " yr | Symplectic |dE/E0| = " + relE.toExponential(2) + (rotFrame ? " | CO-ROTATING" : "");
+  const pr = getActiveProbe();
+  if (pr) {
+    const r = Math.hypot(pr.x, pr.y), v = Math.hypot(pr.vx, pr.vy);
+    const spE = 0.5 * v * v - G / Math.max(r, 0.01);
+    document.getElementById("tDv").textContent = Math.round(totalDvMs).toLocaleString() + " m/s";
+    document.getElementById("tR").textContent = r.toFixed(3) + " AU";
+    document.getElementById("tV").textContent = (v * 4.7405).toFixed(2) + " km/s";
+    document.getElementById("tE").textContent = spE.toFixed(2) + (spE > 0 ? " [ESCAPE!]" : " [BOUND]");
+    document.getElementById("tCnt").textContent = String(bodies.length);
+  }
+}
+
+loadWorld(0);
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

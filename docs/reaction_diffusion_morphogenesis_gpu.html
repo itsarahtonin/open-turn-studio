@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MORPHOGENESIS-GPU - Real-Time 512x512 WebGL2 Gray-Scott Reaction-Diffusion Petri Dish</title>
+<style>
+  :root {
+    --bg: #05080f;
+    --panel: rgba(11, 17, 29, 0.94);
+    --border: rgba(52, 211, 153, 0.28);
+    --mint: #34d399;
+    --cyan: #38bdf8;
+    --amber: #fbbf24;
+    --text: #eaf4ff;
+    --muted: #8ea5c4;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at top, #0f2035 0%, #05080f 55%, #020408 100%);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    line-height: 1.45;
+  }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 14px 14px 32px; }
+  .top {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 12px 16px;
+  }
+  .top h1 { margin: 0; font-size: 20px; letter-spacing: 0.08em; color: var(--mint); }
+  .top .sub { font-size: 12px; color: var(--muted); }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; align-items: center; }
+  button {
+    background: #142238; color: var(--text); border: 1px solid rgba(148,163,184,0.3);
+    border-radius: 8px; padding: 7px 11px; cursor: pointer; font-weight: 700; font-size: 12px;
+  }
+  button:hover { background: #1d3556; border-color: var(--cyan); }
+  button.active { background: linear-gradient(135deg, #10b981, #059669); border-color: #6ee7b7; color: #03150e; }
+  .grid { display: grid; grid-template-columns: 1fr 310px; gap: 14px; margin-top: 12px; align-items: start; }
+  @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+  .dish {
+    position: relative; border-radius: 14px; overflow: hidden;
+    border: 1px solid var(--border); background: #02050b;
+    box-shadow: 0 20px 55px rgba(0,0,0,0.65);
+  }
+  canvas { width: 100%; height: 600px; display: block; cursor: crosshair; }
+  .hud {
+    position: absolute; top: 10px; left: 10px; pointer-events: none;
+    background: rgba(5,8,15,0.74); border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 999px; padding: 5px 12px; font-size: 11.5px; color: #a7f3d0;
+  }
+  .hint {
+    position: absolute; bottom: 10px; left: 10px; pointer-events: none;
+    background: rgba(5,8,15,0.72); border-radius: 8px; padding: 5px 10px;
+    font-size: 11px; color: var(--muted);
+  }
+  .side {
+    background: var(--panel); border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 14px; padding: 14px;
+  }
+  .side h2 { margin: 0 0 8px; font-size: 12px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cyan); }
+  .ctrl { margin-bottom: 10px; }
+  .ctrl label { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-bottom: 3px; }
+  .ctrl label strong { color: var(--text); font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: var(--mint); cursor: pointer; }
+  select {
+    width: 100%; background: #142238; color: var(--text); border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 6px; padding: 5px 7px; font-size: 12px;
+  }
+  .info { margin-top: 10px; font-size: 12px; color: #cbd5e1; background: rgba(5,8,15,0.75); border-radius: 9px; padding: 10px; border: 1px solid rgba(255,255,255,0.08); }
+  .err { display: none; padding: 28px; text-align: center; color: #fca5a5; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <h1>MORPHOGENESIS-GPU // 512x512 WEBGL2 GRAY-SCOTT REACTION-DIFFUSION</h1>
+      <div class="sub">Real-Time GPU Ping-Pong PDE Solver (262,144 Living Cells at 60 FPS) | Paint Living Chemical V with Your Mouse | 3D Bump-Mapped Relief Shading</div>
+    </div>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;">
+      <button id="btnPause">Pause</button>
+      <button id="btnSeed">Seed Ring</button>
+      <button id="btnClear">Clear Dish</button>
+      <button id="btnSnap">Save PNG</button>
+    </div>
+  </div>
+
+  <div class="bar" id="presetBar"></div>
+
+  <div class="grid">
+    <div class="dish">
+      <canvas id="glCv"></canvas>
+      <div class="hud" id="hudFps">WebGL2 Ping-Pong PDE | 512x512 | F=0.0545 k=0.0620</div>
+      <div class="hint">Left-Drag to Paint Chemical V | Right-Drag to Erase | Watch Turing Patterns Self-Organize!</div>
+      <div class="err" id="errBox">WebGL2 / float-renderable textures unavailable in this browser environment.</div>
+    </div>
+
+    <div class="side">
+      <h2>REACTION-DIFFUSION PARAMETERS</h2>
+      <div class="ctrl"><label><span>Feed Rate F</span><strong id="vF">0.0545</strong></label><input id="slF" type="range" min="100" max="850" value="545"></div>
+      <div class="ctrl"><label><span>Kill Rate k</span><strong id="vK">0.0620</strong></label><input id="slK" type="range" min="400" max="720" value="620"></div>
+      <div class="ctrl"><label><span>GPU Steps / Frame</span><strong id="vSteps">12</strong></label><input id="slSteps" type="range" min="1" max="28" value="12"></div>
+      <div class="ctrl"><label><span>Brush Radius</span><strong id="vBrush">0.032</strong></label><input id="slBrush" type="range" min="8" max="90" value="32"></div>
+      <div class="ctrl">
+        <label><span>3D Relief Palette</span></label>
+        <select id="selPal">
+          <option value="0">Bioluminescent Reef (Teal &amp; Pearl)</option>
+          <option value="1">Volcanic Obsidian &amp; Gold</option>
+          <option value="2">Iridescent Violet &amp; Cyan</option>
+          <option value="3">Porcelain Ink Engraving</option>
+        </select>
+      </div>
+      <div class="ctrl">
+        <label style="align-items:center;">
+          <span>Spatial Phase-Atlas Mode (F vs k)</span>
+          <input id="chkAtlas" type="checkbox" style="width:auto;accent-color:var(--mint);">
+        </label>
+      </div>
+      <div class="info" id="descBox"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const PRESETS = [
+  { name:"Brain Coral Labyrinth", F:0.0545, k:0.0620, atlas:false, desc:"Classic organic branching coral folds (F=0.0545, k=0.0620). Paint a single dot and watch Turing instability grow into an intricate labyrinth!" },
+  { name:"Living Mitosis", F:0.0367, k:0.0649, atlas:false, desc:"Self-replicating chemical spots (F=0.0367, k=0.0649) that elongate, pinch in the middle, and divide like living cells until filling the dish!" },
+  { name:"Gliding Soliton Worms", F:0.0300, k:0.0600, atlas:false, desc:"Dynamic traveling chemical worms & spots (F=0.0300, k=0.0600) that wriggle, collide, and split continuously!" },
+  { name:"Swirling Spiral Waves", F:0.0140, k:0.0450, atlas:false, desc:"Chaotic Belousov-Zhabotinsky-like pulsating wave fronts & spiral rotors (F=0.0140, k=0.0450)!" },
+  { name:"Leopard Rosettes", F:0.0340, k:0.0618, atlas:false, desc:"Biological Turing spot-and-stripe morphogenesis producing organic leopard-coat rosettes and honeycomb cells!" },
+  { name:"Full (F, k) Phase Atlas", F:0.0400, k:0.0600, atlas:true, desc:"Maps Feed Rate F across the X-axis and Kill Rate k across the Y-axis so you can see ALL Turing pattern regimes (waves, spots, mitosis, coral, worms) coexisting on one living map!" }
+];
+
+const SIM_N = 512;
+const VS = `#version 300 es
+in vec2 aPos;
+out vec2 vUv;
+void main() {
+  vUv = aPos * 0.5 + 0.5;
+  gl_Position = vec4(aPos, 0.0, 1.0);
+}`;
+
+const FS_STEP = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform sampler2D uState;
+uniform vec2 uPx;
+uniform float uF;
+uniform float uK;
+uniform int uAtlas;
+uniform vec4 uBrush; // xy = uv, z = radius, w = mode (0=off, 1=paint V, -1=erase)
+
+void main() {
+  vec2 uv = vUv;
+  vec4 c = texture(uState, uv);
+  float u = c.r;
+  float v = c.g;
+
+  // 9-point isotropic Laplacian stencil (weights: 0.2 orthogonal, 0.05 diagonal, -1 center)
+  vec2 lap = -c.rg
+    + 0.2 * (texture(uState, uv + vec2(uPx.x, 0.0)).rg
+           + texture(uState, uv - vec2(uPx.x, 0.0)).rg
+           + texture(uState, uv + vec2(0.0, uPx.y)).rg
+           + texture(uState, uv - vec2(0.0, uPx.y)).rg)
+    + 0.05 * (texture(uState, uv + vec2(uPx.x, uPx.y)).rg
+            + texture(uState, uv + vec2(-uPx.x, uPx.y)).rg
+            + texture(uState, uv + vec2(uPx.x, -uPx.y)).rg
+            + texture(uState, uv + vec2(-uPx.x, -uPx.y)).rg);
+
+  float F = (uAtlas == 1) ? mix(0.015, 0.075, uv.x) : uF;
+  float k = (uAtlas == 1) ? mix(0.045, 0.068, uv.y) : uK;
+
+  float uvv = u * v * v;
+  float du = 0.2097 * lap.x - uvv + F * (1.0 - u);
+  float dv = 0.1050 * lap.y + uvv - (F + k) * v;
+
+  u = clamp(u + du * 1.0, 0.0, 1.0);
+  v = clamp(v + dv * 1.0, 0.0, 1.0);
+
+  if (abs(uBrush.w) > 0.5) {
+    float d = length(uv - uBrush.xy);
+    if (d < uBrush.z) {
+      if (uBrush.w > 0.0) { u = 0.50; v = 0.26; }
+      else { u = 1.0; v = 0.0; }
+    }
+  }
+  fragColor = vec4(u, v, 0.0, 1.0);
+}`;
+
+const FS_SEED = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 fragColor;
+uniform int uMode; // 0 = clear, 1 = organic ring + nuclei
+uniform float uSeed;
+
+float hash(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7)) + uSeed) * 43758.5453);
+}
+
+void main() {
+  if (uMode == 0) {
+    fragColor = vec4(1.0, 0.0, 0.0, 1.0);
+    return;
+  }
+  vec2 d = vUv - 0.5;
+  float r = length(d);
+  float ang = atan(d.y, d.x);
+  float ring = abs(r - (0.18 + 0.03 * sin(ang * 5.0 + uSeed)));
+  float v = (ring < 0.016 || r < 0.032) ? 0.27 : 0.0;
+  // Scatter a few subtle nuclei
+  vec2 cell = floor(vUv * 12.0);
+  vec2 f = fract(vUv * 12.0) - 0.5;
+  if (hash(cell) > 0.84 && length(f) < 0.14) v = 0.26;
+  float u = v > 0.1 ? 0.50 : 1.0;
+  fragColor = vec4(u, v, 0.0, 1.0);
+}`;
+
+const FS_DRAW = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform sampler2D uState;
+uniform vec2 uPx;
+uniform int uPal;
+
+vec3 shadePalette(float v, int pal) {
+  float t = clamp(v * 2.7, 0.0, 1.0);
+  if (pal == 0) {
+    // Bioluminescent Reef: deep abyss -> emerald -> pearl cyan
+    vec3 c0 = vec3(0.015, 0.035, 0.085);
+    vec3 c1 = vec3(0.04, 0.48, 0.44);
+    vec3 c2 = vec3(0.55, 0.96, 0.86);
+    vec3 c3 = vec3(0.96, 0.99, 1.00);
+    return t < 0.45 ? mix(c0, c1, t / 0.45) : (t < 0.82 ? mix(c1, c2, (t - 0.45) / 0.37) : mix(c2, c3, (t - 0.82) / 0.18));
+  }
+  if (pal == 1) {
+    // Volcanic Obsidian & Gold
+    vec3 c0 = vec3(0.04, 0.03, 0.04);
+    vec3 c1 = vec3(0.52, 0.16, 0.05);
+    vec3 c2 = vec3(0.95, 0.68, 0.18);
+    vec3 c3 = vec3(1.00, 0.96, 0.82);
+    return t < 0.45 ? mix(c0, c1, t / 0.45) : (t < 0.82 ? mix(c1, c2, (t - 0.45) / 0.37) : mix(c2, c3, (t - 0.82) / 0.18));
+  }
+  if (pal == 2) {
+    // Iridescent Violet & Cyan
+    vec3 c0 = vec3(0.03, 0.02, 0.09);
+    vec3 c1 = vec3(0.42, 0.16, 0.72);
+    vec3 c2 = vec3(0.18, 0.78, 0.96);
+    vec3 c3 = vec3(0.98, 0.86, 1.00);
+    return t < 0.45 ? mix(c0, c1, t / 0.45) : (t < 0.82 ? mix(c1, c2, (t - 0.45) / 0.37) : mix(c2, c3, (t - 0.82) / 0.18));
+  }
+  // Porcelain Ink Engraving
+  return mix(vec3(0.95, 0.93, 0.89), vec3(0.06, 0.11, 0.22), smoothstep(0.08, 0.65, t));
+}
+
+void main() {
+  float vC = texture(uState, vUv).g;
+  float vR = texture(uState, vUv + vec2(uPx.x, 0.0)).g;
+  float vL = texture(uState, vUv - vec2(uPx.x, 0.0)).g;
+  float vU = texture(uState, vUv + vec2(0.0, uPx.y)).g;
+  float vD = texture(uState, vUv - vec2(0.0, uPx.y)).g;
+
+  // 3D bump-mapped normal from chemical gradient grad(V)
+  vec3 N = normalize(vec3((vL - vR) * 18.0, (vD - vU) * 18.0, 1.0));
+  vec3 L = normalize(vec3(0.55, 0.75, 0.90));
+  vec3 H = normalize(L + vec3(0.0, 0.0, 1.0));
+  float dif = 0.55 + 0.55 * max(dot(N, L), 0.0);
+  float spec = pow(max(dot(N, H), 0.0), 34.0) * smoothstep(0.08, 0.30, vC);
+
+  vec3 col = shadePalette(vC, uPal) * dif + vec3(1.0, 0.98, 0.92) * spec * 0.42;
+  fragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}`;
+
+const canvas = document.getElementById("glCv");
+const gl = canvas.getContext("webgl2", { preserveDrawingBuffer: true, antialias: false });
+
+let F = 0.0545, k = 0.0620, stepsPerFrame = 12, brushRad = 0.032, palId = 0, atlasMode = false;
+let paused = false;
+let brush = { x: 0.5, y: 0.5, mode: 0 };
+
+const pBar = document.getElementById("presetBar");
+PRESETS.forEach((p, idx) => {
+  const b = document.createElement("button");
+  b.textContent = p.name;
+  if (idx === 0) b.classList.add("active");
+  b.onclick = () => selectPreset(idx);
+  pBar.appendChild(b);
+});
+
+let seedFn = () => {};
+
+function selectPreset(idx) {
+  const p = PRESETS[idx];
+  F = p.F; k = p.k; atlasMode = p.atlas;
+  document.getElementById("slF").value = Math.round(F * 10000);
+  document.getElementById("vF").textContent = F.toFixed(4);
+  document.getElementById("slK").value = Math.round(k * 10000);
+  document.getElementById("vK").textContent = k.toFixed(4);
+  document.getElementById("chkAtlas").checked = atlasMode;
+  document.getElementById("descBox").innerHTML = "<strong>" + p.name + "</strong><br>" + p.desc;
+  Array.from(pBar.children).forEach((b, i) => b.classList.toggle("active", i === idx));
+  seedFn(1);
+}
+
+document.getElementById("slF").oninput = function() { F = parseInt(this.value, 10) / 10000; document.getElementById("vF").textContent = F.toFixed(4); };
+document.getElementById("slK").oninput = function() { k = parseInt(this.value, 10) / 10000; document.getElementById("vK").textContent = k.toFixed(4); };
+document.getElementById("slSteps").oninput = function() { stepsPerFrame = parseInt(this.value, 10); document.getElementById("vSteps").textContent = String(stepsPerFrame); };
+document.getElementById("slBrush").oninput = function() { brushRad = parseInt(this.value, 10) / 1000; document.getElementById("vBrush").textContent = brushRad.toFixed(3); };
+document.getElementById("selPal").onchange = function() { palId = parseInt(this.value, 10); };
+document.getElementById("chkAtlas").onchange = function() { atlasMode = this.checked; };
+document.getElementById("btnPause").onclick = function() { paused = !paused; this.textContent = paused ? "Resume" : "Pause"; };
+document.getElementById("btnSeed").onclick = () => seedFn(1);
+document.getElementById("btnClear").onclick = () => seedFn(0);
+document.getElementById("btnSnap").onclick = () => {
+  const a = document.createElement("a");
+  a.download = "morphogenesis_gpu.png";
+  a.href = canvas.toDataURL("image/png");
+  a.click();
+};
+
+function updateBrush(e) {
+  const r = canvas.getBoundingClientRect();
+  brush.x = (e.clientX - r.left) / r.width;
+  brush.y = 1.0 - (e.clientY - r.top) / r.height;
+}
+canvas.addEventListener("contextmenu", e => e.preventDefault());
+canvas.addEventListener("pointerdown", e => {
+  updateBrush(e);
+  brush.mode = (e.button === 2) ? -1 : 1;
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener("pointermove", e => { if (brush.mode !== 0) updateBrush(e); });
+canvas.addEventListener("pointerup", () => { brush.mode = 0; });
+
+if (!gl || !gl.getExtension("EXT_color_buffer_float")) {
+  canvas.style.display = "none";
+  document.getElementById("errBox").style.display = "block";
+} else {
+  function compile(type, src) {
+    const s = gl.createShader(type);
+    gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    return s;
+  }
+  function makeProg(fs) {
+    const p = gl.createProgram();
+    gl.attachShader(p, compile(gl.VERTEX_SHADER, VS));
+    gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    return p;
+  }
+
+  const pStep = makeProg(FS_STEP);
+  const pSeed = makeProg(FS_SEED);
+  const pDraw = makeProg(FS_DRAW);
+
+  const vbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
+
+  function bindQuad(prog) {
+    gl.useProgram(prog);
+    const loc = gl.getAttribLocation(prog, "aPos");
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+  }
+
+  function makeTarget() {
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, SIM_N, SIM_N, 0, gl.RGBA, gl.HALF_FLOAT, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    const fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    return { tex, fbo };
+  }
+
+  let ping = makeTarget();
+  let pong = makeTarget();
+
+  seedFn = function(mode) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, ping.fbo);
+    gl.viewport(0, 0, SIM_N, SIM_N);
+    bindQuad(pSeed);
+    gl.uniform1i(gl.getUniformLocation(pSeed, "uMode"), mode);
+    gl.uniform1f(gl.getUniformLocation(pSeed, "uSeed"), Math.random() * 100.0);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+  };
+
+  function resize() {
+    const r = canvas.getBoundingClientRect();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = Math.max(256, Math.floor(r.width * dpr));
+    canvas.height = Math.max(256, Math.floor(r.height * dpr));
+  }
+  resize();
+  window.addEventListener("resize", resize);
+  selectPreset(0);
+
+  let frames = 0, lastT = performance.now();
+  function frame(now) {
+    requestAnimationFrame(frame);
+    const nSteps = paused ? (brush.mode !== 0 ? 1 : 0) : stepsPerFrame;
+    if (nSteps > 0) {
+      bindQuad(pStep);
+      gl.viewport(0, 0, SIM_N, SIM_N);
+      gl.uniform2f(gl.getUniformLocation(pStep, "uPx"), 1 / SIM_N, 1 / SIM_N);
+      gl.uniform1f(gl.getUniformLocation(pStep, "uF"), F);
+      gl.uniform1f(gl.getUniformLocation(pStep, "uK"), k);
+      gl.uniform1i(gl.getUniformLocation(pStep, "uAtlas"), atlasMode ? 1 : 0);
+      gl.uniform4f(gl.getUniformLocation(pStep, "uBrush"), brush.x, brush.y, brushRad, brush.mode);
+      for (let s = 0; s < nSteps; s++) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, pong.fbo);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, ping.tex);
+        gl.uniform1i(gl.getUniformLocation(pStep, "uState"), 0);
+        gl.drawArrays(gl.TRIANGLES, 0, 6);
+        const tmp = ping; ping = pong; pong = tmp;
+      }
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    bindQuad(pDraw);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, ping.tex);
+    gl.uniform1i(gl.getUniformLocation(pDraw, "uState"), 0);
+    gl.uniform2f(gl.getUniformLocation(pDraw, "uPx"), 1 / SIM_N, 1 / SIM_N);
+    gl.uniform1i(gl.getUniformLocation(pDraw, "uPal"), palId);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+    frames++;
+    if (now - lastT >= 500) {
+      const fps = Math.round(frames * 1000 / (now - lastT));
+      document.getElementById("hudFps").textContent =
+        "WebGL2 GPU | 512x512 (" + fps + " fps) | " + (atlasMode ? "ATLAS F vs k" : ("F=" + F.toFixed(4) + " k=" + k.toFixed(4)));
+      frames = 0; lastT = now;
+    }
+  }
+  requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
