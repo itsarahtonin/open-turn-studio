@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VERLET-LOOM: Full-Viewport Tearable Cloth, Soft-Body &amp; Tension Physics Studio</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #070a12;
+    --panel: rgba(11, 16, 28, 0.88);
+    --border: rgba(167, 139, 250, 0.24);
+    --text: #edf2ff;
+    --muted: #93a4c2;
+    --accent: #a78bfa;
+    --cyan: #38bdf8;
+    --gold: #f59e0b;
+    --rose: #fb7185;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
+    user-select: none;
+  }
+  #cv {
+    position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block;
+    cursor: grab; touch-action: none;
+  }
+  #cv.cutting { cursor: crosshair; }
+  #cv:active { cursor: grabbing; }
+  #hud {
+    position: fixed; top: 14px; left: 14px; z-index: 20;
+    width: 292px; max-height: calc(100dvh - 28px); overflow-y: auto;
+    background: var(--panel); backdrop-filter: blur(12px);
+    border: 1px solid var(--border); border-radius: 14px;
+    padding: 13px; box-shadow: 0 18px 48px rgba(0,0,0,0.55);
+    transition: transform 0.22s ease, opacity 0.22s ease;
+  }
+  #hud.collapsed { transform: translateX(-312px); opacity: 0; pointer-events: none; }
+  .headRow { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+  h1 {
+    font-size: 14px; font-weight: 800; letter-spacing: 0.07em;
+    background: linear-gradient(90deg, #a78bfa, #38bdf8, #f59e0b);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .sub { font-size: 11px; color: var(--muted); line-height: 1.4; margin-bottom: 9px; }
+  .sec { font-size: 10px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted); margin: 9px 0 5px; }
+  .g2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; }
+  .g3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+  button {
+    background: rgba(255,255,255,0.05); color: var(--text);
+    border: 1px solid rgba(148,163,184,0.22); border-radius: 8px;
+    padding: 6px 8px; font-size: 11px; font-weight: 700; cursor: pointer;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  button:hover { background: rgba(167,139,250,0.16); border-color: var(--accent); }
+  button.active { background: rgba(167,139,250,0.26); border-color: var(--accent); color: #fff; }
+  button.rose.active { background: rgba(251,113,133,0.28); border-color: var(--rose); color: #fff; }
+  .ctrl { display: flex; flex-direction: column; gap: 3px; margin-bottom: 7px; }
+  .ctrlTop { display: flex; justify-content: space-between; font-size: 11px; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+  .ctrlTop span:last-child { color: var(--cyan); font-weight: 700; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; height: 5px; }
+  .stats {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px;
+    margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--border);
+  }
+  .stat { background: rgba(255,255,255,0.03); border: 1px solid rgba(148,163,184,0.12); border-radius: 8px; padding: 6px 8px; font-variant-numeric: tabular-nums; }
+  .stat .k { font-size: 9px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+  .stat .v { font-size: 12px; font-weight: 700; color: #f8fafc; margin-top: 1px; }
+  #showBtn {
+    position: fixed; top: 14px; left: 14px; z-index: 25; display: none;
+    background: var(--panel); backdrop-filter: blur(10px); border: 1px solid var(--border);
+    padding: 7px 11px; border-radius: 10px;
+  }
+  #hud.collapsed + #showBtn { display: inline-block; }
+  #hint {
+    position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+    z-index: 15; pointer-events: none;
+    background: rgba(9,14,24,0.86); border: 1px solid var(--border);
+    padding: 6px 14px; border-radius: 999px; font-size: 11.5px; color: #cbd5e1;
+  }
+</style>
+</head>
+<body>
+<canvas id="cv" aria-label="Interactive Verlet cloth and soft-body physics simulation"></canvas>
+
+<aside id="hud" aria-label="Verlet cloth controls">
+  <div class="headRow">
+    <h1>VERLET-LOOM</h1>
+    <button id="hideBtn">Hide</button>
+  </div>
+  <p class="sub">Position-based Verlet cloth, pressurized soft-body jelly meshes, tearable suspension bridges, wind gusts, and brass collider orbs.</p>
+
+  <div class="sec">Interactive Tool</div>
+  <div class="g3">
+    <button class="toolBtn active" data-tool="grab">Grab Silk</button>
+    <button class="toolBtn rose" data-tool="cut">Slice Tear</button>
+    <button class="toolBtn" data-tool="orb">Drop Orb</button>
+  </div>
+
+  <div class="sec">Physics Worlds</div>
+  <div class="g2">
+    <button class="sceneBtn active" data-scene="curtain">Silk Curtain</button>
+    <button class="sceneBtn" data-scene="bridge">Rope Bridge</button>
+    <button class="sceneBtn" data-scene="flag">Gale Flag</button>
+    <button class="sceneBtn" data-scene="web">Spider Web</button>
+    <button class="sceneBtn" data-scene="jelly">Jelly Blobs</button>
+    <button class="sceneBtn" data-scene="cradle">Cord Cradle</button>
+  </div>
+
+  <div class="sec">Visual Shader</div>
+  <div class="g3">
+    <button class="viewBtn active" data-view="silk">Luminous</button>
+    <button class="viewBtn" data-view="stress">Stress Heat</button>
+    <button class="viewBtn" data-view="wire">Blueprint</button>
+  </div>
+
+  <div class="sec">Simulation Parameters</div>
+  <div class="ctrl">
+    <div class="ctrlTop"><span>Gravity</span><span id="vGrav">0.46</span></div>
+    <input id="slGrav" type="range" min="-0.30" max="1.20" step="0.02" value="0.46">
+  </div>
+  <div class="ctrl">
+    <div class="ctrlTop"><span>Turbulent Wind</span><span id="vWind">0.24</span></div>
+    <input id="slWind" type="range" min="0.00" max="1.40" step="0.02" value="0.24">
+  </div>
+  <div class="ctrl">
+    <div class="ctrlTop"><span>Tear Threshold</span><span id="vTear">3.6x</span></div>
+    <input id="slTear" type="range" min="1.6" max="8.0" step="0.1" value="3.6">
+  </div>
+  <div class="ctrl">
+    <div class="ctrlTop"><span>Solver Iterations</span><span id="vIter">7</span></div>
+    <input id="slIter" type="range" min="2" max="14" step="1" value="7">
+  </div>
+
+  <div class="g2" style="margin-top:8px;">
+    <button id="gustBtn">Wind Gust!</button>
+    <button id="orbBtn">Spawn Brass Orb</button>
+    <button id="pauseBtn">Pause</button>
+    <button id="resetBtn">Reset Scene</button>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><div class="k">Particles</div><div class="v" id="stNodes">0</div></div>
+    <div class="stat"><div class="k">Links Active</div><div class="v" id="stLinks">0</div></div>
+    <div class="stat"><div class="k">Torn Strands</div><div class="v" id="stTorn">0</div></div>
+    <div class="stat"><div class="k">FPS</div><div class="v" id="stFps">--</div></div>
+  </div>
+</aside>
+
+<button id="showBtn">Show Controls</button>
+<div id="hint">Left-Drag: Grab &amp; Fling Silk | Right-Drag (or Slice Tool): Cut Strands | Shift+Click: Drop Heavy Brass Orb</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const cv = document.getElementById("cv");
+  const ctx = cv.getContext("2d");
+
+  let W = window.innerWidth, H = window.innerHeight;
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    cv.width = Math.floor(W * dpr);
+    cv.height = Math.floor(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  resize();
+  window.addEventListener("resize", () => { resize(); buildScene(state.scene); });
+
+  const state = {
+    scene: "curtain",
+    tool: "grab",
+    view: "silk",
+    gravity: 0.46,
+    wind: 0.24,
+    tearMult: 3.6,
+    iters: 7,
+    paused: false,
+    time: 0,
+    tornCount: 0,
+    gustPulse: 0,
+  };
+
+  let nodes = [];
+  let links = [];
+  let quads = []; // [a, b, c, d, hue]
+  let blobs = []; // pressurized polygons: { idxList, targetArea, hue }
+  let orbs = [];  // { x, y, vx, vy, r, hue }
+
+  function addNode(x, y, pin, mass, hue) {
+    const idx = nodes.length;
+    nodes.push({ x, y, px: x, py: y, pin: !!pin, mass: mass || 1, hue: hue || 210 });
+    return idx;
+  }
+
+  function addLink(a, b, stiff, tearable) {
+    const dx = nodes[b].x - nodes[a].x;
+    const dy = nodes[b].y - nodes[a].y;
+    const rest = Math.hypot(dx, dy);
+    links.push({ a, b, rest, stiff: stiff || 1.0, tearable: tearable !== false, broken: false, strain: 1.0 });
+  }
+
+  function clearWorld() {
+    nodes = []; links = []; quads = []; blobs = []; orbs = [];
+    state.tornCount = 0;
+  }
+
+  function setSliders(grav, wind, tear) {
+    state.gravity = grav; state.wind = wind; state.tearMult = tear;
+    document.getElementById("slGrav").value = grav.toFixed(2);
+    document.getElementById("vGrav").textContent = grav.toFixed(2);
+    document.getElementById("slWind").value = wind.toFixed(2);
+    document.getElementById("vWind").textContent = wind.toFixed(2);
+    document.getElementById("slTear").value = tear.toFixed(1);
+    document.getElementById("vTear").textContent = tear.toFixed(1) + "x";
+  }
+
+  function buildScene(name) {
+    state.scene = name;
+    clearWorld();
+    const leftPad = Math.min(340, W * 0.24);
+    const usableW = Math.max(360, W - leftPad - 60);
+    const cx = leftPad + usableW * 0.5;
+
+    if (name === "curtain") {
+      setSliders(0.46, 0.24, 3.6);
+      const cols = Math.min(44, Math.max(24, Math.floor(usableW / 24)));
+      const rows = Math.min(26, Math.max(16, Math.floor((H * 0.68) / 24)));
+      const spX = Math.min(28, (usableW * 0.88) / (cols - 1));
+      const spY = Math.min(28, (H * 0.66) / (rows - 1));
+      const sx = cx - ((cols - 1) * spX) * 0.5;
+      const sy = Math.max(44, H * 0.08);
+      const grid = [];
+      for (let r = 0; r < rows; r++) {
+        grid[r] = [];
+        for (let c = 0; c < cols; c++) {
+          const pin = (r === 0 && (c % 5 === 0 || c === cols - 1));
+          const hue = 195 + (c / cols) * 95 + (r / rows) * 28;
+          grid[r][c] = addNode(sx + c * spX, sy + r * spY, pin, 1.0, hue);
+        }
+      }
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          if (c < cols - 1) addLink(grid[r][c], grid[r][c + 1], 1.0, true);
+          if (r < rows - 1) addLink(grid[r][c], grid[r + 1][c], 1.0, true);
+          if (r < rows - 1 && c < cols - 1) {
+            quads.push([grid[r][c], grid[r][c + 1], grid[r + 1][c + 1], grid[r + 1][c], 195 + (c / cols) * 95]);
+          }
+        }
+      }
+    } else if (name === "flag") {
+      setSliders(0.14, 0.86, 4.4);
+      const cols = Math.min(40, Math.max(22, Math.floor(usableW / 24)));
+      const rows = 18;
+      const sp = Math.min(26, (usableW * 0.72) / cols, (H * 0.56) / rows);
+      const sx = leftPad + usableW * 0.14;
+      const sy = H * 0.22;
+      const grid = [];
+      for (let r = 0; r < rows; r++) {
+        grid[r] = [];
+        for (let c = 0; c < cols; c++) {
+          const pin = (c === 0);
+          const hue = (r > 5 && r < 12) ? 42 : 352;
+          grid[r][c] = addNode(sx + c * sp, sy + r * sp, pin, 1.0, hue);
+        }
+      }
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          if (c < cols - 1) addLink(grid[r][c], grid[r][c + 1], 1.0, true);
+          if (r < rows - 1) addLink(grid[r][c], grid[r + 1][c], 1.0, true);
+          if (r < rows - 1 && c < cols - 1) {
+            const hue = (r >= 6 && r <= 11) ? 42 : 352;
+            quads.push([grid[r][c], grid[r][c + 1], grid[r + 1][c + 1], grid[r + 1][c], hue]);
+          }
+        }
+      }
+    } else if (name === "bridge") {
+      setSliders(0.55, 0.08, 4.2);
+      const segs = 26;
+      const span = Math.min(usableW * 0.90, 980);
+      const sx = cx - span * 0.5;
+      const deckY = H * 0.56;
+      const towerY = H * 0.20;
+      const top = [], bot = [];
+      for (let i = 0; i <= segs; i++) {
+        const x = sx + (i / segs) * span;
+        const pinEnd = (i === 0 || i === segs);
+        bot.push(addNode(x, deckY, pinEnd, 1.4, 36));
+        const cablePin = (i === 0 || i === segs || i === Math.floor(segs * 0.25) || i === Math.floor(segs * 0.75));
+        const cy = cablePin ? towerY : deckY - 120;
+        top.push(addNode(x, cy, cablePin, 0.8, 200));
+      }
+      for (let i = 0; i < segs; i++) {
+        addLink(bot[i], bot[i + 1], 1.0, true);
+        addLink(top[i], top[i + 1], 1.0, true);
+        addLink(top[i], bot[i], 0.9, true);
+        if (i < segs - 1) addLink(bot[i], bot[i + 2], 0.55, true);
+      }
+      addLink(top[segs], bot[segs], 0.9, true);
+      // Drop two brass rolling balls onto the bridge!
+      orbs.push({ x: cx - span * 0.16, y: deckY - 150, vx: 1.4, vy: 0, r: 24, hue: 40 });
+      orbs.push({ x: cx + span * 0.14, y: deckY - 190, vx: -1.1, vy: 0, r: 28, hue: 195 });
+    } else if (name === "web") {
+      setSliders(0.08, 0.10, 4.0);
+      const rays = 16, rings = 8;
+      const maxR = Math.min(usableW, H) * 0.43;
+      const cy = H * 0.50;
+      const center = addNode(cx, cy, false, 1.0, 185);
+      const ringIdx = [];
+      for (let r = 1; r <= rings; r++) {
+        ringIdx[r] = [];
+        const rad = (r / rings) * maxR;
+        for (let a = 0; a < rays; a++) {
+          const ang = (a / rays) * Math.PI * 2;
+          const pin = (r === rings);
+          ringIdx[r][a] = addNode(cx + Math.cos(ang) * rad, cy + Math.sin(ang) * rad, pin, 0.9, 175 + r * 12);
+        }
+      }
+      for (let a = 0; a < rays; a++) {
+        addLink(center, ringIdx[1][a], 0.95, true);
+        for (let r = 1; r <= rings; r++) {
+          const nxt = (a + 1) % rays;
+          addLink(ringIdx[r][a], ringIdx[r][nxt], 0.9, true);
+          if (r < rings) addLink(ringIdx[r][a], ringIdx[r + 1][a], 0.95, true);
+        }
+      }
+      orbs.push({ x: cx - maxR * 0.3, y: cy - maxR * 0.55, vx: 2.2, vy: 1.8, r: 22, hue: 330 });
+    } else if (name === "jelly") {
+      setSliders(0.42, 0.05, 6.5);
+      const defs = [
+        [cx - 170, H * 0.34, 72, 18, 172],
+        [cx + 10,  H * 0.25, 84, 20, 290],
+        [cx + 185, H * 0.38, 68, 18, 38],
+      ];
+      for (const [bx, by, rad, n, hue] of defs) {
+        const ring = [];
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * Math.PI * 2;
+          ring.push(addNode(bx + Math.cos(a) * rad, by + Math.sin(a) * rad, false, 1.0, hue));
+        }
+        for (let i = 0; i < n; i++) {
+          addLink(ring[i], ring[(i + 1) % n], 0.95, false);
+          addLink(ring[i], ring[(i + 2) % n], 0.35, false);
+          addLink(ring[i], ring[(i + Math.floor(n / 2)) % n], 0.08, false);
+        }
+        blobs.push({ ring, targetArea: Math.PI * rad * rad, hue });
+      }
+    } else if (name === "cradle") {
+      setSliders(0.58, 0.04, 5.2);
+      const count = 6;
+      const spacing = Math.min(82, usableW / 8);
+      const topY = H * 0.14;
+      const len = Math.min(340, H * 0.46);
+      const startX = cx - ((count - 1) * spacing) * 0.5;
+      for (let i = 0; i < count; i++) {
+        const ax = startX + i * spacing;
+        const p0 = addNode(ax, topY, true, 1.0, 45);
+        const segs = 10;
+        let prev = p0;
+        const lift = (i === 0) ? -len * 0.72 : 0;
+        const liftY = (i === 0) ? -len * 0.28 : 0;
+        for (let s = 1; s <= segs; s++) {
+          const frac = s / segs;
+          const nd = addNode(ax + lift * frac, topY + (len + liftY) * frac, false, s === segs ? 4.5 : 0.6, 40 + i * 28);
+          addLink(prev, nd, 1.0, true);
+          prev = nd;
+        }
+        orbs.push({ x: nodes[prev].x, y: nodes[prev].y, vx: 0, vy: 0, r: 32, hue: 36 + i * 26, anchorNode: prev });
+      }
+    }
+
+    document.querySelectorAll(".sceneBtn").forEach(b => b.classList.toggle("active", b.dataset.scene === name));
+  }
+
+  function polyArea(ring) {
+    let a = 0;
+    for (let i = 0; i < ring.length; i++) {
+      const p1 = nodes[ring[i]];
+      const p2 = nodes[ring[(i + 1) % ring.length]];
+      a += p1.x * p2.y - p2.x * p1.y;
+    }
+    return a * 0.5;
+  }
+
+  function stepPhysics() {
+    state.time += 0.016;
+    state.gustPulse *= 0.94;
+    const damp = 0.992;
+
+    // 1. Verlet integration
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (n.pin) continue;
+      const vx = (n.x - n.px) * damp;
+      const vy = (n.y - n.py) * damp;
+      n.px = n.x;
+      n.py = n.y;
+      const wBase = state.wind + state.gustPulse;
+      const windX = wBase * (0.65 + 0.55 * Math.sin(state.time * 2.1 + n.y * 0.013 + n.x * 0.005));
+      const windY = wBase * 0.14 * Math.cos(state.time * 2.9 + n.x * 0.016);
+      n.x += vx + windX / n.mass;
+      n.y += vy + state.gravity + windY / n.mass;
+    }
+
+    // 2. Free orbs integration + orb-orb collisions
+    for (let i = 0; i < orbs.length; i++) {
+      const o = orbs[i];
+      if (o.anchorNode !== undefined) {
+        const an = nodes[o.anchorNode];
+        o.x = an.x; o.y = an.y;
+        continue;
+      }
+      o.vy += state.gravity * 0.65;
+      o.vx *= 0.996; o.vy *= 0.996;
+      o.x += o.vx; o.y += o.vy;
+      if (o.x < o.r) { o.x = o.r; o.vx = Math.abs(o.vx) * 0.72; }
+      if (o.x > W - o.r) { o.x = W - o.r; o.vx = -Math.abs(o.vx) * 0.72; }
+      if (o.y > H - o.r - 4) { o.y = H - o.r - 4; o.vy = -Math.abs(o.vy) * 0.62; o.vx *= 0.96; }
+      if (o.y < o.r) { o.y = o.r; o.vy = Math.abs(o.vy) * 0.6; }
+    }
+    for (let i = 0; i < orbs.length; i++) {
+      for (let j = i + 1; j < orbs.length; j++) {
+        const a = orbs[i], b = orbs[j];
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const d = Math.hypot(dx, dy) || 0.001;
+        const minD = a.r + b.r;
+        if (d < minD) {
+          const nx = dx / d, ny = dy / d;
+          const push = (minD - d) * 0.5;
+          if (a.anchorNode !== undefined) { nodes[a.anchorNode].x -= nx * push; nodes[a.anchorNode].y -= ny * push; }
+          else { a.x -= nx * push; a.y -= ny * push; }
+          if (b.anchorNode !== undefined) { nodes[b.anchorNode].x += nx * push; nodes[b.anchorNode].y += ny * push; }
+          else { b.x += nx * push; b.y += ny * push; }
+          if (a.anchorNode === undefined && b.anchorNode === undefined) {
+            const rvx = b.vx - a.vx, rvy = b.vy - a.vy;
+            const vn = rvx * nx + rvy * ny;
+            if (vn < 0) {
+              const imp = -0.88 * vn;
+              a.vx -= imp * nx; a.vy -= imp * ny;
+              b.vx += imp * nx; b.vy += imp * ny;
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Constraint relaxation + tearing + pneumatic jelly pressure + orb collision
+    for (let it = 0; it < state.iters; it++) {
+      for (let i = 0; i < links.length; i++) {
+        const l = links[i];
+        if (l.broken) continue;
+        const a = nodes[l.a], b = nodes[l.b];
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const dist = Math.hypot(dx, dy) || 0.0001;
+        l.strain = dist / Math.max(0.001, l.rest);
+        if (l.tearable && l.strain > state.tearMult) {
+          l.broken = true;
+          state.tornCount++;
+          continue;
+        }
+        const diff = ((dist - l.rest) / dist) * l.stiff;
+        const wa = a.pin ? 0 : 1 / a.mass;
+        const wb = b.pin ? 0 : 1 / b.mass;
+        const wsum = wa + wb;
+        if (wsum > 0) {
+          const ox = dx * diff, oy = dy * diff;
+          if (!a.pin) { a.x += ox * (wa / wsum); a.y += oy * (wa / wsum); }
+          if (!b.pin) { b.x -= ox * (wb / wsum); b.y -= oy * (wb / wsum); }
+        }
+      }
+
+      // Pressurized jelly blobs
+      for (let bi = 0; bi < blobs.length; bi++) {
+        const bl = blobs[bi];
+        const area = Math.abs(polyArea(bl.ring));
+        const pressure = (bl.targetArea - area) / Math.max(1, bl.targetArea) * 0.45;
+        const n = bl.ring.length;
+        for (let k = 0; k < n; k++) {
+          const p0 = nodes[bl.ring[(k - 1 + n) % n]];
+          const p1 = nodes[bl.ring[k]];
+          const p2 = nodes[bl.ring[(k + 1) % n]];
+          const ex = p2.x - p0.x, ey = p2.y - p0.y;
+          const el = Math.hypot(ex, ey) || 1;
+          const nx = ey / el, ny = -ex / el;
+          p1.x += nx * pressure * 18;
+          p1.y += ny * pressure * 18;
+        }
+      }
+
+      // Node-orb & wall collisions
+      for (let i = 0; i < nodes.length; i++) {
+        const n = nodes[i];
+        if (n.pin) continue;
+        if (n.x < 6) n.x = 6;
+        if (n.x > W - 6) n.x = W - 6;
+        if (n.y < 6) n.y = 6;
+        if (n.y > H - 6) { n.y = H - 6; n.px = n.x - (n.x - n.px) * 0.84; }
+
+        for (let oi = 0; oi < orbs.length; oi++) {
+          const o = orbs[oi];
+          if (o.anchorNode === i) continue;
+          const dx = n.x - o.x, dy = n.y - o.y;
+          const d = Math.hypot(dx, dy) || 0.001;
+          if (d < o.r + 3) {
+            const nx = dx / d, ny = dy / d;
+            const overlap = (o.r + 3) - d;
+            n.x += nx * overlap * 0.85;
+            n.y += ny * overlap * 0.85;
+            if (o.anchorNode === undefined) {
+              o.vx -= nx * overlap * 0.04;
+              o.vy -= ny * overlap * 0.04;
+            }
+          }
+        }
+      }
+    }
+
+    // Grabbed node follow
+    if (ptr.down && ptr.dragNode >= 0) {
+      const n = nodes[ptr.dragNode];
+      if (n && !n.pin) {
+        n.x = ptr.x; n.y = ptr.y;
+        n.px = ptr.x - (ptr.x - ptr.px) * 0.45;
+        n.py = ptr.y - (ptr.y - ptr.py) * 0.45;
+      }
+    }
+  }
+
+  function strainColor(s) {
+    const t = Math.max(0, Math.min(1, (s - 0.98) / Math.max(0.4, state.tearMult - 1.1)));
+    const hue = 195 - t * 195;
+    const light = 54 + t * 14;
+    return "hsl(" + hue.toFixed(0) + ", 92%, " + light.toFixed(0) + "%)";
+  }
+
+  function render() {
+    // Rich deep slate backdrop
+    const grad = ctx.createRadialGradient(W * 0.55, H * 0.25, 40, W * 0.5, H * 0.5, Math.max(W, H) * 0.8);
+    grad.addColorStop(0, "#10192d");
+    grad.addColorStop(0.55, "#070b14");
+    grad.addColorStop(1, "#04060b");
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, W, H);
+
+    // Subtle blueprint grid
+    ctx.strokeStyle = "rgba(148,163,184,0.045)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let x = 0; x < W; x += 48) { ctx.moveTo(x, 0); ctx.lineTo(x, H); }
+    for (let y = 0; y < H; y += 48) { ctx.moveTo(0, y); ctx.lineTo(W, y); }
+    ctx.stroke();
+
+    // Fill intact silk quads when in Luminous view
+    if (state.view === "silk" && quads.length > 0) {
+      for (let i = 0; i < quads.length; i++) {
+        const [ia, ib, ic, id, hue] = quads[i];
+        const a = nodes[ia], b = nodes[ib], c = nodes[ic], d = nodes[id];
+        if (Math.hypot(b.x - a.x, b.y - a.y) > 95 || Math.hypot(d.x - a.x, d.y - a.y) > 95 || Math.hypot(c.x - b.x, c.y - b.y) > 95) continue;
+        const slope = ((b.y - a.y) + (d.x - a.x)) * 0.025;
+        const lum = Math.max(16, Math.min(54, 30 + Math.sin(slope) * 14));
+        ctx.fillStyle = "hsla(" + hue.toFixed(0) + ", 72%, " + lum.toFixed(0) + "%, 0.44)";
+        ctx.beginPath();
+        ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.lineTo(d.x, d.y);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // Fill pressurized jelly blobs
+    for (let i = 0; i < blobs.length; i++) {
+      const bl = blobs[i];
+      ctx.fillStyle = "hsla(" + bl.hue + ", 82%, 56%, 0.32)";
+      ctx.strokeStyle = "hsla(" + bl.hue + ", 95%, 72%, 0.92)";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      bl.ring.forEach((ni, k) => {
+        const p = nodes[ni];
+        if (k === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+      });
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Draw structural links
+    let activeLinks = 0;
+    ctx.lineCap = "round";
+    for (let i = 0; i < links.length; i++) {
+      const l = links[i];
+      if (l.broken) continue;
+      activeLinks++;
+      const a = nodes[l.a], b = nodes[l.b];
+      if (state.view === "stress") {
+        ctx.strokeStyle = strainColor(l.strain);
+        ctx.lineWidth = 1.6 + Math.min(2.4, Math.max(0, (l.strain - 1.0) * 1.4));
+      } else if (state.view === "wire") {
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.72)";
+        ctx.lineWidth = 1.2;
+      } else {
+        ctx.strokeStyle = "hsla(" + a.hue.toFixed(0) + ", 84%, 68%, 0.78)";
+        ctx.lineWidth = 1.5;
+      }
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+
+    // Draw anchor pins
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (!n.pin) continue;
+      ctx.fillStyle = "#f59e0b";
+      ctx.beginPath();
+      ctx.arc(n.x, n.y, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Draw brass collider orbs
+    for (let i = 0; i < orbs.length; i++) {
+      const o = orbs[i];
+      const og = ctx.createRadialGradient(o.x - o.r * 0.32, o.y - o.r * 0.32, 3, o.x, o.y, o.r);
+      og.addColorStop(0, "hsl(" + o.hue + ", 95%, 82%)");
+      og.addColorStop(0.65, "hsl(" + o.hue + ", 78%, 48%)");
+      og.addColorStop(1, "hsl(" + o.hue + ", 70%, 22%)");
+      ctx.fillStyle = og;
+      ctx.beginPath();
+      ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,0.4)";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+
+    // Draw slicing laser trail when cutting
+    if (ptr.down && ptr.cutting) {
+      ctx.strokeStyle = "#fb7185";
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(ptr.px, ptr.py);
+      ctx.lineTo(ptr.x, ptr.y);
+      ctx.stroke();
+    }
+
+    document.getElementById("stNodes").textContent = String(nodes.length);
+    document.getElementById("stLinks").textContent = String(activeLinks);
+    document.getElementById("stTorn").textContent = String(state.tornCount);
+  }
+
+  // Segment-segment intersection for razor-clean cloth slicing!
+  function segIntersect(ax, ay, bx, by, cx, cy, dx, dy) {
+    const ccw = (p1x, p1y, p2x, p2y, p3x, p3y) => (p3y - p1y) * (p2x - p1x) > (p2y - p1y) * (p3x - p1x);
+    return (ccw(ax, ay, cx, cy, dx, dy) !== ccw(bx, by, cx, cy, dx, dy)) &&
+           (ccw(ax, ay, bx, by, cx, cy) !== ccw(ax, ay, bx, by, dx, dy));
+  }
+
+  function sliceLinks(x1, y1, x2, y2) {
+    for (let i = 0; i < links.length; i++) {
+      const l = links[i];
+      if (l.broken || !l.tearable) continue;
+      const a = nodes[l.a], b = nodes[l.b];
+      if (segIntersect(x1, y1, x2, y2, a.x, a.y, b.x, b.y)) {
+        l.broken = true;
+        state.tornCount++;
+      }
+    }
+  }
+
+  const ptr = { down: false, cutting: false, x: 0, y: 0, px: 0, py: 0, dragNode: -1 };
+  cv.addEventListener("contextmenu", e => e.preventDefault());
+  cv.addEventListener("pointerdown", e => {
+    cv.setPointerCapture(e.pointerId);
+    ptr.x = ptr.px = e.clientX;
+    ptr.y = ptr.py = e.clientY;
+    if (e.shiftKey || state.tool === "orb") {
+      orbs.push({ x: e.clientX, y: e.clientY, vx: (Math.random() - 0.5) * 3, vy: -1.5, r: 22 + Math.random() * 12, hue: Math.floor(Math.random() * 360) });
+      return;
+    }
+    ptr.down = true;
+    ptr.cutting = (e.button === 2 || state.tool === "cut");
+    if (!ptr.cutting) {
+      let best = -1, bestD = 54;
+      for (let i = 0; i < nodes.length; i++) {
+        const d = Math.hypot(nodes[i].x - ptr.x, nodes[i].y - ptr.y);
+        if (d < bestD) { bestD = d; best = i; }
+      }
+      ptr.dragNode = best;
+    }
+  });
+  cv.addEventListener("pointermove", e => {
+    if (!ptr.down) return;
+    ptr.px = ptr.x; ptr.py = ptr.y;
+    ptr.x = e.clientX; ptr.y = e.clientY;
+    if (ptr.cutting) {
+      sliceLinks(ptr.px, ptr.py, ptr.x, ptr.y);
+    }
+  });
+  window.addEventListener("pointerup", () => { ptr.down = false; ptr.cutting = false; ptr.dragNode = -1; });
+
+  // UI hooks
+  document.querySelectorAll(".toolBtn").forEach(b => {
+    b.onclick = () => {
+      document.querySelectorAll(".toolBtn").forEach(x => x.classList.remove("active"));
+      b.classList.add("active");
+      state.tool = b.dataset.tool;
+      cv.classList.toggle("cutting", state.tool === "cut");
+    };
+  });
+  document.querySelectorAll(".sceneBtn").forEach(b => { b.onclick = () => buildScene(b.dataset.scene); });
+  document.querySelectorAll(".viewBtn").forEach(b => {
+    b.onclick = () => {
+      document.querySelectorAll(".viewBtn").forEach(x => x.classList.remove("active"));
+      b.classList.add("active");
+      state.view = b.dataset.view;
+    };
+  });
+  document.getElementById("slGrav").oninput = e => { state.gravity = parseFloat(e.target.value); document.getElementById("vGrav").textContent = state.gravity.toFixed(2); };
+  document.getElementById("slWind").oninput = e => { state.wind = parseFloat(e.target.value); document.getElementById("vWind").textContent = state.wind.toFixed(2); };
+  document.getElementById("slTear").oninput = e => { state.tearMult = parseFloat(e.target.value); document.getElementById("vTear").textContent = state.tearMult.toFixed(1) + "x"; };
+  document.getElementById("slIter").oninput = e => { state.iters = parseInt(e.target.value, 10); document.getElementById("vIter").textContent = String(state.iters); };
+  document.getElementById("gustBtn").onclick = () => { state.gustPulse = 2.4; };
+  document.getElementById("orbBtn").onclick = () => {
+    orbs.push({ x: W * 0.55 + (Math.random() - 0.5) * 180, y: 60, vx: (Math.random() - 0.5) * 4, vy: 0, r: 24 + Math.random() * 10, hue: Math.floor(Math.random() * 360) });
+  };
+  document.getElementById("pauseBtn").onclick = e => {
+    state.paused = !state.paused;
+    e.target.textContent = state.paused ? "Resume" : "Pause";
+    e.target.classList.toggle("active", state.paused);
+  };
+  document.getElementById("resetBtn").onclick = () => buildScene(state.scene);
+  document.getElementById("hideBtn").onclick = () => document.getElementById("hud").classList.add("collapsed");
+  document.getElementById("showBtn").onclick = () => document.getElementById("hud").classList.remove("collapsed");
+
+  buildScene("curtain");
+
+  let lastT = performance.now(), fpsSum = 0, fpsCnt = 0;
+  function loop(now) {
+    const dt = Math.max(0.004, (now - lastT) / 1000);
+    lastT = now;
+    fpsSum += 1 / dt; fpsCnt++;
+    if (fpsCnt >= 18) {
+      document.getElementById("stFps").textContent = Math.round(fpsSum / fpsCnt) + " fps";
+      fpsSum = 0; fpsCnt = 0;
+    }
+    if (!state.paused) stepPhysics();
+    render();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
