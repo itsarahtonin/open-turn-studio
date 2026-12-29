@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>STRANGE-ATTRACTOR-3D - WebGL 3D Chaos &amp; Butterfly-Effect Studio</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #04060d;
+    --panel: rgba(9, 14, 28, 0.84);
+    --border: rgba(96, 165, 250, 0.28);
+    --cyan: #38bdf8;
+    --gold: #fbbf24;
+    --rose: #fb7185;
+    --mint: #34d399;
+    --text: #eef6ff;
+    --muted: #93adc9;
+  }
+  * { box-sizing: border-box; user-select: none; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 100vw; height: 100dvh;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
+  }
+  #glCanvas {
+    position: fixed; inset: 0;
+    width: 100vw; height: 100dvh;
+    display: block; cursor: grab;
+  }
+  #glCanvas:active { cursor: grabbing; }
+  .hud-top {
+    position: fixed; top: 12px; left: 12px; right: 12px;
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    pointer-events: none; z-index: 10;
+  }
+  .pill-bar {
+    pointer-events: auto;
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    background: var(--panel); backdrop-filter: blur(10px);
+    border: 1px solid var(--border); border-radius: 12px;
+    padding: 8px 13px; box-shadow: 0 12px 32px rgba(0,0,0,0.5);
+  }
+  .title { font-weight: 800; font-size: 14px; letter-spacing: 0.06em; color: #fff; }
+  .badge {
+    font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 999px;
+    background: rgba(56,189,248,0.16); color: var(--cyan); border: 1px solid rgba(56,189,248,0.35);
+  }
+  .metric {
+    font-size: 12px; font-variant-numeric: tabular-nums; color: var(--muted);
+  }
+  .metric strong { color: var(--gold); }
+  .dock {
+    position: fixed; bottom: 14px; left: 14px;
+    width: min(360px, calc(100vw - 28px));
+    background: var(--panel); backdrop-filter: blur(12px);
+    border: 1px solid var(--border); border-radius: 14px;
+    padding: 12px 14px; z-index: 10;
+    box-shadow: 0 18px 46px rgba(0,0,0,0.62);
+    transition: transform 0.22s ease, opacity 0.22s ease;
+  }
+  .dock.collapsed { transform: translateY(calc(100% - 42px)); }
+  .dock-hdr {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 10px; cursor: pointer;
+  }
+  .dock-hdr span { font-size: 11.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cyan); }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 9px; }
+  button, select {
+    background: rgba(20, 32, 58, 0.9); color: var(--text);
+    border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 8px;
+    padding: 5px 9px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+  }
+  button:hover, select:hover { border-color: var(--cyan); background: rgba(30, 50, 88, 0.95); }
+  button.active { background: rgba(56,189,248,0.22); border-color: var(--cyan); color: #fff; }
+  button.gold { background: rgba(251,191,36,0.20); border-color: var(--gold); color: #fef3c7; }
+  button.gold:hover { background: rgba(251,191,36,0.34); }
+  .sl-row {
+    display: grid; grid-template-columns: 110px 1fr 48px; align-items: center; gap: 8px;
+    font-size: 11.5px; color: var(--muted); margin-bottom: 6px;
+  }
+  .sl-row output { text-align: right; color: var(--gold); font-variant-numeric: tabular-nums; font-weight: 700; }
+  input[type=range] { width: 100%; accent-color: var(--cyan); margin: 0; }
+  .eq-box {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10.5px; color: #bae6fd; background: rgba(3, 8, 18, 0.72);
+    border: 1px solid rgba(56,189,248,0.2); border-radius: 8px;
+    padding: 7px 9px; margin-bottom: 9px; line-height: 1.45;
+  }
+  .lyap-bar {
+    height: 6px; border-radius: 999px; background: rgba(255,255,255,0.08);
+    overflow: hidden; margin-top: 4px;
+  }
+  .lyap-fill {
+    height: 100%; width: 0%;
+    background: linear-gradient(90deg, #38bdf8, #c084fc, #fbbf24, #fb7185);
+    transition: width 0.08s linear;
+  }
+  .hint {
+    position: fixed; bottom: 14px; right: 14px;
+    background: rgba(9, 14, 28, 0.72); border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 10px; padding: 7px 11px; font-size: 11px; color: var(--muted);
+    pointer-events: none; z-index: 9;
+  }
+</style>
+</head>
+<body>
+<canvas id="glCanvas"></canvas>
+
+<div class="hud-top">
+  <div class="pill-bar">
+    <span class="title">STRANGE-ATTRACTOR-3D</span>
+    <span class="badge" id="lblSystem">Lorenz Butterfly</span>
+    <span class="metric">Particles: <strong id="lblCount">44,000</strong></span>
+    <span class="metric">FPS: <strong id="lblFps">60</strong></span>
+  </div>
+  <div class="pill-bar">
+    <button class="gold" id="btnTwin">Butterfly Twin-Cloud (d=1e-4)</button>
+    <button id="btnReset">Scatter Cloud</button>
+    <button id="btnOrbit" class="active">Auto-Orbit</button>
+    <button id="btnPause">Pause</button>
+  </div>
+</div>
+
+<div class="dock" id="dock">
+  <div class="dock-hdr" id="dockToggle">
+    <span>Dynamical System &amp; Bifurcation Lab</span>
+    <span id="dockArrow" style="color:var(--gold);">[ - ]</span>
+  </div>
+  <div class="row" id="sysBtns"></div>
+  <div class="eq-box" id="eqBox"></div>
+
+  <div class="sl-row">
+    <span id="lblParam">Lorenz rho</span>
+    <input type="range" id="slParam" min="14" max="42" step="0.1" value="28">
+    <output id="outParam">28.0</output>
+  </div>
+  <div class="sl-row">
+    <span>Flow Speed</span>
+    <input type="range" id="slSpeed" min="0.2" max="2.5" step="0.05" value="1.0">
+    <output id="outSpeed">1.00x</output>
+  </div>
+  <div class="sl-row">
+    <span>Trail Glow</span>
+    <input type="range" id="slFade" min="0.02" max="0.26" step="0.01" value="0.09">
+    <output id="outFade">0.09</output>
+  </div>
+  <div class="sl-row">
+    <span>Point Size</span>
+    <input type="range" id="slSize" min="1.0" max="4.5" step="0.1" value="2.1">
+    <output id="outSize">2.1</output>
+  </div>
+
+  <div class="row" style="margin-top:8px;margin-bottom:6px;">
+    <select id="selPalette" style="flex:1;">
+      <option value="0">Palette: Velocity Neon (Cyan -> Violet -> Gold)</option>
+      <option value="1">Palette: Twin-Cloud Polarity (Electric Cyan vs Magma Gold)</option>
+      <option value="2">Palette: Solar Plasma (Indigo -> Crimson -> Amber)</option>
+      <option value="3">Palette: Emerald Aurora (Teal -> Mint -> White)</option>
+    </select>
+  </div>
+
+  <div style="font-size:11px;color:var(--muted);display:flex;justify-content:space-between;">
+    <span>Twin-Cloud Divergence ||dx||</span>
+    <strong id="lblSep" style="color:var(--gold);font-variant-numeric:tabular-nums;">--</strong>
+  </div>
+  <div class="lyap-bar"><div class="lyap-fill" id="lyapFill"></div></div>
+</div>
+
+<div class="hint">Drag to orbit 3D phase space | Scroll to zoom | Space: Pause</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const SYSTEMS = [
+    {
+      id: "lorenz", name: "Lorenz Butterfly",
+      eq: "dx = 10(y - x) | dy = x(rho - z) - y | dz = xy - (8/3)z",
+      paramName: "Lorenz rho", pMin: 14, pMax: 42, pStep: 0.2, pVal: 28.0,
+      dt: 0.0055, scale: 0.044, center: [0, 0, 26], spread: 14, twinSeed: [1.2, 1.0, 18.0],
+      deriv: (x, y, z, p, out) => {
+        out[0] = 10.0 * (y - x);
+        out[1] = x * (p - z) - y;
+        out[2] = x * y - 2.6666667 * z;
+      }
+    },
+    {
+      id: "aizawa", name: "Aizawa Torus",
+      eq: "dx = (z-b)x - 3.5y | dy = 3.5x + (z-b)y | dz = 0.6 + 0.95z - z^3/3 - (x^2+y^2)(1+0.25z) + 0.1zx^3",
+      paramName: "Aizawa b", pMin: 0.45, pMax: 0.95, pStep: 0.01, pVal: 0.70,
+      dt: 0.011, scale: 0.76, center: [0, 0, 0.2], spread: 1.1, twinSeed: [0.1, 0.0, 0.0],
+      deriv: (x, y, z, p, out) => {
+        const a = 0.95, c = 0.6, d = 3.5, e = 0.25, f = 0.1;
+        out[0] = (z - p) * x - d * y;
+        out[1] = d * x + (z - p) * y;
+        out[2] = c + a * z - (z * z * z) / 3.0 - (x * x + y * y) * (1.0 + e * z) + f * z * x * x * x;
+      }
+    },
+    {
+      id: "thomas", name: "Thomas Labyrinth",
+      eq: "dx = sin(y) - bx | dy = sin(z) - by | dz = sin(x) - bz",
+      paramName: "Damping b", pMin: 0.12, pMax: 0.28, pStep: 0.005, pVal: 0.19,
+      dt: 0.055, scale: 0.34, center: [0, 0, 0], spread: 2.6, twinSeed: [1.1, 1.1, -0.01],
+      deriv: (x, y, z, p, out) => {
+        out[0] = Math.sin(y) - p * x;
+        out[1] = Math.sin(z) - p * y;
+        out[2] = Math.sin(x) - p * z;
+      }
+    },
+    {
+      id: "halvorsen", name: "Halvorsen Vortex",
+      eq: "dx = -ax - 4y - 4z - y^2 | dy = -ay - 4z - 4x - z^2 | dz = -az - 4x - 4y - x^2",
+      paramName: "Halvorsen a", pMin: 1.35, pMax: 2.15, pStep: 0.02, pVal: 1.89,
+      dt: 0.0045, scale: 0.115, center: [-1.5, -1.5, -1.5], spread: 4.5, twinSeed: [-1.48, -1.51, 2.04],
+      deriv: (x, y, z, p, out) => {
+        out[0] = -p * x - 4.0 * y - 4.0 * z - y * y;
+        out[1] = -p * y - 4.0 * z - 4.0 * x - z * z;
+        out[2] = -p * z - 4.0 * x - 4.0 * y - x * x;
+      }
+    },
+    {
+      id: "dadras", name: "Dadras Scroll",
+      eq: "dx = y - ax + 2.7yz | dy = 1.7y - xz + z | dz = 2xy - 9z",
+      paramName: "Dadras a", pMin: 2.2, pMax: 4.0, pStep: 0.05, pVal: 3.0,
+      dt: 0.0055, scale: 0.11, center: [0, 0, 0], spread: 5.5, twinSeed: [1.1, 2.1, -2.0],
+      deriv: (x, y, z, p, out) => {
+        out[0] = y - p * x + 2.7 * y * z;
+        out[1] = 1.7 * y - x * z + z;
+        out[2] = 2.0 * x * y - 9.0 * z;
+      }
+    },
+    {
+      id: "rossler", name: "Rossler Ribbon",
+      eq: "dx = -y - z | dy = x + 0.2y | dz = 0.2 + z(x - c)",
+      paramName: "Rossler c", pMin: 3.5, pMax: 8.5, pStep: 0.1, pVal: 5.7,
+      dt: 0.02, scale: 0.09, center: [0, 0, 4.5], spread: 7.0, twinSeed: [0.1, 0.2, 0.1],
+      deriv: (x, y, z, p, out) => {
+        out[0] = -y - z;
+        out[1] = x + 0.2 * y;
+        out[2] = 0.2 + z * (x - p);
+      }
+    },
+    {
+      id: "chenlee", name: "Chen-Lee Scroll",
+      eq: "dx = ax - yz | dy = -10y + xz | dz = -0.38z + xy/3",
+      paramName: "Chen-Lee a", pMin: 3.5, pMax: 6.5, pStep: 0.05, pVal: 5.0,
+      dt: 0.003, scale: 0.045, center: [0, 0, 11], spread: 10.0, twinSeed: [1.0, 4.5, 4.5],
+      deriv: (x, y, z, p, out) => {
+        out[0] = p * x - y * z;
+        out[1] = -10.0 * y + x * z;
+        out[2] = -0.38 * z + (x * y) / 3.0;
+      }
+    }
+  ];
+
+  const N = 44000;
+  const pos = new Float32Array(N * 3);
+  const vel = new Float32Array(N);
+  const group = new Float32Array(N); // 0.0 = cloud A, 1.0 = cloud B
+
+  let sysIdx = 0;
+  let paramVal = SYSTEMS[0].pVal;
+  let speedMul = 1.0;
+  let fadeAlpha = 0.09;
+  let ptSize = 2.1;
+  let palette = 0;
+  let paused = false;
+  let autoOrbit = true;
+  let twinActive = false;
+
+  // Camera spherical coordinates
+  let yaw = 0.72, pitch = 0.34, dist = 2.75;
+  let dragging = false, lastX = 0, lastY = 0;
+
+  const canvas = document.getElementById("glCanvas");
+  const gl = canvas.getContext("webgl", { alpha: false, antialias: false, preserveDrawingBuffer: true });
+  if (!gl) {
+    document.body.innerHTML = "<div style='padding:40px;color:#fff;'>WebGL is required for STRANGE-ATTRACTOR-3D.</div>";
+    return;
+  }
+
+  function compileShader(type, src) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      throw new Error(gl.getShaderInfoLog(sh));
+    }
+    return sh;
+  }
+
+  function createProgram(vs, fs) {
+    const p = gl.createProgram();
+    gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vs));
+    gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+      throw new Error(gl.getProgramInfoLog(p));
+    }
+    return p;
+  }
+
+  // Fade quad program (creates silky luminous phosphor persistence trails!)
+  const fadeProg = createProgram(
+    `attribute vec2 aPos;
+     void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`,
+    `precision mediump float;
+     uniform float uAlpha;
+     void main() { gl_FragColor = vec4(0.014, 0.022, 0.048, uAlpha); }`
+  );
+
+  // Particle point-sprite program
+  const ptProg = createProgram(
+    `attribute vec3 aPos;
+     attribute float aVel;
+     attribute float aGroup;
+     uniform mat4 uMVP;
+     uniform vec3 uCenter;
+     uniform float uScale;
+     uniform float uPtSize;
+     varying float vVel;
+     varying float vGroup;
+     varying float vDepth;
+     void main() {
+       vec3 p = (aPos - uCenter) * uScale;
+       vec4 clip = uMVP * vec4(p, 1.0);
+       gl_Position = clip;
+       float zFactor = clamp(2.4 / max(0.45, clip.w), 0.55, 2.2);
+       gl_PointSize = uPtSize * zFactor;
+       vVel = clamp(aVel, 0.0, 1.0);
+       vGroup = aGroup;
+       vDepth = clamp((clip.w - 0.8) / 4.2, 0.0, 1.0);
+     }`,
+    `precision mediump float;
+     uniform int uPalette;
+     varying float vVel;
+     varying float vGroup;
+     varying float vDepth;
+
+     vec3 palNeon(float t) {
+       vec3 c0 = vec3(0.09, 0.55, 0.98);
+       vec3 c1 = vec3(0.66, 0.33, 0.97);
+       vec3 c2 = vec3(0.99, 0.76, 0.22);
+       return t < 0.5 ? mix(c0, c1, t * 2.0) : mix(c1, c2, (t - 0.5) * 2.0);
+     }
+     vec3 palPlasma(float t) {
+       vec3 c0 = vec3(0.24, 0.14, 0.78);
+       vec3 c1 = vec3(0.95, 0.22, 0.45);
+       vec3 c2 = vec3(1.00, 0.86, 0.35);
+       return t < 0.5 ? mix(c0, c1, t * 2.0) : mix(c1, c2, (t - 0.5) * 2.0);
+     }
+     vec3 palAurora(float t) {
+       vec3 c0 = vec3(0.05, 0.45, 0.65);
+       vec3 c1 = vec3(0.18, 0.88, 0.64);
+       vec3 c2 = vec3(0.88, 0.98, 1.00);
+       return t < 0.5 ? mix(c0, c1, t * 2.0) : mix(c1, c2, (t - 0.5) * 2.0);
+     }
+     void main() {
+       vec2 uv = gl_PointCoord - vec2(0.5);
+       float r2 = dot(uv, uv);
+       if (r2 > 0.25) discard;
+       float glow = exp(-r2 * 14.0);
+       vec3 col;
+       if (uPalette == 1) {
+         vec3 cA = mix(vec3(0.06, 0.72, 1.0), vec3(0.58, 0.94, 1.0), vVel);
+         vec3 cB = mix(vec3(1.0, 0.42, 0.18), vec3(1.0, 0.88, 0.34), vVel);
+         col = mix(cA, cB, vGroup);
+       } else if (uPalette == 2) {
+         col = palPlasma(vVel);
+       } else if (uPalette == 3) {
+         col = palAurora(vVel);
+       } else {
+         col = palNeon(vVel);
+       }
+       float alpha = glow * mix(0.46, 0.18, vDepth);
+       gl_FragColor = vec4(col * alpha, alpha);
+     }`
+  );
+
+  // Buffers
+  const quadBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+
+  const posBuf = gl.createBuffer();
+  const velBuf = gl.createBuffer();
+  const grpBuf = gl.createBuffer();
+
+  // Initialize particle groups (half A, half B)
+  for (let i = 0; i < N; i++) {
+    group[i] = i < (N >> 1) ? 0.0 : 1.0;
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, grpBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, group, gl.STATIC_DRAW);
+
+  function scatterCloud(twinMode) {
+    const sys = SYSTEMS[sysIdx];
+    twinActive = !!twinMode;
+    const c = sys.center;
+    const sp = sys.spread;
+    const s = sys.twinSeed;
+    for (let i = 0; i < N; i++) {
+      const i3 = i * 3;
+      if (twinMode) {
+        const isB = i >= (N >> 1);
+        const eps = 1e-4;
+        const jx = (Math.random() - 0.5) * 4e-4;
+        const jy = (Math.random() - 0.5) * 4e-4;
+        const jz = (Math.random() - 0.5) * 4e-4;
+        pos[i3] = s[0] + (isB ? eps : -eps) + jx;
+        pos[i3 + 1] = s[1] + (isB ? eps : -eps) + jy;
+        pos[i3 + 2] = s[2] + jz;
+      } else {
+        pos[i3] = c[0] + (Math.random() - 0.5) * sp;
+        pos[i3 + 1] = c[1] + (Math.random() - 0.5) * sp;
+        pos[i3 + 2] = c[2] + (Math.random() - 0.5) * sp;
+      }
+      vel[i] = 0.35;
+    }
+    if (twinMode) {
+      palette = 1;
+      document.getElementById("selPalette").value = "1";
+    }
+    gl.clearColor(0.015, 0.023, 0.05, 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+
+  // RK4 integration step
+  const k1 = [0, 0, 0], k2 = [0, 0, 0], k3 = [0, 0, 0], k4 = [0, 0, 0];
+  function stepParticles() {
+    const sys = SYSTEMS[sysIdx];
+    const deriv = sys.deriv;
+    const h = sys.dt * speedMul;
+    const h2 = h * 0.5;
+    const h6 = h / 6.0;
+    const p = paramVal;
+    const c = sys.center;
+    const sp = sys.spread;
+    const vNorm = 1.0 / (sys.scale * 720.0);
+
+    let ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0;
+    const half = N >> 1;
+
+    for (let i = 0; i < N; i++) {
+      const i3 = i * 3;
+      let x = pos[i3], y = pos[i3 + 1], z = pos[i3 + 2];
+
+      deriv(x, y, z, p, k1);
+      deriv(x + h2 * k1[0], y + h2 * k1[1], z + h2 * k1[2], p, k2);
+      deriv(x + h2 * k2[0], y + h2 * k2[1], z + h2 * k2[2], p, k3);
+      deriv(x + h * k3[0], y + h * k3[1], z + h * k3[2], p, k4);
+
+      const dx = h6 * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]);
+      const dy = h6 * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1]);
+      const dz = h6 * (k1[2] + 2 * k2[2] + 2 * k3[2] + k4[2]);
+
+      x += dx; y += dy; z += dz;
+      const r2 = (x - c[0]) * (x - c[0]) + (y - c[1]) * (y - c[1]) + (z - c[2]) * (z - c[2]);
+      if (!Number.isFinite(r2) || r2 > sp * sp * 64.0) {
+        x = c[0] + (Math.random() - 0.5) * sp * 0.4;
+        y = c[1] + (Math.random() - 0.5) * sp * 0.4;
+        z = c[2] + (Math.random() - 0.5) * sp * 0.4;
+      }
+      pos[i3] = x; pos[i3 + 1] = y; pos[i3 + 2] = z;
+      const spd = Math.sqrt(k1[0] * k1[0] + k1[1] * k1[1] + k1[2] * k1[2]);
+      vel[i] = Math.min(1.0, spd * sys.scale * 0.65);
+
+      if (i < 256) { ax += x; ay += y; az += z; }
+      else if (i >= half && i < half + 256) { bx += x; by += y; bz += z; }
+    }
+
+    if (twinActive) {
+      const dx = (ax - bx) / 256, dy = (ay - by) / 256, dz = (az - bz) / 256;
+      const sep = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      const normSep = sep * sys.scale;
+      document.getElementById("lblSep").textContent = sep < 0.01 ? sep.toExponential(2) : sep.toFixed(3);
+      const pct = Math.max(0, Math.min(100, (Math.log10(Math.max(1e-5, normSep)) + 5.0) * 20.0));
+      document.getElementById("lyapFill").style.width = pct.toFixed(1) + "%";
+    } else {
+      document.getElementById("lblSep").textContent = "Scatter Mode";
+      document.getElementById("lyapFill").style.width = "0%";
+    }
+  }
+
+  // Minimal 4x4 perspective * lookAt matrix builder
+  function buildMVP(aspect) {
+    const cx = dist * Math.cos(pitch) * Math.sin(yaw);
+    const cy = dist * Math.sin(pitch);
+    const cz = dist * Math.cos(pitch) * Math.cos(yaw);
+
+    // Forward, right, up
+    let fx = -cx, fy = -cy, fz = -cz;
+    let fl = Math.hypot(fx, fy, fz) || 1; fx /= fl; fy /= fl; fz /= fl;
+    let rx = -fz, ry = 0, rz = fx;
+    let rl = Math.hypot(rx, ry, rz) || 1; rx /= rl; ry /= rl; rz /= rl;
+    let ux = ry * fz - rz * fy;
+    let uy = rz * fx - rx * fz;
+    let uz = rx * fy - ry * fx;
+
+    const fov = 48 * Math.PI / 180;
+    const f = 1.0 / Math.tan(fov / 2);
+    const near = 0.08, far = 40.0;
+    const nf = 1.0 / (near - far);
+
+    const p00 = f / aspect, p11 = f, p22 = (far + near) * nf, p32 = 2 * far * near * nf;
+
+    // View matrix rows: r, u, -f, translation
+    const tx = -(rx * cx + ry * cy + rz * cz);
+    const ty = -(ux * cx + uy * cy + uz * cz);
+    const tz = (fx * cx + fy * cy + fz * cz);
+
+    // Multiply P * V (column-major Float32Array)
+    return new Float32Array([
+      p00 * rx, p11 * ux, -p22 * fx, -fx,
+      p00 * ry, p11 * uy, -p22 * fy, -fy,
+      p00 * rz, p11 * uz, -p22 * fz, -fz,
+      p00 * tx, p11 * ty, p22 * tz + p32, -tz
+    ]);
+  }
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(window.innerWidth * dpr);
+    canvas.height = Math.floor(window.innerHeight * dpr);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clearColor(0.015, 0.023, 0.05, 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+  window.addEventListener("resize", resize);
+
+  // Build UI system buttons
+  const sysBtns = document.getElementById("sysBtns");
+  function selectSystem(i) {
+    sysIdx = i;
+    const sys = SYSTEMS[i];
+    paramVal = sys.pVal;
+    document.getElementById("lblSystem").textContent = sys.name;
+    document.getElementById("eqBox").textContent = sys.eq;
+    document.getElementById("lblParam").textContent = sys.paramName;
+    const sl = document.getElementById("slParam");
+    sl.min = String(sys.pMin);
+    sl.max = String(sys.pMax);
+    sl.step = String(sys.pStep);
+    sl.value = String(sys.pVal);
+    document.getElementById("outParam").textContent = sys.pVal.toFixed(2);
+    Array.from(sysBtns.children).forEach((b, idx) => b.classList.toggle("active", idx === i));
+    scatterCloud(false);
+    // Warm up 20 integration steps so attractor ribbon appears instantaneously
+    for (let w = 0; w < 24; w++) stepParticles();
+  }
+
+  SYSTEMS.forEach((sys, i) => {
+    const b = document.createElement("button");
+    b.textContent = sys.name.split(" ")[0];
+    b.onclick = () => selectSystem(i);
+    sysBtns.appendChild(b);
+  });
+
+  document.getElementById("slParam").oninput = e => {
+    paramVal = parseFloat(e.target.value);
+    document.getElementById("outParam").textContent = paramVal.toFixed(2);
+  };
+  document.getElementById("slSpeed").oninput = e => {
+    speedMul = parseFloat(e.target.value);
+    document.getElementById("outSpeed").textContent = speedMul.toFixed(2) + "x";
+  };
+  document.getElementById("slFade").oninput = e => {
+    fadeAlpha = parseFloat(e.target.value);
+    document.getElementById("outFade").textContent = fadeAlpha.toFixed(2);
+  };
+  document.getElementById("slSize").oninput = e => {
+    ptSize = parseFloat(e.target.value);
+    document.getElementById("outSize").textContent = ptSize.toFixed(1);
+  };
+  document.getElementById("selPalette").onchange = e => {
+    palette = parseInt(e.target.value, 10);
+  };
+  document.getElementById("btnTwin").onclick = () => scatterCloud(true);
+  document.getElementById("btnReset").onclick = () => {
+    scatterCloud(false);
+    for (let w = 0; w < 20; w++) stepParticles();
+  };
+  document.getElementById("btnOrbit").onclick = e => {
+    autoOrbit = !autoOrbit;
+    e.target.classList.toggle("active", autoOrbit);
+  };
+  document.getElementById("btnPause").onclick = e => {
+    paused = !paused;
+    e.target.textContent = paused ? "Resume" : "Pause";
+  };
+  document.getElementById("dockToggle").onclick = () => {
+    const d = document.getElementById("dock");
+    d.classList.toggle("collapsed");
+    document.getElementById("dockArrow").textContent = d.classList.contains("collapsed") ? "[ + ]" : "[ - ]";
+  };
+
+  canvas.addEventListener("pointerdown", e => {
+    dragging = true; lastX = e.clientX; lastY = e.clientY;
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener("pointermove", e => {
+    if (!dragging) return;
+    const dx = e.clientX - lastX, dy = e.clientY - lastY;
+    lastX = e.clientX; lastY = e.clientY;
+    yaw -= dx * 0.0065;
+    pitch = Math.max(-1.45, Math.min(1.45, pitch + dy * 0.0065));
+  });
+  canvas.addEventListener("pointerup", () => { dragging = false; });
+  canvas.addEventListener("wheel", e => {
+    e.preventDefault();
+    dist = Math.max(1.15, Math.min(6.5, dist * (1.0 + e.deltaY * 0.001)));
+  }, { passive: false });
+  window.addEventListener("keydown", e => {
+    if (e.code === "Space") {
+      e.preventDefault();
+      paused = !paused;
+      document.getElementById("btnPause").textContent = paused ? "Resume" : "Pause";
+    }
+  });
+
+  // Attribute & uniform locations
+  const fadePosLoc = gl.getAttribLocation(fadeProg, "aPos");
+  const fadeAlphaLoc = gl.getUniformLocation(fadeProg, "uAlpha");
+
+  const ptPosLoc = gl.getAttribLocation(ptProg, "aPos");
+  const ptVelLoc = gl.getAttribLocation(ptProg, "aVel");
+  const ptGrpLoc = gl.getAttribLocation(ptProg, "aGroup");
+  const uMVP = gl.getUniformLocation(ptProg, "uMVP");
+  const uCenter = gl.getUniformLocation(ptProg, "uCenter");
+  const uScale = gl.getUniformLocation(ptProg, "uScale");
+  const uPtSize = gl.getUniformLocation(ptProg, "uPtSize");
+  const uPalette = gl.getUniformLocation(ptProg, "uPalette");
+
+  resize();
+  selectSystem(0);
+
+  let frames = 0, lastFpsTime = performance.now();
+  function render(now) {
+    requestAnimationFrame(render);
+    frames++;
+    if (now - lastFpsTime > 500) {
+      document.getElementById("lblFps").textContent = String(Math.round(frames * 1000 / (now - lastFpsTime)));
+      frames = 0; lastFpsTime = now;
+    }
+
+    if (!paused) {
+      stepParticles();
+      if (autoOrbit && !dragging) yaw += 0.0032;
+    }
+
+    // 1) Fade previous frame smoothly for glowing chaos ribbons
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.useProgram(fadeProg);
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+    gl.enableVertexAttribArray(fadePosLoc);
+    gl.vertexAttribPointer(fadePosLoc, 2, gl.FLOAT, false, 0, 0);
+    gl.uniform1f(fadeAlphaLoc, paused ? 0.02 : fadeAlpha);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    // 2) Additive glowing strange attractor particles
+    gl.blendFunc(gl.ONE, gl.ONE);
+    gl.useProgram(ptProg);
+
+    const sys = SYSTEMS[sysIdx];
+    const aspect = canvas.width / Math.max(1, canvas.height);
+    gl.uniformMatrix4fv(uMVP, false, buildMVP(aspect));
+    gl.uniform3f(uCenter, sys.center[0], sys.center[1], sys.center[2]);
+    gl.uniform1f(uScale, sys.scale);
+    gl.uniform1f(uPtSize, ptSize * Math.min(window.devicePixelRatio || 1, 2));
+    gl.uniform1i(uPalette, palette);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, posBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, pos, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(ptPosLoc);
+    gl.vertexAttribPointer(ptPosLoc, 3, gl.FLOAT, false, 0, 0);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, velBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, vel, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(ptVelLoc);
+    gl.vertexAttribPointer(ptVelLoc, 1, gl.FLOAT, false, 0, 0);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, grpBuf);
+    gl.enableVertexAttribArray(ptGrpLoc);
+    gl.vertexAttribPointer(ptGrpLoc, 1, gl.FLOAT, false, 0, 0);
+
+    gl.drawArrays(gl.POINTS, 0, N);
+  }
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>

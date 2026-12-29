@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>POLYHEDRA-NET - 3D Platonic Solids &amp; Spanning-Tree Origami Net Unfolder</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #050812;
+    --panel: rgba(10, 16, 32, 0.85);
+    --border: rgba(251, 191, 36, 0.30);
+    --gold: #fbbf24;
+    --cyan: #38bdf8;
+    --mint: #34d399;
+    --violet: #c084fc;
+    --text: #f3f7ff;
+    --muted: #93a7c5;
+  }
+  * { box-sizing: border-box; user-select: none; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 100vw; height: 100dvh;
+    overflow: hidden;
+    background: radial-gradient(circle at 50% 42%, #132140 0%, #050812 72%);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
+  }
+  #cv {
+    position: fixed; inset: 0;
+    width: 100vw; height: 100dvh;
+    display: block; cursor: grab;
+  }
+  #cv:active { cursor: grabbing; }
+  .hud-top {
+    position: fixed; top: 12px; left: 12px; right: 12px;
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    pointer-events: none; z-index: 10;
+  }
+  .bar {
+    pointer-events: auto;
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    background: var(--panel); backdrop-filter: blur(10px);
+    border: 1px solid var(--border); border-radius: 12px;
+    padding: 8px 13px; box-shadow: 0 12px 32px rgba(0,0,0,0.52);
+  }
+  .title { font-weight: 800; font-size: 14px; letter-spacing: 0.06em; color: #fff; }
+  .badge {
+    font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 999px;
+    background: rgba(251,191,36,0.18); color: var(--gold); border: 1px solid rgba(251,191,36,0.38);
+  }
+  .stat { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .stat strong { color: var(--cyan); }
+  button, select {
+    background: rgba(22, 34, 62, 0.92); color: var(--text);
+    border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 8px;
+    padding: 5px 10px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+  }
+  button:hover, select:hover { border-color: var(--gold); background: rgba(32, 50, 88, 0.96); }
+  button.active { background: rgba(251,191,36,0.22); border-color: var(--gold); color: #fff; }
+  button.cyan { background: rgba(56,189,248,0.20); border-color: var(--cyan); color: #e0f2fe; }
+  .dock {
+    position: fixed; bottom: 14px; left: 14px;
+    width: min(375px, calc(100vw - 28px));
+    background: var(--panel); backdrop-filter: blur(12px);
+    border: 1px solid var(--border); border-radius: 14px;
+    padding: 12px 14px; z-index: 10;
+    box-shadow: 0 18px 46px rgba(0,0,0,0.62);
+    transition: transform 0.22s ease;
+  }
+  .dock.collapsed { transform: translateY(calc(100% - 40px)); }
+  .dock-hdr {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 9px; cursor: pointer;
+  }
+  .dock-hdr span { font-size: 11.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--gold); }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 9px; }
+  .sl {
+    display: grid; grid-template-columns: 112px 1fr 52px; align-items: center; gap: 8px;
+    font-size: 11.5px; color: var(--muted); margin-bottom: 7px;
+  }
+  .sl output { text-align: right; color: var(--gold); font-variant-numeric: tabular-nums; font-weight: 700; }
+  input[type=range] { width: 100%; accent-color: var(--gold); margin: 0; }
+  .info {
+    font-family: ui-monospace, monospace; font-size: 11px; color: #bae6fd;
+    background: rgba(5, 10, 22, 0.78); border: 1px solid rgba(56,189,248,0.22);
+    border-radius: 8px; padding: 7px 9px; line-height: 1.45;
+  }
+  .hint {
+    position: fixed; bottom: 14px; right: 14px;
+    background: rgba(10, 16, 32, 0.76); border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 10px; padding: 7px 11px; font-size: 11px; color: var(--muted);
+    pointer-events: none; z-index: 9;
+  }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div class="hud-top">
+  <div class="bar">
+    <span class="title">POLYHEDRA-NET</span>
+    <span class="badge" id="lblSolid">Dodecahedron (12 Faces)</span>
+    <span class="stat" id="lblEuler">V=20 E=30 F=12 | V-E+F=2</span>
+  </div>
+  <div class="bar">
+    <button class="cyan" id="btnNewNet">Randomize Spanning-Tree Net</button>
+    <button id="btnAutoFold" class="active">Auto-Breathe Fold</button>
+    <button id="btnHinges" class="active">Hinge Tree</button>
+    <button id="btnOrbit" class="active">Auto-Orbit</button>
+  </div>
+</div>
+
+<div class="dock" id="dock">
+  <div class="dock-hdr" id="dockToggle">
+    <span>Platonic Crystal &amp; Origami Net Controls</span>
+    <span id="dockArrow" style="color:var(--gold);">[ - ]</span>
+  </div>
+  <div class="row" id="solidBtns"></div>
+
+  <div class="sl">
+    <span>Fold Progress</span>
+    <input type="range" id="slFold" min="0" max="1" step="0.002" value="0.58">
+    <output id="outFold">58%</output>
+  </div>
+  <div class="sl">
+    <span>Glass Opacity</span>
+    <input type="range" id="slAlpha" min="0.18" max="0.95" step="0.02" value="0.72">
+    <output id="outAlpha">72%</output>
+  </div>
+  <div class="sl">
+    <span>Zoom Scale</span>
+    <input type="range" id="slZoom" min="0.55" max="1.65" step="0.02" value="1.0">
+    <output id="outZoom">1.00x</output>
+  </div>
+
+  <div class="info" id="infoBox"></div>
+</div>
+
+<div class="hint">Drag to orbit 3D crystal | Scroll to zoom | Slide Fold 0% (Flat Net) -> 100% (3D Solid)</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const PHI = (1 + Math.sqrt(5)) / 2;
+
+  // Vector helpers
+  const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+  const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+  const scale = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const norm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+
+  function rodrigues(p, origin, axis, theta) {
+    const v = sub(p, origin);
+    const c = Math.cos(theta), s = Math.sin(theta);
+    const kxv = cross(axis, v);
+    const kdv = dot(axis, v);
+    return [
+      origin[0] + v[0] * c + kxv[0] * s + axis[0] * kdv * (1 - c),
+      origin[1] + v[1] * c + kxv[1] * s + axis[1] * kdv * (1 - c),
+      origin[2] + v[2] * c + kxv[2] * s + axis[2] * kdv * (1 - c)
+    ];
+  }
+
+  function faceNormal(verts, f) {
+    const c = [0, 0, 0];
+    for (const i of f) { c[0] += verts[i][0]; c[1] += verts[i][1]; c[2] += verts[i][2]; }
+    c[0] /= f.length; c[1] /= f.length; c[2] /= f.length;
+    let n = norm(cross(sub(verts[f[1]], verts[f[0]]), sub(verts[f[2]], verts[f[0]])));
+    if (dot(n, c) < 0) n = scale(n, -1);
+    return n;
+  }
+
+  function orientFace(verts, f) {
+    const c = [0, 0, 0];
+    for (const i of f) { c[0] += verts[i][0]; c[1] += verts[i][1]; c[2] += verts[i][2]; }
+    c[0] /= f.length; c[1] /= f.length; c[2] /= f.length;
+    const n = cross(sub(verts[f[1]], verts[f[0]]), sub(verts[f[2]], verts[f[0]]));
+    return dot(n, c) < 0 ? f.slice().reverse() : f.slice();
+  }
+
+  // Exact Platonic Solid generators (unit circumradius)
+  function buildTetra() {
+    const raw = [[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]].map(norm);
+    const faces = [[0, 1, 2], [0, 3, 1], [0, 2, 3], [1, 3, 2]].map(f => orientFace(raw, f));
+    return { name: "Tetrahedron", verts: raw, faces, netsCount: "2 distinct nets", dihedral: "70.53 deg", dual: "Tetrahedron (Self-Dual)" };
+  }
+
+  function buildCube() {
+    const raw = [];
+    for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) raw.push(norm([x, y, z]));
+    const faces = [
+      [0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1],
+      [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]
+    ].map(f => orientFace(raw, f));
+    return { name: "Cube (Hexahedron)", verts: raw, faces, netsCount: "11 distinct nets", dihedral: "90.00 deg", dual: "Octahedron" };
+  }
+
+  function buildOcta() {
+    const raw = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+    const faces = [
+      [0, 2, 4], [0, 4, 3], [0, 3, 5], [0, 5, 2],
+      [1, 4, 2], [1, 3, 4], [1, 5, 3], [1, 2, 5]
+    ].map(f => orientFace(raw, f));
+    return { name: "Octahedron", verts: raw, faces, netsCount: "11 distinct nets", dihedral: "109.47 deg", dual: "Cube" };
+  }
+
+  function buildIcosa() {
+    const raw = [
+      [-1, PHI, 0], [1, PHI, 0], [-1, -PHI, 0], [1, -PHI, 0],
+      [0, -1, PHI], [0, 1, PHI], [0, -1, -PHI], [0, 1, -PHI],
+      [PHI, 0, -1], [PHI, 0, 1], [-PHI, 0, -1], [-PHI, 0, 1]
+    ].map(norm);
+    const faces = [
+      [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
+      [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+      [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
+      [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]
+    ].map(f => orientFace(raw, f));
+    return { name: "Icosahedron", verts: raw, faces, netsCount: "43,380 distinct nets!", dihedral: "138.19 deg", dual: "Dodecahedron" };
+  }
+
+  function buildDodeca() {
+    // Dual of icosahedron: face centroids of icosahedron become vertices of dodecahedron!
+    const ico = buildIcosa();
+    const raw = ico.faces.map(f => {
+      const c = [0, 0, 0];
+      for (const i of f) { c[0] += ico.verts[i][0]; c[1] += ico.verts[i][1]; c[2] += ico.verts[i][2]; }
+      return norm(c);
+    });
+    // Each icosahedron vertex v defines a pentagonal face of the 5 incident icosahedron faces sorted cyclically!
+    const faces = [];
+    for (let v = 0; v < ico.verts.length; v++) {
+      const inc = [];
+      ico.faces.forEach((f, fi) => { if (f.includes(v)) inc.push(fi); });
+      const axis = ico.verts[v];
+      const ref = norm(sub(raw[inc[0]], scale(axis, dot(raw[inc[0]], axis))));
+      const tan = cross(axis, ref);
+      inc.sort((a, b) => {
+        const angA = Math.atan2(dot(raw[a], tan), dot(raw[a], ref));
+        const angB = Math.atan2(dot(raw[b], tan), dot(raw[b], ref));
+        return angA - angB;
+      });
+      faces.push(orientFace(raw, inc));
+    }
+    return { name: "Dodecahedron", verts: raw, faces, netsCount: "43,380 distinct nets!", dihedral: "116.57 deg", dual: "Icosahedron" };
+  }
+
+  const SOLIDS = [buildTetra(), buildCube(), buildOcta(), buildDodeca(), buildIcosa()];
+
+  // Build face adjacency graph and a random spanning tree for exact unfolding
+  function buildSpanningTree(solid, randomize) {
+    const F = solid.faces.length;
+    const edgeMap = new Map();
+    const adj = Array.from({ length: F }, () => []);
+    for (let fi = 0; fi < F; fi++) {
+      const f = solid.faces[fi];
+      for (let k = 0; k < f.length; k++) {
+        const a = f[k], b = f[(k + 1) % f.length];
+        const key = a < b ? a + "_" + b : b + "_" + a;
+        if (!edgeMap.has(key)) edgeMap.set(key, []);
+        edgeMap.get(key).push({ fi, a, b });
+      }
+    }
+    for (const list of edgeMap.values()) {
+      if (list.length === 2) {
+        const u = list[0], v = list[1];
+        adj[u.fi].push({ nb: v.fi, va: u.a, vb: u.b });
+        adj[v.fi].push({ nb: u.fi, va: v.a, vb: v.b });
+      }
+    }
+
+    const normals = solid.faces.map(f => faceNormal(solid.verts, f));
+    const root = randomize ? Math.floor(Math.random() * F) : 0;
+    const visited = new Uint8Array(F);
+    visited[root] = 1;
+    // Tree nodes in topological order: { fi, parent, hingeA, hingeB, axis, unfoldAngle, depth }
+    const nodes = [{ fi: root, parent: -1, hingeA: -1, hingeB: -1, axis: [0, 0, 1], unfoldAngle: 0, depth: 0 }];
+    const frontier = [];
+    for (const e of adj[root]) frontier.push({ from: root, to: e.nb, va: e.va, vb: e.vb, depth: 1 });
+
+    while (frontier.length > 0) {
+      // Mix BFS/random Prim tree for pleasing wide-open origami nets!
+      const pick = randomize ? Math.floor(Math.random() * frontier.length) : 0;
+      const cur = frontier.splice(pick, 1)[0];
+      if (visited[cur.to]) continue;
+      visited[cur.to] = 1;
+      const nP = normals[cur.from];
+      const nC = normals[cur.to];
+      const cosA = Math.max(-1, Math.min(1, dot(nP, nC)));
+      const alpha = Math.acos(cosA); // Angle to unfold nC onto nP!
+      const ax = norm(cross(nC, nP));
+      nodes.push({
+        fi: cur.to, parent: cur.from, hingeA: cur.va, hingeB: cur.vb,
+        axis: ax, unfoldAngle: alpha, depth: cur.depth
+      });
+      for (const e of adj[cur.to]) {
+        if (!visited[e.nb]) frontier.push({ from: cur.to, to: e.nb, va: e.va, vb: e.vb, depth: cur.depth + 1 });
+      }
+    }
+    return { nodes, nEdges: edgeMap.size, rootNormal: normals[root] };
+  }
+
+  let solidIdx = 3; // Dodecahedron default!
+  let tree = buildSpanningTree(SOLIDS[solidIdx], false);
+  let fold = 0.58;
+  let alphaVal = 0.72;
+  let zoomVal = 1.0;
+  let autoFold = true;
+  let showHinges = true;
+  let autoOrbit = true;
+  let yaw = 0.65, pitch = 0.42;
+  let dragging = false, lx = 0, ly = 0;
+  let breatheT = 0;
+
+  const solidBtns = document.getElementById("solidBtns");
+  function selectSolid(i, randomizeTree) {
+    solidIdx = i;
+    const s = SOLIDS[i];
+    tree = buildSpanningTree(s, !!randomizeTree);
+    const V = s.verts.length, F = s.faces.length, E = tree.nEdges;
+    document.getElementById("lblSolid").textContent = s.name + " (" + F + " Faces)";
+    document.getElementById("lblEuler").textContent = "V=" + V + " E=" + E + " F=" + F + " | V-E+F=" + (V - E + F);
+    document.getElementById("infoBox").textContent =
+      "Dihedral Angle: " + s.dihedral + " | Dual Solid: " + s.dual + " | Combinatorics: " + s.netsCount;
+    Array.from(solidBtns.children).forEach((b, idx) => b.classList.toggle("active", idx === i));
+  }
+
+  SOLIDS.forEach((s, i) => {
+    const b = document.createElement("button");
+    b.textContent = s.name.split(" ")[0];
+    b.onclick = () => selectSolid(i, false);
+    solidBtns.appendChild(b);
+  });
+
+  document.getElementById("btnNewNet").onclick = () => selectSolid(solidIdx, true);
+  document.getElementById("btnAutoFold").onclick = e => { autoFold = !autoFold; e.target.classList.toggle("active", autoFold); };
+  document.getElementById("btnHinges").onclick = e => { showHinges = !showHinges; e.target.classList.toggle("active", showHinges); };
+  document.getElementById("btnOrbit").onclick = e => { autoOrbit = !autoOrbit; e.target.classList.toggle("active", autoOrbit); };
+  document.getElementById("slFold").oninput = e => {
+    autoFold = false;
+    document.getElementById("btnAutoFold").classList.remove("active");
+    fold = parseFloat(e.target.value);
+    document.getElementById("outFold").textContent = Math.round(fold * 100) + "%";
+  };
+  document.getElementById("slAlpha").oninput = e => {
+    alphaVal = parseFloat(e.target.value);
+    document.getElementById("outAlpha").textContent = Math.round(alphaVal * 100) + "%";
+  };
+  document.getElementById("slZoom").oninput = e => {
+    zoomVal = parseFloat(e.target.value);
+    document.getElementById("outZoom").textContent = zoomVal.toFixed(2) + "x";
+  };
+  document.getElementById("dockToggle").onclick = () => {
+    const d = document.getElementById("dock");
+    d.classList.toggle("collapsed");
+    document.getElementById("dockArrow").textContent = d.classList.contains("collapsed") ? "[ + ]" : "[ - ]";
+  };
+
+  const cv = document.getElementById("cv");
+  cv.addEventListener("pointerdown", e => { dragging = true; lx = e.clientX; ly = e.clientY; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener("pointermove", e => {
+    if (!dragging) return;
+    yaw += (e.clientX - lx) * 0.007;
+    pitch = Math.max(-1.45, Math.min(1.45, pitch + (e.clientY - ly) * 0.007));
+    lx = e.clientX; ly = e.clientY;
+  });
+  cv.addEventListener("pointerup", () => { dragging = false; });
+  cv.addEventListener("wheel", e => {
+    e.preventDefault();
+    zoomVal = Math.max(0.45, Math.min(2.0, zoomVal * (1 - e.deltaY * 0.0008)));
+    document.getElementById("slZoom").value = String(zoomVal);
+    document.getElementById("outZoom").textContent = zoomVal.toFixed(2) + "x";
+  }, { passive: false });
+
+  // Compute unfolded 3D polygon vertices for every face by applying ancestor hinge rotations bottom-up!
+  function computeFoldedFaces(solid, treeData, foldFrac) {
+    const unfoldAmt = 1.0 - foldFrac;
+    const F = solid.faces.length;
+    const nodeByFi = new Map();
+    treeData.nodes.forEach(nd => nodeByFi.set(nd.fi, nd));
+
+    // For each face, chain rotations from the face UP to the root!
+    const outFaces = [];
+    const hingeSegs = [];
+    const centerSum = [0, 0, 0];
+    let ptCount = 0;
+
+    for (const nd of treeData.nodes) {
+      const f = solid.faces[nd.fi];
+      let pts = f.map(vi => solid.verts[vi].slice());
+      // Apply node's own hinge, then parent's hinge, ... up to root!
+      let cur = nd;
+      while (cur && cur.parent >= 0) {
+        const origin = solid.verts[cur.hingeA];
+        const ang = cur.unfoldAngle * unfoldAmt;
+        pts = pts.map(p => rodrigues(p, origin, cur.axis, ang));
+        cur = nodeByFi.get(cur.parent);
+      }
+      for (const p of pts) { centerSum[0] += p[0]; centerSum[1] += p[1]; centerSum[2] += p[2]; ptCount++; }
+      outFaces.push({ fi: nd.fi, depth: nd.depth, pts });
+
+      if (nd.parent >= 0) {
+        let ha = solid.verts[nd.hingeA].slice();
+        let hb = solid.verts[nd.hingeB].slice();
+        let anc = nodeByFi.get(nd.parent);
+        while (anc && anc.parent >= 0) {
+          const origin = solid.verts[anc.hingeA];
+          const ang = anc.unfoldAngle * unfoldAmt;
+          ha = rodrigues(ha, origin, anc.axis, ang);
+          hb = rodrigues(hb, origin, anc.axis, ang);
+          anc = nodeByFi.get(anc.parent);
+        }
+        hingeSegs.push([ha, hb]);
+      }
+    }
+
+    // Center smoothly around centroid so unfolding stays gracefully framed!
+    const cen = scale(centerSum, 1 / Math.max(1, ptCount));
+    outFaces.forEach(of => { of.pts = of.pts.map(p => sub(p, cen)); });
+    const hCentered = hingeSegs.map(([a, b]) => [sub(a, cen), sub(b, cen)]);
+    return { faces: outFaces, hinges: hCentered };
+  }
+
+  function render() {
+    requestAnimationFrame(render);
+    if (autoOrbit && !dragging) yaw += 0.0055;
+    if (autoFold) {
+      breatheT += 0.011;
+      fold = 0.5 + 0.5 * Math.sin(breatheT);
+      document.getElementById("slFold").value = fold.toFixed(3);
+      document.getElementById("outFold").textContent = Math.round(fold * 100) + "%";
+    }
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = Math.floor(window.innerWidth * dpr);
+    const H = Math.floor(window.innerHeight * dpr);
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    const ctx = cv.getContext("2d");
+    ctx.clearRect(0, 0, W, H);
+
+    const solid = SOLIDS[solidIdx];
+    const geom = computeFoldedFaces(solid, tree, fold);
+
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const camDist = 4.6 + (1.0 - fold) * 1.9;
+    const fScale = Math.min(W, H) * 0.85 * zoomVal;
+
+    function camXform(p) {
+      const x1 = p[0] * cy - p[2] * sy;
+      const z1 = p[0] * sy + p[2] * cy;
+      const y2 = p[1] * cp - z1 * sp;
+      const z2 = p[1] * sp + z1 * cp;
+      const zCam = camDist - z2;
+      const s = fScale / Math.max(0.5, zCam);
+      return [W * 0.5 + x1 * s, H * 0.5 - y2 * s, zCam, x1, y2, z2];
+    }
+
+    const light = norm([0.45, 0.72, 0.52]);
+
+    // Project & depth-sort faces (painter's algorithm)
+    const drawList = geom.faces.map(f => {
+      const proj = f.pts.map(camXform);
+      let avgZ = 0;
+      for (const q of proj) avgZ += q[2];
+      avgZ /= proj.length;
+      // Compute world normal in view coords for stained-glass specular shading
+      const p0 = proj[0], p1 = proj[1], p2 = proj[2];
+      const v1 = [p1[3] - p0[3], p1[4] - p0[4], p1[5] - p0[5]];
+      const v2 = [p2[3] - p0[3], p2[4] - p0[4], p2[5] - p0[5]];
+      const n = norm(cross(v1, v2));
+      const lit = 0.36 + 0.64 * Math.abs(dot(n, light));
+      return { fi: f.fi, depth: f.depth, proj, avgZ, lit };
+    });
+    drawList.sort((a, b) => b.avgZ - a.avgZ);
+
+    for (const item of drawList) {
+      const hue = (195 + item.depth * 36 + item.fi * 14) % 360;
+      const lgt = Math.round(28 + item.lit * 34);
+      ctx.beginPath();
+      item.proj.forEach((p, idx) => { if (idx === 0) ctx.moveTo(p[0], p[1]); else ctx.lineTo(p[0], p[1]); });
+      ctx.closePath();
+      ctx.fillStyle = "hsla(" + hue + ", 78%, " + lgt + "%, " + alphaVal.toFixed(2) + ")";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255, 248, 220, 0.72)";
+      ctx.lineWidth = 1.6 * dpr;
+      ctx.stroke();
+    }
+
+    // Glowing gold spanning-tree hinge edges
+    if (showHinges) {
+      ctx.strokeStyle = "#fbbf24";
+      ctx.lineWidth = 3.0 * dpr;
+      ctx.shadowColor = "rgba(251,191,36,0.75)";
+      ctx.shadowBlur = 10 * dpr;
+      for (const [a, b] of geom.hinges) {
+        const pa = camXform(a), pb = camXform(b);
+        ctx.beginPath();
+        ctx.moveTo(pa[0], pa[1]);
+        ctx.lineTo(pb[0], pb[1]);
+        ctx.stroke();
+      }
+      ctx.shadowBlur = 0;
+    }
+  }
+
+  selectSolid(3, false);
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LENIA-PETRI - GPU Continuous Artificial Life &amp; Bioluminescent Glider Ecosystem</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #03070e;
+    --panel: rgba(7, 15, 28, 0.84);
+    --border: rgba(52, 211, 153, 0.30);
+    --mint: #34d399;
+    --cyan: #38bdf8;
+    --gold: #fbbf24;
+    --text: #ecfdf5;
+    --muted: #8fb4aa;
+  }
+  * { box-sizing: border-box; user-select: none; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 100vw; height: 100dvh;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
+  }
+  #cv {
+    position: fixed; inset: 0;
+    width: 100vw; height: 100dvh;
+    display: block; cursor: crosshair;
+  }
+  .hud-top {
+    position: fixed; top: 12px; left: 12px; right: 12px;
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    pointer-events: none; z-index: 10;
+  }
+  .bar {
+    pointer-events: auto;
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    background: var(--panel); backdrop-filter: blur(10px);
+    border: 1px solid var(--border); border-radius: 12px;
+    padding: 8px 12px; box-shadow: 0 12px 30px rgba(0,0,0,0.55);
+  }
+  .title { font-weight: 800; font-size: 14px; letter-spacing: 0.06em; color: #fff; }
+  .badge {
+    font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 999px;
+    background: rgba(52,211,153,0.18); color: var(--mint); border: 1px solid rgba(52,211,153,0.38);
+  }
+  button, select {
+    background: rgba(14, 30, 48, 0.92); color: var(--text);
+    border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 8px;
+    padding: 5px 10px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+  }
+  button:hover, select:hover { border-color: var(--mint); background: rgba(20, 46, 70, 0.96); }
+  button.active { background: rgba(52,211,153,0.24); border-color: var(--mint); color: #fff; }
+  button.gold { background: rgba(251,191,36,0.2); border-color: var(--gold); color: #fef3c7; }
+  .dock {
+    position: fixed; bottom: 14px; left: 14px;
+    width: min(355px, calc(100vw - 28px));
+    background: var(--panel); backdrop-filter: blur(12px);
+    border: 1px solid var(--border); border-radius: 14px;
+    padding: 12px 14px; z-index: 10;
+    box-shadow: 0 18px 46px rgba(0,0,0,0.62);
+    transition: transform 0.22s ease;
+  }
+  .dock.collapsed { transform: translateY(calc(100% - 40px)); }
+  .dock-hdr {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 9px; cursor: pointer;
+  }
+  .dock-hdr span { font-size: 11.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--mint); }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 9px; }
+  .sl {
+    display: grid; grid-template-columns: 118px 1fr 48px; align-items: center; gap: 8px;
+    font-size: 11.5px; color: var(--muted); margin-bottom: 6px;
+  }
+  .sl output { text-align: right; color: var(--gold); font-variant-numeric: tabular-nums; font-weight: 700; }
+  input[type=range] { width: 100%; accent-color: var(--mint); margin: 0; }
+  .hint {
+    position: fixed; bottom: 14px; right: 14px;
+    background: rgba(7, 15, 28, 0.76); border: 1px solid rgba(52,211,153,0.24);
+    border-radius: 10px; padding: 7px 11px; font-size: 11px; color: var(--muted);
+    pointer-events: none; z-index: 9;
+  }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div class="hud-top">
+  <div class="bar">
+    <span class="title">LENIA-PETRI</span>
+    <span class="badge" id="lblSpecies">Orbium Glider Colony</span>
+    <span style="font-size:12px;color:var(--muted);">GPU Grid: <strong style="color:var(--gold);">384 x 216</strong></span>
+    <span style="font-size:12px;color:var(--muted);">FPS: <strong id="lblFps" style="color:var(--mint);">60</strong></span>
+  </div>
+  <div class="bar">
+    <button class="gold" id="btnSpawn">Spawn Orbium</button>
+    <button id="btnSoup">Primordial Soup</button>
+    <button id="btnClear">Sterilize Dish</button>
+    <button id="btnPause">Pause</button>
+  </div>
+</div>
+
+<div class="dock" id="dock">
+  <div class="dock-hdr" id="dockToggle">
+    <span>Continuous Artificial Life Microscope</span>
+    <span id="dockArrow" style="color:var(--gold);">[ - ]</span>
+  </div>
+  <div class="row" id="spBtns"></div>
+  <div class="sl">
+    <span>Growth Mean (mu)</span>
+    <input type="range" id="slMu" min="0.08" max="0.34" step="0.002" value="0.15">
+    <output id="outMu">0.150</output>
+  </div>
+  <div class="sl">
+    <span>Growth Width (sig)</span>
+    <input type="range" id="slSig" min="0.008" max="0.065" step="0.001" value="0.017">
+    <output id="outSig">0.017</output>
+  </div>
+  <div class="sl">
+    <span>Time Step (dt)</span>
+    <input type="range" id="slDt" min="0.03" max="0.22" step="0.005" value="0.10">
+    <output id="outDt">0.100</output>
+  </div>
+  <div class="sl">
+    <span>Ring Peak 2 Wt</span>
+    <input type="range" id="slBeta" min="0.0" max="1.0" step="0.05" value="0.0">
+    <output id="outBeta">0.00</output>
+  </div>
+  <div class="row" style="margin-bottom:0;margin-top:6px;">
+    <select id="selPal" style="flex:1;">
+      <option value="0">Stain: Bioluminescent Abyss (Indigo -> Cyan -> Gold)</option>
+      <option value="1">Stain: Confocal Emerald (Obsidian -> Teal -> Mint)</option>
+      <option value="2">Stain: Coral Fluorescence (Violet -> Rose -> Amber)</option>
+      <option value="3">Stain: Darkfield Microscopy (Silver-Blue -> Ivory)</option>
+    </select>
+  </div>
+</div>
+
+<div class="hint">Click anywhere to drop a living glider | Shift+Drag to paint nutrient mass | Space: Pause</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const SPECIES = [
+    { name: "Orbium", title: "Orbium Glider Colony", mu: 0.150, sig: 0.017, dt: 0.10, beta: 0.0, mode: "colony" },
+    { name: "Geminium", title: "Geminium Mitosis Twins", mu: 0.142, sig: 0.019, dt: 0.095, beta: 0.25, mode: "colony" },
+    { name: "Hydrogem", title: "Hydrogeminium Amoebas", mu: 0.185, sig: 0.026, dt: 0.10, beta: 0.55, mode: "soup" },
+    { name: "Scutium", title: "Scutium Armored Swimmers", mu: 0.260, sig: 0.036, dt: 0.11, beta: 0.0, mode: "soup" },
+    { name: "CoralSoup", title: "Primordial Abiogenesis", mu: 0.165, sig: 0.022, dt: 0.10, beta: 0.35, mode: "soup" }
+  ];
+
+  // Classic Orbium 16x16 smooth density seed pattern (normalized 0..1)
+  const ORBIUM_R = 9;
+
+  const canvas = document.getElementById("cv");
+  const gl = canvas.getContext("webgl", { alpha: false, antialias: false, preserveDrawingBuffer: true });
+  if (!gl) {
+    document.body.innerHTML = "<div style='padding:40px;color:#fff;'>WebGL is required for LENIA-PETRI.</div>";
+    return;
+  }
+
+  const GW = 384, GH = 216;
+
+  function compile(type, src) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+    return sh;
+  }
+  function makeProg(vs, fs) {
+    const p = gl.createProgram();
+    gl.attachShader(p, compile(gl.VERTEX_SHADER, vs));
+    gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+    gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+    return p;
+  }
+
+  const quadVS = `
+    attribute vec2 aPos;
+    varying vec2 vUv;
+    void main() {
+      vUv = aPos * 0.5 + 0.5;
+      gl_Position = vec4(aPos, 0.0, 1.0);
+    }
+  `;
+
+  // Lenia continuous ring-kernel GPU step (R = 10 -> 21x21 circular stencil, 60 FPS on GPU!)
+  const stepFS = `
+    precision highp float;
+    uniform sampler2D uState;
+    uniform vec2 uTexel;
+    uniform float uMu;
+    uniform float uSig;
+    uniform float uDt;
+    uniform float uBeta;
+    uniform vec4 uBrush; // (u, v, radius, strength)
+    varying vec2 vUv;
+
+    float kernelShell(float r) {
+      if (r >= 1.0) return 0.0;
+      // Primary Gaussian ring centered at r = 0.5
+      float k1 = exp(-pow((r - 0.5) / 0.15, 2.0));
+      // Optional secondary inner ring for multi-ring species
+      float k2 = exp(-pow((r - 0.22) / 0.11, 2.0));
+      return k1 + uBeta * k2;
+    }
+
+    void main() {
+      float cur = texture2D(uState, vUv).r;
+      float sum = 0.0;
+      float wsum = 0.0;
+      const int R = 10;
+      for (int dy = -R; dy <= R; dy++) {
+        for (int dx = -R; dx <= R; dx++) {
+          float dist = sqrt(float(dx * dx + dy * dy)) / float(R);
+          if (dist < 1.0 && dist > 0.001) {
+            float w = kernelShell(dist);
+            vec2 uv = fract(vUv + vec2(float(dx), float(dy)) * uTexel);
+            sum += texture2D(uState, uv).r * w;
+            wsum += w;
+          }
+        }
+      }
+      float U = sum / max(wsum, 1e-5);
+      // Smooth Gaussian growth function G(U) in [-1, +1]
+      float g = 2.0 * exp(-pow((U - uMu) / max(uSig, 0.002), 2.0) * 0.5) - 1.0;
+      float nxt = clamp(cur + uDt * g, 0.0, 1.0);
+
+      // Interactive brush / organism injection
+      if (uBrush.w > 0.0) {
+        vec2 d = vUv - uBrush.xy;
+        d.x *= 1.7778;
+        float bd = length(d) / uBrush.z;
+        if (bd < 1.0) {
+          float ring = exp(-pow((bd - 0.42) / 0.34, 2.0));
+          // Asymmetric crescent creates instant swimming Orbium glider!
+          float asym = smoothstep(-0.35, 0.55, d.x / max(uBrush.z, 1e-4) + 0.15);
+          nxt = clamp(nxt + uBrush.w * ring * (0.45 + 0.55 * asym), 0.0, 1.0);
+        }
+      }
+
+      // Store state in R, potential U in G for rich dual-channel fluorescence rendering!
+      gl_FragColor = vec4(nxt, U, abs(g), 1.0);
+    }
+  `;
+
+  const viewFS = `
+    precision highp float;
+    uniform sampler2D uState;
+    uniform int uPal;
+    varying vec2 vUv;
+
+    vec3 palAbyss(float a, float u) {
+      vec3 bg = vec3(0.012, 0.025, 0.055);
+      vec3 c1 = vec3(0.05, 0.45, 0.85);
+      vec3 c2 = vec3(0.18, 0.92, 0.78);
+      vec3 c3 = vec3(1.00, 0.86, 0.38);
+      vec3 col = mix(bg, c1, smoothstep(0.02, 0.30, a));
+      col = mix(col, c2, smoothstep(0.28, 0.68, a));
+      col = mix(col, c3, smoothstep(0.66, 0.98, a));
+      // Subtle potential aura halo around living cells
+      col += vec3(0.06, 0.22, 0.42) * smoothstep(0.05, 0.32, u) * (1.0 - a);
+      return col;
+    }
+    vec3 palEmerald(float a, float u) {
+      vec3 bg = vec3(0.012, 0.032, 0.032);
+      vec3 c1 = vec3(0.04, 0.42, 0.38);
+      vec3 c2 = vec3(0.20, 0.86, 0.58);
+      vec3 c3 = vec3(0.92, 1.00, 0.78);
+      vec3 col = mix(bg, c1, smoothstep(0.02, 0.32, a));
+      col = mix(col, c2, smoothstep(0.30, 0.72, a));
+      col = mix(col, c3, smoothstep(0.72, 0.98, a));
+      col += vec3(0.03, 0.25, 0.18) * smoothstep(0.05, 0.30, u) * (1.0 - a);
+      return col;
+    }
+    vec3 palCoral(float a, float u) {
+      vec3 bg = vec3(0.028, 0.012, 0.045);
+      vec3 c1 = vec3(0.48, 0.14, 0.72);
+      vec3 c2 = vec3(0.96, 0.28, 0.52);
+      vec3 c3 = vec3(1.00, 0.88, 0.42);
+      vec3 col = mix(bg, c1, smoothstep(0.02, 0.32, a));
+      col = mix(col, c2, smoothstep(0.30, 0.70, a));
+      col = mix(col, c3, smoothstep(0.68, 0.98, a));
+      col += vec3(0.22, 0.06, 0.34) * smoothstep(0.05, 0.32, u) * (1.0 - a);
+      return col;
+    }
+    vec3 palDarkfield(float a, float u) {
+      vec3 bg = vec3(0.016, 0.022, 0.035);
+      vec3 c1 = vec3(0.22, 0.46, 0.68);
+      vec3 c2 = vec3(0.76, 0.88, 0.96);
+      vec3 c3 = vec3(1.00, 0.98, 0.92);
+      vec3 col = mix(bg, c1, smoothstep(0.02, 0.34, a));
+      col = mix(col, c2, smoothstep(0.32, 0.72, a));
+      col = mix(col, c3, smoothstep(0.70, 0.98, a));
+      col += vec3(0.08, 0.14, 0.24) * smoothstep(0.04, 0.30, u) * (1.0 - a);
+      return col;
+    }
+
+    void main() {
+      vec4 s = texture2D(uState, vUv);
+      vec3 col = (uPal == 1) ? palEmerald(s.r, s.g)
+               : (uPal == 2) ? palCoral(s.r, s.g)
+               : (uPal == 3) ? palDarkfield(s.r, s.g)
+               : palAbyss(s.r, s.g);
+      // Subtle circular microscope vignette
+      vec2 d = (vUv - 0.5) * vec2(1.4, 1.0);
+      float vig = 1.0 - 0.28 * dot(d, d);
+      gl_FragColor = vec4(col * vig, 1.0);
+    }
+  `;
+
+  const stepProg = makeProg(quadVS, stepFS);
+  const viewProg = makeProg(quadVS, viewFS);
+
+  const qBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, qBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+
+  function makeTex(data) {
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, GW, GH, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    return t;
+  }
+
+  function makeFbo(tex) {
+    const f = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    return f;
+  }
+
+  const initBuf = new Uint8Array(GW * GH * 4);
+  const texA = makeTex(initBuf);
+  const texB = makeTex(initBuf);
+  const fboA = makeFbo(texA);
+  const fboB = makeFbo(texB);
+  let ping = 0;
+
+  function stampOrbium(arr, cx, cy, angle, radius) {
+    const ca = Math.cos(angle), sa = Math.sin(angle);
+    const R = radius || 11;
+    for (let dy = -R; dy <= R; dy++) {
+      for (let dx = -R; dx <= R; dx++) {
+        const rx = (dx * ca + dy * sa) / R;
+        const ry = (-dx * sa + dy * ca) / R;
+        const d = Math.hypot(rx, ry);
+        if (d < 1.0) {
+          // Smooth asymmetric Orbium crescent profile
+          const core = Math.exp(-Math.pow((d - 0.32) / 0.34, 2.0));
+          const lobe = Math.exp(-Math.pow((rx - 0.28) / 0.42, 2.0) - Math.pow(ry / 0.56, 2.0));
+          const val = Math.min(1.0, 0.58 * core + 0.52 * lobe);
+          const x = ((Math.round(cx + dx) % GW) + GW) % GW;
+          const y = ((Math.round(cy + dy) % GH) + GH) % GH;
+          const idx = (y * GW + x) * 4;
+          const nv = Math.min(255, Math.max(arr[idx], Math.round(val * 255)));
+          arr[idx] = nv; arr[idx + 1] = nv >> 1; arr[idx + 2] = 0; arr[idx + 3] = 255;
+        }
+      }
+    }
+  }
+
+  function uploadSeed(mode) {
+    const arr = new Uint8Array(GW * GH * 4);
+    for (let i = 3; i < arr.length; i += 4) arr[i] = 255;
+    if (mode === "colony") {
+      const n = 14;
+      for (let k = 0; k < n; k++) {
+        const cx = 36 + Math.random() * (GW - 72);
+        const cy = 28 + Math.random() * (GH - 56);
+        stampOrbium(arr, cx, cy, Math.random() * Math.PI * 2, 10 + Math.random() * 2.5);
+      }
+    } else if (mode === "soup") {
+      for (let k = 0; k < 55; k++) {
+        const cx = Math.random() * GW;
+        const cy = Math.random() * GH;
+        stampOrbium(arr, cx, cy, Math.random() * Math.PI * 2, 7 + Math.random() * 6);
+      }
+    }
+    gl.bindTexture(gl.TEXTURE_2D, texA);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, GW, GH, gl.RGBA, gl.UNSIGNED_BYTE, arr);
+    gl.bindTexture(gl.TEXTURE_2D, texB);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, GW, GH, gl.RGBA, gl.UNSIGNED_BYTE, arr);
+    ping = 0;
+  }
+
+  let mu = 0.150, sig = 0.017, dt = 0.10, beta = 0.0, pal = 0, paused = false;
+  let brush = [0.5, 0.5, 0.06, 0.0];
+  let pointerDown = false;
+
+  const spBtns = document.getElementById("spBtns");
+  function selectSpecies(i) {
+    const s = SPECIES[i];
+    mu = s.mu; sig = s.sig; dt = s.dt; beta = s.beta;
+    document.getElementById("lblSpecies").textContent = s.title;
+    document.getElementById("slMu").value = String(mu);
+    document.getElementById("outMu").textContent = mu.toFixed(3);
+    document.getElementById("slSig").value = String(sig);
+    document.getElementById("outSig").textContent = sig.toFixed(3);
+    document.getElementById("slDt").value = String(dt);
+    document.getElementById("outDt").textContent = dt.toFixed(3);
+    document.getElementById("slBeta").value = String(beta);
+    document.getElementById("outBeta").textContent = beta.toFixed(2);
+    Array.from(spBtns.children).forEach((b, idx) => b.classList.toggle("active", idx === i));
+    uploadSeed(s.mode);
+  }
+  SPECIES.forEach((s, i) => {
+    const b = document.createElement("button");
+    b.textContent = s.name;
+    b.onclick = () => selectSpecies(i);
+    spBtns.appendChild(b);
+  });
+
+  document.getElementById("slMu").oninput = e => { mu = parseFloat(e.target.value); document.getElementById("outMu").textContent = mu.toFixed(3); };
+  document.getElementById("slSig").oninput = e => { sig = parseFloat(e.target.value); document.getElementById("outSig").textContent = sig.toFixed(3); };
+  document.getElementById("slDt").oninput = e => { dt = parseFloat(e.target.value); document.getElementById("outDt").textContent = dt.toFixed(3); };
+  document.getElementById("slBeta").oninput = e => { beta = parseFloat(e.target.value); document.getElementById("outBeta").textContent = beta.toFixed(2); };
+  document.getElementById("selPal").onchange = e => { pal = parseInt(e.target.value, 10); };
+
+  document.getElementById("btnSpawn").onclick = () => {
+    brush = [0.15 + Math.random() * 0.7, 0.2 + Math.random() * 0.6, 0.075, 0.95];
+  };
+  document.getElementById("btnSoup").onclick = () => uploadSeed("soup");
+  document.getElementById("btnClear").onclick = () => uploadSeed("clear");
+  document.getElementById("btnPause").onclick = e => { paused = !paused; e.target.textContent = paused ? "Resume" : "Pause"; };
+  document.getElementById("dockToggle").onclick = () => {
+    const d = document.getElementById("dock");
+    d.classList.toggle("collapsed");
+    document.getElementById("dockArrow").textContent = d.classList.contains("collapsed") ? "[ + ]" : "[ - ]";
+  };
+
+  function setBrushFromEvent(e, str) {
+    const u = e.clientX / Math.max(1, window.innerWidth);
+    const v = 1.0 - e.clientY / Math.max(1, window.innerHeight);
+    brush = [u, v, e.shiftKey ? 0.095 : 0.068, str];
+  }
+  canvas.addEventListener("pointerdown", e => { pointerDown = true; setBrushFromEvent(e, 0.92); });
+  canvas.addEventListener("pointermove", e => { if (pointerDown) setBrushFromEvent(e, 0.45); });
+  window.addEventListener("pointerup", () => { pointerDown = false; });
+  window.addEventListener("keydown", e => {
+    if (e.code === "Space") {
+      e.preventDefault();
+      paused = !paused;
+      document.getElementById("btnPause").textContent = paused ? "Resume" : "Pause";
+    }
+  });
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.floor(window.innerWidth * dpr);
+    canvas.height = Math.floor(window.innerHeight * dpr);
+  }
+  window.addEventListener("resize", resize);
+  resize();
+
+  // Locations
+  const sPos = gl.getAttribLocation(stepProg, "aPos");
+  const sState = gl.getUniformLocation(stepProg, "uState");
+  const sTexel = gl.getUniformLocation(stepProg, "uTexel");
+  const sMu = gl.getUniformLocation(stepProg, "uMu");
+  const sSig = gl.getUniformLocation(stepProg, "uSig");
+  const sDt = gl.getUniformLocation(stepProg, "uDt");
+  const sBeta = gl.getUniformLocation(stepProg, "uBeta");
+  const sBrush = gl.getUniformLocation(stepProg, "uBrush");
+
+  const vPos = gl.getAttribLocation(viewProg, "aPos");
+  const vState = gl.getUniformLocation(viewProg, "uState");
+  const vPal = gl.getUniformLocation(viewProg, "uPal");
+
+  selectSpecies(0);
+
+  let frames = 0, lastT = performance.now();
+  function tick(now) {
+    requestAnimationFrame(tick);
+    frames++;
+    if (now - lastT > 500) {
+      document.getElementById("lblFps").textContent = String(Math.round(frames * 1000 / (now - lastT)));
+      frames = 0; lastT = now;
+    }
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, qBuf);
+
+    if (!paused || brush[3] > 0) {
+      const srcTex = ping === 0 ? texA : texB;
+      const dstFbo = ping === 0 ? fboB : fboA;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dstFbo);
+      gl.viewport(0, 0, GW, GH);
+      gl.useProgram(stepProg);
+      gl.enableVertexAttribArray(sPos);
+      gl.vertexAttribPointer(sPos, 2, gl.FLOAT, false, 0, 0);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, srcTex);
+      gl.uniform1i(sState, 0);
+      gl.uniform2f(sTexel, 1.0 / GW, 1.0 / GH);
+      gl.uniform1f(sMu, mu);
+      gl.uniform1f(sSig, sig);
+      gl.uniform1f(sDt, paused ? 0.0 : dt);
+      gl.uniform1f(sBeta, beta);
+      gl.uniform4f(sBrush, brush[0], brush[1], brush[2], brush[3]);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      ping = 1 - ping;
+      if (!pointerDown) brush[3] = 0.0;
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.useProgram(viewProg);
+    gl.enableVertexAttribArray(vPos);
+    gl.vertexAttribPointer(vPos, 2, gl.FLOAT, false, 0, 0);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, ping === 0 ? texA : texB);
+    gl.uniform1i(vState, 0);
+    gl.uniform1i(vPal, pal);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
