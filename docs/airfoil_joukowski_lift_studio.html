@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>JOUKOWSKI-AIRFOIL-LIFT | Conformal Map, Kutta Circulation &amp; Wind Tunnel Lab</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #050914; --panel: rgba(11, 16, 30, 0.86); --border: rgba(148, 163, 184, 0.22);
+    --text: #e2e8f0; --muted: #94a3b8; --cyan: #38bdf8; --emerald: #34d399; --amber: #fbbf24; --rose: #fb7185;
+  }
+  html, body { width: 100vw; height: 100dvh; overflow: hidden; background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; user-select: none; }
+  #stage { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; touch-action: none; cursor: crosshair; }
+  .hud-top { position: fixed; top: 14px; left: 16px; right: 16px; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; pointer-events: none; z-index: 10; }
+  .title-card { background: var(--panel); backdrop-filter: blur(12px); border: 1px solid var(--border); border-radius: 14px; padding: 11px 16px; pointer-events: auto; max-width: 495px; }
+  .title-card h1 { font-size: 15px; letter-spacing: 0.11em; font-weight: 800; color: #f8fafc; }
+  .title-card p { margin-top: 3px; font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+  .badge-row { display: flex; gap: 8px; pointer-events: auto; }
+  .pill { background: var(--panel); backdrop-filter: blur(12px); border: 1px solid var(--border); border-radius: 999px; padding: 7px 13px; font-size: 11.5px; font-weight: 700; color: var(--text); cursor: pointer; }
+  .pill:hover { border-color: rgba(56, 189, 248, 0.75); }
+  .controls { position: fixed; top: 78px; right: 16px; width: 292px; max-height: calc(100dvh - 102px); overflow-y: auto; background: var(--panel); backdrop-filter: blur(14px); border: 1px solid var(--border); border-radius: 16px; padding: 14px; z-index: 12; transition: transform 0.22s ease, opacity 0.22s ease; }
+  .controls.collapsed { transform: translateX(322px); opacity: 0; pointer-events: none; }
+  .sec-title { font-size: 10.5px; font-weight: 800; letter-spacing: 0.12em; color: var(--muted); text-transform: uppercase; margin: 10px 0 7px; }
+  .sec-title:first-child { margin-top: 0; }
+  .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button.ctrl { background: rgba(30, 41, 59, 0.72); border: 1px solid rgba(148, 163, 184, 0.24); color: var(--text); border-radius: 9px; padding: 7px 8px; font-size: 11px; font-weight: 700; cursor: pointer; }
+  button.ctrl:hover { border-color: rgba(56, 189, 248, 0.65); }
+  button.ctrl.active { background: rgba(56, 189, 248, 0.22); border-color: var(--cyan); color: #fff; }
+  .slider-row { margin: 8px 0; }
+  .slider-head { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-bottom: 3px; }
+  .slider-head span:last-child { color: #f8fafc; font-weight: 700; font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: #38bdf8; cursor: pointer; }
+  .metric-box { background: rgba(5, 9, 20, 0.68); border: 1px solid rgba(148, 163, 184, 0.16); border-radius: 10px; padding: 9px 10px; margin-top: 8px; font-size: 11.5px; line-height: 1.55; }
+  .metric-line { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+  .hint-bar { position: fixed; left: 16px; bottom: 14px; background: var(--panel); backdrop-filter: blur(10px); border: 1px solid var(--border); border-radius: 999px; padding: 6px 14px; font-size: 11px; color: var(--muted); z-index: 10; pointer-events: none; }
+  .hint-bar strong { color: #f8fafc; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div class="hud-top">
+  <div class="title-card">
+    <h1>JOUKOWSKI-AIRFOIL-LIFT</h1>
+    <p>Exact Complex Potential Conformal Map z = zeta + c^2/zeta: morph thickness and camber, tilt angle of attack alpha, and toggle the Kutta Trailing-Edge Condition to watch circulation Gamma and aerodynamic lift C_L snap into existence!</p>
+  </div>
+  <div class="badge-row">
+    <button class="pill" id="kuttaQuickBtn">Kutta Condition: ON</button>
+    <button class="pill" id="togglePanelBtn">Controls (\)</button>
+  </div>
+</div>
+
+<aside class="controls" id="controlsPanel">
+  <div class="sec-title">Airfoil Presets</div>
+  <div class="btn-grid">
+    <button class="ctrl active" data-preset="camber">Cambered Wing</button>
+    <button class="ctrl" data-preset="sym">Symmetric NACA</button>
+    <button class="ctrl" data-preset="highlift">High-Lift Flap</button>
+    <button class="ctrl" data-preset="cylinder">Circular Cylinder</button>
+  </div>
+
+  <div class="sec-title">Aerodynamic Geometry</div>
+  <div class="slider-row">
+    <div class="slider-head"><span>Angle of Attack (alpha)</span><span id="aVal">8.0 deg</span></div>
+    <input type="range" id="aSlider" min="-16" max="22" step="0.5" value="8">
+  </div>
+  <div class="slider-row">
+    <div class="slider-head"><span>Thickness (-mu_x)</span><span id="tVal">0.12</span></div>
+    <input type="range" id="tSlider" min="0.02" max="0.28" step="0.01" value="0.12">
+  </div>
+  <div class="slider-row">
+    <div class="slider-head"><span>Camber (mu_y)</span><span id="cVal">0.10</span></div>
+    <input type="range" id="cSlider" min="-0.18" max="0.24" step="0.01" value="0.10">
+  </div>
+
+  <div class="btn-grid" style="margin-top:8px;">
+    <button class="ctrl active" id="cpBtn">Pressure Field Cp</button>
+    <button class="ctrl active" id="smokeBtn">Smoke Tracers</button>
+  </div>
+
+  <div class="sec-title">Kutta-Joukowski Aerodynamics</div>
+  <div class="metric-box">
+    <div class="metric-line"><span>Lift Coefficient (C_L)</span><span id="mCl" style="color:#34d399">1.68</span></div>
+    <div class="metric-line"><span>Circulation (Gamma)</span><span id="mGam" style="color:#fbbf24">2.45</span></div>
+    <div class="metric-line"><span>Upper Suction Peak Cp</span><span id="mCpMin" style="color:#38bdf8">-2.10</span></div>
+    <div class="metric-line"><span>Kutta Condition</span><span id="mKutta" style="color:#34d399">SATISFIED</span></div>
+  </div>
+</aside>
+
+<div class="hint-bar">
+  <strong>Drag Vertically on Wind Tunnel:</strong> Pitch Angle of Attack alpha &nbsp;|&nbsp; <strong>K:</strong> Toggle Kutta Circulation &nbsp;|&nbsp; <strong>\:</strong> Controls
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+    canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const C_MAP = 1.0; // Joukowski singularity at zeta = +1, -1
+  const state = {
+    alphaDeg: 8.0,
+    thick: 0.12,    // mu_x = -thick
+    camber: 0.10,   // mu_y = +camber
+    kutta: true,
+    showCp: true,
+    showSmoke: true,
+    isCylinder: false,
+    particles: [],
+    t: 0
+  };
+
+  function getCircleParams() {
+    const mux = state.isCylinder ? 0.0 : -state.thick;
+    const muy = state.isCylinder ? 0.0 : state.camber;
+    // Circle passes through trailing-edge cusp zeta = (+C_MAP, 0)
+    const R = state.isCylinder ? 1.0 : Math.hypot(C_MAP - mux, -muy);
+    const alpha = (state.alphaDeg * Math.PI) / 180;
+    // Trailing edge angle beta_te: sin(beta) = -muy / R
+    const betaTe = Math.asin(Math.max(-0.95, Math.min(0.95, -muy / R)));
+    // Exact Kutta circulation Gamma = 4*pi*U*R*sin(alpha - betaTe) -> wait: positive lift for positive alpha & positive camber (muy > 0 => betaTe < 0 => alpha - betaTe > 0)!
+    const U = 1.0;
+    const gamma = state.kutta ? (4 * Math.PI * U * R * Math.sin(alpha - betaTe)) : 0.0;
+    return { mux, muy, R, alpha, betaTe, U, gamma };
+  }
+
+  // Forward Joukowski map z = zeta + c^2 / zeta (for cylinder mode, z = 2*zeta)
+  function mapZ(xr, xi) {
+    if (state.isCylinder) return [xr * 1.65, xi * 1.65];
+    const r2 = xr * xr + xi * xi;
+    if (r2 < 1e-8) return [0, 0];
+    return [xr + (C_MAP * C_MAP * xr) / r2, xi - (C_MAP * C_MAP * xi) / r2];
+  }
+
+  // Inverse Joukowski map: given physical point z = (zx, zy), find outer zeta with |zeta - mu| >= R
+  function invZeta(zx, zy, P) {
+    if (state.isCylinder) return [zx / 1.65, zy / 1.65];
+    // Solve zeta^2 - z*zeta + c^2 = 0 => zeta = 0.5 * (z +/- sqrt(z^2 - 4c^2))
+    const a = zx * zx - zy * zy - 4 * C_MAP * C_MAP;
+    const b = 2 * zx * zy;
+    const mag = Math.hypot(a, b);
+    const sr = Math.sqrt(Math.max(0, (mag + a) * 0.5));
+    const si = Math.sqrt(Math.max(0, (mag - a) * 0.5)) * (b >= 0 ? 1 : -1);
+    const z1x = 0.5 * (zx + sr), z1y = 0.5 * (zy + si);
+    const z2x = 0.5 * (zx - sr), z2y = 0.5 * (zy - si);
+    const d1 = Math.hypot(z1x - P.mux, z1y - P.muy);
+    const d2 = Math.hypot(z2x - P.mux, z2y - P.muy);
+    return (d1 >= d2) ? [z1x, z1y] : [z2x, z2y];
+  }
+
+  // Exact complex velocity (vx, vy) in physical z-plane at point (zx, zy)!
+  function velocityAt(zx, zy, P) {
+    const [xr, xi] = invZeta(zx, zy, P);
+    const dx = xr - P.mux, dy = xi - P.muy;
+    const r2 = dx * dx + dy * dy;
+    if (r2 < P.R * P.R * 0.995) return null; // inside airfoil!
+
+    // Complex velocity in zeta-plane: dW/dzeta = U*e^{-i*a} - U*R^2*e^{+i*a}/(zeta-mu)^2 + i*Gamma/(2*pi*(zeta-mu))
+    const ca = Math.cos(P.alpha), sa = Math.sin(P.alpha);
+    // Term 1: U*(ca - i*sa)
+    let wr = P.U * ca, wi = -P.U * sa;
+    // (zeta - mu)^2
+    const d2r = dx * dx - dy * dy, d2i = 2 * dx * dy;
+    const d4 = d2r * d2r + d2i * d2i;
+    // Term 2: -U*R^2*(ca + i*sa) / (d2r + i*d2i)
+    const numR = -P.U * P.R * P.R * ca, numI = -P.U * P.R * P.R * sa;
+    wr += (numR * d2r + numI * d2i) / d4;
+    wi += (numI * d2r - numR * d2i) / d4;
+    // Term 3: +i*Gamma/(2*pi*(dx + i*dy)) = (Gamma/2pi)*(dy + i*dx)/r2
+    const g2p = P.gamma / (2 * Math.PI * r2);
+    wr += g2p * dy;
+    wi += g2p * dx;
+
+    if (state.isCylinder) {
+      return [wr / 1.65, -wi / 1.65]; // conjugate gives (u, v)!
+    }
+    // dz/dzeta = 1 - c^2 / zeta^2
+    const z2r = xr * xr - xi * xi, z2i = 2 * xr * xi;
+    const z4 = z2r * z2r + z2i * z2i;
+    const dr = 1 - (C_MAP * C_MAP * z2r) / z4;
+    const di = (C_MAP * C_MAP * z2i) / z4;
+    const dd = Math.max(1e-5, dr * dr + di * di);
+    // dW/dz = (wr + i*wi) / (dr + i*di) = u - i*v
+    const ur = (wr * dr + wi * di) / dd;
+    const ui = (wi * dr - wr * di) / dd;
+    return [ur, -ui];
+  }
+
+  function initSmoke() {
+    state.particles = [];
+    for (let i = 0; i < 240; i++) {
+      state.particles.push({
+        x: -4.6 + Math.random() * 9.2,
+        y: (Math.random() - 0.5) * 4.8,
+        life: Math.random()
+      });
+    }
+  }
+  initSmoke();
+
+  function getView() {
+    const panelOpen = !document.getElementById('controlsPanel').classList.contains('collapsed');
+    const rightSpace = (panelOpen && W > 920) ? 310 : 0;
+    const cx = (W - rightSpace) * 0.5;
+    const cy = H * 0.52;
+    const scale = Math.min((W - rightSpace) / 9.4, H / 5.8);
+    return { cx, cy, scale };
+  }
+
+  function draw() {
+    const V = getView();
+    const P = getCircleParams();
+    const toScr = (x, y) => [V.cx + x * V.scale, V.cy - y * V.scale];
+
+    ctx.fillStyle = '#050914';
+    ctx.fillRect(0, 0, W, H);
+
+    // Optional live Bernoulli Pressure Coefficient Cp = 1 - (|v|/U)^2 background field!
+    if (state.showCp) {
+      const step = 18;
+      for (let sy = 64; sy < H - 30; sy += step) {
+        for (let sx = 10; sx < W - 10; sx += step) {
+          const zx = (sx - V.cx) / V.scale;
+          const zy = (V.cy - sy) / V.scale;
+          const vel = velocityAt(zx, zy, P);
+          if (!vel) continue;
+          const v2 = vel[0] * vel[0] + vel[1] * vel[1];
+          const cp = Math.max(-2.2, Math.min(1.0, 1.0 - v2));
+          if (cp < 0) {
+            // Low pressure SUCTION (cyan-emerald lift!)
+            const t = Math.min(1, -cp / 1.8);
+            ctx.fillStyle = `rgba(56, 189, 248, ${t * 0.34})`;
+          } else {
+            // High pressure STAGNATION (rose-amber push!)
+            const t = Math.min(1, cp);
+            ctx.fillStyle = `rgba(251, 113, 133, ${t * 0.32})`;
+          }
+          ctx.fillRect(sx - step * 0.5, sy - step * 0.5, step, step);
+        }
+      }
+    }
+
+    // Streamlines integrated cleanly from left inflow edge across the airfoil!
+    const nLines = 19;
+    const xStart = -4.6;
+    for (let k = 0; k < nLines; k++) {
+      let x = xStart;
+      let y = -2.4 + (k / (nLines - 1)) * 4.8;
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.38)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      let started = false;
+      for (let s = 0; s < 160; s++) {
+        const vel = velocityAt(x, y, P);
+        if (!vel) break;
+        const spd = Math.hypot(vel[0], vel[1]);
+        if (spd < 0.03 || spd > 12) break;
+        const [sx, sy] = toScr(x, y);
+        if (!started) { ctx.moveTo(sx, sy); started = true; } else ctx.lineTo(sx, sy);
+        const h = 0.075 / Math.max(0.5, spd);
+        x += vel[0] * h;
+        y += vel[1] * h;
+        if (x > 4.9 || Math.abs(y) > 3.6) break;
+      }
+      ctx.stroke();
+    }
+
+    // Animated Wind-Tunnel Smoke Tracers colored by local speed!
+    if (state.showSmoke) {
+      for (const pt of state.particles) {
+        const vel = velocityAt(pt.x, pt.y, P);
+        if (!vel) continue;
+        const spd = Math.hypot(vel[0], vel[1]);
+        const [sx, sy] = toScr(pt.x, pt.y);
+        const fast = Math.min(1, Math.max(0, (spd - 0.75) / 0.85));
+        const r = Math.round(56 + fast * 20);
+        const g = Math.round(180 + fast * 68);
+        const b = Math.round(248 - fast * 60);
+        ctx.strokeStyle = `rgba(${r},${g},${b},0.85)`;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx - vel[0] * 14, sy + vel[1] * 14);
+        ctx.stroke();
+      }
+    }
+
+    // Draw Airfoil Contour + Surface Pressure Peak Computation
+    const N_SURF = 120;
+    const foilPts = [];
+    let minCp = 1.0;
+    for (let i = 0; i <= N_SURF; i++) {
+      const th = (i / N_SURF) * Math.PI * 2;
+      const xr = P.mux + P.R * Math.cos(th);
+      const xi = P.muy + P.R * Math.sin(th);
+      const [zx, zy] = mapZ(xr, xi);
+      foilPts.push(toScr(zx, zy));
+      // Sample just outside surface for peak suction Cp
+      const [ox, oy] = mapZ(P.mux + P.R * 1.03 * Math.cos(th), P.muy + P.R * 1.03 * Math.sin(th));
+      const v = velocityAt(ox, oy, P);
+      if (v) {
+        const cp = 1 - (v[0] * v[0] + v[1] * v[1]);
+        if (cp < minCp) minCp = cp;
+      }
+    }
+
+    const fGrad = ctx.createLinearGradient(V.cx, V.cy - 60, V.cx, V.cy + 60);
+    fGrad.addColorStop(0, '#334155');
+    fGrad.addColorStop(0.5, '#1e293b');
+    fGrad.addColorStop(1, '#0f172a');
+    ctx.fillStyle = fGrad;
+    ctx.beginPath();
+    foilPts.forEach((pt, i) => i === 0 ? ctx.moveTo(pt[0], pt[1]) : ctx.lineTo(pt[0], pt[1]));
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+
+    // Live Lift Vector Arrow pointing perpendicular to free-stream!
+    const chord = 4.0;
+    const cl = (2.0 * P.gamma) / (P.U * chord);
+    if (Math.abs(cl) > 0.05) {
+      const [ax, ay] = toScr(0, 0.25);
+      const liftPx = Math.max(-150, Math.min(150, cl * 55));
+      ctx.strokeStyle = '#34d399';
+      ctx.fillStyle = '#34d399';
+      ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ax, ay - liftPx); ctx.stroke();
+      const sgn = Math.sign(liftPx);
+      ctx.beginPath();
+      ctx.moveTo(ax, ay - liftPx - sgn * 10);
+      ctx.lineTo(ax - 8, ay - liftPx + sgn * 4);
+      ctx.lineTo(ax + 8, ay - liftPx + sgn * 4);
+      ctx.closePath(); ctx.fill();
+      ctx.font = '800 12px monospace'; ctx.textAlign = 'left';
+      ctx.fillText(`LIFT C_L = ${cl.toFixed(2)}`, ax + 12, ay - liftPx * 0.6);
+    }
+
+    // Telemetry
+    document.getElementById('mCl').textContent = cl.toFixed(2);
+    document.getElementById('mGam').textContent = P.gamma.toFixed(2);
+    document.getElementById('mCpMin').textContent = Math.max(-6, minCp).toFixed(2);
+    const kEl = document.getElementById('mKutta');
+    kEl.textContent = state.kutta ? 'SATISFIED' : 'OFF (ZERO LIFT!)';
+    kEl.style.color = state.kutta ? '#34d399' : '#fb7185';
+  }
+
+  let drag = false, ly = 0;
+  canvas.addEventListener('pointerdown', e => { drag = true; ly = e.clientY; });
+  canvas.addEventListener('pointermove', e => {
+    if (!drag) return;
+    state.alphaDeg = Math.max(-16, Math.min(22, state.alphaDeg - (e.clientY - ly) * 0.12));
+    ly = e.clientY;
+    document.getElementById('aSlider').value = state.alphaDeg;
+    document.getElementById('aVal').textContent = state.alphaDeg.toFixed(1) + ' deg';
+  });
+  window.addEventListener('pointerup', () => { drag = false; });
+
+  function applyPreset(p) {
+    state.isCylinder = (p === 'cylinder');
+    if (p === 'camber') { state.alphaDeg = 8; state.thick = 0.12; state.camber = 0.10; }
+    else if (p === 'sym') { state.alphaDeg = 10; state.thick = 0.15; state.camber = 0.0; }
+    else if (p === 'highlift') { state.alphaDeg = 14; state.thick = 0.14; state.camber = 0.20; }
+    else if (p === 'cylinder') { state.alphaDeg = 0; state.thick = 0.02; state.camber = 0.0; }
+    document.getElementById('aSlider').value = state.alphaDeg; document.getElementById('aVal').textContent = state.alphaDeg.toFixed(1) + ' deg';
+    document.getElementById('tSlider').value = state.thick; document.getElementById('tVal').textContent = state.thick.toFixed(2);
+    document.getElementById('cSlider').value = state.camber; document.getElementById('cVal').textContent = state.camber.toFixed(2);
+  }
+
+  document.querySelectorAll('[data-preset]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-preset]').forEach(b => b.classList.toggle('active', b === btn));
+      applyPreset(btn.dataset.preset);
+    });
+  });
+  document.getElementById('aSlider').addEventListener('input', e => { state.alphaDeg = parseFloat(e.target.value); document.getElementById('aVal').textContent = state.alphaDeg.toFixed(1) + ' deg'; });
+  document.getElementById('tSlider').addEventListener('input', e => { state.isCylinder = false; state.thick = parseFloat(e.target.value); document.getElementById('tVal').textContent = state.thick.toFixed(2); });
+  document.getElementById('cSlider').addEventListener('input', e => { state.isCylinder = false; state.camber = parseFloat(e.target.value); document.getElementById('cVal').textContent = state.camber.toFixed(2); });
+  document.getElementById('cpBtn').addEventListener('click', e => { state.showCp = !state.showCp; e.target.classList.toggle('active', state.showCp); });
+  document.getElementById('smokeBtn').addEventListener('click', e => { state.showSmoke = !state.showSmoke; e.target.classList.toggle('active', state.showSmoke); });
+  document.getElementById('kuttaQuickBtn').addEventListener('click', e => {
+    state.kutta = !state.kutta;
+    e.target.textContent = state.kutta ? 'Kutta Condition: ON' : 'Kutta Condition: OFF';
+  });
+  document.getElementById('togglePanelBtn').addEventListener('click', () => document.getElementById('controlsPanel').classList.toggle('collapsed'));
+  window.addEventListener('keydown', e => {
+    if (e.key === 'k' || e.key === 'K') document.getElementById('kuttaQuickBtn').click();
+    else if (e.key === '\\') document.getElementById('controlsPanel').classList.toggle('collapsed');
+  });
+
+  let lastT = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.035, (now - lastT) / 1000);
+    lastT = now;
+    const P = getCircleParams();
+    for (const pt of state.particles) {
+      const vel = velocityAt(pt.x, pt.y, P);
+      if (!vel || pt.x > 4.9 || Math.abs(pt.y) > 3.1) {
+        pt.x = -4.6 - Math.random() * 0.5;
+        pt.y = (Math.random() - 0.5) * 4.8;
+      } else {
+        pt.x += vel[0] * dt * 2.1;
+        pt.y += vel[1] * dt * 2.1;
+      }
+    }
+    draw();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
