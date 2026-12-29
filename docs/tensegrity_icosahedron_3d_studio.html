@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3D Tensegrity Physics Lab - Floating Compression &amp; Super Ball Bot</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100vw; height: 100dvh; overflow: hidden; background: #070b14; color: #eef2f8; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; user-select: none; }
+  #cv { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; cursor: grab; }
+  #cv:active { cursor: grabbing; }
+  .hud { position: fixed; top: 14px; left: 16px; pointer-events: none; z-index: 10; }
+  .title { font-size: 16px; font-weight: 700; letter-spacing: 0.09em; color: #7dd3fc; text-transform: uppercase; text-shadow: 0 2px 12px rgba(0,0,0,0.9); }
+  .sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+  .tel { position: fixed; top: 14px; right: 16px; background: rgba(7,12,24,0.82); backdrop-filter: blur(10px); border: 1px solid rgba(125,211,252,0.26); border-radius: 10px; padding: 10px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.55; z-index: 10; min-width: 238px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .k { color: #8c9eb5; }
+  .v { color: #fde68a; font-weight: 700; }
+  .dock { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(7,12,24,0.86); backdrop-filter: blur(12px); border: 1px solid rgba(125,211,252,0.28); border-radius: 14px; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 11px; z-index: 10; max-width: 96vw; }
+  .grp { display: flex; align-items: center; gap: 6px; }
+  .lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; font-weight: 600; }
+  input[type=range] { accent-color: #38bdf8; width: 88px; cursor: pointer; }
+  .btn { background: rgba(255,255,255,0.06); border: 1px solid rgba(125,211,252,0.24); color: #e2e8f0; border-radius: 7px; padding: 5px 10px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+  .btn:hover { background: rgba(56,189,248,0.2); }
+  .btn.active { background: rgba(56,189,248,0.28); border-color: #38bdf8; color: #e0f2fe; }
+  .hint { position: fixed; right: 16px; bottom: 84px; font-size: 10px; color: #8c9eb5; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="hud">
+  <div class="title">3D Floating-Compression Tensegrity Lab</div>
+  <div class="sub">Buckminster Fuller &amp; Kenneth Snelson Prestressed Structures, Zero Strut-to-Strut Contact &amp; NASA Super Ball Drop</div>
+</div>
+<div class="tel">
+  <div class="row"><span class="k">STRUCTURE</span><span class="v" id="tName">6-Strut Icosahedron</span></div>
+  <div class="row"><span class="k">STRUT CONTACTS</span><span class="v" id="tCont">0 (Pure Floating!)</span></div>
+  <div class="row"><span class="k">ACTIVE CABLES</span><span class="v" id="tCab">24 / 24</span></div>
+  <div class="row"><span class="k">ELASTIC ENERGY</span><span class="v" id="tEn">0.00 J</span></div>
+</div>
+<div class="hint">Drag background to orbit | Drag any node to squish &amp; bounce | Drop Gravity for Superball impact!</div>
+<div class="dock">
+  <div class="grp">
+    <button class="btn active" data-struct="icosa">6-Strut Icosahedron</button>
+    <button class="btn" data-struct="prism">3-Strut Prism</button>
+    <button class="btn" data-struct="tower">Snelson 2-Tier Tower</button>
+  </div>
+  <div class="grp">
+    <span class="lbl">Pre-Stress</span>
+    <input id="sTens" type="range" min="0.58" max="0.96" step="0.01" value="0.78">
+  </div>
+  <div class="grp">
+    <button class="btn" id="bDrop">Drop Bounce!</button>
+    <button class="btn" id="bCut">Snip 1 Cable</button>
+    <button class="btn" id="bReset">Rebuild</button>
+    <button class="btn" id="bAudio">Cable Harp: Off</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(2, window.devicePixelRatio || 1);
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const state = {
+    struct: 'icosa',
+    restScale: 0.78,
+    gravity: false,
+    audio: false,
+    yaw: 0.55, pitch: 0.35, zoom: 1.0,
+    dragMode: null, dragNode: -1,
+    lx: 0, ly: 0,
+    nodes: [],
+    struts: [],
+    cables: []
+  };
+
+  let ac = null;
+  function pluckCable(stress) {
+    if (!state.audio) return;
+    if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)();
+    if (ac.state === 'suspended') ac.resume();
+    const t = ac.currentTime;
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(190 + Math.min(720, stress * 420), t);
+    g.gain.setValueAtTime(0.06, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
+    o.connect(g); g.connect(ac.destination);
+    o.start(t); o.stop(t + 0.27);
+  }
+
+  function addNode(x, y, z) {
+    state.nodes.push({ x, y, z, px: x, py: y, pz: z });
+    return state.nodes.length - 1;
+  }
+
+  function dist3(a, b) { return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z); }
+
+  function buildStructure(kind) {
+    state.struct = kind;
+    state.nodes = []; state.struts = []; state.cables = [];
+    state.gravity = false;
+    document.getElementById('bDrop').classList.remove('active');
+
+    if (kind === 'icosa') {
+      document.getElementById('tName').textContent = '6-Strut Icosahedron';
+      // 3 orthogonal pairs of parallel floating struts at golden-ratio aspect!
+      const s = 1.05, sep = 0.54;
+      // Pair X (along X, offset in Y)
+      const n0 = addNode(-s, sep, 0), n1 = addNode(s, sep, 0);
+      const n2 = addNode(-s, -sep, 0), n3 = addNode(s, -sep, 0);
+      // Pair Y (along Y, offset in Z)
+      const n4 = addNode(0, -s, sep), n5 = addNode(0, s, sep);
+      const n6 = addNode(0, -s, -sep), n7 = addNode(0, s, -sep);
+      // Pair Z (along Z, offset in X)
+      const n8 = addNode(sep, 0, -s), n9 = addNode(sep, 0, s);
+      const n10 = addNode(-sep, 0, -s), n11 = addNode(-sep, 0, s);
+
+      const sPairs = [[n0,n1],[n2,n3],[n4,n5],[n6,n7],[n8,n9],[n10,n11]];
+      for (const [a, b] of sPairs) state.struts.push({ a, b, len: dist3(state.nodes[a], state.nodes[b]) });
+
+      // 24 tension cables = edges of regular icosahedron (closest 4 neighbors of each vertex excluding strut partner)
+      for (let i = 0; i < 12; i++) {
+        for (let j = i + 1; j < 12; j++) {
+          if (sPairs.some(p => (p[0] === i && p[1] === j))) continue;
+          const d = dist3(state.nodes[i], state.nodes[j]);
+          if (d < 1.48) state.cables.push({ a: i, b: j, baseLen: d, alive: true });
+        }
+      }
+    } else if (kind === 'prism') {
+      document.getElementById('tName').textContent = '3-Strut Snelson Prism';
+      const R = 1.05, Hh = 0.85, twist = Math.PI / 6;
+      const bot = [], top = [];
+      for (let i = 0; i < 3; i++) {
+        const a0 = (i / 3) * Math.PI * 2;
+        const a1 = a0 + Math.PI * 2 / 3 + twist;
+        bot.push(addNode(R * Math.cos(a0), R * Math.sin(a0), -Hh));
+        top.push(addNode(R * Math.cos(a1), R * Math.sin(a1), Hh));
+      }
+      for (let i = 0; i < 3; i++) {
+        const b = bot[i], t = top[i];
+        state.struts.push({ a: b, b: t, len: dist3(state.nodes[b], state.nodes[t]) });
+      }
+      // 3 bottom ring, 3 top ring, 3 vertical diagonal cables
+      for (let i = 0; i < 3; i++) {
+        const ni = (i + 1) % 3;
+        state.cables.push({ a: bot[i], b: bot[ni], baseLen: dist3(state.nodes[bot[i]], state.nodes[bot[ni]]), alive: true });
+        state.cables.push({ a: top[i], b: top[ni], baseLen: dist3(state.nodes[top[i]], state.nodes[top[ni]]), alive: true });
+        state.cables.push({ a: bot[i], b: top[(i + 2) % 3], baseLen: dist3(state.nodes[bot[i]], state.nodes[top[(i + 2) % 3]]), alive: true });
+      }
+    } else {
+      document.getElementById('tName').textContent = 'Snelson 2-Tier Tower';
+      const R = 0.92;
+      const rings = [];
+      const zs = [-1.35, -0.15, 0.25, 1.35];
+      const angs = [0, 0.55, 0.28, 0.85];
+      for (let k = 0; k < 4; k++) {
+        const rArr = [];
+        for (let i = 0; i < 3; i++) {
+          const a = (i / 3) * Math.PI * 2 + angs[k];
+          rArr.push(addNode(R * Math.cos(a), R * Math.sin(a), zs[k]));
+        }
+        rings.push(rArr);
+      }
+      // Tier 1 struts: ring 0 -> ring 2; Tier 2 struts: ring 1 -> ring 3 (floating overlapping mast!)
+      for (let i = 0; i < 3; i++) {
+        state.struts.push({ a: rings[0][i], b: rings[2][(i + 1) % 3], len: dist3(state.nodes[rings[0][i]], state.nodes[rings[2][(i + 1) % 3]]) });
+        state.struts.push({ a: rings[1][i], b: rings[3][(i + 2) % 3], len: dist3(state.nodes[rings[1][i]], state.nodes[rings[3][(i + 2) % 3]]) });
+      }
+      // Ring cables + vertical & saddle cables
+      for (let k = 0; k < 4; k++) {
+        for (let i = 0; i < 3; i++) {
+          const a = rings[k][i], b = rings[k][(i + 1) % 3];
+          state.cables.push({ a, b, baseLen: dist3(state.nodes[a], state.nodes[b]), alive: true });
+        }
+      }
+      for (let i = 0; i < 3; i++) {
+        const pairs = [
+          [rings[0][i], rings[1][i]], [rings[0][i], rings[2][i]],
+          [rings[1][i], rings[2][i]], [rings[1][i], rings[2][(i + 1) % 3]],
+          [rings[1][i], rings[3][i]], [rings[2][i], rings[3][i]]
+        ];
+        for (const [a, b] of pairs) state.cables.push({ a, b, baseLen: dist3(state.nodes[a], state.nodes[b]), alive: true });
+      }
+    }
+    updateTel(0);
+  }
+
+  function updateTel(energy) {
+    const alive = state.cables.filter(c => c.alive).length;
+    document.getElementById('tCab').textContent = `${alive} / ${state.cables.length}`;
+    document.getElementById('tEn').textContent = energy.toFixed(2) + ' J';
+  }
+
+  // Controls
+  document.querySelectorAll('[data-struct]').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('[data-struct]').forEach(x => x.classList.toggle('active', x === b));
+    buildStructure(b.dataset.struct);
+  }));
+  document.getElementById('sTens').addEventListener('input', e => { state.restScale = parseFloat(e.target.value); });
+  document.getElementById('bDrop').addEventListener('click', function() {
+    state.gravity = !state.gravity;
+    this.classList.toggle('active', state.gravity);
+    if (state.gravity) {
+      // Lift up & toss slightly for awesome NASA Super Ball Bot bounce!
+      for (const n of state.nodes) { n.z += 1.45; n.pz = n.z + 0.02; n.px = n.x - 0.015; }
+      pluckCable(0.8);
+    } else {
+      buildStructure(state.struct);
+    }
+  });
+  document.getElementById('bCut').addEventListener('click', () => {
+    const live = state.cables.filter(c => c.alive);
+    if (live.length > 0) {
+      live[Math.floor(Math.random() * live.length)].alive = false;
+      pluckCable(1.1);
+    }
+  });
+  document.getElementById('bReset').addEventListener('click', () => buildStructure(state.struct));
+  document.getElementById('bAudio').addEventListener('click', function() {
+    state.audio = !state.audio;
+    this.textContent = state.audio ? 'Cable Harp: On' : 'Cable Harp: Off';
+    this.classList.toggle('active', state.audio);
+  });
+
+  function proj(p) {
+    const cy = Math.cos(state.yaw), sy = Math.sin(state.yaw);
+    const cp = Math.cos(state.pitch), sp = Math.sin(state.pitch);
+    const x1 = p.x * cy - p.y * sy;
+    const y1 = p.x * sy + p.y * cy;
+    const z1 = p.z;
+    const y2 = y1 * cp - z1 * sp;
+    const z2 = y1 * sp + z1 * cp;
+    const d = 5.6 - y2;
+    const fov = Math.min(W, H) * 0.65 * state.zoom;
+    const sc = fov / Math.max(1.0, d);
+    return [W * 0.5 + x1 * sc, H * 0.52 - z2 * sc, d];
+  }
+
+  cv.addEventListener('pointerdown', e => {
+    // Check if clicking near a strut endpoint node to squish/poke!
+    let best = -1, bd = 22;
+    for (let i = 0; i < state.nodes.length; i++) {
+      const [px, py] = proj(state.nodes[i]);
+      const d = Math.hypot(e.clientX - px, e.clientY - py);
+      if (d < bd) { bd = d; best = i; }
+    }
+    state.lx = e.clientX; state.ly = e.clientY;
+    if (best >= 0) { state.dragMode = 'node'; state.dragNode = best; pluckCable(0.5); }
+    else { state.dragMode = 'orbit'; }
+    cv.setPointerCapture(e.pointerId);
+  });
+  cv.addEventListener('pointermove', e => {
+    if (!state.dragMode) return;
+    const dx = e.clientX - state.lx, dy = e.clientY - state.ly;
+    state.lx = e.clientX; state.ly = e.clientY;
+    if (state.dragMode === 'orbit') {
+      state.yaw += dx * 0.008;
+      state.pitch = Math.max(-1.35, Math.min(1.42, state.pitch + dy * 0.008));
+    } else if (state.dragMode === 'node' && state.dragNode >= 0) {
+      const n = state.nodes[state.dragNode];
+      const cy = Math.cos(state.yaw), sy = Math.sin(state.yaw);
+      n.x += (dx * cy) * 0.008;
+      n.y += (-dx * sy) * 0.008;
+      n.z -= dy * 0.008;
+    }
+  });
+  cv.addEventListener('pointerup', () => { state.dragMode = null; state.dragNode = -1; });
+  cv.addEventListener('wheel', e => {
+    e.preventDefault();
+    state.zoom = Math.max(0.55, Math.min(2.1, state.zoom * (e.deltaY > 0 ? 0.93 : 1.07)));
+  }, { passive: false });
+
+  buildStructure('icosa');
+
+  function stepPhysics() {
+    const floorZ = -1.62;
+    const damp = 0.985;
+    // Verlet integration
+    for (const n of state.nodes) {
+      const vx = (n.x - n.px) * damp;
+      const vy = (n.y - n.py) * damp;
+      const vz = (n.z - n.pz) * damp - (state.gravity ? 0.0042 : 0.0);
+      n.px = n.x; n.py = n.y; n.pz = n.z;
+      n.x += vx; n.y += vy; n.z += vz;
+    }
+
+    // Center drift tether when floating in zero-G
+    if (!state.gravity) {
+      let cx = 0, cy = 0, cz = 0;
+      for (const n of state.nodes) { cx += n.x; cy += n.y; cz += n.z; }
+      cx /= state.nodes.length; cy /= state.nodes.length; cz /= state.nodes.length;
+      for (const n of state.nodes) { n.x -= cx * 0.06; n.y -= cy * 0.06; n.z -= cz * 0.06; }
+    }
+
+    // Iterative constraint solver: tense cables pull inward (unilateral tension!), rigid struts maintain exact length!
+    let totalEnergy = 0;
+    for (let iter = 0; iter < 12; iter++) {
+      // Elastic unilateral tension cables
+      for (const c of state.cables) {
+        if (!c.alive) continue;
+        const a = state.nodes[c.a], b = state.nodes[c.b];
+        const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+        const d = Math.hypot(dx, dy, dz) + 1e-7;
+        const rest = c.baseLen * state.restScale;
+        if (d > rest) {
+          const stretch = d - rest;
+          if (iter === 0) totalEnergy += 0.5 * stretch * stretch * 18;
+          const corr = (stretch / d) * 0.065;
+          a.x += dx * corr; a.y += dy * corr; a.z += dz * corr;
+          b.x -= dx * corr; b.y -= dy * corr; b.z -= dz * corr;
+        }
+      }
+      // Rigid compression struts
+      for (const s of state.struts) {
+        const a = state.nodes[s.a], b = state.nodes[s.b];
+        const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+        const d = Math.hypot(dx, dy, dz) + 1e-7;
+        const corr = 0.5 * (d - s.len) / d;
+        a.x += dx * corr; a.y += dy * corr; a.z += dz * corr;
+        b.x -= dx * corr; b.y -= dy * corr; b.z -= dz * corr;
+      }
+      // Floor collision bounce in gravity mode
+      if (state.gravity) {
+        for (const n of state.nodes) {
+          if (n.z < floorZ) {
+            const vz = n.z - n.pz;
+            n.z = floorZ;
+            n.pz = floorZ + vz * 0.72;
+            n.px = n.x - (n.x - n.px) * 0.85;
+            n.py = n.y - (n.y - n.py) * 0.85;
+          }
+        }
+      }
+    }
+    return totalEnergy;
+  }
+
+  function frame() {
+    if (!state.dragMode) state.yaw += 0.0038;
+    const en = stepPhysics();
+    updateTel(en);
+
+    const bg = ctx.createRadialGradient(W * 0.5, H * 0.48, 30, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
+    bg.addColorStop(0, '#141e33');
+    bg.addColorStop(0.6, '#090e1a');
+    bg.addColorStop(1, '#04060c');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Architectural floor grid at z = -1.62
+    ctx.strokeStyle = 'rgba(125,211,252,0.09)';
+    ctx.lineWidth = 1;
+    for (let g = -4; g <= 4; g++) {
+      const a = proj({ x: g * 0.8, y: -3.2, z: -1.62 }), b = proj({ x: g * 0.8, y: 3.2, z: -1.62 });
+      ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+      const c = proj({ x: -3.2, y: g * 0.8, z: -1.62 }), d = proj({ x: 3.2, y: g * 0.8, z: -1.62 });
+      ctx.beginPath(); ctx.moveTo(c[0], c[1]); ctx.lineTo(d[0], d[1]); ctx.stroke();
+    }
+
+    const pNodes = state.nodes.map(proj);
+    const drawList = [];
+
+    for (const c of state.cables) {
+      if (!c.alive) continue;
+      const a = state.nodes[c.a], b = state.nodes[c.b];
+      const stretch = Math.max(0, dist3(a, b) - c.baseLen * state.restScale);
+      const pa = pNodes[c.a], pb = pNodes[c.b];
+      drawList.push({ type: 'cable', pa, pb, d: 0.5 * (pa[2] + pb[2]), stress: Math.min(1, stretch * 3.0) });
+    }
+    for (const s of state.struts) {
+      const pa = pNodes[s.a], pb = pNodes[s.b];
+      drawList.push({ type: 'strut', pa, pb, d: 0.5 * (pa[2] + pb[2]) });
+    }
+    drawList.sort((u, v) => v.d - u.d);
+
+    ctx.lineCap = 'round';
+    for (const item of drawList) {
+      if (item.type === 'cable') {
+        const st = item.stress;
+        const r = Math.round(56 + st * 195), g = Math.round(196 + st * 25), b = Math.round(252 - st * 145);
+        ctx.strokeStyle = `rgba(${r},${g},${b},${(0.45 + 0.5 * st).toFixed(2)})`;
+        ctx.lineWidth = 1.4 + st * 1.4;
+        ctx.beginPath(); ctx.moveTo(item.pa[0], item.pa[1]); ctx.lineTo(item.pb[0], item.pb[1]); ctx.stroke();
+      } else {
+        // Gleaming metallic compression strut with specular highlight core!
+        const w = 8.5 * (5.2 / Math.max(2.0, item.d)) * state.zoom;
+        ctx.strokeStyle = '#334155';
+        ctx.lineWidth = w + 2.5;
+        ctx.beginPath(); ctx.moveTo(item.pa[0], item.pa[1]); ctx.lineTo(item.pb[0], item.pb[1]); ctx.stroke();
+
+        const grad = ctx.createLinearGradient(item.pa[0], item.pa[1], item.pb[0], item.pb[1]);
+        grad.addColorStop(0, '#f59e0b');
+        grad.addColorStop(0.5, '#fef3c7');
+        grad.addColorStop(1, '#d97706');
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = w * 0.72;
+        ctx.beginPath(); ctx.moveTo(item.pa[0], item.pa[1]); ctx.lineTo(item.pb[0], item.pb[1]); ctx.stroke();
+
+        // Brass end-cap sockets
+        for (const pt of [item.pa, item.pb]) {
+          ctx.beginPath(); ctx.arc(pt[0], pt[1], w * 0.55, 0, Math.PI * 2);
+          ctx.fillStyle = '#fef08a'; ctx.fill();
+          ctx.strokeStyle = '#78350f'; ctx.lineWidth = 1.5; ctx.stroke();
+        }
+      }
+    }
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

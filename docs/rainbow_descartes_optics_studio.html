@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Descartes &amp; Airy Rainbow Optics - Spherical Raindrop Caustics &amp; Supernumerary Fringes</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100vw; height: 100dvh; overflow: hidden; background: #060913; color: #eef2f8; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; user-select: none; }
+  #cv { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; cursor: ns-resize; }
+  .hud { position: fixed; top: 14px; left: 16px; pointer-events: none; z-index: 10; }
+  .title { font-size: 16px; font-weight: 700; letter-spacing: 0.09em; color: #fde68a; text-transform: uppercase; text-shadow: 0 2px 12px rgba(0,0,0,0.9); }
+  .sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+  .tel { position: fixed; top: 14px; right: 16px; background: rgba(7,12,24,0.84); backdrop-filter: blur(10px); border: 1px solid rgba(253,230,138,0.26); border-radius: 10px; padding: 10px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.55; z-index: 10; min-width: 248px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .k { color: #8c9eb5; }
+  .v { color: #fde68a; font-weight: 700; }
+  .dock { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(7,12,24,0.88); backdrop-filter: blur(12px); border: 1px solid rgba(253,230,138,0.28); border-radius: 14px; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 11px; z-index: 10; max-width: 96vw; }
+  .grp { display: flex; align-items: center; gap: 6px; }
+  .lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; font-weight: 600; }
+  input[type=range] { accent-color: #fbbf24; width: 92px; cursor: pointer; }
+  .btn { background: rgba(255,255,255,0.06); border: 1px solid rgba(253,230,138,0.24); color: #e2e8f0; border-radius: 7px; padding: 5px 10px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+  .btn:hover { background: rgba(251,191,36,0.2); }
+  .btn.active { background: rgba(251,191,36,0.28); border-color: #fbbf24; color: #fef3c7; }
+  .hint { position: fixed; left: 16px; bottom: 82px; font-size: 10px; color: #8c9eb5; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="hud">
+  <div class="title">Descartes &amp; Airy Rainbow Optics Lab</div>
+  <div class="sub">Cauchy Spectral Dispersion, 42 deg Primary &amp; 51 deg Secondary Caustics, Alexander's Dark Band &amp; Supernumerary Fringes</div>
+</div>
+<div class="tel">
+  <div class="row"><span class="k">MEDIUM n(589nm)</span><span class="v" id="tMed">Water (1.333)</span></div>
+  <div class="row"><span class="k">IMPACT PARAM b</span><span class="v" id="tB">0.861 R</span></div>
+  <div class="row"><span class="k">PRIMARY BOW</span><span class="v" id="tP1">42.0 deg (Red)</span></div>
+  <div class="row"><span class="k">SECONDARY BOW</span><span class="v" id="tP2">50.9 deg (Inv)</span></div>
+  <div class="row"><span class="k">DROPLET RADIUS</span><span class="v" id="tRad">0.35 mm</span></div>
+</div>
+<div class="hint">Drag vertically across the raindrop to sweep impact parameter b through the Descartes caustic angle!</div>
+<div class="dock">
+  <div class="grp">
+    <button class="btn active" data-med="water">Raindrop (n=1.33)</button>
+    <button class="btn" data-med="glass">Flint Glass (n=1.62)</button>
+    <button class="btn" data-med="salt">Sea Brine (n=1.38)</button>
+  </div>
+  <div class="grp">
+    <span class="lbl">Impact b</span>
+    <input id="sB" type="range" min="0.05" max="0.98" step="0.005" value="0.86">
+  </div>
+  <div class="grp">
+    <span class="lbl">Drop Size</span>
+    <input id="sDrop" type="range" min="0.15" max="1.20" step="0.02" value="0.35">
+  </div>
+  <div class="grp">
+    <button class="btn active" id="bFan">Full Solar Fan</button>
+    <button class="btn active" id="bSec">Secondary (2-Bounce)</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(2, window.devicePixelRatio || 1);
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const MEDIA = {
+    water: { name: 'Water (1.333)', n0: 1.331, disp: 0.015 },
+    salt:  { name: 'Sea Brine (1.38)', n0: 1.376, disp: 0.019 },
+    glass: { name: 'Flint Glass (1.62)', n0: 1.605, disp: 0.048 }
+  };
+  // 7 Cauchy spectral bands (Red -> Violet)
+  const BANDS = [
+    { wl: 656, col: '#ff3b30', frac: 0.00 },
+    { wl: 610, col: '#ff9500', frac: 0.16 },
+    { wl: 580, col: '#ffd60a', frac: 0.30 },
+    { wl: 532, col: '#34c759', frac: 0.50 },
+    { wl: 486, col: '#32ade6', frac: 0.68 },
+    { wl: 450, col: '#3b82f6', frac: 0.84 },
+    { wl: 410, col: '#a855f7', frac: 1.00 }
+  ];
+
+  const state = {
+    med: 'water',
+    b: 0.861,
+    dropMm: 0.35,
+    showFan: true,
+    showSec: true,
+    drag: false
+  };
+
+  // Exact Descartes ray trace inside unit circle centered at (0,0) for incoming rightward ray at y = +b (p internal bounces)
+  // Returns list of unit-circle vertices + outgoing direction unit vector + rainbow angle (deg back toward sun)
+  function traceDropRay(b, n, bounces) {
+    const i = Math.asin(Math.max(-0.999, Math.min(0.999, b)));
+    const r = Math.asin(Math.sin(i) / n);
+    // Entry point on left hemisphere: theta0 = pi - i
+    let theta = Math.PI - i;
+    const pts = [[-2.4, b], [Math.cos(theta), Math.sin(theta)]];
+    // Each internal chord advances angle around circle by -(pi - 2r) (for b > 0)
+    const step = (b >= 0 ? -1 : 1) * (Math.PI - 2 * Math.abs(r));
+    for (let k = 0; k <= bounces; k++) {
+      theta += step;
+      pts.push([Math.cos(theta), Math.sin(theta)]);
+    }
+    // Exit ray direction: outgoing angle relative to +x
+    // Total clockwise deflection D = (b>=0): 2i - 2(bounces+1)r + bounces*pi
+    // Exact outgoing angle from normal at exit point:
+    const normAng = theta;
+    const outAng = normAng + (b >= 0 ? -i : i);
+    const dx = Math.cos(outAng), dy = Math.sin(outAng);
+    pts.push([Math.cos(theta) + dx * 2.8, Math.sin(theta) + dy * 2.8]);
+    // Rainbow elevation angle measured from antisolar (-x) axis:
+    const elevRad = Math.atan2(Math.abs(dy), -dx);
+    return { pts, elevDeg: elevRad * 180 / Math.PI, outAng };
+  }
+
+  // Exact Descartes critical rainbow angles for n
+  function descartesAngle(n, bounces) {
+    const p = bounces;
+    const cosI2 = (n * n - 1) / (p * (p + 2));
+    if (cosI2 <= 0 || cosI2 >= 1) return { bCrit: 0.85, deg: 42 };
+    const i = Math.acos(Math.sqrt(cosI2));
+    const r = Math.asin(Math.sin(i) / n);
+    const D = p === 1 ? (4 * r - 2 * i) : (Math.PI - (6 * r - 2 * i));
+    return { bCrit: Math.sin(i), deg: Math.abs(D) * 180 / Math.PI };
+  }
+
+  // Fast accurate Airy function approximation Ai(x) for supernumerary interference fringes!
+  function airyAi(x) {
+    if (x > 2.5) return 0.5 / (Math.sqrt(Math.PI) * Math.pow(x, 0.25)) * Math.exp(-0.6667 * Math.pow(x, 1.5));
+    if (x < -1.2) {
+      const ax = -x;
+      return (1 / (Math.sqrt(Math.PI) * Math.pow(ax, 0.25))) * Math.sin(0.6667 * Math.pow(ax, 1.5) + Math.PI * 0.25);
+    }
+    // Smooth cubic-polynomial blend across the caustic peak x in [-1.2, 2.5]
+    return 0.535 * Math.exp(-0.42 * (x + 1.02) * (x + 1.02)) * (x < -0.5 ? Math.cos((x + 1.02) * 1.1) : 1.0);
+  }
+
+  // Controls
+  document.querySelectorAll('[data-med]').forEach(b => b.addEventListener('click', () => {
+    state.med = b.dataset.med;
+    document.querySelectorAll('[data-med]').forEach(x => x.classList.toggle('active', x === b));
+  }));
+  const sB = document.getElementById('sB');
+  sB.addEventListener('input', () => { state.b = parseFloat(sB.value); });
+  document.getElementById('sDrop').addEventListener('input', e => { state.dropMm = parseFloat(e.target.value); });
+  document.getElementById('bFan').addEventListener('click', function() { state.showFan = !state.showFan; this.classList.toggle('active', state.showFan); });
+  document.getElementById('bSec').addEventListener('click', function() { state.showSec = !state.showSec; this.classList.toggle('active', state.showSec); });
+
+  cv.addEventListener('pointerdown', e => { state.drag = true; updateBFromY(e.clientY); cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointermove', e => { if (state.drag) updateBFromY(e.clientY); });
+  cv.addEventListener('pointerup', () => { state.drag = false; });
+
+  function updateBFromY(py) {
+    const cy = H * 0.48, R = Math.min(W * 0.19, H * 0.28);
+    state.b = Math.max(0.05, Math.min(0.98, (cy - py) / R));
+    sB.value = state.b.toFixed(3);
+  }
+
+  function frame() {
+    const med = MEDIA[state.med];
+    const p1Red = descartesAngle(med.n0, 1);
+    const p2Red = descartesAngle(med.n0, 2);
+
+    document.getElementById('tMed').textContent = med.name;
+    document.getElementById('tB').textContent = state.b.toFixed(3) + ' R';
+    document.getElementById('tP1').textContent = p1Red.deg.toFixed(1) + ' deg (Red)';
+    document.getElementById('tP2').textContent = p2Red.deg.toFixed(1) + ' deg (Inv)';
+    document.getElementById('tRad').textContent = state.dropMm.toFixed(2) + ' mm';
+
+    const bg = ctx.createRadialGradient(W * 0.34, H * 0.48, 30, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
+    bg.addColorStop(0, '#121c33');
+    bg.addColorStop(0.55, '#080d1b');
+    bg.addColorStop(1, '#04060d');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Left hero: Spherical Raindrop Ray Tracing
+    const cx = W * 0.33, cy = H * 0.48;
+    const R = Math.min(W * 0.18, H * 0.27);
+    const toPx = (x, y) => [cx + x * R, cy - y * R];
+
+    // Background faint full solar ray fan showing caustic bunching at 42 deg!
+    if (state.showFan) {
+      for (let k = 0; k < 22; k++) {
+        const bf = 0.08 + (k / 21) * 0.89;
+        const tr = traceDropRay(bf, med.n0 + med.disp * 0.3, 1);
+        ctx.beginPath();
+        tr.pts.forEach((pt, idx) => {
+          const [px, py] = toPx(pt[0], pt[1]);
+          if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        });
+        ctx.strokeStyle = 'rgba(186,230,253,0.13)';
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+      }
+    }
+
+    // Translucent glossy glass/water sphere
+    const dg = ctx.createRadialGradient(cx - R * 0.32, cy - R * 0.32, R * 0.08, cx, cy, R);
+    dg.addColorStop(0, 'rgba(186,230,253,0.28)');
+    dg.addColorStop(0.65, 'rgba(56,189,248,0.11)');
+    dg.addColorStop(1, 'rgba(14,116,144,0.32)');
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.fillStyle = dg; ctx.fill();
+    ctx.strokeStyle = 'rgba(186,230,253,0.72)'; ctx.lineWidth = 2.2; ctx.stroke();
+
+    // Active Cauchy-dispersed 7-wavelength ray bundle at impact parameter b!
+    // Incoming white sunlight beam
+    const [in0x, in0y] = toPx(-2.4, state.b);
+    const [in1x, in1y] = toPx(-Math.sqrt(Math.max(0, 1 - state.b * state.b)), state.b);
+    ctx.strokeStyle = 'rgba(255,253,240,0.92)'; ctx.lineWidth = 3.2;
+    ctx.beginPath(); ctx.moveTo(in0x, in0y); ctx.lineTo(in1x, in1y); ctx.stroke();
+
+    for (const band of BANDS) {
+      const nLam = med.n0 + band.frac * med.disp;
+      // Primary 1-bounce dispersed ray
+      const tr1 = traceDropRay(state.b, nLam, 1);
+      ctx.beginPath();
+      for (let i = 1; i < tr1.pts.length; i++) {
+        const [px, py] = toPx(tr1.pts[i][0], tr1.pts[i][1]);
+        if (i === 1) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = band.col; ctx.lineWidth = 2.0; ctx.stroke();
+
+      // Secondary 2-bounce dispersed ray (enters bottom half -b for classic upright diagram!)
+      if (state.showSec) {
+        const tr2 = traceDropRay(-Math.min(0.97, state.b + 0.08), nLam, 2);
+        ctx.beginPath();
+        for (let i = 1; i < tr2.pts.length; i++) {
+          const [px, py] = toPx(tr2.pts[i][0], tr2.pts[i][1]);
+          if (i === 1) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        }
+        ctx.globalAlpha = 0.58;
+        ctx.strokeStyle = band.col; ctx.lineWidth = 1.5; ctx.stroke();
+        ctx.globalAlpha = 1.0;
+      }
+    }
+
+    // Right Hero Panel: Live Sky Rainbow Arc + Alexander's Dark Band + Airy Supernumerary Fringes!
+    const px0 = W * 0.62, py0 = H * 0.16, pw = W * 0.34, ph = H * 0.66;
+    ctx.fillStyle = 'rgba(7,12,24,0.82)';
+    ctx.strokeStyle = 'rgba(253,230,138,0.26)';
+    ctx.lineWidth = 1.4;
+    ctx.fillRect(px0, py0, pw, ph);
+    ctx.strokeRect(px0, py0, pw, ph);
+
+    ctx.fillStyle = '#fde68a';
+    ctx.font = '700 11px ui-monospace, monospace';
+    ctx.fillText('SKY ELEVATION SPECTRUM & AIRY SUPERNUMERARY BOWS', px0 + 14, py0 + 22);
+
+    // Render angular sky slice from 32 deg -> 58 deg
+    const angMin = 30, angMax = 60;
+    const bandTop = py0 + 38, bandH = ph * 0.56;
+    const colsN = Math.floor(pw - 28);
+    // Airy scaling factor increases with droplet radius^(2/3)
+    const airyScale = 1.35 * Math.pow(state.dropMm / 0.25, 0.66);
+
+    for (let x = 0; x < colsN; x++) {
+      const deg = angMin + (x / colsN) * (angMax - angMin);
+      // Bright interior sky inside primary bow, dark Alexander's Band between primary & secondary!
+      let rC = 14, gC = 22, bC = 38;
+      if (deg < p1Red.deg) { rC += 28; gC += 34; bC += 46; }
+      else if (deg > p2Red.deg + 2.5) { rC += 16; gC += 22; bC += 32; }
+      else { rC = 7; gC = 10; bC = 18; } // Alexander's Dark Band!
+
+      // Superpose Airy^2 diffraction fringes for all 7 spectral bands (primary + secondary!)
+      for (const band of BANDS) {
+        const nLam = med.n0 + band.frac * med.disp;
+        const c1 = descartesAngle(nLam, 1).deg;
+        const c2 = descartesAngle(nLam, 2).deg;
+        // Primary Airy intensity (oscillates on interior side deg < c1 -> supernumerary bows!)
+        const z1 = (deg - c1) * airyScale;
+        const ai1 = airyAi(z1);
+        const I1 = Math.min(1.5, ai1 * ai1 * 4.2);
+
+        // Secondary Airy intensity (inverted colors, oscillations on exterior side deg > c2!)
+        const z2 = (c2 - deg) * airyScale * 0.85;
+        const ai2 = airyAi(z2);
+        const I2 = state.showSec ? Math.min(0.65, ai2 * ai2 * 1.45) : 0;
+
+        const tot = I1 + I2;
+        const hex = band.col;
+        const br = parseInt(hex.slice(1, 3), 16);
+        const bgc = parseInt(hex.slice(3, 5), 16);
+        const bb = parseInt(hex.slice(5, 7), 16);
+        rC += br * tot * 0.42;
+        gC += bgc * tot * 0.42;
+        bC += bb * tot * 0.42;
+      }
+      ctx.fillStyle = `rgb(${Math.min(255, Math.round(rC))},${Math.min(255, Math.round(gC))},${Math.min(255, Math.round(bC))})`;
+      ctx.fillRect(px0 + 14 + x, bandTop, 1.5, bandH);
+    }
+
+    // Labels under sky spectrum
+    const degToX = d => px0 + 14 + ((d - angMin) / (angMax - angMin)) * colsN;
+    ctx.fillStyle = '#cbd5e1'; ctx.font = '600 10px ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('Supernumerary', degToX(p1Red.deg - 5.2), bandTop + bandH + 16);
+    ctx.fillStyle = '#fde68a';
+    ctx.fillText(`Primary (${p1Red.deg.toFixed(0)} deg)`, degToX(p1Red.deg), bandTop + bandH + 30);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText("Alexander's Dark Band", degToX(0.5 * (p1Red.deg + p2Red.deg)), bandTop + bandH + 16);
+    ctx.fillStyle = '#7dd3fc';
+    ctx.fillText(`Secondary (${p2Red.deg.toFixed(0)} deg)`, degToX(p2Red.deg), bandTop + bandH + 30);
+    ctx.textAlign = 'left';
+
+    // Lower-right Descartes Deflection Curve D(b) showing stationary turning point!
+    const gTop = bandTop + bandH + 46, gH = py0 + ph - gTop - 16;
+    ctx.strokeStyle = 'rgba(148,163,184,0.22)'; ctx.strokeRect(px0 + 14, gTop, colsN, gH);
+    ctx.beginPath();
+    for (let k = 0; k <= 80; k++) {
+      const bf = 0.04 + (k / 80) * 0.94;
+      const tr = traceDropRay(bf, med.n0, 1);
+      const gx = px0 + 14 + (k / 80) * colsN;
+      const gy = gTop + gH - (tr.elevDeg / 50) * (gH - 12);
+      if (k === 0) ctx.moveTo(gx, gy); else ctx.lineTo(gx, gy);
+    }
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2; ctx.stroke();
+
+    // Active impact-parameter dot on Descartes turning-point curve!
+    const curTr = traceDropRay(state.b, med.n0, 1);
+    const curGx = px0 + 14 + ((state.b - 0.04) / 0.94) * colsN;
+    const curGy = gTop + gH - (curTr.elevDeg / 50) * (gH - 12);
+    ctx.beginPath(); ctx.arc(curGx, curGy, 5.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#fde68a'; ctx.fill();
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

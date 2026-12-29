@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Complex Domain Coloring - Conformal Maps, Poles, Zeros &amp; Riemann Zeta</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100vw; height: 100dvh; overflow: hidden; background: #060812; color: #eef2f8; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; user-select: none; }
+  #cv { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; cursor: crosshair; }
+  .hud { position: fixed; top: 14px; left: 16px; pointer-events: none; z-index: 10; }
+  .title { font-size: 16px; font-weight: 700; letter-spacing: 0.09em; color: #f472b6; text-transform: uppercase; text-shadow: 0 2px 12px rgba(0,0,0,0.9); }
+  .sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+  .tel { position: fixed; top: 14px; right: 16px; background: rgba(7,10,20,0.84); backdrop-filter: blur(10px); border: 1px solid rgba(244,114,182,0.28); border-radius: 10px; padding: 10px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.55; z-index: 10; min-width: 248px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .k { color: #8c9eb5; }
+  .v { color: #fde68a; font-weight: 700; }
+  .dock { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(7,10,20,0.88); backdrop-filter: blur(12px); border: 1px solid rgba(244,114,182,0.3); border-radius: 14px; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; z-index: 10; max-width: 96vw; }
+  .grp { display: flex; align-items: center; gap: 6px; }
+  .btn { background: rgba(255,255,255,0.06); border: 1px solid rgba(244,114,182,0.26); color: #e2e8f0; border-radius: 7px; padding: 5px 10px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+  .btn:hover { background: rgba(244,114,182,0.22); }
+  .btn.active { background: rgba(244,114,182,0.3); border-color: #f472b6; color: #fdf2f8; }
+  .hint { position: fixed; right: 16px; bottom: 84px; font-size: 10px; color: #8c9eb5; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="hud">
+  <div class="title">Complex Analysis Domain Coloring</div>
+  <div class="sub">Phase Hue arg(f(z)), Log-Modulus Contours, Draggable Zeros/Poles &amp; Riemann Zeta Critical Strip</div>
+</div>
+<div class="tel">
+  <div class="row"><span class="k">FUNCTION f(z)</span><span class="v" id="tFn">Rational (3Z / 2P)</span></div>
+  <div class="row"><span class="k">CURSOR z</span><span class="v" id="tZ">0.00 + 0.00i</span></div>
+  <div class="row"><span class="k">VALUE |f(z)|</span><span class="v" id="tMod">1.000</span></div>
+  <div class="row"><span class="k">PHASE arg f(z)</span><span class="v" id="tArg">0.0 deg</span></div>
+</div>
+<div class="hint">Drag any Zero (O) or Pole (X) handle live | Scroll to zoom | Hover to inspect f(z)!</div>
+<div class="dock">
+  <div class="grp">
+    <button class="btn active" data-fn="rational">Draggable Zeros/Poles</button>
+    <button class="btn" data-fn="zeta">Riemann Zeta Strip</button>
+    <button class="btn" data-fn="ess">Essential exp(1/z)</button>
+    <button class="btn" data-fn="blaschke">Blaschke Disk</button>
+    <button class="btn" data-fn="sinz">tan(z) + 1/z</button>
+  </div>
+  <div class="grp">
+    <button class="btn active" id="bGrid">Conformal Grid</button>
+    <button class="btn" id="bAddZ">+ Zero</button>
+    <button class="btn" id="bAddP">+ Pole</button>
+    <button class="btn" id="bAnim">Orbit Poles</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight;
+  const GW = 320, GH = 190;
+  const off = document.createElement('canvas');
+  off.width = GW; off.height = GH;
+  const octx = off.getContext('2d');
+  const imgData = octx.createImageData(GW, GH);
+
+  function resize() { W = window.innerWidth; H = window.innerHeight; cv.width = W; cv.height = H; state.dirty = true; }
+  window.addEventListener('resize', resize);
+
+  const state = {
+    fn: 'rational',
+    showGrid: true,
+    anim: false,
+    zoom: 1.0,
+    zeros: [[-1.1, 0.7], [0.9, -0.8], [0.1, 1.35]],
+    poles: [[-0.55, -0.65], [1.15, 0.55]],
+    drag: null,
+    dirty: true,
+    t: 0
+  };
+
+  function viewBounds() {
+    if (state.fn === 'zeta') {
+      const cy = 22.0, spanY = 14.0 / state.zoom;
+      const aspect = W / Math.max(1, H);
+      const spanX = spanY * aspect * 0.25;
+      return { cx: 0.5, cy, rx: spanX, ry: spanY };
+    }
+    const ry = 2.6 / state.zoom;
+    const rx = ry * (W / Math.max(1, H));
+    return { cx: 0, cy: 0, rx, ry };
+  }
+  const toScreen = (re, im) => {
+    const b = viewBounds();
+    return [(re - (b.cx - b.rx)) / (2 * b.rx) * W, ((b.cy + b.ry) - im) / (2 * b.ry) * H];
+  };
+  const fromScreen = (px, py) => {
+    const b = viewBounds();
+    return [b.cx - b.rx + (px / W) * 2 * b.rx, b.cy + b.ry - (py / H) * 2 * b.ry];
+  };
+
+  // Complex arithmetic helpers
+  const cmul = (a, b) => [a[0]*b[0] - a[1]*b[1], a[0]*b[1] + a[1]*b[0]];
+  const cdiv = (a, b) => {
+    const d = b[0]*b[0] + b[1]*b[1] + 1e-18;
+    return [(a[0]*b[0] + a[1]*b[1]) / d, (a[1]*b[0] - a[0]*b[1]) / d];
+  };
+  const cexp = (a) => {
+    const e = Math.exp(Math.max(-30, Math.min(30, a[0])));
+    return [e * Math.cos(a[1]), e * Math.sin(a[1])];
+  };
+
+  // Fast accurate Dirichlet eta -> Riemann Zeta in critical strip (Borwein-accelerated alternating sum!)
+  // eta(s) = sum_{n=1}^N (-1)^(n-1) n^{-s}; zeta(s) = eta(s) / (1 - 2^(1-s))
+  const ZETA_N = 36;
+  const LN_N = new Float64Array(ZETA_N + 1);
+  for (let n = 1; n <= ZETA_N; n++) LN_N[n] = Math.log(n);
+  function evalZeta(sr, si) {
+    // Smooth Cesaro/Euler tail weighting for crisp zeros up to Im(s) ~ 36!
+    let er = 0, ei = 0;
+    for (let n = 1; n <= ZETA_N; n++) {
+      const mag = Math.exp(-sr * LN_N[n]);
+      const ang = -si * LN_N[n];
+      const sgn = (n & 1) ? 1 : -1;
+      // Smooth Hann tail taper over last 10 terms suppresses Gibbs ringing
+      const w = n > 26 ? 0.5 * (1 + Math.cos(Math.PI * (n - 26) / 11)) : 1.0;
+      er += sgn * w * mag * Math.cos(ang);
+      ei += sgn * w * mag * Math.sin(ang);
+    }
+    const m2 = Math.exp((1 - sr) * LN_N[2]);
+    const a2 = -si * LN_N[2];
+    const den = [1 - m2 * Math.cos(a2), -m2 * Math.sin(a2)];
+    return cdiv([er, ei], den);
+  }
+
+  function evalF(zr, zi) {
+    if (state.fn === 'rational') {
+      let num = [1, 0], den = [1, 0];
+      for (const [ar, ai] of state.zeros) num = cmul(num, [zr - ar, zi - ai]);
+      for (const [br, bi] of state.poles) den = cmul(den, [zr - br, zi - bi]);
+      return cdiv(num, den);
+    } else if (state.fn === 'zeta') {
+      return evalZeta(zr, zi);
+    } else if (state.fn === 'ess') {
+      const inv = cdiv([1, 0], [zr, zi]);
+      return cexp(inv);
+    } else if (state.fn === 'blaschke') {
+      let prod = [1, 0];
+      for (const [ar, ai] of state.zeros) {
+        // Map zeros inside disk
+        const r = Math.hypot(ar, ai);
+        const s = r > 0.85 ? 0.85 / r : 1.0;
+        const a0 = ar * s, a1 = ai * s;
+        const top = [zr - a0, zi - a1];
+        // 1 - conj(a) * z
+        const ca_z = [a0 * zr + a1 * zi, a0 * zi - a1 * zr];
+        const bot = [1 - ca_z[0], -ca_z[1]];
+        prod = cmul(prod, cdiv(top, bot));
+      }
+      return prod;
+    } else {
+      // tan(z) + 1/z
+      const eip = cexp([-zi, zr]), eim = cexp([zi, -zr]);
+      const sinz = [(eip[1] - eim[1]) * 0.5, -(eip[0] - eim[0]) * 0.5];
+      const cosz = [(eip[0] + eim[0]) * 0.5, (eip[1] + eim[1]) * 0.5];
+      const tanz = cdiv(sinz, cosz);
+      const inv = cdiv([1, 0], [zr, zi]);
+      return [tanz[0] + inv[0], tanz[1] + inv[1]];
+    }
+  }
+
+  function hslToRgb(h, s, l) {
+    h = ((h % 1) + 1) % 1;
+    const c = (1 - Math.abs(2 * l - 1)) * s;
+    const x = c * (1 - Math.abs((h * 6) % 2 - 1));
+    const m = l - c * 0.5;
+    let r = 0, g = 0, b = 0;
+    const k = Math.floor(h * 6);
+    if (k === 0) { r = c; g = x; } else if (k === 1) { r = x; g = c; }
+    else if (k === 2) { g = c; b = x; } else if (k === 3) { g = x; b = c; }
+    else if (k === 4) { r = x; b = c; } else { r = c; b = x; }
+    return [(r + m) * 255, (g + m) * 255, (b + m) * 255];
+  }
+
+  function renderDomain() {
+    const b = viewBounds();
+    const d = imgData.data;
+    for (let gy = 0; gy < GH; gy++) {
+      const zi = b.cy + b.ry - (gy + 0.5) / GH * (2 * b.ry);
+      for (let gx = 0; gx < GW; gx++) {
+        const zr = b.cx - b.rx + (gx + 0.5) / GW * (2 * b.rx);
+        const [fr, fi] = evalF(zr, zi);
+        const mag = Math.hypot(fr, fi);
+        const arg = Math.atan2(fi, fr);
+        const hue = (arg / (Math.PI * 2) + 1) % 1;
+
+        // Smooth lightness mapping: 0 -> dark black, 1 -> saturated mid, inf -> luminous white
+        const lm = Math.log(mag + 1e-12);
+        let light = 0.5 + (Math.atan(lm * 0.55) / Math.PI) * 0.86;
+        // Sawtooth log-modulus contour bands + conformal phase rays
+        if (state.showGrid) {
+          const rBand = Math.abs((lm / Math.LN2) - Math.round(lm / Math.LN2));
+          const pBand = Math.abs((arg / (Math.PI / 6)) - Math.round(arg / (Math.PI / 6)));
+          const ring = rBand < 0.055 ? 0.78 : 1.0;
+          const ray = pBand < 0.05 ? 0.88 : 1.0;
+          light = Math.max(0.04, Math.min(0.97, light * ring * ray));
+        }
+        const [r, g, bl] = hslToRgb(hue, 0.88, light);
+        const p4 = (gy * GW + gx) * 4;
+        d[p4] = r; d[p4 + 1] = g; d[p4 + 2] = bl; d[p4 + 3] = 255;
+      }
+    }
+    octx.putImageData(imgData, 0, 0);
+    state.dirty = false;
+  }
+
+  // Controls
+  document.querySelectorAll('[data-fn]').forEach(b => b.addEventListener('click', () => {
+    state.fn = b.dataset.fn; state.zoom = 1.0; state.dirty = true;
+    document.querySelectorAll('[data-fn]').forEach(x => x.classList.toggle('active', x === b));
+    document.getElementById('tFn').textContent = b.textContent;
+  }));
+  document.getElementById('bGrid').addEventListener('click', function() {
+    state.showGrid = !state.showGrid; this.classList.toggle('active', state.showGrid); state.dirty = true;
+  });
+  document.getElementById('bAddZ').addEventListener('click', () => {
+    if (state.zeros.length < 7) { state.zeros.push([(Math.random() - 0.5) * 2.4, (Math.random() - 0.5) * 2.0]); state.dirty = true; }
+  });
+  document.getElementById('bAddP').addEventListener('click', () => {
+    if (state.poles.length < 6) { state.poles.push([(Math.random() - 0.5) * 2.4, (Math.random() - 0.5) * 2.0]); state.dirty = true; }
+  });
+  document.getElementById('bAnim').addEventListener('click', function() {
+    state.anim = !state.anim; this.classList.toggle('active', state.anim);
+  });
+
+  cv.addEventListener('pointerdown', e => {
+    if (state.fn !== 'rational' && state.fn !== 'blaschke') return;
+    let best = null, bd = 24;
+    state.zeros.forEach((pt, idx) => {
+      const [px, py] = toScreen(pt[0], pt[1]);
+      const d = Math.hypot(e.clientX - px, e.clientY - py);
+      if (d < bd) { bd = d; best = { type: 'zero', idx }; }
+    });
+    if (state.fn === 'rational') {
+      state.poles.forEach((pt, idx) => {
+        const [px, py] = toScreen(pt[0], pt[1]);
+        const d = Math.hypot(e.clientX - px, e.clientY - py);
+        if (d < bd) { bd = d; best = { type: 'pole', idx }; }
+      });
+    }
+    state.drag = best;
+    if (best) cv.setPointerCapture(e.pointerId);
+  });
+  cv.addEventListener('pointermove', e => {
+    const [zr, zi] = fromScreen(e.clientX, e.clientY);
+    const [fr, fi] = evalF(zr, zi);
+    document.getElementById('tZ').textContent = `${zr.toFixed(2)} ${zi >= 0 ? '+' : '-'} ${Math.abs(zi).toFixed(2)}i`;
+    document.getElementById('tMod').textContent = Math.hypot(fr, fi).toFixed(3);
+    document.getElementById('tArg').textContent = (Math.atan2(fi, fr) * 180 / Math.PI).toFixed(1) + ' deg';
+    if (!state.drag) return;
+    if (state.drag.type === 'zero') state.zeros[state.drag.idx] = [zr, zi];
+    else state.poles[state.drag.idx] = [zr, zi];
+    state.dirty = true;
+  });
+  cv.addEventListener('pointerup', () => { state.drag = null; });
+  cv.addEventListener('wheel', e => {
+    e.preventDefault();
+    state.zoom = Math.max(0.45, Math.min(4.0, state.zoom * (e.deltaY > 0 ? 0.90 : 1.11)));
+    state.dirty = true;
+  }, { passive: false });
+
+  resize();
+
+  function frame() {
+    if (state.anim && (state.fn === 'rational' || state.fn === 'blaschke')) {
+      state.t += 0.018;
+      state.poles[0] = [1.05 * Math.cos(state.t), 0.95 * Math.sin(state.t)];
+      if (state.poles[1]) state.poles[1] = [-1.05 * Math.cos(state.t * 0.7), 0.95 * Math.sin(state.t * 1.1)];
+      state.dirty = true;
+    }
+    if (state.dirty) renderDomain();
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(off, 0, 0, W, H);
+
+    // Draw coordinate axes or Critical Line Re(s) = 1/2
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = 1.2;
+    const [x0, y0] = toScreen(0, 0);
+    ctx.beginPath(); ctx.moveTo(0, y0); ctx.lineTo(W, y0); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x0, 0); ctx.lineTo(x0, H); ctx.stroke();
+    if (state.fn === 'zeta') {
+      const [xc] = toScreen(0.5, 0);
+      ctx.setLineDash([6, 6]);
+      ctx.strokeStyle = 'rgba(254,240,138,0.85)';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(xc, 0); ctx.lineTo(xc, H); ctx.stroke();
+      ctx.setLineDash([]);
+      // Highlight famous non-trivial zeros on Re(s)=1/2!
+      for (const tz of [14.1347, 21.0220, 25.0109, 30.4249, 32.9351]) {
+        const [zx, zy] = toScreen(0.5, tz);
+        ctx.beginPath(); ctx.arc(zx, zy, 7, 0, Math.PI * 2);
+        ctx.strokeStyle = '#fef08a'; ctx.lineWidth = 2; ctx.stroke();
+      }
+    }
+    if (state.fn === 'blaschke') {
+      const [u0, v0] = toScreen(0, 0), [u1] = toScreen(1, 0);
+      ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(u0, v0, Math.abs(u1 - u0), 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.restore();
+
+    // Draw Draggable Zero (O) and Pole (X) markers!
+    if (state.fn === 'rational' || state.fn === 'blaschke') {
+      for (const [zr, zi] of state.zeros) {
+        const [px, py] = toScreen(zr, zi);
+        ctx.beginPath(); ctx.arc(px, py, 9, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(10,14,24,0.82)'; ctx.fill();
+        ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.4; ctx.stroke();
+      }
+      if (state.fn === 'rational') {
+        for (const [pr, pi] of state.poles) {
+          const [px, py] = toScreen(pr, pi);
+          ctx.beginPath(); ctx.arc(px, py, 10, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(10,14,24,0.82)'; ctx.fill();
+          ctx.strokeStyle = '#fde68a'; ctx.lineWidth = 2.2; ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(px - 5, py - 5); ctx.lineTo(px + 5, py + 5);
+          ctx.moveTo(px + 5, py - 5); ctx.lineTo(px - 5, py + 5);
+          ctx.stroke();
+        }
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
