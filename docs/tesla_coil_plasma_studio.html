@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TESLA-COIL-PLASMA | High-Voltage Arc &amp; Singing Spark Studio</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100vw; height: 100dvh; overflow: hidden;
+    background: #05060d; color: #e8eefc;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    user-select: none; -webkit-user-select: none;
+  }
+  canvas {
+    position: fixed; inset: 0; width: 100vw; height: 100dvh;
+    display: block; cursor: none;
+  }
+  .hud-top {
+    position: fixed; top: 14px; left: 14px; right: 14px;
+    display: flex; justify-content: space-between; align-items: flex-start;
+    pointer-events: none; z-index: 10; gap: 12px;
+  }
+  .title-card {
+    pointer-events: auto;
+    background: rgba(8, 10, 22, 0.80);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(154, 130, 255, 0.30);
+    border-radius: 12px; padding: 10px 16px;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+  }
+  .title-card h1 {
+    font-size: 15px; letter-spacing: 0.12em; font-weight: 700;
+    color: #c7b8ff; text-transform: uppercase;
+  }
+  .title-card p { font-size: 11px; color: #9db0ce; margin-top: 3px; }
+  .stats-pill {
+    pointer-events: auto;
+    background: rgba(8, 10, 22, 0.80);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(154, 130, 255, 0.28);
+    border-radius: 12px; padding: 8px 14px;
+    display: flex; gap: 14px; font-size: 11px; color: #c4d3ec;
+    font-variant-numeric: tabular-nums;
+  }
+  .stats-pill b { color: #7be8ff; font-weight: 600; }
+  .panel {
+    position: fixed; right: 14px; bottom: 14px; width: 294px;
+    background: rgba(8, 10, 22, 0.86);
+    backdrop-filter: blur(14px);
+    border: 1px solid rgba(154, 130, 255, 0.28);
+    border-radius: 14px; padding: 12px 14px;
+    z-index: 12; box-shadow: 0 12px 34px rgba(0, 0, 0, 0.58);
+    transition: transform 0.24s ease;
+    cursor: default;
+  }
+  .panel.collapsed { transform: translateY(calc(100% - 38px)); }
+  .panel-header {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 10px; cursor: pointer;
+  }
+  .panel-header span {
+    font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+    font-weight: 700; color: #c7b8ff;
+  }
+  .toggle-btn {
+    background: rgba(154, 130, 255, 0.14); color: #dcd2ff;
+    border: 1px solid rgba(154, 130, 255, 0.32); border-radius: 6px;
+    padding: 2px 8px; font-size: 11px; cursor: pointer;
+  }
+  .btn-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 9px;
+  }
+  .btn-grid.two { grid-template-columns: repeat(2, 1fr); }
+  button.ctrl {
+    background: rgba(28, 30, 58, 0.78); color: #e6ebfa;
+    border: 1px solid rgba(154, 130, 255, 0.26); border-radius: 8px;
+    padding: 6px 6px; font-size: 11px; font-weight: 600;
+    cursor: pointer; transition: all 0.15s ease;
+  }
+  button.ctrl:hover { background: rgba(52, 48, 102, 0.9); border-color: #c7b8ff; }
+  button.ctrl.active {
+    background: rgba(132, 94, 255, 0.32); border-color: #b79eff; color: #ffffff;
+    box-shadow: 0 0 12px rgba(145, 110, 255, 0.3);
+  }
+  .row { margin-bottom: 9px; }
+  .row label {
+    display: flex; justify-content: space-between;
+    font-size: 11px; color: #bccbe3; margin-bottom: 3px;
+  }
+  .row label span { color: #7be8ff; font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: #a682ff; cursor: pointer; height: 4px; }
+  .hint {
+    font-size: 10.5px; color: #90a4c2; line-height: 1.38;
+    border-top: 1px solid rgba(154, 130, 255, 0.16);
+    padding-top: 7px; margin-top: 4px;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div class="hud-top">
+  <div class="title-card">
+    <h1>Tesla Coil Plasma Lab</h1>
+    <p>Dielectric Breakdown Arcs &amp; DRSSTC Singing Spark | Move Brass Ground Wand Near Toroid</p>
+  </div>
+  <div class="stats-pill">
+    <span>Potential: <b id="sKv">680 kV</b></span>
+    <span>Arcs: <b id="sArcs">0</b></span>
+    <span>Pitch: <b id="sNote">110 Hz</b></span>
+  </div>
+</div>
+
+<div class="panel" id="panel">
+  <div class="panel-header" id="panelToggle">
+    <span>High-Voltage Console</span>
+    <button class="toggle-btn" id="toggleLabel">Hide</button>
+  </div>
+
+  <div class="btn-grid">
+    <button class="ctrl active" data-mode="wand">Ground Wand</button>
+    <button class="ctrl" data-mode="ladder">Jacob Ladder</button>
+    <button class="ctrl" data-mode="corona">Free Corona</button>
+  </div>
+
+  <div class="row">
+    <label>Primary Voltage <span id="vKv">680 kV</span></label>
+    <input type="range" id="rKv" min="180" max="1250" step="10" value="680">
+  </div>
+  <div class="row">
+    <label>Branch Ionization <span id="vIon">0.58</span></label>
+    <input type="range" id="rIon" min="0.15" max="0.95" step="0.01" value="0.58">
+  </div>
+  <div class="row">
+    <label>Acrylic Burn Memory <span id="vBurn">18%</span></label>
+    <input type="range" id="rBurn" min="0" max="96" step="1" value="18">
+  </div>
+
+  <div class="btn-grid two">
+    <button class="ctrl" id="btnAudio">Enable Plasma Audio</button>
+    <button class="ctrl" id="btnSong">Singing Arpeggio</button>
+    <button class="ctrl" id="btnSurge">Capacitor Surge</button>
+    <button class="ctrl" id="btnClear">Clear Acrylic</button>
+  </div>
+
+  <div class="hint">
+    Move the grounded brass rod around the spun-copper toroid to draw blazing dielectric plasma arcs. Enable <b>Plasma Audio</b> and toggle <b>Singing Arpeggio</b> to hear DRSSTC musical pulse modulation!
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+
+  let W = 1280, H = 720, dpr = 1;
+  let mode = 'wand';
+  let voltageKv = 680;
+  let ionization = 0.58;
+  let burnPersistence = 0.18;
+  let surgeEnergy = 0;
+
+  let pointer = { x: 860, y: 270, inside: false, down: false };
+  let ladderHeight = 0;
+
+  // Optional Web Audio DRSSTC Singing Plasma Engine (starts silent)
+  let audioCtx = null, audioOn = false, songOn = false;
+  let buzzOsc = null, subOsc = null, buzzGain = null, filterNode = null, noiseGain = null;
+  const SCALE_HZ = [110.0, 130.81, 146.83, 164.81, 196.0, 220.0, 261.63, 293.66, 329.63, 392.0, 440.0];
+  let songStep = 0, lastNoteT = 0, currentHz = 110.0;
+
+  function initAudio() {
+    if (audioCtx) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    audioCtx = new AC();
+    const master = audioCtx.createGain();
+    master.gain.value = 0.24;
+    master.connect(audioCtx.destination);
+
+    filterNode = audioCtx.createBiquadFilter();
+    filterNode.type = 'bandpass';
+    filterNode.frequency.value = 1450;
+    filterNode.Q.value = 1.6;
+    filterNode.connect(master);
+
+    buzzGain = audioCtx.createGain();
+    buzzGain.gain.value = 0.0;
+    buzzGain.connect(filterNode);
+
+    buzzOsc = audioCtx.createOscillator();
+    buzzOsc.type = 'sawtooth';
+    buzzOsc.frequency.value = 110;
+    buzzOsc.connect(buzzGain);
+    buzzOsc.start();
+
+    subOsc = audioCtx.createOscillator();
+    subOsc.type = 'square';
+    subOsc.frequency.value = 55;
+    const subG = audioCtx.createGain();
+    subG.gain.value = 0.35;
+    subOsc.connect(subG);
+    subG.connect(buzzGain);
+    subOsc.start();
+
+    // Filtered crackle noise burst source
+    const bufLen = audioCtx.sampleRate * 2;
+    const nBuf = audioCtx.createBuffer(1, bufLen, audioCtx.sampleRate);
+    const ch = nBuf.getChannelData(0);
+    for (let i = 0; i < bufLen; i++) {
+      ch[i] = (Math.random() < 0.08 ? (Math.random() * 2 - 1) : (Math.random() * 2 - 1) * 0.18);
+    }
+    const nSrc = audioCtx.createBufferSource();
+    nSrc.buffer = nBuf;
+    nSrc.loop = true;
+    const hp = audioCtx.createBiquadFilter();
+    hp.type = 'highpass';
+    hp.frequency.value = 2200;
+    noiseGain = audioCtx.createGain();
+    noiseGain.gain.value = 0.0;
+    nSrc.connect(hp);
+    hp.connect(noiseGain);
+    noiseGain.connect(master);
+    nSrc.start();
+  }
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.floor(W * dpr);
+    canvas.height = Math.floor(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#05060d';
+    ctx.fillRect(0, 0, W, H);
+    if (!pointer.inside) {
+      pointer.x = W * 0.72;
+      pointer.y = H * 0.36;
+    }
+  }
+
+  function buildLightning(x0, y0, x1, y1, jitter, depth, outSegs) {
+    const dx = x1 - x0, dy = y1 - y0;
+    const dist = Math.hypot(dx, dy);
+    if (depth <= 0 || dist < 12) {
+      outSegs.push({ x0, y0, x1, y1, w: 1 });
+      return;
+    }
+    const nx = -dy / dist, ny = dx / dist;
+    const offset = (Math.random() - 0.5) * jitter * dist;
+    const mx = (x0 + x1) * 0.5 + nx * offset;
+    const my = (y0 + y1) * 0.5 + ny * offset;
+    buildLightning(x0, y0, mx, my, jitter * 0.84, depth - 1, outSegs);
+    buildLightning(mx, my, x1, y1, jitter * 0.84, depth - 1, outSegs);
+
+    // Stochastic Lichtenberg side branch
+    if (Math.random() < ionization * 0.42 && depth >= 2) {
+      const ang = Math.atan2(dy, dx) + (Math.random() < 0.5 ? 1 : -1) * (0.35 + Math.random() * 0.65);
+      const bLen = dist * (0.28 + Math.random() * 0.34);
+      const bx = mx + Math.cos(ang) * bLen;
+      const by = my + Math.sin(ang) * bLen;
+      const sub = [];
+      buildLightning(mx, my, bx, by, jitter * 0.9, depth - 2, sub);
+      for (let i = 0; i < sub.length; i++) {
+        sub[i].w = 0.45;
+        outSegs.push(sub[i]);
+      }
+    }
+  }
+
+  function drawArc(segs, intensity, hueShift) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.globalCompositeOperation = 'lighter';
+
+    // Outer plasma halo
+    ctx.strokeStyle = `hsla(${258 + hueShift}, 95%, 64%, ${(0.18 * intensity).toFixed(3)})`;
+    ctx.lineWidth = 11 * intensity;
+    ctx.beginPath();
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i];
+      if (s.w < 0.8) continue;
+      ctx.moveTo(s.x0, s.y0); ctx.lineTo(s.x1, s.y1);
+    }
+    ctx.stroke();
+
+    // Mid electric cyan-violet filament
+    ctx.strokeStyle = `hsla(${218 + hueShift}, 100%, 76%, ${(0.56 * intensity).toFixed(3)})`;
+    ctx.lineWidth = 3.6 * intensity;
+    ctx.beginPath();
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i];
+      ctx.moveTo(s.x0, s.y0); ctx.lineTo(s.x1, s.y1);
+    }
+    ctx.stroke();
+
+    // Blazing white ionized core
+    ctx.strokeStyle = `rgba(250, 252, 255, ${(0.92 * intensity).toFixed(3)})`;
+    ctx.lineWidth = 1.45 * intensity;
+    ctx.beginPath();
+    for (let i = 0; i < segs.length; i++) {
+      const s = segs[i];
+      if (s.w < 0.7 && Math.random() < 0.35) continue;
+      ctx.moveTo(s.x0, s.y0); ctx.lineTo(s.x1, s.y1);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawCoilAssembly(cx, baseY, toroidY, rx, ry, glowAmt) {
+    // Grounded oak/slate lab floor
+    const floorGrad = ctx.createLinearGradient(0, baseY - 20, 0, H);
+    floorGrad.addColorStop(0, 'rgba(14, 18, 34, 0.92)');
+    floorGrad.addColorStop(1, 'rgba(5, 6, 13, 0.98)');
+    ctx.fillStyle = floorGrad;
+    ctx.fillRect(0, baseY, W, H - baseY);
+
+    // Subtle floor reflection of plasma glow
+    const refG = ctx.createRadialGradient(cx, baseY + 18, 10, cx, baseY + 18, 280);
+    refG.addColorStop(0, `rgba(130, 110, 255, ${(0.22 * glowAmt).toFixed(3)})`);
+    refG.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = refG;
+    ctx.fillRect(cx - 280, baseY, 560, 120);
+
+    // Primary helical copper tubing rings around base
+    for (let i = 0; i < 6; i++) {
+      const y = baseY - 12 - i * 11;
+      const w = 86 + i * 7;
+      ctx.strokeStyle = i % 2 === 0 ? '#d8884c' : '#a85f2c';
+      ctx.lineWidth = 4.2;
+      ctx.beginPath();
+      ctx.ellipse(cx, y, w, 13, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Tall secondary copper-wound resonator cylinder
+    const colW = 58;
+    const colTop = toroidY + ry * 0.4;
+    const colH = baseY - 24 - colTop;
+    const colGrad = ctx.createLinearGradient(cx - colW * 0.5, 0, cx + colW * 0.5, 0);
+    colGrad.addColorStop(0, '#4f2412');
+    colGrad.addColorStop(0.28, '#c9713b');
+    colGrad.addColorStop(0.55, '#f2ab72');
+    colGrad.addColorStop(0.82, '#8c441e');
+    colGrad.addColorStop(1, '#3b190b');
+    ctx.fillStyle = colGrad;
+    ctx.fillRect(cx - colW * 0.5, colTop, colW, colH);
+
+    // Fine copper winding grooves
+    ctx.strokeStyle = 'rgba(42, 16, 6, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let y = colTop + 4; y < colTop + colH; y += 4) {
+      ctx.moveTo(cx - colW * 0.5, y);
+      ctx.lineTo(cx + colW * 0.5, y);
+    }
+    ctx.stroke();
+
+    // Spun-aluminum top-load toroid with ambient plasma sheen
+    const torGrad = ctx.createRadialGradient(cx - rx * 0.25, toroidY - ry * 0.35, 8, cx, toroidY, rx * 1.15);
+    torGrad.addColorStop(0, '#f4f7ff');
+    torGrad.addColorStop(0.35, '#9fb0cc');
+    torGrad.addColorStop(0.75, '#465470');
+    torGrad.addColorStop(1, '#1c2336');
+    ctx.save();
+    ctx.shadowColor = `rgba(150, 128, 255, ${(0.55 * glowAmt).toFixed(3)})`;
+    ctx.shadowBlur = 32;
+    ctx.fillStyle = torGrad;
+    ctx.beginPath();
+    ctx.ellipse(cx, toroidY, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(205, 224, 255, 0.45)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawJacobElectrodes(cx, baseY, toroidY) {
+    // Two diverging copper horns rising above the coil
+    ctx.strokeStyle = '#d98c54';
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cx - 28, toroidY - 22);
+    ctx.lineTo(cx - 115, toroidY - 235);
+    ctx.moveTo(cx + 28, toroidY - 22);
+    ctx.lineTo(cx + 115, toroidY - 235);
+    ctx.stroke();
+  }
+
+  function drawGroundWand(x, y, struck) {
+    ctx.save();
+    // Insulated handle extending down-right
+    ctx.strokeStyle = '#3c455c';
+    ctx.lineWidth = 7;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + 48, y + 64);
+    ctx.stroke();
+
+    // Brass grounding sphere tip
+    ctx.shadowColor = struck ? '#8be8ff' : '#ffd27a';
+    ctx.shadowBlur = struck ? 26 : 10;
+    const g = ctx.createRadialGradient(x - 3, y - 3, 2, x, y, 12);
+    g.addColorStop(0, '#fff7d6');
+    g.addColorStop(0.55, '#e8a846');
+    g.addColorStop(1, '#784a16');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // Interaction
+  canvas.addEventListener('pointermove', (e) => {
+    pointer.x = e.clientX; pointer.y = e.clientY; pointer.inside = true;
+  });
+  canvas.addEventListener('pointerdown', (e) => {
+    pointer.x = e.clientX; pointer.y = e.clientY; pointer.inside = true; pointer.down = true;
+    surgeEnergy = Math.min(1.5, surgeEnergy + 0.65);
+  });
+  window.addEventListener('pointerup', () => { pointer.down = false; });
+
+  document.querySelectorAll('[data-mode]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      mode = btn.dataset.mode;
+      document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('active', b === btn));
+    });
+  });
+
+  document.getElementById('rKv').addEventListener('input', (e) => {
+    voltageKv = parseInt(e.target.value, 10);
+    document.getElementById('vKv').textContent = voltageKv + ' kV';
+    document.getElementById('sKv').textContent = voltageKv + ' kV';
+  });
+  document.getElementById('rIon').addEventListener('input', (e) => {
+    ionization = parseFloat(e.target.value);
+    document.getElementById('vIon').textContent = ionization.toFixed(2);
+  });
+  document.getElementById('rBurn').addEventListener('input', (e) => {
+    burnPersistence = parseInt(e.target.value, 10) / 100;
+    document.getElementById('vBurn').textContent = e.target.value + '%';
+  });
+
+  const btnAudio = document.getElementById('btnAudio');
+  btnAudio.addEventListener('click', () => {
+    initAudio();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    audioOn = !audioOn;
+    btnAudio.textContent = audioOn ? 'Mute Plasma Audio' : 'Enable Plasma Audio';
+    btnAudio.classList.toggle('active', audioOn);
+  });
+
+  const btnSong = document.getElementById('btnSong');
+  btnSong.addEventListener('click', () => {
+    songOn = !songOn;
+    btnSong.classList.toggle('active', songOn);
+    if (songOn && !audioOn) btnAudio.click();
+  });
+
+  document.getElementById('btnSurge').addEventListener('click', () => {
+    surgeEnergy = 1.45;
+  });
+
+  document.getElementById('btnClear').addEventListener('click', () => {
+    ctx.fillStyle = '#05060d';
+    ctx.fillRect(0, 0, W, H);
+  });
+
+  const panel = document.getElementById('panel');
+  const toggleLabel = document.getElementById('toggleLabel');
+  document.getElementById('panelToggle').addEventListener('click', () => {
+    const c = panel.classList.toggle('collapsed');
+    toggleLabel.textContent = c ? 'Show' : 'Hide';
+  });
+
+  window.addEventListener('resize', resize);
+  resize();
+
+  function loop(now) {
+    // Fade previous frame according to Lichtenberg acrylic burn persistence
+    const fadeAlpha = Math.max(0.03, 0.36 * (1.0 - burnPersistence * 0.92));
+    ctx.fillStyle = `rgba(5, 6, 13, ${fadeAlpha.toFixed(3)})`;
+    ctx.fillRect(0, 0, W, H);
+
+    surgeEnergy *= 0.94;
+    const effKv = voltageKv + surgeEnergy * 380;
+    const powerNorm = Math.min(1.5, effKv / 750);
+
+    const cx = W * 0.5;
+    const baseY = H * 0.84;
+    const toroidY = H * 0.45;
+    const rx = Math.min(108, W * 0.11);
+    const ry = rx * 0.34;
+
+    if (songOn && now - lastNoteT > 165) {
+      const pattern = [0, 2, 4, 7, 9, 7, 5, 4, 2, 5, 8, 10, 8, 5, 4, 1];
+      currentHz = SCALE_HZ[pattern[songStep % pattern.length]];
+      songStep++;
+      lastNoteT = now;
+    } else if (!songOn) {
+      const distNorm = Math.min(1, Math.hypot(pointer.x - cx, pointer.y - toroidY) / (Math.min(W, H) * 0.6));
+      currentHz = 82 + (1 - distNorm) * 260;
+    }
+    document.getElementById('sNote').textContent = Math.round(currentHz) + ' Hz';
+
+    let arcCount = 0;
+    let wandStruck = false;
+
+    // Ambient corona streamers erupting from the toroid rim
+    const nCorona = Math.max(2, Math.floor((2 + powerNorm * 4) * (mode === 'corona' ? 1.8 : 0.75)));
+    for (let i = 0; i < nCorona; i++) {
+      if (Math.random() > 0.68 && mode !== 'corona') continue;
+      const ang = -Math.PI + Math.random() * Math.PI * 2;
+      const sx = cx + Math.cos(ang) * rx * 0.96;
+      const sy = toroidY + Math.sin(ang) * ry * 0.9;
+      const reach = (55 + Math.random() * 140) * powerNorm * (mode === 'corona' ? 1.55 : 0.95);
+      const ex = sx + Math.cos(ang + (Math.random() - 0.5) * 0.4) * reach;
+      const ey = sy + Math.sin(ang + (Math.random() - 0.5) * 0.4) * reach - 24;
+      const segs = [];
+      buildLightning(sx, sy, ex, ey, 0.36, 4, segs);
+      drawArc(segs, 0.68 * powerNorm, (Math.random() - 0.5) * 24);
+      arcCount++;
+    }
+
+    if (mode === 'wand') {
+      const dx = pointer.x - cx, dy = pointer.y - toroidY;
+      const dist = Math.hypot(dx, dy);
+      const strikeRange = 175 + effKv * 0.36;
+      if (dist < strikeRange && dist > rx * 0.55) {
+        wandStruck = true;
+        const ang = Math.atan2(dy, dx);
+        const sx = cx + Math.cos(ang) * rx * 0.95;
+        const sy = toroidY + Math.sin(ang) * ry * 0.85;
+        const bolts = pointer.down || surgeEnergy > 0.25 ? 3 : 2;
+        for (let b = 0; b < bolts; b++) {
+          const segs = [];
+          buildLightning(sx, sy, pointer.x, pointer.y, 0.32, 5, segs);
+          drawArc(segs, (b === 0 ? 1.15 : 0.72) * powerNorm, b * 14);
+          arcCount++;
+        }
+      }
+    } else if (mode === 'ladder') {
+      drawJacobElectrodes(cx, baseY, toroidY);
+      ladderHeight = (ladderHeight + 0.0085 * (0.7 + powerNorm * 0.6)) % 1.0;
+      const t = ladderHeight;
+      const lx = cx - (28 + t * 87);
+      const rxH = cx + (28 + t * 87);
+      const hy = toroidY - 22 - t * 213;
+      const midLift = 26 + 38 * Math.sin(t * Math.PI);
+      const segs = [];
+      buildLightning(lx, hy, cx, hy - midLift, 0.28, 4, segs);
+      buildLightning(cx, hy - midLift, rxH, hy, 0.28, 4, segs);
+      drawArc(segs, 1.15 * powerNorm, -12);
+      arcCount += 2;
+    }
+
+    drawCoilAssembly(cx, baseY, toroidY, rx, ry, Math.min(1.4, 0.4 + arcCount * 0.14));
+    if (mode === 'wand') drawGroundWand(pointer.x, pointer.y, wandStruck);
+
+    document.getElementById('sArcs').textContent = String(arcCount);
+
+    // Drive plasma audio engine cleanly
+    if (audioCtx && audioOn) {
+      const targetGain = Math.min(0.45, (wandStruck || mode === 'ladder' ? 0.22 : 0.08) * powerNorm + surgeEnergy * 0.12);
+      buzzOsc.frequency.setTargetAtTime(currentHz, audioCtx.currentTime, 0.015);
+      subOsc.frequency.setTargetAtTime(currentHz * 0.5, audioCtx.currentTime, 0.015);
+      buzzGain.gain.setTargetAtTime(targetGain, audioCtx.currentTime, 0.02);
+      noiseGain.gain.setTargetAtTime(targetGain * 0.55, audioCtx.currentTime, 0.02);
+    } else if (audioCtx && !audioOn && buzzGain) {
+      buzzGain.gain.setTargetAtTime(0.0, audioCtx.currentTime, 0.03);
+      noiseGain.gain.setTargetAtTime(0.0, audioCtx.currentTime, 0.03);
+    }
+
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
