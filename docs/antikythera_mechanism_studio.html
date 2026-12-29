@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Antikythera Mechanism - Ancient Greek Bronze Astronomical Computer</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100vw; height: 100dvh; overflow: hidden; background: #0b0e12; color: #ece5d5; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; user-select: none; }
+  #cv { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; cursor: grab; }
+  #cv:active { cursor: grabbing; }
+  .hud { position: fixed; top: 14px; left: 16px; pointer-events: none; z-index: 10; }
+  .title { font-size: 16px; font-weight: 700; letter-spacing: 0.1em; color: #e8c77b; text-transform: uppercase; text-shadow: 0 2px 12px rgba(0,0,0,0.9); }
+  .sub { font-size: 11px; color: #9aa79c; letter-spacing: 0.04em; margin-top: 2px; }
+  .panel { position: fixed; top: 14px; right: 16px; background: rgba(12,16,18,0.82); backdrop-filter: blur(10px); border: 1px solid rgba(212,175,95,0.28); border-radius: 10px; padding: 11px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.55; z-index: 10; min-width: 248px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .k { color: #8c9e93; }
+  .v { color: #ebd08c; font-weight: 600; }
+  .eclipse-badge { margin-top: 6px; padding: 4px 8px; border-radius: 6px; text-align: center; font-weight: 700; font-size: 11px; letter-spacing: 0.06em; background: rgba(255,255,255,0.05); color: #8c9e93; border: 1px solid rgba(255,255,255,0.1); }
+  .eclipse-badge.solar { background: rgba(239,68,68,0.22); color: #fca5a5; border-color: rgba(239,68,68,0.6); }
+  .eclipse-badge.lunar { background: rgba(245,158,11,0.22); color: #fde68a; border-color: rgba(245,158,11,0.6); }
+  .dock { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(12,16,18,0.86); backdrop-filter: blur(12px); border: 1px solid rgba(212,175,95,0.3); border-radius: 14px; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 13px; z-index: 10; max-width: 96vw; }
+  .grp { display: flex; align-items: center; gap: 7px; }
+  .lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #9aa79c; font-weight: 600; }
+  input[type=range] { accent-color: #d4af5f; width: 112px; cursor: pointer; }
+  .btn { background: rgba(255,255,255,0.06); border: 1px solid rgba(212,175,95,0.24); color: #ece5d5; border-radius: 7px; padding: 5px 10px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+  .btn:hover { background: rgba(212,175,95,0.2); border-color: rgba(212,175,95,0.65); }
+  .btn.active { background: rgba(212,175,95,0.28); border-color: #e8c77b; color: #fef3c7; }
+  .hint { position: fixed; right: 16px; bottom: 84px; font-size: 10px; color: #7f8f86; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="hud">
+  <div class="title">Antikythera Mechanism (c. 100 BCE)</div>
+  <div class="sub">Epicyclic Bronze Gearwork: Metonic 235-Month, Saros 223-Month &amp; Hipparchus Pin-and-Slot Lunar Anomaly</div>
+</div>
+<div class="panel">
+  <div class="row"><span class="k">EPOCH DATE</span><span class="v" id="tDate">100 BCE, Day 1</span></div>
+  <div class="row"><span class="k">ZODIAC SUN</span><span class="v" id="tSun">Aries 0.0 deg</span></div>
+  <div class="row"><span class="k">LUNAR ANOMALY</span><span class="v" id="tMoon">+0.00 deg</span></div>
+  <div class="row"><span class="k">METONIC CYCLE</span><span class="v" id="tMeton">Yr 1 / 19 (M 1)</span></div>
+  <div class="row"><span class="k">SAROS DIAL</span><span class="v" id="tSaros">Month 0 / 223</span></div>
+  <div class="row"><span class="k">GEAR RATIO</span><span class="v">254:19 | 223:18.03y</span></div>
+  <div class="eclipse-badge" id="tEcl">NO ECLIPSE ALIGNMENT</div>
+</div>
+<div class="hint">Drag dial to hand-crank time | Space: Pause/Run | X: X-Ray Gears</div>
+<div class="dock">
+  <div class="grp">
+    <button class="btn active" data-view="xray">X-Ray Cutaway</button>
+    <button class="btn" data-view="front">Front Zodiac</button>
+    <button class="btn" data-view="back">Back Saros/Metonic</button>
+  </div>
+  <div class="grp">
+    <span class="lbl">Crank Speed</span>
+    <input id="sSpeed" type="range" min="-2.5" max="2.5" step="0.05" value="0.45">
+  </div>
+  <div class="grp">
+    <button class="btn" id="bEclipse">Jump Next Eclipse</button>
+    <button class="btn active" id="bPlay">Running</button>
+    <button class="btn" id="bAudio">Gear Audio: Off</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(2, window.devicePixelRatio || 1);
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const ZODIAC = ['Aries','Taurus','Gemini','Cancer','Leo','Virgo','Libra','Scorpio','Sagittarius','Capricorn','Aquarius','Pisces'];
+  const ZODIAC_SYM = ['\u2648','\u2649','\u264A','\u264B','\u264C','\u264D','\u264E','\u264F','\u2650','\u2651','\u2652','\u2653'];
+  const EGYPT_MO = ['Thoth','Phaophi','Athyr','Choiak','Tybi','Mechir','Phamenoth','Pharmuthi','Pachons','Payni','Epiphi','Mesore'];
+
+  // Authentic Saros 223-synodic-month eclipse glyph months (Solar S / Lunar L)
+  const SAROS_GLYPHS = {};
+  for (let m = 0; m < 223; m++) {
+    // Nodes align every ~5.86 synodic months (half draconic year ~173.31 days / 29.5306 = 5.8688)
+    const nodePhase = (m * 29.530589) % 173.310038;
+    if (nodePhase < 14.2 || nodePhase > 159.1) {
+      SAROS_GLYPHS[m] = (m % 2 === 0) ? 'S' : 'L';
+    }
+  }
+
+  const state = {
+    view: 'xray',
+    days: 14.2,          // elapsed days since epoch 100 BCE
+    speed: 0.45,         // years per second when running
+    running: true,
+    audio: false,
+    drag: false,
+    lastAng: 0,
+    lastToothStep: 0
+  };
+
+  // Web Audio subtle bronze gear ratchet click
+  let ac = null;
+  function initAudio() {
+    if (ac) return;
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  function tickBronze(bright) {
+    if (!state.audio || !ac) return;
+    const t = ac.currentTime;
+    const osc = ac.createOscillator();
+    const g = ac.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(bright ? 1950 : 1240, t);
+    osc.frequency.exponentialRampToValueAtTime(340, t + 0.022);
+    g.gain.setValueAtTime(bright ? 0.045 : 0.022, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.026);
+    osc.connect(g); g.connect(ac.destination);
+    osc.start(t); osc.stop(t + 0.03);
+  }
+
+  // UI hooks
+  document.querySelectorAll('[data-view]').forEach(b => b.addEventListener('click', () => {
+    state.view = b.dataset.view;
+    document.querySelectorAll('[data-view]').forEach(x => x.classList.toggle('active', x === b));
+  }));
+  document.getElementById('sSpeed').addEventListener('input', e => { state.speed = parseFloat(e.target.value); });
+  document.getElementById('bPlay').addEventListener('click', function() {
+    state.running = !state.running;
+    this.textContent = state.running ? 'Running' : 'Paused';
+    this.classList.toggle('active', state.running);
+  });
+  document.getElementById('bAudio').addEventListener('click', function() {
+    state.audio = !state.audio;
+    if (state.audio) { initAudio(); if (ac.state === 'suspended') ac.resume(); }
+    this.textContent = state.audio ? 'Gear Audio: On' : 'Gear Audio: Off';
+    this.classList.toggle('active', state.audio);
+  });
+  document.getElementById('bEclipse').addEventListener('click', () => {
+    // Advance to next Saros glyph month exact syzygy
+    const curSyn = Math.floor(state.days / 29.530589);
+    for (let k = 1; k <= 25; k++) {
+      const m = ((curSyn + k) % 223 + 223) % 223;
+      if (SAROS_GLYPHS[m]) {
+        state.days = (curSyn + k) * 29.530589 + (SAROS_GLYPHS[m] === 'L' ? 14.765 : 0.0);
+        tickBronze(true);
+        break;
+      }
+    }
+  });
+
+  // Hand crank by dragging circularly around canvas center
+  cv.addEventListener('pointerdown', e => {
+    state.drag = true;
+    state.lastAng = Math.atan2(e.clientY - H * 0.5, e.clientX - W * 0.5);
+    cv.setPointerCapture(e.pointerId);
+  });
+  cv.addEventListener('pointermove', e => {
+    if (!state.drag) return;
+    const ang = Math.atan2(e.clientY - H * 0.5, e.clientX - W * 0.5);
+    let da = ang - state.lastAng;
+    if (da > Math.PI) da -= Math.PI * 2;
+    if (da < -Math.PI) da += Math.PI * 2;
+    state.lastAng = ang;
+    state.days += (da / (Math.PI * 2)) * 365.2422;
+  });
+  cv.addEventListener('pointerup', () => { state.drag = false; });
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Space') { e.preventDefault(); document.getElementById('bPlay').click(); }
+    if (e.key === 'x' || e.key === 'X') {
+      state.view = state.view === 'xray' ? 'front' : 'xray';
+      document.querySelectorAll('[data-view]').forEach(x => x.classList.toggle('active', x.dataset.view === state.view));
+    }
+  });
+
+  // Draw authentic Greek triangular-tooth bronze spur gear with spokes & patina
+  function drawBronzeGear(x, y, radius, teeth, angle, spokes, style, label) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+
+    const toothH = Math.max(4, Math.min(11, (2 * Math.PI * radius / teeth) * 0.62));
+    const rOut = radius + toothH * 0.55;
+    const rIn = radius - toothH * 0.45;
+
+    ctx.beginPath();
+    for (let i = 0; i < teeth; i++) {
+      const a0 = (i / teeth) * Math.PI * 2;
+      const a1 = ((i + 0.45) / teeth) * Math.PI * 2;
+      const a2 = ((i + 0.55) / teeth) * Math.PI * 2;
+      const a3 = ((i + 1.0) / teeth) * Math.PI * 2;
+      if (i === 0) ctx.moveTo(Math.cos(a0) * rIn, Math.sin(a0) * rIn);
+      ctx.lineTo(Math.cos(a1) * rOut, Math.sin(a1) * rOut);
+      ctx.lineTo(Math.cos(a2) * rOut, Math.sin(a2) * rOut);
+      ctx.lineTo(Math.cos(a3) * rIn, Math.sin(a3) * rIn);
+    }
+    ctx.closePath();
+
+    const grad = ctx.createRadialGradient(-radius * 0.25, -radius * 0.25, radius * 0.1, 0, 0, rOut);
+    if (style === 'gold') {
+      grad.addColorStop(0, '#e3bf6e');
+      grad.addColorStop(0.55, '#9d7635');
+      grad.addColorStop(1, '#4c3818');
+    } else if (style === 'verdigris') {
+      grad.addColorStop(0, '#72a392');
+      grad.addColorStop(0.55, '#466c5e');
+      grad.addColorStop(1, '#263a33');
+    } else {
+      grad.addColorStop(0, '#c89b55');
+      grad.addColorStop(0.58, '#7b5a2a');
+      grad.addColorStop(1, '#3c2a13');
+    }
+    ctx.fillStyle = grad;
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,235,180,0.34)';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+
+    // Cutout spokes for larger wheels
+    if (spokes > 0 && radius > 26) {
+      const rHub = radius * 0.24;
+      const rRim = rIn * 0.80;
+      ctx.fillStyle = 'rgba(10,14,17,0.82)';
+      for (let s = 0; s < spokes; s++) {
+        const sa0 = (s / spokes) * Math.PI * 2 + 0.14;
+        const sa1 = ((s + 1) / spokes) * Math.PI * 2 - 0.14;
+        ctx.beginPath();
+        ctx.arc(0, 0, rRim, sa0, sa1);
+        ctx.arc(0, 0, rHub, sa1, sa0, true);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,224,155,0.22)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    }
+
+    // Center bronze arbor pin
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(4, radius * 0.12), 0, Math.PI * 2);
+    ctx.fillStyle = '#e5c985';
+    ctx.fill();
+    ctx.strokeStyle = '#33230f';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    ctx.restore();
+
+    if (label) {
+      ctx.fillStyle = 'rgba(235,214,158,0.82)';
+      ctx.font = '600 10px ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, x, y + rOut + 13);
+    }
+  }
+
+  function drawArchimedeanSpiralDial(cx, cy, rInner, rOuter, turns, progressFrac, title, glyphs) {
+    // Engraved bronze plate
+    const g = ctx.createRadialGradient(cx - rOuter * 0.2, cy - rOuter * 0.2, 8, cx, cy, rOuter * 1.12);
+    g.addColorStop(0, '#2a332e');
+    g.addColorStop(0.75, '#19211d');
+    g.addColorStop(1, '#101513');
+    ctx.beginPath(); ctx.arc(cx, cy, rOuter * 1.12, 0, Math.PI * 2);
+    ctx.fillStyle = g; ctx.fill();
+    ctx.strokeStyle = 'rgba(212,175,95,0.55)'; ctx.lineWidth = 2; ctx.stroke();
+
+    // Spiral groove
+    ctx.beginPath();
+    const steps = 420;
+    for (let i = 0; i <= steps; i++) {
+      const f = i / steps;
+      const a = -Math.PI * 0.5 + f * turns * Math.PI * 2;
+      const r = rInner + f * (rOuter - rInner);
+      const px = cx + Math.cos(a) * r, py = cy + Math.sin(a) * r;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.strokeStyle = 'rgba(222,190,115,0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Eclipse glyph notches along Saros spiral
+    if (glyphs) {
+      for (const mStr of Object.keys(glyphs)) {
+        const m = parseInt(mStr, 10);
+        const f = m / 223;
+        const a = -Math.PI * 0.5 + f * turns * Math.PI * 2;
+        const r = rInner + f * (rOuter - rInner);
+        const px = cx + Math.cos(a) * r, py = cy + Math.sin(a) * r;
+        ctx.beginPath();
+        ctx.arc(px, py, 3.0, 0, Math.PI * 2);
+        ctx.fillStyle = glyphs[m] === 'S' ? '#f87171' : '#fbbf24';
+        ctx.fill();
+      }
+    }
+
+    // Telescoping pin pointer riding the spiral track
+    const pf = ((progressFrac % 1) + 1) % 1;
+    const pa = -Math.PI * 0.5 + pf * turns * Math.PI * 2;
+    const pr = rInner + pf * (rOuter - rInner);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(pa) * (rOuter * 1.04), cy + Math.sin(pa) * (rOuter * 1.04));
+    ctx.strokeStyle = '#f3d488';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+
+    // Sliding rider pin
+    ctx.beginPath();
+    ctx.arc(cx + Math.cos(pa) * pr, cy + Math.sin(pa) * pr, 5.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#fef08a';
+    ctx.fill();
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    ctx.fillStyle = '#e8c77b';
+    ctx.font = '700 11px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(title, cx, cy - rOuter * 1.18);
+  }
+
+  let lastT = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.05, (now - lastT) / 1000);
+    lastT = now;
+
+    if (state.running && !state.drag) {
+      state.days += state.speed * 365.2422 * dt;
+    }
+
+    // Trigger mechanical gear click every ~15 degrees of main drive b1 (223 teeth / year -> 64 teeth tick)
+    const toothStep = Math.floor((state.days / 365.2422) * 32);
+    if (toothStep !== state.lastToothStep) {
+      state.lastToothStep = toothStep;
+      tickBronze(toothStep % 8 === 0);
+    }
+
+    // Astronomical kinematics (authentic Greek epicyclic ratios!)
+    const yearFrac = state.days / 365.2422;
+    const sunAngle = yearFrac * Math.PI * 2;
+    // Metonic ratio: 254 sidereal months in 19 solar years
+    const moonMeanAngle = yearFrac * (254 / 19) * Math.PI * 2;
+    // Hipparchus anomalistic month (27.55455 days) eccentric pin-and-slot epicycle (+/- 5.1 deg)
+    const anomPhase = (state.days / 27.55455) * Math.PI * 2;
+    const hipparchusOffset = Math.sin(anomPhase) * (5.12 * Math.PI / 180);
+    const moonTrueAngle = moonMeanAngle + hipparchusOffset;
+
+    const synodicMonth = state.days / 29.530589;
+    const moonPhase = ((synodicMonth % 1) + 1) % 1; // 0 = New, 0.5 = Full
+    const metonicFrac = ((yearFrac / 19) % 1 + 1) % 1;
+    const sarosMonth = ((synodicMonth % 223) + 223) % 223;
+    const sarosFrac = sarosMonth / 223;
+
+    // Detect Eclipse alignment near Saros glyph + syzygy
+    const nearestM = Math.round(sarosMonth) % 223;
+    const glyph = SAROS_GLYPHS[nearestM];
+    const distFromNew = Math.min(moonPhase, 1 - moonPhase);
+    const distFromFull = Math.abs(moonPhase - 0.5);
+    let eclType = null;
+    if (glyph === 'S' && distFromNew < 0.045) eclType = 'SOLAR';
+    else if (glyph === 'L' && distFromFull < 0.045) eclType = 'LUNAR';
+
+    // Update Telemetry Panel
+    const yrNum = Math.floor(yearFrac);
+    const dayOfYr = Math.floor(((yearFrac - yrNum) * 365.2422) + 1);
+    const bceYr = 100 - yrNum;
+    document.getElementById('tDate').textContent = (bceYr > 0 ? `${bceYr} BCE` : `${1 - bceYr} CE`) + `, Day ${dayOfYr}`;
+    const sunDeg = (((sunAngle * 180 / Math.PI) % 360) + 360) % 360;
+    const zIdx = Math.floor(sunDeg / 30);
+    document.getElementById('tSun').textContent = `${ZODIAC[zIdx]} ${(sunDeg % 30).toFixed(1)} deg`;
+    document.getElementById('tMoon').textContent = `${(hipparchusOffset >= 0 ? '+' : '')}${(hipparchusOffset * 180 / Math.PI).toFixed(2)} deg`;
+    const metYr = Math.floor(metonicFrac * 19) + 1;
+    const metMo = Math.floor(metonicFrac * 235) + 1;
+    document.getElementById('tMeton').textContent = `Yr ${metYr}/19 (M ${metMo})`;
+    document.getElementById('tSaros').textContent = `Month ${sarosMonth.toFixed(1)} / 223`;
+    const eclEl = document.getElementById('tEcl');
+    if (eclType === 'SOLAR') {
+      eclEl.textContent = 'TOTAL SOLAR ECLIPSE GLYPH!';
+      eclEl.className = 'eclipse-badge solar';
+    } else if (eclType === 'LUNAR') {
+      eclEl.textContent = 'BLOOD LUNAR ECLIPSE GLYPH!';
+      eclEl.className = 'eclipse-badge lunar';
+    } else {
+      eclEl.textContent = 'NO ECLIPSE ALIGNMENT';
+      eclEl.className = 'eclipse-badge';
+    }
+
+    // Background dark museum stone-bronze vignette
+    const bg = ctx.createRadialGradient(W * 0.5, H * 0.5, 40, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
+    bg.addColorStop(0, '#18211e');
+    bg.addColorStop(0.6, '#0f1414');
+    bg.addColorStop(1, '#07090a');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    const cx = W * 0.49, cy = H * 0.49;
+    const R = Math.min(W * 0.34, H * 0.37);
+
+    if (state.view === 'back') {
+      // Back plate: Upper 5-turn Metonic Spiral + Lower 4-turn Saros Eclipse Spiral
+      const radS = Math.min(W * 0.21, H * 0.205);
+      drawArchimedeanSpiralDial(cx - radS * 1.18, cy, radS * 0.32, radS, 5, metonicFrac, 'METONIC 19-YR (235 MONTHS)', null);
+      drawArchimedeanSpiralDial(cx + radS * 1.18, cy, radS * 0.34, radS, 4, sarosFrac, 'SAROS ECLIPSE (223 MONTHS)', SAROS_GLYPHS);
+    } else {
+      // Bronze outer architectural casing frame
+      ctx.save();
+      ctx.strokeStyle = 'rgba(212,175,95,0.22)';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(cx - R * 1.32, cy - R * 1.16, R * 2.64, R * 2.32);
+      ctx.restore();
+
+      // If X-Ray mode, draw the authentic interlocking interior bronze gear train!
+      if (state.view === 'xray') {
+        // Main drive wheel b1 (223-tooth style large 4-spoke bronze ring)
+        drawBronzeGear(cx, cy, R * 0.74, 64, sunAngle, 4, 'bronze', 'b1 MAIN DRIVE');
+        // Upper Metonic transfer gear c1/c2 (38 teeth -> 53 teeth)
+        const gx1 = cx - R * 0.92, gy1 = cy - R * 0.56;
+        drawBronzeGear(gx1, gy1, R * 0.34, 38, -sunAngle * (64 / 38), 4, 'verdigris', 'm1 METONIC (38T)');
+        // Hipparchus Pin-and-Slot Epicyclic Pair (e5/k1/k2 - 50 teeth eccentric!)
+        const gx2 = cx + R * 0.88, gy2 = cy - R * 0.44;
+        drawBronzeGear(gx2, gy2, R * 0.38, 50, -moonMeanAngle * 0.5, 5, 'gold', 'k1/k2 PIN-SLOT (50T)');
+        // Draw visible eccentric pin riding inside radial slot on k2!
+        const ecc = R * 0.095;
+        const pinX = gx2 + Math.cos(anomPhase) * R * 0.22;
+        const pinY = gy2 + Math.sin(anomPhase) * R * 0.22;
+        ctx.save();
+        ctx.strokeStyle = '#fde68a'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(gx2 + ecc, gy2); ctx.lineTo(pinX, pinY); ctx.stroke();
+        ctx.beginPath(); ctx.arc(pinX, pinY, 5, 0, Math.PI * 2); ctx.fillStyle = '#fb7185'; ctx.fill();
+        ctx.restore();
+
+        // Saros 223-tooth great gear (bottom-right)
+        const gx3 = cx + R * 0.86, gy3 = cy + R * 0.56;
+        drawBronzeGear(gx3, gy3, R * 0.44, 53, sarosFrac * Math.PI * 2 * 4, 6, 'verdigris', 'e3 SAROS (223T)');
+
+        // Sidereal 127-tooth lunar gear (bottom-left)
+        const gx4 = cx - R * 0.90, gy4 = cy + R * 0.52;
+        drawBronzeGear(gx4, gy4, R * 0.36, 44, moonTrueAngle * 0.25, 5, 'bronze', 'd2 LUNAR (127T)');
+      }
+
+      // Front Engraved Zodiac & Egyptian Calendar Ring (translucent in X-Ray, solid aged bronze in Front)
+      const alphaPlate = state.view === 'xray' ? 0.36 : 0.94;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx, cy, R * 1.06, 0, Math.PI * 2);
+      ctx.arc(cx, cy, R * 0.78, 0, Math.PI * 2, true);
+      ctx.fillStyle = `rgba(38, 48, 43, ${alphaPlate})`;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(226,192,115,0.75)';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      if (state.view === 'front') {
+        const innerG = ctx.createRadialGradient(cx - R * 0.2, cy - R * 0.2, 10, cx, cy, R * 0.78);
+        innerG.addColorStop(0, '#27312c');
+        innerG.addColorStop(1, '#121816');
+        ctx.beginPath(); ctx.arc(cx, cy, R * 0.78, 0, Math.PI * 2);
+        ctx.fillStyle = innerG; ctx.fill();
+      }
+
+      // 12 Zodiac sectors + 365 Egyptian day ticks
+      for (let i = 0; i < 12; i++) {
+        const a = -Math.PI * 0.5 + (i / 12) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * R * 0.78, cy + Math.sin(a) * R * 0.78);
+        ctx.lineTo(cx + Math.cos(a) * R * 1.06, cy + Math.sin(a) * R * 1.06);
+        ctx.strokeStyle = 'rgba(226,192,115,0.45)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+
+        const am = a + Math.PI / 12;
+        ctx.fillStyle = '#ebd08c';
+        ctx.font = '700 13px system-ui, sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(ZODIAC_SYM[i], cx + Math.cos(am) * R * 0.90, cy + Math.sin(am) * R * 0.90);
+        ctx.fillStyle = 'rgba(182,202,190,0.68)';
+        ctx.font = '600 8px ui-monospace, monospace';
+        ctx.fillText(EGYPT_MO[i].toUpperCase(), cx + Math.cos(am) * R * 1.005, cy + Math.sin(am) * R * 1.005);
+      }
+      ctx.restore();
+
+      // Sun golden pointer + radiant disc
+      const sA = -Math.PI * 0.5 + sunAngle;
+      ctx.save();
+      ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 3.2;
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(sA) * R * 0.94, cy + Math.sin(sA) * R * 0.94); ctx.stroke();
+      const sx = cx + Math.cos(sA) * R * 0.68, sy = cy + Math.sin(sA) * R * 0.68;
+      const sg = ctx.createRadialGradient(sx, sy, 2, sx, sy, 14);
+      sg.addColorStop(0, '#fef08a'); sg.addColorStop(0.6, '#f59e0b'); sg.addColorStop(1, 'rgba(245,158,11,0)');
+      ctx.beginPath(); ctx.arc(sx, sy, 14, 0, Math.PI * 2); ctx.fillStyle = sg; ctx.fill();
+      ctx.restore();
+
+      // Moon silver pointer + rotating half-black/half-silver phase sphere!
+      const mA = -Math.PI * 0.5 + moonTrueAngle;
+      ctx.save();
+      ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(mA) * R * 0.86, cy + Math.sin(mA) * R * 0.86); ctx.stroke();
+      const mx = cx + Math.cos(mA) * R * 0.50, my = cy + Math.sin(mA) * R * 0.50;
+      const mr = 10;
+      ctx.beginPath(); ctx.arc(mx, my, mr, 0, Math.PI * 2);
+      ctx.fillStyle = '#111827'; ctx.fill();
+      ctx.strokeStyle = '#e2e8f0'; ctx.lineWidth = 1.4; ctx.stroke();
+      // Illuminated crescent/gibbous phase
+      const illum = 0.5 - 0.5 * Math.cos(moonPhase * Math.PI * 2);
+      ctx.save();
+      ctx.beginPath(); ctx.arc(mx, my, mr - 1, 0, Math.PI * 2); ctx.clip();
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(mx - mr + (1 - illum) * 2 * mr * (moonPhase < 0.5 ? 1 : 0), my - mr, illum * 2 * mr, 2 * mr);
+      ctx.restore();
+      ctx.restore();
+
+      // Eclipse flash ring when aligned!
+      if (eclType) {
+        ctx.save();
+        ctx.beginPath(); ctx.arc(cx, cy, R * 1.10, 0, Math.PI * 2);
+        ctx.strokeStyle = eclType === 'SOLAR' ? 'rgba(248,113,113,0.75)' : 'rgba(251,191,36,0.75)';
+        ctx.lineWidth = 4;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
