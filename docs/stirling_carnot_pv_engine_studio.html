@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>STIRLING-CARNOT-ENGINE-LAB | Thermodynamic PV Cycle & Regenerator Sandbox</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100vw;height:100dvh;overflow:hidden;background:#050812;color:#e2e8f0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;user-select:none}
+#app{display:grid;grid-template-columns:1fr 330px;width:100vw;height:100dvh}
+#stage{display:grid;grid-template-columns:1.05fr 1fr;gap:12px;padding:14px;width:100%;height:100%;min-height:0}
+.pane{position:relative;background:#091020;border:1px solid #1e293b;border-radius:14px;overflow:hidden}
+.plbl{position:absolute;top:10px;left:12px;z-index:2;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#facc15;background:rgba(5,8,18,0.85);padding:4px 10px;border-radius:8px;border:1px solid rgba(250,204,78,0.34)}
+canvas{width:100%;height:100%;display:block}
+aside{background:#091020;border-left:1px solid #1e293b;padding:14px 16px;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+.sec{background:#0e182e;border:1px solid #1e293b;border-radius:12px;padding:11px 12px}
+.sec h2{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:#7dd3fc;margin-bottom:8px}
+.row{display:flex;justify-content:space-between;align-items:center;font-size:12px;margin:5px 0 2px;color:#cbd5e1}
+.val{color:#facc15;font-variant-numeric:tabular-nums;font-weight:700}
+input[type=range]{width:100%;accent-color:#fb923c;cursor:pointer}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px}
+button{background:#13213e;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:7px 8px;font-size:12px;font-weight:600;cursor:pointer;transition:.15s}
+button:hover,button.active{background:#2a223b;border-color:#fb923c;color:#fff}
+.kpi{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.kbox{background:#070c18;border:1px solid #1e293b;border-radius:8px;padding:7px 8px}
+.klbl{font-size:10px;color:#94a3b8;text-transform:uppercase;letter-spacing:.06em}
+.kval{font-size:14px;font-weight:800;color:#4ade80;font-variant-numeric:tabular-nums;margin-top:2px}
+@media(max-width:860px){#app{grid-template-columns:1fr;grid-template-rows:58dvh 42dvh}#stage{grid-template-columns:1fr;grid-template-rows:1fr 1fr}aside{border-left:none;border-top:1px solid #1e293b}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <div class="pane"><div class="plbl" id="engLbl">ALPHA-STIRLING ENGINE CUTAWAY</div><canvas id="engCv"></canvas></div>
+    <div class="pane"><div class="plbl">LIVE P-V INDICATOR DIAGRAM (WORK = AREA)</div><canvas id="pvCv"></canvas></div>
+  </div>
+  <aside>
+    <div class="sec">
+      <h2>Thermodynamic Cycle</h2>
+      <div class="btns">
+        <button id="cStirling" class="active">Stirling (+90 deg)</button>
+        <button id="cCarnot">Ideal Carnot</button>
+        <button id="cOtto">4-Stroke Otto</button>
+        <button id="cHeatPump">Cryo Heat Pump</button>
+      </div>
+    </div>
+    <div class="sec">
+      <h2>Thermal &amp; Mechanical Controls</h2>
+      <div class="row"><span>Hot Reservoir (T_H)</span><span class="val" id="vTh">750 K</span></div>
+      <input id="sTh" type="range" min="360" max="1100" step="10" value="750">
+      <div class="row"><span>Cold Sink (T_C)</span><span class="val" id="vTc">300 K</span></div>
+      <input id="sTc" type="range" min="120" max="420" step="5" value="300">
+      <div class="row"><span>Phase Angle (phi)</span><span class="val" id="vPhi">90 deg</span></div>
+      <input id="sPhi" type="range" min="-120" max="150" step="5" value="90">
+      <div class="row"><span>Regenerator Eff.</span><span class="val" id="vReg">85%</span></div>
+      <input id="sReg" type="range" min="0" max="100" step="5" value="85">
+      <div class="row"><span>Flywheel Speed</span><span class="val" id="vRpm">1.0x</span></div>
+      <input id="sRpm" type="range" min="0.1" max="2.5" step="0.1" value="1.0">
+    </div>
+    <div class="sec">
+      <h2>Exact Cycle Telemetry</h2>
+      <div class="kpi">
+        <div class="kbox"><div class="klbl">Carnot Limit</div><div class="kval" id="kCarnot">60.0%</div></div>
+        <div class="kbox"><div class="klbl">Real Efficiency</div><div class="kval" id="kEff">52.4%</div></div>
+        <div class="kbox"><div class="klbl">Net Work / Cyc</div><div class="kval" id="kWork">1.84 kJ</div></div>
+        <div class="kbox"><div class="klbl">Instant Press.</div><div class="kval" id="kP">3.2 atm</div></div>
+      </div>
+    </div>
+    <div class="sec">
+      <h2>Simulation</h2>
+      <div class="btns">
+        <button id="bRun" class="active">Running: ON</button>
+        <button id="bGas" class="active">Gas Atoms: ON</button>
+      </div>
+    </div>
+  </aside>
+</div>
+<script>
+const engCv = document.getElementById('engCv'), eCtx = engCv.getContext('2d');
+const pvCv = document.getElementById('pvCv'), pCtx = pvCv.getContext('2d');
+const S = { cycle: 'stirling', Th: 750, Tc: 300, phiDeg: 90, regen: 0.85, speed: 1.0, running: true, showGas: true, theta: 0 };
+const particles = Array.from({ length: 70 }, (_, i) => ({
+  u: (i * 0.6180339) % 1, v: ((i * 0.381966 + 0.17) % 1), hotSide: i % 2 === 0
+}));
+
+// Schmidt analytical Stirling pressure model + ideal Carnot/Otto PV parametric curves
+function stateAt(th) {
+  const Th = Math.max(S.Tc + 20, S.Th), Tc = S.Tc;
+  const gamma = 1.4;
+  if (S.cycle === 'stirling' || S.cycle === 'heatpump') {
+    const phi = (S.cycle === 'heatpump' ? -90 : S.phiDeg) * Math.PI / 180;
+    const Vs = 1.0, Vdead = 0.35;
+    const Ve = 0.5 * Vs * (1 + Math.cos(th)) + 0.12;
+    const Vc = 0.5 * Vs * (1 + Math.cos(th - phi)) + 0.12;
+    const Vtot = Ve + Vc + Vdead;
+    const Tr = 0.5 * (Th + Tc);
+    const nR = 0.0095;
+    const P = nR / (Ve / Th + Vdead / Tr + Vc / Tc);
+    const Tmean = (P * Vtot) / nR;
+    return { V: Vtot, P, Ve, Vc, T: Tmean };
+  }
+  const f = ((th % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) / (2 * Math.PI);
+  const V1 = 0.45, V2 = 1.15, V3 = 2.05, V4 = 0.80;
+  if (S.cycle === 'carnot') {
+    const nR = 0.0055;
+    let V, P, T;
+    if (f < 0.25) {
+      const s = f / 0.25; V = V1 + s * (V2 - V1); T = Th; P = nR * T / V;
+    } else if (f < 0.50) {
+      const s = (f - 0.25) / 0.25; V = V2 + s * (V3 - V2);
+      const rV = V2 / V; T = Th * Math.pow(rV, gamma - 1); T = Math.max(Tc, T); P = nR * T / V;
+    } else if (f < 0.75) {
+      const s = (f - 0.50) / 0.25; V = V3 + s * (V4 - V3); T = Tc; P = nR * T / V;
+    } else {
+      const s = (f - 0.75) / 0.25; V = V4 + s * (V1 - V4);
+      const rV = V4 / V; T = Math.min(Th, Tc * Math.pow(rV, gamma - 1)); P = nR * T / V;
+    }
+    return { V, P, Ve: V * 0.5, Vc: V * 0.5, T };
+  } else {
+    // 4-Stroke Otto cycle (adiabatic compression -> isochoric combustion -> adiabatic power -> isochoric exhaust)
+    const nR = 0.0052, Vmin = 0.42, Vmax = 2.10, cr = Vmax / Vmin;
+    const T2 = Tc * Math.pow(cr, gamma - 1);
+    const T3 = Math.max(T2 + 120, Th * 1.45);
+    const T4 = T3 * Math.pow(1 / cr, gamma - 1);
+    let V, P, T;
+    if (f < 0.35) {
+      const s = f / 0.35; V = Vmax - s * (Vmax - Vmin); T = Tc * Math.pow(Vmax / V, gamma - 1); P = nR * T / V;
+    } else if (f < 0.50) {
+      const s = (f - 0.35) / 0.15; V = Vmin; T = T2 + s * (T3 - T2); P = nR * T / V;
+    } else if (f < 0.85) {
+      const s = (f - 0.50) / 0.35; V = Vmin + s * (Vmax - Vmin); T = T3 * Math.pow(Vmin / V, gamma - 1); P = nR * T / V;
+    } else {
+      const s = (f - 0.85) / 0.15; V = Vmax; T = T4 - s * (T4 - Tc); P = nR * T / V;
+    }
+    return { V, P, Ve: V * 0.5, Vc: V * 0.5, T };
+  }
+}
+
+function computeCycleLoop() {
+  const N = 160, pts = [];
+  for (let i = 0; i < N; i++) pts.push(stateAt(i * 2 * Math.PI / N));
+  let work = 0;
+  for (let i = 0; i < N; i++) {
+    const a = pts[i], b = pts[(i + 1) % N];
+    work += 0.5 * (a.P + b.P) * (b.V - a.V);
+  }
+  const Th = Math.max(S.Tc + 20, S.Th), Tc = S.Tc;
+  const carnot = 1.0 - Tc / Th;
+  let realEff = carnot;
+  if (S.cycle === 'stirling') {
+    // Regenerator loss lowers ideal Stirling efficiency toward non-regenerated limit
+    const regLoss = (1 - S.regen) * 0.45 * (Th - Tc) / Th;
+    realEff = Math.max(0.01, carnot / (1.0 + regLoss / Math.max(0.05, carnot)));
+    if (work <= 0) realEff = 0;
+  } else if (S.cycle === 'otto') {
+    realEff = 1.0 - Math.pow(2.10 / 0.42, -0.4);
+  } else if (S.cycle === 'heatpump') {
+    realEff = Tc / Math.max(10, Th - Tc); // COP
+  }
+  return { pts, work, carnot, realEff };
+}
+
+function drawEngine(st) {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = engCv.clientWidth, h = engCv.clientHeight;
+  if (engCv.width !== Math.round(w * dpr) || engCv.height !== Math.round(h * dpr)) {
+    engCv.width = Math.round(w * dpr); engCv.height = Math.round(h * dpr);
+  }
+  eCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  eCtx.fillStyle = '#070c18'; eCtx.fillRect(0, 0, w, h);
+
+  const cx = w * 0.5, cy = h * 0.68;
+  const crankR = Math.min(w, h) * 0.125;
+  const cylW = Math.min(w * 0.22, 108), cylH = Math.min(h * 0.34, 175);
+  const hotX = cx - cylW * 0.92, coldX = cx + cylW * 0.92;
+  const cylTop = h * 0.17;
+
+  // Regenerator transfer bridge connecting hot and cold cylinders
+  const regGrad = eCtx.createLinearGradient(hotX, cylTop, coldX, cylTop);
+  regGrad.addColorStop(0, '#fb7185'); regGrad.addColorStop(0.5, '#facc15'); regGrad.addColorStop(1, '#38bdf8');
+  eCtx.fillStyle = regGrad; eCtx.fillRect(hotX, cylTop - 16, coldX - hotX, 16);
+  eCtx.strokeStyle = 'rgba(255,255,255,0.35)'; eCtx.lineWidth = 1.5;
+  eCtx.strokeRect(hotX, cylTop - 16, coldX - hotX, 16);
+
+  // Hot & Cold cylinders
+  const hotFrac = Math.max(0.08, Math.min(0.92, (st.Ve - 0.10) / 1.08));
+  const coldFrac = Math.max(0.08, Math.min(0.92, (st.Vc - 0.10) / 1.08));
+  const drawCyl = (x, frac, colHot, label) => {
+    const gH = Math.max(18, frac * (cylH - 22));
+    const pY = cylTop + gH;
+    eCtx.fillStyle = colHot;
+    eCtx.fillRect(x - cylW * 0.44, cylTop, cylW * 0.88, gH);
+    // Piston head
+    eCtx.fillStyle = '#94a3b8'; eCtx.strokeStyle = '#e2e8f0'; eCtx.lineWidth = 2;
+    eCtx.fillRect(x - cylW * 0.43, pY, cylW * 0.86, 20);
+    eCtx.strokeRect(x - cylW * 0.43, pY, cylW * 0.86, 20);
+    // Cylinder walls
+    eCtx.strokeStyle = '#64748b'; eCtx.lineWidth = 3;
+    eCtx.strokeRect(x - cylW * 0.46, cylTop, cylW * 0.92, cylH);
+    eCtx.fillStyle = '#cbd5e1'; eCtx.font = '700 11px system-ui'; eCtx.textAlign = 'center';
+    eCtx.fillText(label, x, cylTop - 24);
+    return pY + 20;
+  };
+
+  const pHotY = drawCyl(hotX, hotFrac, 'rgba(251,113,133,0.42)', 'HOT (' + S.Th + ' K)');
+  const pColdY = drawCyl(coldX, coldFrac, 'rgba(56,189,248,0.38)', 'COLD (' + S.Tc + ' K)');
+
+  // Gas molecules dancing inside both chambers
+  if (S.showGas) {
+    const tNorm = Math.max(0, Math.min(1, (st.T - 200) / 900));
+    particles.forEach((p, idx) => {
+      const speed = p.hotSide ? (0.012 + 0.025 * (S.Th / 900)) : (0.008 + 0.014 * (S.Tc / 400));
+      p.u = (p.u + speed * Math.cos(idx * 1.7 + S.theta) + 1) % 1;
+      p.v = (p.v + speed * Math.sin(idx * 2.3 + S.theta) + 1) % 1;
+      const gx = (p.hotSide ? hotX : coldX) + (p.u - 0.5) * cylW * 0.78;
+      const gy = cylTop + 4 + p.v * Math.max(12, ((p.hotSide ? hotFrac : coldFrac) * (cylH - 22)) - 8);
+      eCtx.fillStyle = p.hotSide ? `rgba(253,186,116,${0.65 + 0.3 * tNorm})` : 'rgba(125,211,252,0.85)';
+      eCtx.beginPath(); eCtx.arc(gx, gy, 2.3, 0, Math.PI * 2); eCtx.fill();
+    });
+  }
+
+  // Flywheel & Crankshaft connecting rods
+  const flyY = Math.min(h - crankR - 22, cylTop + cylH + crankR * 1.35);
+  eCtx.strokeStyle = 'rgba(250,204,78,0.45)'; eCtx.lineWidth = 6;
+  eCtx.beginPath(); eCtx.arc(cx, flyY, crankR * 1.18, 0, Math.PI * 2); eCtx.stroke();
+  eCtx.strokeStyle = '#334155'; eCtx.lineWidth = 2;
+  eCtx.beginPath(); eCtx.arc(cx, flyY, crankR * 0.92, 0, Math.PI * 2); eCtx.stroke();
+
+  const phi = (S.cycle === 'heatpump' ? -90 : S.phiDeg) * Math.PI / 180;
+  const pin1X = cx + Math.sin(S.theta) * crankR, pin1Y = flyY - Math.cos(S.theta) * crankR;
+  const pin2X = cx + Math.sin(S.theta - phi) * crankR, pin2Y = flyY - Math.cos(S.theta - phi) * crankR;
+  eCtx.strokeStyle = '#facc15'; eCtx.lineWidth = 4;
+  eCtx.beginPath(); eCtx.moveTo(hotX, pHotY); eCtx.lineTo(pin1X, pin1Y); eCtx.stroke();
+  eCtx.strokeStyle = '#38bdf8'; eCtx.lineWidth = 4;
+  eCtx.beginPath(); eCtx.moveTo(coldX, pColdY); eCtx.lineTo(pin2X, pin2Y); eCtx.stroke();
+  [[pin1X, pin1Y, '#facc15'], [pin2X, pin2Y, '#38bdf8'], [cx, flyY, '#e2e8f0']].forEach(([x, y, c]) => {
+    eCtx.fillStyle = c; eCtx.beginPath(); eCtx.arc(x, y, 5.5, 0, Math.PI * 2); eCtx.fill();
+  });
+}
+
+function drawPV(loopData, st) {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = pvCv.clientWidth, h = pvCv.clientHeight;
+  if (pvCv.width !== Math.round(w * dpr) || pvCv.height !== Math.round(h * dpr)) {
+    pvCv.width = Math.round(w * dpr); pvCv.height = Math.round(h * dpr);
+  }
+  pCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  pCtx.fillStyle = '#070c18'; pCtx.fillRect(0, 0, w, h);
+
+  const padL = 52, padR = 24, padT = 46, padB = 42;
+  const pw = w - padL - padR, ph = h - padT - padB;
+  let vMin = 1e9, vMax = -1e9, pMax = 1e-6;
+  loopData.pts.forEach(pt => { if (pt.V < vMin) vMin = pt.V; if (pt.V > vMax) vMax = pt.V; if (pt.P > pMax) pMax = pt.P; });
+  vMin = Math.max(0.1, vMin * 0.82); vMax = vMax * 1.12; pMax = pMax * 1.15;
+  const toXY = (V, P) => [padL + ((V - vMin) / (vMax - vMin)) * pw, padT + (1 - P / pMax) * ph];
+
+  // Grid & Axes
+  pCtx.strokeStyle = 'rgba(148,163,184,0.14)'; pCtx.lineWidth = 1;
+  for (let i = 0; i <= 5; i++) {
+    const gx = padL + (i / 5) * pw, gy = padT + (i / 5) * ph;
+    pCtx.beginPath(); pCtx.moveTo(gx, padT); pCtx.lineTo(gx, padT + ph); pCtx.moveTo(padL, gy); pCtx.lineTo(padL + pw, gy); pCtx.stroke();
+  }
+  pCtx.strokeStyle = '#64748b'; pCtx.lineWidth = 1.6;
+  pCtx.beginPath(); pCtx.moveTo(padL, padT); pCtx.lineTo(padL, padT + ph); pCtx.lineTo(padL + pw, padT + ph); pCtx.stroke();
+  pCtx.fillStyle = '#94a3b8'; pCtx.font = '600 11px system-ui'; pCtx.textAlign = 'center';
+  pCtx.fillText('Volume V (L)', padL + pw * 0.5, h - 12);
+  pCtx.save(); pCtx.translate(16, padT + ph * 0.5); pCtx.rotate(-Math.PI / 2); pCtx.fillText('Pressure P (atm)', 0, 0); pCtx.restore();
+
+  // Filled PV Work Area
+  const posWork = loopData.work >= 0;
+  pCtx.beginPath();
+  loopData.pts.forEach((pt, idx) => {
+    const q = toXY(pt.V, pt.P);
+    if (idx === 0) pCtx.moveTo(q[0], q[1]); else pCtx.lineTo(q[0], q[1]);
+  });
+  pCtx.closePath();
+  pCtx.fillStyle = posWork ? 'rgba(74,222,128,0.18)' : 'rgba(56,189,248,0.18)';
+  pCtx.fill();
+  pCtx.strokeStyle = posWork ? '#4ade80' : '#38bdf8'; pCtx.lineWidth = 2.6; pCtx.stroke();
+
+  // Live operating point glowing dot
+  const cur = toXY(st.V, st.P);
+  pCtx.fillStyle = '#facc15'; pCtx.beginPath(); pCtx.arc(cur[0], cur[1], 6, 0, Math.PI * 2); pCtx.fill();
+  pCtx.strokeStyle = '#fff'; pCtx.lineWidth = 2; pCtx.stroke();
+}
+
+function tick() {
+  if (S.running) S.theta = (S.theta + 0.032 * S.speed) % (Math.PI * 2);
+  const loopData = computeCycleLoop();
+  const st = stateAt(S.theta);
+  drawEngine(st);
+  drawPV(loopData, st);
+
+  document.getElementById('kCarnot').textContent = (loopData.carnot * 100).toFixed(1) + '%';
+  document.getElementById('kEff').textContent = S.cycle === 'heatpump'
+    ? ('COP ' + loopData.realEff.toFixed(2))
+    : ((loopData.realEff * 100).toFixed(1) + '%');
+  document.getElementById('kWork').textContent = (loopData.work * 1.0).toFixed(2) + ' kJ';
+  document.getElementById('kP').textContent = st.P.toFixed(2) + ' atm';
+  requestAnimationFrame(tick);
+}
+
+function sync() {
+  document.getElementById('sTh').value = S.Th; document.getElementById('vTh').textContent = S.Th + ' K';
+  document.getElementById('sTc').value = S.Tc; document.getElementById('vTc').textContent = S.Tc + ' K';
+  document.getElementById('sPhi').value = S.phiDeg; document.getElementById('vPhi').textContent = S.phiDeg + ' deg';
+  document.getElementById('sReg').value = Math.round(S.regen * 100); document.getElementById('vReg').textContent = Math.round(S.regen * 100) + '%';
+  document.getElementById('sRpm').value = S.speed; document.getElementById('vRpm').textContent = S.speed.toFixed(1) + 'x';
+}
+function pickCyc(id, cyc, lbl) {
+  ['cStirling','cCarnot','cOtto','cHeatPump'].forEach(k => document.getElementById(k).classList.toggle('active', k === id));
+  S.cycle = cyc; document.getElementById('engLbl').textContent = lbl; sync();
+}
+document.getElementById('cStirling').onclick = () => pickCyc('cStirling', 'stirling', 'ALPHA-STIRLING ENGINE CUTAWAY');
+document.getElementById('cCarnot').onclick = () => pickCyc('cCarnot', 'carnot', 'IDEAL CARNOT HEAT ENGINE');
+document.getElementById('cOtto').onclick = () => pickCyc('cOtto', 'otto', '4-STROKE OTTO COMBUSTION CYCLE');
+document.getElementById('cHeatPump').onclick = () => pickCyc('cHeatPump', 'heatpump', 'REVERSE STIRLING CRYO HEAT PUMP');
+
+document.getElementById('sTh').oninput = e => { S.Th = +e.target.value; sync(); };
+document.getElementById('sTc').oninput = e => { S.Tc = +e.target.value; sync(); };
+document.getElementById('sPhi').oninput = e => { S.phiDeg = +e.target.value; sync(); };
+document.getElementById('sReg').oninput = e => { S.regen = (+e.target.value) / 100; sync(); };
+document.getElementById('sRpm').oninput = e => { S.speed = +e.target.value; sync(); };
+document.getElementById('bRun').onclick = e => { S.running = !S.running; e.target.textContent = 'Running: ' + (S.running ? 'ON' : 'OFF'); e.target.classList.toggle('active', S.running); };
+document.getElementById('bGas').onclick = e => { S.showGas = !S.showGas; e.target.textContent = 'Gas Atoms: ' + (S.showGas ? 'ON' : 'OFF'); e.target.classList.toggle('active', S.showGas); };
+
+sync();
+tick();
+</script>
+</body>
+</html>
