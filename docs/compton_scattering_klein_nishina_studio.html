@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>COMPTON-SCATTERING-LAB | Relativistic Photon-Electron Billiards & Klein-Nishina</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100vw;height:100dvh;overflow:hidden;background:#050812;color:#e2e8f0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;user-select:none}
+#app{display:grid;grid-template-columns:1fr 330px;width:100vw;height:100dvh}
+#stage{position:relative;width:100%;height:100%;overflow:hidden}
+canvas{width:100%;height:100%;display:block;cursor:crosshair}
+.hud{position:absolute;top:14px;left:14px;background:rgba(6,10,22,0.86);border:1px solid rgba(56,189,248,0.36);border-radius:12px;padding:10px 14px;backdrop-filter:blur(8px);pointer-events:none}
+.hud h1{font-size:16px;color:#38bdf8;letter-spacing:.04em}
+.hud p{font-size:12px;color:#94a3b8;margin-top:2px}
+aside{background:#091020;border-left:1px solid #1e293b;padding:14px 16px;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+.sec{background:#0e182e;border:1px solid #1e293b;border-radius:12px;padding:11px 12px}
+.sec h2{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:#7dd3fc;margin-bottom:8px}
+.row{display:flex;justify-content:space-between;align-items:center;font-size:12px;margin:5px 0 2px;color:#cbd5e1}
+.val{color:#facc15;font-variant-numeric:tabular-nums;font-weight:700}
+input[type=range]{width:100%;accent-color:#38bdf8;cursor:pointer}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px}
+button{background:#13213e;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:7px 8px;font-size:12px;font-weight:600;cursor:pointer;transition:.15s}
+button:hover,button.active{background:#1d3563;border-color:#38bdf8;color:#fff}
+.kpi{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.kbox{background:#070c18;border:1px solid #1e293b;border-radius:8px;padding:7px 8px}
+.klbl{font-size:10px;color:#94a3b8;text-transform:uppercase;letter-spacing:.06em}
+.kval{font-size:13px;font-weight:800;color:#4ade80;font-variant-numeric:tabular-nums;margin-top:2px}
+@media(max-width:860px){#app{grid-template-columns:1fr;grid-template-rows:58dvh 42dvh}aside{border-left:none;border-top:1px solid #1e293b}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="cv" aria-label="Compton Scattering Chamber and Klein-Nishina Polar Cross Section"></canvas>
+    <div class="hud">
+      <h1>COMPTON-SCATTERING-LAB</h1>
+      <p>Drag anywhere around the target electron to rotate the X-ray detector angle theta | Watch Klein-Nishina forward beaming</p>
+    </div>
+  </div>
+  <aside>
+    <div class="sec">
+      <h2>Photon Energy Regimes</h2>
+      <div class="btns">
+        <button id="pThom">Thomson (15 keV)</button>
+        <button id="pComp" class="active">Compton (250 keV)</button>
+        <button id="pAnn">511 keV (m_e c^2)</button>
+        <button id="pGam">Gamma Jet (2.0 MeV)</button>
+      </div>
+    </div>
+    <div class="sec">
+      <h2>Relativistic Kinematics</h2>
+      <div class="row"><span>Incident Energy (E_0)</span><span class="val" id="vE0">250 keV</span></div>
+      <input id="sE0" type="range" min="10" max="2500" step="5" value="250">
+      <div class="row"><span>Scatter Angle (theta)</span><span class="val" id="vTh">72 deg</span></div>
+      <input id="sTh" type="range" min="5" max="178" step="1" value="72">
+    </div>
+    <div class="sec">
+      <h2>Exact Relativistic Telemetry</h2>
+      <div class="kpi">
+        <div class="kbox"><div class="klbl">Scattered E'</div><div class="kval" id="kEp">186.8 keV</div></div>
+        <div class="kbox"><div class="klbl">Electron KE</div><div class="kval" id="kKe">63.2 keV</div></div>
+        <div class="kbox"><div class="klbl">Shift dLambda</div><div class="kval" id="kDl">1.68 pm</div></div>
+        <div class="kbox"><div class="klbl">Recoil Angle phi</div><div class="kval" id="kPhi">-42.5 deg</div></div>
+        <div class="kbox"><div class="klbl">Electron v / c</div><div class="kval" id="kBeta">0.456 c</div></div>
+        <div class="kbox"><div class="klbl">Compton Edge</div><div class="kval" id="kEdge">123.7 keV</div></div>
+      </div>
+    </div>
+    <div class="sec">
+      <h2>Beam Controls</h2>
+      <div class="btns">
+        <button id="bFire">Fire Single Shot</button>
+        <button id="bAuto" class="active">Auto Pulse: ON</button>
+        <button id="bKN" class="active">Klein-Nishina: ON</button>
+        <button id="bSpec" class="active">Momentum Vec: ON</button>
+      </div>
+    </div>
+  </aside>
+</div>
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const MEC2 = 511.0; // keV
+const LAM_C = 2.4263; // Compton wavelength h/(m_e c) in picometers!
+const S = { E0: 250, thetaDeg: 72, autoPulse: true, showKN: true, showMom: true, animT: 0 };
+let dragging = false;
+
+function kinematics(E0, thDeg) {
+  const th = thDeg * Math.PI / 180;
+  const gamma0 = E0 / MEC2;
+  const ratio = 1.0 / (1.0 + gamma0 * (1.0 - Math.cos(th)));
+  const Ep = E0 * ratio;
+  const Ke = E0 - Ep;
+  const dLam = LAM_C * (1.0 - Math.cos(th));
+  const cotHalf = 1.0 / Math.max(1e-6, Math.tan(th * 0.5));
+  const phi = Math.atan(1.0 / ((1.0 + gamma0) * Math.tan(th * 0.5))); // radians > 0 below axis
+  const gammaE = 1.0 + Ke / MEC2;
+  const betaE = Math.sqrt(Math.max(0, 1.0 - 1.0 / (gammaE * gammaE)));
+  const edge = E0 * (2 * gamma0) / (1 + 2 * gamma0);
+  // Klein-Nishina differential cross-section proportional to ratio^2 * (ratio + 1/ratio - sin^2(th))
+  const kn = ratio * ratio * (ratio + 1.0 / ratio - Math.sin(th) * Math.sin(th));
+  return { th, Ep, Ke, dLam, phi, betaE, edge, kn, ratio };
+}
+
+function drawWavePacket(x0, y0, x1, y1, lamPx, amp, col, prog) {
+  const dx = x1 - x0, dy = y1 - y0, L = Math.hypot(dx, dy);
+  if (L < 4) return;
+  const ux = dx / L, uy = dy / L, nx = -uy, ny = ux;
+  const center = prog * L, halfW = Math.min(82, L * 0.28);
+  ctx.strokeStyle = col; ctx.lineWidth = 2.6; ctx.beginPath();
+  let started = false;
+  for (let s = Math.max(0, center - halfW); s <= Math.min(L, center + halfW); s += 2) {
+    const env = Math.exp(-Math.pow((s - center) / (halfW * 0.48), 2));
+    const wv = Math.sin((s - center) * (Math.PI * 2 / lamPx)) * amp * env;
+    const px = x0 + ux * s + nx * wv, py = y0 + uy * s + ny * wv;
+    if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+}
+
+function render() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  }
+  if (S.autoPulse) S.animT = (S.animT + 0.011) % 1.0;
+
+  const kin = kinematics(S.E0, S.thetaDeg);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const bg = ctx.createRadialGradient(w * 0.48, h * 0.52, 20, w * 0.48, h * 0.52, Math.max(w, h) * 0.65);
+  bg.addColorStop(0, '#0f1933'); bg.addColorStop(1, '#050812');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
+
+  const cx = w * 0.48, cy = h * 0.52, R = Math.min(w * 0.36, h * 0.38);
+
+  // Subtle scattering chamber rings & horizontal beamline
+  ctx.strokeStyle = 'rgba(148,163,184,0.18)'; ctx.lineWidth = 1.2;
+  [0.5, 1.0].forEach(f => { ctx.beginPath(); ctx.arc(cx, cy, R * f, 0, Math.PI * 2); ctx.stroke(); });
+  ctx.setLineDash([6, 6]);
+  ctx.beginPath(); ctx.moveTo(cx - R * 1.18, cy); ctx.lineTo(cx + R * 1.18, cy); ctx.stroke(); ctx.setLineDash([]);
+
+  // Polar Klein-Nishina differential cross section dSigma/dOmega lobe (exact!)
+  if (S.showKN) {
+    ctx.beginPath();
+    for (let deg = 0; deg <= 360; deg += 2) {
+      const a = deg * Math.PI / 180;
+      const g0 = S.E0 / MEC2;
+      const rat = 1.0 / (1.0 + g0 * (1.0 - Math.cos(a)));
+      const val = rat * rat * (rat + 1.0 / rat - Math.sin(a) * Math.sin(a)); // max = 2 at a = 0!
+      const rad = R * 0.92 * (val / 2.0);
+      const px = cx + rad * Math.cos(a), py = cy - rad * Math.sin(a);
+      if (deg === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(167,139,250,0.14)'; ctx.fill();
+    ctx.strokeStyle = 'rgba(192,132,252,0.75)'; ctx.lineWidth = 2; ctx.stroke();
+  }
+
+  // Scattered photon ray (upper half, angle theta) & Recoil electron ray (lower half, angle -phi)
+  const pEnd = [cx + Math.cos(kin.th) * R * 1.08, cy - Math.sin(kin.th) * R * 1.08];
+  const eEnd = [cx + Math.cos(kin.phi) * R * 1.02, cy + Math.sin(kin.phi) * R * 1.02];
+
+  if (S.showMom) {
+    ctx.strokeStyle = 'rgba(250,204,78,0.45)'; ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(pEnd[0], pEnd[1]); ctx.stroke();
+    ctx.strokeStyle = 'rgba(251,113,133,0.45)'; ctx.lineWidth = 1.8;
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(eEnd[0], eEnd[1]); ctx.stroke();
+  }
+
+  // Animated photon collision + wavelength stretch (longer wavelength after scatter!)
+  const lamIn = Math.max(9, 26 - Math.log10(S.E0 / 10) * 6.5);
+  const lamOut = lamIn / Math.max(0.22, kin.ratio); // stretched Compton wavelength!
+  if (S.animT < 0.48) {
+    const p = S.animT / 0.48;
+    drawWavePacket(cx - R * 1.18, cy, cx, cy, lamIn, 12, '#38bdf8', p);
+    // Resting target electron
+    ctx.fillStyle = '#fb7185'; ctx.beginPath(); ctx.arc(cx, cy, 8, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+  } else {
+    const p = (S.animT - 0.48) / 0.52;
+    drawWavePacket(cx, cy, pEnd[0], pEnd[1], lamOut, 12, '#facc15', p);
+    // Recoiling electron speeding at betaE * c
+    const ex = cx + (eEnd[0] - cx) * p * Math.max(0.28, kin.betaE);
+    const ey = cy + (eEnd[1] - cy) * p * Math.max(0.28, kin.betaE);
+    ctx.strokeStyle = 'rgba(251,113,133,0.75)'; ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(ex, ey); ctx.stroke();
+    ctx.fillStyle = '#fb7185'; ctx.beginPath(); ctx.arc(ex, ey, 7.5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.stroke();
+    // Impact flash
+    if (p < 0.25) {
+      const f = 1 - p / 0.25;
+      ctx.fillStyle = `rgba(255,255,255,${(0.75 * f).toFixed(2)})`;
+      ctx.beginPath(); ctx.arc(cx, cy, 24 * (1 - f) + 6, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  // Draggable X-ray detector handle on outer ring
+  const detX = cx + Math.cos(kin.th) * R, detY = cy - Math.sin(kin.th) * R;
+  ctx.fillStyle = '#0f172a'; ctx.strokeStyle = '#facc15'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(detX, detY, 12, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#facc15'; ctx.font = '700 11px system-ui'; ctx.textAlign = 'center';
+  ctx.fillText('theta=' + Math.round(S.thetaDeg) + ' deg', detX, detY - 18);
+
+  document.getElementById('kEp').textContent = kin.Ep.toFixed(1) + ' keV';
+  document.getElementById('kKe').textContent = kin.Ke.toFixed(1) + ' keV';
+  document.getElementById('kDl').textContent = kin.dLam.toFixed(2) + ' pm';
+  document.getElementById('kPhi').textContent = '-' + (kin.phi * 180 / Math.PI).toFixed(1) + ' deg';
+  document.getElementById('kBeta').textContent = kin.betaE.toFixed(3) + ' c';
+  document.getElementById('kEdge').textContent = kin.edge.toFixed(1) + ' keV';
+
+  requestAnimationFrame(render);
+}
+
+function aimFromPointer(e) {
+  const rect = cv.getBoundingClientRect();
+  const cx = rect.width * 0.48, cy = rect.height * 0.52;
+  const dx = (e.clientX - rect.left) - cx, dy = cy - (e.clientY - rect.top);
+  let deg = Math.atan2(Math.abs(dy), dx) * 180 / Math.PI;
+  S.thetaDeg = Math.max(5, Math.min(178, Math.round(deg)));
+  sync();
+}
+cv.onpointerdown = e => { dragging = true; cv.setPointerCapture(e.pointerId); aimFromPointer(e); };
+cv.onpointermove = e => { if (dragging) aimFromPointer(e); };
+cv.onpointerup = () => { dragging = false; };
+
+function sync() {
+  document.getElementById('sE0').value = S.E0;
+  document.getElementById('vE0').textContent = S.E0 >= 1000 ? (S.E0 / 1000).toFixed(2) + ' MeV' : S.E0 + ' keV';
+  document.getElementById('sTh').value = S.thetaDeg;
+  document.getElementById('vTh').textContent = S.thetaDeg + ' deg';
+}
+function pickE(id, e0) {
+  ['pThom','pComp','pAnn','pGam'].forEach(k => document.getElementById(k).classList.toggle('active', k === id));
+  S.E0 = e0; sync();
+}
+document.getElementById('pThom').onclick = () => pickE('pThom', 15);
+document.getElementById('pComp').onclick = () => pickE('pComp', 250);
+document.getElementById('pAnn').onclick = () => pickE('pAnn', 511);
+document.getElementById('pGam').onclick = () => pickE('pGam', 2000);
+document.getElementById('sE0').oninput = e => { S.E0 = +e.target.value; sync(); };
+document.getElementById('sTh').oninput = e => { S.thetaDeg = +e.target.value; sync(); };
+document.getElementById('bFire').onclick = () => { S.animT = 0; };
+document.getElementById('bAuto').onclick = e => { S.autoPulse = !S.autoPulse; e.target.textContent = 'Auto Pulse: ' + (S.autoPulse ? 'ON' : 'OFF'); e.target.classList.toggle('active', S.autoPulse); };
+document.getElementById('bKN').onclick = e => { S.showKN = !S.showKN; e.target.textContent = 'Klein-Nishina: ' + (S.showKN ? 'ON' : 'OFF'); e.target.classList.toggle('active', S.showKN); };
+document.getElementById('bSpec').onclick = e => { S.showMom = !S.showMom; e.target.textContent = 'Momentum Vec: ' + (S.showMom ? 'ON' : 'OFF'); e.target.classList.toggle('active', S.showMom); };
+
+sync();
+render();
+</script>
+</body>
+</html>

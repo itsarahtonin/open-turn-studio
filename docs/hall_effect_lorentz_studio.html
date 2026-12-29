@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HALL-EFFECT-QUANTUM-SENSOR | Lorentz Drift, Carrier Sign & Quantum Hall Plateaus</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100vw;height:100dvh;overflow:hidden;background:#050914;color:#e2e8f0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;user-select:none}
+#app{display:grid;grid-template-columns:1fr 330px;width:100vw;height:100dvh}
+#stage{display:grid;grid-template-rows:1.15fr 0.85fr;gap:12px;padding:14px;width:100%;height:100%;min-height:0}
+.pane{position:relative;background:#081020;border:1px solid #1e293b;border-radius:14px;overflow:hidden}
+.plbl{position:absolute;top:10px;left:12px;z-index:2;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#7dd3fc;background:rgba(5,9,20,0.86);padding:4px 10px;border-radius:8px;border:1px solid rgba(56,189,248,0.34)}
+canvas{width:100%;height:100%;display:block}
+aside{background:#091020;border-left:1px solid #1e293b;padding:14px 16px;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+.sec{background:#0e182e;border:1px solid #1e293b;border-radius:12px;padding:11px 12px}
+.sec h2{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:#7dd3fc;margin-bottom:8px}
+.row{display:flex;justify-content:space-between;align-items:center;font-size:12px;margin:5px 0 2px;color:#cbd5e1}
+.val{color:#facc15;font-variant-numeric:tabular-nums;font-weight:700}
+input[type=range]{width:100%;accent-color:#38bdf8;cursor:pointer}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px}
+button{background:#13213e;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:7px 8px;font-size:12px;font-weight:600;cursor:pointer;transition:.15s}
+button:hover,button.active{background:#1d3563;border-color:#38bdf8;color:#fff}
+.kpi{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.kbox{background:#070c18;border:1px solid #1e293b;border-radius:8px;padding:7px 8px}
+.klbl{font-size:10px;color:#94a3b8;text-transform:uppercase;letter-spacing:.06em}
+.kval{font-size:13px;font-weight:800;color:#4ade80;font-variant-numeric:tabular-nums;margin-top:2px}
+@media(max-width:860px){#app{grid-template-columns:1fr;grid-template-rows:58dvh 42dvh}aside{border-left:none;border-top:1px solid #1e293b}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <div class="pane"><div class="plbl" id="barLbl">SEMICONDUCTOR HALL BAR (LORENTZ DEFLECTION &amp; E_H)</div><canvas id="barCv"></canvas></div>
+    <div class="pane"><div class="plbl">CLASSICAL LINEAR R_xy vs QUANTUM HALL PLATEAUS (h / nu e^2)</div><canvas id="qheCv"></canvas></div>
+  </div>
+  <aside>
+    <div class="sec">
+      <h2>Carrier &amp; Regime</h2>
+      <div class="btns">
+        <button id="tNtype" class="active">n-Type (Electrons -)</button>
+        <button id="tPtype">p-Type (Holes +)</button>
+        <button id="rClass">Classical Hall</button>
+        <button id="rQhe" class="active">Quantum Hall (2DEG)</button>
+      </div>
+    </div>
+    <div class="sec">
+      <h2>Hall Bar Controls</h2>
+      <div class="row"><span>Magnetic Field (B_z)</span><span class="val" id="vB">+4.50 T</span></div>
+      <input id="sB" type="range" min="-10.0" max="10.0" step="0.1" value="4.5">
+      <div class="row"><span>Drive Current (I_x)</span><span class="val" id="vI">12.0 mA</span></div>
+      <input id="sI" type="range" min="1.0" max="25.0" step="0.5" value="12.0">
+      <div class="row"><span>Carrier Density (n)</span><span class="val" id="vN">2.4e11 /cm2</span></div>
+      <input id="sN" type="range" min="1.0" max="5.0" step="0.1" value="2.4">
+      <div class="row"><span>Temperature (T)</span><span class="val" id="vT">1.2 K</span></div>
+      <input id="sT" type="range" min="0.2" max="12.0" step="0.2" value="1.2">
+    </div>
+    <div class="sec">
+      <h2>Live Hall Telemetry</h2>
+      <div class="kpi">
+        <div class="kbox"><div class="klbl">Hall Voltage V_H</div><div class="kval" id="kVh">-86.0 mV</div></div>
+        <div class="kbox"><div class="klbl">Hall Res R_xy</div><div class="kval" id="kRxy">12.9 kOhm</div></div>
+        <div class="kbox"><div class="klbl">Filling Factor nu</div><div class="kval" id="kNu">2.21</div></div>
+        <div class="kbox"><div class="klbl">Shubnikov R_xx</div><div class="kval" id="kRxx">0.04 kOhm</div></div>
+      </div>
+    </div>
+  </aside>
+</div>
+<script>
+const barCv = document.getElementById('barCv'), bCtx = barCv.getContext('2d');
+const qheCv = document.getElementById('qheCv'), qCtx = qheCv.getContext('2d');
+const RK = 25.8128; // von Klitzing constant h/e^2 in kOhm!
+const S = { carrier: 'n', quantum: true, B: 4.5, I: 12.0, n2d: 2.4, T: 1.2 };
+const charges = Array.from({ length: 72 }, (_, i) => ({
+  u: (i * 0.6180339) % 1, v: ((i * 0.271828 + 0.13) % 1) * 0.84 - 0.42
+}));
+
+function qheResponse(Babs, n2d, T) {
+  // Exact Landau filling factor nu = n * h / (e * B) = 4.1357 * n2d(1e11) / B(T)
+  const b = Math.max(0.15, Babs);
+  const nu = (4.1357 * n2d) / b;
+  const rClass = RK / Math.max(0.1, nu);
+  if (!S.quantum) return { nu, rxy: rClass, rxx: 0.65 };
+  // Smooth thermally broadened integer quantum Hall staircase!
+  const kT = 0.045 * T;
+  let rxy = 0, wSum = 0;
+  for (let n = 1; n <= 12; n++) {
+    // Plateau centered around integer filling nu = n
+    const dist = (nu - n) / Math.max(0.08, kT + 0.16);
+    const w = Math.exp(-dist * dist * 1.4);
+    rxy += w * (RK / n); wSum += w;
+  }
+  const blend = Math.min(1, Math.exp(-T / 8.5)) * (1 - Math.exp(-b * 0.7));
+  const stair = wSum > 0.05 ? (rxy / wSum) : rClass;
+  const Rxy = (1 - blend) * rClass + blend * (wSum > 0.15 ? stair : rClass);
+  // Shubnikov-de Haas R_xx peaks at half-integer filling factors (nu = n + 0.5), vanishes on plateaus!
+  const frac = nu - Math.floor(nu);
+  const peak = Math.exp(-Math.pow((frac - 0.5) / Math.max(0.07, 0.08 + 0.025 * T), 2));
+  const Rxx = (0.04 + 3.4 * peak) * blend + 0.65 * (1 - blend);
+  return { nu, rxy: Rxy, rxx: Rxx };
+}
+
+function drawHallBar(res) {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = barCv.clientWidth, h = barCv.clientHeight;
+  if (barCv.width !== Math.round(w * dpr) || barCv.height !== Math.round(h * dpr)) {
+    barCv.width = Math.round(w * dpr); barCv.height = Math.round(h * dpr);
+  }
+  bCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  bCtx.fillStyle = '#060c18'; bCtx.fillRect(0, 0, w, h);
+
+  const bx = w * 0.10, bw = w * 0.80, by = h * 0.28, bh = h * 0.44;
+  // Semiconductor Hall Bar slab
+  bCtx.fillStyle = '#111d36'; bCtx.strokeStyle = '#475569'; bCtx.lineWidth = 2.5;
+  bCtx.fillRect(bx, by, bw, bh); bCtx.strokeRect(bx, by, bw, bh);
+
+  // Magnetic field symbols (X into page for B > 0, dot out of page for B < 0)
+  const bMag = Math.min(1, Math.abs(S.B) / 10.0);
+  bCtx.strokeStyle = `rgba(56,189,248,${(0.18 + 0.45 * bMag).toFixed(2)})`;
+  bCtx.fillStyle = `rgba(56,189,248,${(0.18 + 0.45 * bMag).toFixed(2)})`;
+  bCtx.lineWidth = 1.6;
+  for (let gx = bx + 36; gx < bx + bw - 24; gx += 58) {
+    for (let gy = by + 28; gy < by + bh - 20; gy += 46) {
+      if (Math.abs(S.B) < 0.05) continue;
+      if (S.B > 0) {
+        bCtx.beginPath(); bCtx.moveTo(gx - 5, gy - 5); bCtx.lineTo(gx + 5, gy + 5);
+        bCtx.moveTo(gx + 5, gy - 5); bCtx.lineTo(gx - 5, gy + 5); bCtx.stroke();
+      } else {
+        bCtx.beginPath(); bCtx.arc(gx, gy, 3.2, 0, Math.PI * 2); bCtx.fill();
+      }
+    }
+  }
+
+  // Carrier deflection! Note: for same conventional current I_x (+x),
+  // electrons move LEFT (-x) with q < 0, holes move RIGHT (+x) with q > 0 ->
+  // Lorentz force q (v x B) deflects BOTH carriers toward the SAME edge (top if B > 0),
+  // so top edge accumulates NEGATIVE charge for n-type and POSITIVE charge for p-type -> V_H FLIPS SIGN!
+  const qSign = S.carrier === 'n' ? -1 : 1;
+  const deflectDir = S.B >= 0 ? -1 : 1; // top edge = -1 in screen Y!
+  const edgeShift = deflectDir * Math.min(0.36, Math.abs(S.B) * 0.042);
+
+  // Edge surface charge glow (top & bottom transverse walls)
+  const topIsNeg = (qSign < 0 && deflectDir < 0) || (qSign > 0 && deflectDir > 0);
+  const alphaEdge = Math.min(0.65, Math.abs(S.B) * 0.075);
+  bCtx.fillStyle = topIsNeg ? `rgba(56,189,248,${alphaEdge})` : `rgba(251,113,133,${alphaEdge})`;
+  bCtx.fillRect(bx + 2, by + 2, bw - 4, 12);
+  bCtx.fillStyle = topIsNeg ? `rgba(251,113,133,${alphaEdge})` : `rgba(56,189,248,${alphaEdge})`;
+  bCtx.fillRect(bx + 2, by + bh - 14, bw - 4, 12);
+
+  // Animated charge carriers drifting & curving toward Hall walls
+  const driftV = 0.0022 * (S.I / 10.0) * (S.carrier === 'n' ? -1 : 1);
+  for (const c of charges) {
+    c.u = (c.u + driftV + 1) % 1;
+    // Slight curved deflection near entry before E_H equilibrates
+    const entryCurve = Math.sin(c.u * Math.PI) * edgeShift * 0.45;
+    const py = by + bh * (0.5 + Math.max(-0.44, Math.min(0.44, c.v + entryCurve)));
+    const px = bx + c.u * bw;
+    bCtx.fillStyle = S.carrier === 'n' ? '#38bdf8' : '#fb7185';
+    bCtx.beginPath(); bCtx.arc(px, py, 3.6, 0, Math.PI * 2); bCtx.fill();
+  }
+
+  // Transverse Hall Voltmeter contacts & readout badge
+  const mx = bx + bw * 0.5;
+  bCtx.strokeStyle = '#facc15'; bCtx.lineWidth = 2;
+  bCtx.beginPath(); bCtx.moveTo(mx, by); bCtx.lineTo(mx, by - 26); bCtx.moveTo(mx, by + bh); bCtx.lineTo(mx, by + bh + 26); bCtx.stroke();
+  const signVh = qSign * (S.B >= 0 ? 1 : -1);
+  const Vh_mV = signVh * res.rxy * S.I; // kOhm * mA = V -> display mV or V!
+  bCtx.fillStyle = '#0e182e'; bCtx.strokeStyle = '#facc15'; bCtx.lineWidth = 2;
+  bCtx.beginPath(); bCtx.roundRect(mx - 74, by + bh + 18, 148, 28, 8); bCtx.fill(); bCtx.stroke();
+  bCtx.fillStyle = '#facc15'; bCtx.font = '700 12px system-ui'; bCtx.textAlign = 'center';
+  bCtx.fillText('V_H = ' + (Vh_mV >= 0 ? '+' : '') + Vh_mV.toFixed(1) + ' V', mx, by + bh + 36);
+
+  document.getElementById('kVh').textContent = (Vh_mV >= 0 ? '+' : '') + Vh_mV.toFixed(1) + ' V';
+  document.getElementById('kRxy').textContent = res.rxy.toFixed(2) + ' kOhm';
+  document.getElementById('kNu').textContent = res.nu.toFixed(2);
+  document.getElementById('kRxx').textContent = res.rxx.toFixed(2) + ' kOhm';
+}
+
+function drawQHE() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = qheCv.clientWidth, h = qheCv.clientHeight;
+  if (qheCv.width !== Math.round(w * dpr) || qheCv.height !== Math.round(h * dpr)) {
+    qheCv.width = Math.round(w * dpr); qheCv.height = Math.round(h * dpr);
+  }
+  qCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  qCtx.fillStyle = '#060c18'; qCtx.fillRect(0, 0, w, h);
+
+  const padL = 54, padR = 26, padT = 38, padB = 34;
+  const pw = w - padL - padR, ph = h - padT - padB;
+  const bMax = 10.5, rMax = 30.0;
+  const xOf = b => padL + (b / bMax) * pw;
+  const yOf = r => padT + (1 - Math.min(1.02, r / rMax)) * ph;
+
+  // Quantized h/(nu e^2) horizontal guide lines (nu = 1, 2, 3, 4)
+  qCtx.strokeStyle = 'rgba(148,163,184,0.16)'; qCtx.lineWidth = 1;
+  [1, 2, 3, 4].forEach(nu => {
+    const gy = yOf(RK / nu);
+    qCtx.beginPath(); qCtx.moveTo(padL, gy); qCtx.lineTo(padL + pw, gy); qCtx.stroke();
+    qCtx.fillStyle = '#64748b'; qCtx.font = '600 10px system-ui'; qCtx.textAlign = 'right';
+    qCtx.fillText('nu=' + nu, padL - 6, gy + 3);
+  });
+  qCtx.strokeStyle = '#64748b'; qCtx.lineWidth = 1.5;
+  qCtx.beginPath(); qCtx.moveTo(padL, padT); qCtx.lineTo(padL, padT + ph); qCtx.lineTo(padL + pw, padT + ph); qCtx.stroke();
+
+  // Plot R_xy(B) and R_xx(B) across B in [0.1 .. 10 T]
+  qCtx.beginPath();
+  for (let i = 0; i <= 200; i++) {
+    const b = 0.15 + (bMax - 0.15) * (i / 200);
+    const rr = qheResponse(b, S.n2d, S.T);
+    const x = xOf(b), y = yOf(rr.rxy);
+    if (i === 0) qCtx.moveTo(x, y); else qCtx.lineTo(x, y);
+  }
+  qCtx.strokeStyle = '#38bdf8'; qCtx.lineWidth = 2.6; qCtx.stroke();
+
+  // Longitudinal Shubnikov-de Haas resistance R_xx (scaled x4 for crisp visibility!)
+  qCtx.beginPath();
+  for (let i = 0; i <= 200; i++) {
+    const b = 0.15 + (bMax - 0.15) * (i / 200);
+    const rr = qheResponse(b, S.n2d, S.T);
+    const x = xOf(b), y = yOf(rr.rxx * 3.5);
+    if (i === 0) qCtx.moveTo(x, y); else qCtx.lineTo(x, y);
+  }
+  qCtx.strokeStyle = '#fb7185'; qCtx.lineWidth = 1.8; qCtx.stroke();
+
+  // Active |B| cursor dot
+  const bAbs = Math.abs(S.B);
+  const cur = qheResponse(bAbs, S.n2d, S.T);
+  const cx = xOf(bAbs), cy = yOf(cur.rxy);
+  qCtx.strokeStyle = 'rgba(250,204,78,0.45)'; qCtx.setLineDash([4, 4]);
+  qCtx.beginPath(); qCtx.moveTo(cx, padT); qCtx.lineTo(cx, padT + ph); qCtx.stroke(); qCtx.setLineDash([]);
+  qCtx.fillStyle = '#facc15'; qCtx.beginPath(); qCtx.arc(cx, cy, 5.5, 0, Math.PI * 2); qCtx.fill();
+  qCtx.strokeStyle = '#fff'; qCtx.lineWidth = 1.8; qCtx.stroke();
+
+  qCtx.fillStyle = '#94a3b8'; qCtx.font = '600 11px system-ui'; qCtx.textAlign = 'center';
+  qCtx.fillText('Magnetic Field |B| (Tesla)   [Blue: Hall R_xy  |  Crimson: Shubnikov R_xx]', padL + pw * 0.5, h - 10);
+}
+
+function tick() {
+  const res = qheResponse(Math.abs(S.B), S.n2d, S.T);
+  drawHallBar(res);
+  drawQHE();
+  requestAnimationFrame(tick);
+}
+
+function sync() {
+  document.getElementById('sB').value = S.B; document.getElementById('vB').textContent = (S.B >= 0 ? '+' : '') + S.B.toFixed(1) + ' T';
+  document.getElementById('sI').value = S.I; document.getElementById('vI').textContent = S.I.toFixed(1) + ' mA';
+  document.getElementById('sN').value = S.n2d; document.getElementById('vN').textContent = S.n2d.toFixed(1) + 'e11 /cm2';
+  document.getElementById('sT').value = S.T; document.getElementById('vT').textContent = S.T.toFixed(1) + ' K';
+}
+document.getElementById('tNtype').onclick = () => { S.carrier = 'n'; document.getElementById('tNtype').classList.add('active'); document.getElementById('tPtype').classList.remove('active'); };
+document.getElementById('tPtype').onclick = () => { S.carrier = 'p'; document.getElementById('tPtype').classList.add('active'); document.getElementById('tNtype').classList.remove('active'); };
+document.getElementById('rClass').onclick = () => { S.quantum = false; document.getElementById('rClass').classList.add('active'); document.getElementById('rQhe').classList.remove('active'); };
+document.getElementById('rQhe').onclick = () => { S.quantum = true; document.getElementById('rQhe').classList.add('active'); document.getElementById('rClass').classList.remove('active'); };
+document.getElementById('sB').oninput = e => { S.B = +e.target.value; sync(); };
+document.getElementById('sI').oninput = e => { S.I = +e.target.value; sync(); };
+document.getElementById('sN').oninput = e => { S.n2d = +e.target.value; sync(); };
+document.getElementById('sT').oninput = e => { S.T = +e.target.value; sync(); };
+
+sync();
+tick();
+</script>
+</body>
+</html>
