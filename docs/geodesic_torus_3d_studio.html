@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3D Riemannian Geodesics - Curved Torus, Clairaut's Relation &amp; Gaussian Curvature</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100vw; height: 100dvh; overflow: hidden; background: #050811; color: #eef2f8; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; user-select: none; }
+  #cv { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; cursor: grab; }
+  #cv:active { cursor: grabbing; }
+  .hud { position: fixed; top: 14px; left: 16px; pointer-events: none; z-index: 10; }
+  .title { font-size: 16px; font-weight: 700; letter-spacing: 0.09em; color: #fde68a; text-transform: uppercase; text-shadow: 0 2px 12px rgba(0,0,0,0.9); }
+  .sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+  .tel { position: fixed; top: 14px; right: 16px; background: rgba(7,11,22,0.84); backdrop-filter: blur(10px); border: 1px solid rgba(253,230,138,0.26); border-radius: 10px; padding: 10px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.55; z-index: 10; min-width: 242px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .k { color: #8c9eb5; }
+  .v { color: #fde68a; font-weight: 700; }
+  .dock { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(7,11,22,0.88); backdrop-filter: blur(12px); border: 1px solid rgba(253,230,138,0.28); border-radius: 14px; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 11px; z-index: 10; max-width: 96vw; }
+  .grp { display: flex; align-items: center; gap: 6px; }
+  .lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; font-weight: 600; }
+  input[type=range] { accent-color: #fbbf24; width: 92px; cursor: pointer; }
+  .btn { background: rgba(255,255,255,0.06); border: 1px solid rgba(253,230,138,0.24); color: #e2e8f0; border-radius: 7px; padding: 5px 10px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+  .btn:hover { background: rgba(251,191,36,0.22); }
+  .btn.active { background: rgba(251,191,36,0.3); border-color: #fbbf24; color: #fef3c7; }
+  .hint { position: fixed; left: 16px; bottom: 82px; font-size: 10px; color: #8c9eb5; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="hud">
+  <div class="title">3D Riemannian Geodesics &amp; Curvature Lab</div>
+  <div class="sub">Exact Christoffel-Symbol Geodesic ODEs, Clairaut's Constant (r sin psi = c) &amp; Gaussian Curvature K</div>
+</div>
+<div class="tel">
+  <div class="row"><span class="k">MANIFOLD</span><span class="v" id="tSurf">Torus (K &gt; 0 &amp; K &lt; 0)</span></div>
+  <div class="row"><span class="k">LAUNCH ANGLE psi</span><span class="v" id="tPsi">38.0 deg</span></div>
+  <div class="row"><span class="k">CLAIRAUT c</span><span class="v" id="tClair">1.050</span></div>
+  <div class="row"><span class="k">REGIME</span><span class="v" id="tReg">Trapped Outer Belly</span></div>
+</div>
+<div class="hint">Drag to orbit 3D | Sweep Launch Angle psi across the Clairaut critical threshold to pierce the inner hole!</div>
+<div class="dock">
+  <div class="grp">
+    <button class="btn active" data-surf="torus">Donut Torus</button>
+    <button class="btn" data-surf="saddle">Hyperboloid (K &lt; 0)</button>
+    <button class="btn" data-surf="dome">Gaussian Bell</button>
+  </div>
+  <div class="grp">
+    <span class="lbl">Angle psi</span>
+    <input id="sPsi" type="range" min="5" max="88" step="0.5" value="38">
+  </div>
+  <div class="grp">
+    <span class="lbl">Spray</span>
+    <input id="sSpray" type="range" min="1" max="7" step="2" value="5">
+  </div>
+  <div class="grp">
+    <button class="btn active" id="bCurv">Curvature K Map</button>
+    <button class="btn active" id="bSpin">Auto-Orbit</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(2, window.devicePixelRatio || 1);
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const state = {
+    surf: 'torus',
+    psiDeg: 38,
+    spray: 5,
+    showCurv: true,
+    autoSpin: true,
+    yaw: 0.52, pitch: 0.55, zoom: 1.0,
+    drag: false, lx: 0, ly: 0,
+    geodesics: [],
+    animProg: 1.0
+  };
+
+  // Surface of revolution parameterized by (u = meridian parameter, phi = azimuth)
+  // Radius rho(u), height z(u), plus exact derivatives for Christoffel symbols!
+  const R_TOR = 1.28, r_TOR = 0.56;
+  function surfEval(u, phi) {
+    if (state.surf === 'torus') {
+      const rho = R_TOR + r_TOR * Math.cos(u);
+      const z = r_TOR * Math.sin(u);
+      const dr = -r_TOR * Math.sin(u), d2r = -r_TOR * Math.cos(u);
+      const dz = r_TOR * Math.cos(u),  d2z = -r_TOR * Math.sin(u);
+      const K = Math.cos(u) / (r_TOR * rho);
+      return { x: rho * Math.cos(phi), y: rho * Math.sin(phi), z, rho, dr, d2r, dz, d2z, K };
+    } else if (state.surf === 'saddle') {
+      // One-sheeted hyperboloid of revolution (negative Gaussian curvature everywhere!)
+      const a = 0.72;
+      const rho = a * Math.cosh(u);
+      const z = 0.95 * Math.sinh(u);
+      const dr = a * Math.sinh(u), d2r = a * Math.cosh(u);
+      const dz = 0.95 * Math.cosh(u), d2z = 0.95 * Math.sinh(u);
+      const K = -1.0 / Math.pow(a * a * Math.sinh(u) * Math.sinh(u) + 0.95 * 0.95 * Math.cosh(u) * Math.cosh(u), 1.5);
+      return { x: rho * Math.cos(phi), y: rho * Math.sin(phi), z, rho, dr, d2r, dz, d2z, K };
+    } else {
+      // Gaussian bell mountain z = 1.35 * exp(-u^2 / 1.8)
+      const rho = Math.max(0.05, u);
+      const e = Math.exp(-u * u / 1.8);
+      const z = 1.35 * e - 0.55;
+      const dr = 1.0, d2r = 0.0;
+      const dz = -1.35 * (2 * u / 1.8) * e;
+      const d2z = 1.35 * e * ((4 * u * u / 3.24) - (2 / 1.8));
+      const E = dr * dr + dz * dz;
+      const K = (dz * d2z) / (rho * E * E);
+      return { x: rho * Math.cos(phi), y: rho * Math.sin(phi), z, rho, dr, d2r, dz, d2z, K };
+    }
+  }
+
+  // Exact geodesic ODE for surface of revolution with ds^2 = E(u) du^2 + G(u) dphi^2:
+  //   E = dr^2 + dz^2, E' = 2(dr*d2r + dz*d2z), G = rho^2, G' = 2*rho*dr
+  //   u''   = -(E' / (2E)) (u')^2 + (G' / (2E)) (phi')^2
+  //   phi'' = -(G' / G) u' phi'
+  function geoDeriv(u, phi, du, dphi) {
+    const s = surfEval(u, phi);
+    const E = s.dr * s.dr + s.dz * s.dz + 1e-9;
+    const Ep = 2 * (s.dr * s.d2r + s.dz * s.d2z);
+    const G = s.rho * s.rho + 1e-9;
+    const Gp = 2 * s.rho * s.dr;
+    const d2u = -(Ep / (2 * E)) * du * du + (Gp / (2 * E)) * dphi * dphi;
+    const d2phi = -(Gp / G) * du * dphi;
+    return [du, dphi, d2u, d2phi];
+  }
+
+  function traceGeodesic(u0, phi0, psiRad) {
+    const s0 = surfEval(u0, phi0);
+    const E0 = s0.dr * s0.dr + s0.dz * s0.dz;
+    const G0 = s0.rho * s0.rho;
+    // Unit-speed tangent at angle psi from meridian (psi = pi/2 is purely azimuthal!)
+    let u = u0, phi = phi0;
+    let du = Math.cos(psiRad) / Math.sqrt(E0);
+    let dphi = Math.sin(psiRad) / Math.sqrt(G0);
+    const pts = [];
+    const dt = 0.042;
+    const steps = 290;
+    for (let k = 0; k <= steps; k++) {
+      const p = surfEval(u, phi);
+      pts.push([p.x, p.y, p.z]);
+      if (state.surf === 'saddle' && Math.abs(u) > 1.38) break;
+      if (state.surf === 'dome' && (u < 0.06 || u > 2.2)) break;
+      const k1 = geoDeriv(u, phi, du, dphi);
+      const k2 = geoDeriv(u + 0.5*dt*k1[0], phi + 0.5*dt*k1[1], du + 0.5*dt*k1[2], dphi + 0.5*dt*k1[3]);
+      const k3 = geoDeriv(u + 0.5*dt*k2[0], phi + 0.5*dt*k2[1], du + 0.5*dt*k2[2], dphi + 0.5*dt*k2[3]);
+      const k4 = geoDeriv(u + dt*k3[0], phi + dt*k3[1], du + dt*k3[2], dphi + dt*k3[3]);
+      u    += (dt / 6) * (k1[0] + 2*k2[0] + 2*k3[0] + k4[0]);
+      phi  += (dt / 6) * (k1[1] + 2*k2[1] + 2*k3[1] + k4[1]);
+      du   += (dt / 6) * (k1[2] + 2*k2[2] + 2*k3[2] + k4[2]);
+      dphi += (dt / 6) * (k1[3] + 2*k2[3] + 2*k3[3] + k4[3]);
+    }
+    return pts;
+  }
+
+  function rebuildGeodesics() {
+    state.geodesics = [];
+    const u0 = state.surf === 'torus' ? 0.0 : (state.surf === 'saddle' ? -0.95 : 1.75);
+    const basePsi = state.psiDeg * Math.PI / 180;
+    const half = Math.floor(state.spray / 2);
+    const hues = ['#fde68a', '#38bdf8', '#34d399', '#f472b6', '#fb923c', '#c084fc', '#f87171'];
+    for (let k = -half; k <= half; k++) {
+      const psi = Math.max(0.05, Math.min(1.54, basePsi + k * 0.075));
+      state.geodesics.push({
+        pts: traceGeodesic(u0, 0.0, psi),
+        col: k === 0 ? '#fef08a' : hues[(k + 10) % hues.length],
+        main: k === 0
+      });
+    }
+    const s0 = surfEval(u0, 0);
+    const clair = s0.rho * Math.sin(basePsi);
+    document.getElementById('tPsi').textContent = state.psiDeg.toFixed(1) + ' deg';
+    document.getElementById('tClair').textContent = clair.toFixed(3);
+    if (state.surf === 'torus') {
+      const innerR = R_TOR - r_TOR;
+      document.getElementById('tReg').textContent = clair > innerR
+        ? `Trapped Outer (c > ${innerR.toFixed(2)})`
+        : `Pierces Hole (c < ${innerR.toFixed(2)})`;
+    } else if (state.surf === 'saddle') {
+      document.getElementById('tReg').textContent = clair > 0.72 ? 'Reflects Above Waist' : 'Crosses Saddle Neck';
+    } else {
+      document.getElementById('tReg').textContent = 'Deflected by Bell Peak';
+    }
+  }
+
+  // Controls
+  document.querySelectorAll('[data-surf]').forEach(b => b.addEventListener('click', () => {
+    state.surf = b.dataset.surf;
+    document.querySelectorAll('[data-surf]').forEach(x => x.classList.toggle('active', x === b));
+    document.getElementById('tSurf').textContent = b.textContent;
+    rebuildGeodesics();
+  }));
+  document.getElementById('sPsi').addEventListener('input', e => { state.psiDeg = parseFloat(e.target.value); rebuildGeodesics(); });
+  document.getElementById('sSpray').addEventListener('input', e => { state.spray = parseInt(e.target.value, 10); rebuildGeodesics(); });
+  document.getElementById('bCurv').addEventListener('click', function() { state.showCurv = !state.showCurv; this.classList.toggle('active', state.showCurv); });
+  document.getElementById('bSpin').addEventListener('click', function() { state.autoSpin = !state.autoSpin; this.classList.toggle('active', state.autoSpin); });
+
+  cv.addEventListener('pointerdown', e => { state.drag = true; state.lx = e.clientX; state.ly = e.clientY; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointermove', e => {
+    if (!state.drag) return;
+    state.yaw += (e.clientX - state.lx) * 0.008;
+    state.pitch = Math.max(-1.35, Math.min(1.42, state.pitch + (e.clientY - state.ly) * 0.008));
+    state.lx = e.clientX; state.ly = e.clientY;
+  });
+  cv.addEventListener('pointerup', () => { state.drag = false; });
+  cv.addEventListener('wheel', e => {
+    e.preventDefault();
+    state.zoom = Math.max(0.55, Math.min(2.1, state.zoom * (e.deltaY > 0 ? 0.93 : 1.07)));
+  }, { passive: false });
+
+  rebuildGeodesics();
+
+  function frame() {
+    if (state.autoSpin && !state.drag) state.yaw += 0.004;
+
+    const bg = ctx.createRadialGradient(W * 0.5, H * 0.48, 30, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
+    bg.addColorStop(0, '#121a30');
+    bg.addColorStop(0.58, '#080c18');
+    bg.addColorStop(1, '#03050a');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    const cy = Math.cos(state.yaw), sy = Math.sin(state.yaw);
+    const cp = Math.cos(state.pitch), sp = Math.sin(state.pitch);
+    const fov = Math.min(W, H) * 0.72 * state.zoom;
+    const camZ = 5.2;
+
+    function rot(p) {
+      const x1 = p[0] * cy - p[1] * sy;
+      const y1 = p[0] * sy + p[1] * cy;
+      const z1 = p[2];
+      return [x1, y1 * cp - z1 * sp, y1 * sp + z1 * cp];
+    }
+    function proj(r) {
+      const d = camZ - r[1];
+      const sc = fov / Math.max(1.0, d);
+      return [W * 0.5 + r[0] * sc, H * 0.49 - r[2] * sc, d];
+    }
+
+    // Build translucent surface wireframe / Gaussian curvature shaded mesh
+    const NU = 24, NP = 44;
+    const uMin = state.surf === 'torus' ? 0 : (state.surf === 'saddle' ? -1.3 : 0.1);
+    const uMax = state.surf === 'torus' ? Math.PI * 2 : (state.surf === 'saddle' ? 1.3 : 2.1);
+
+    const drawItems = [];
+    for (let i = 0; i < NU; i++) {
+      const u0 = uMin + (i / NU) * (uMax - uMin);
+      const u1 = uMin + ((i + 1) / NU) * (uMax - uMin);
+      for (let j = 0; j < NP; j++) {
+        const p0 = (j / NP) * Math.PI * 2;
+        const p1 = ((j + 1) / NP) * Math.PI * 2;
+        const s00 = surfEval(u0, p0), s10 = surfEval(u1, p0), s11 = surfEval(u1, p1), s01 = surfEval(u0, p1);
+        const r00 = rot([s00.x, s00.y, s00.z]);
+        const r10 = rot([s10.x, s10.y, s10.z]);
+        const r11 = rot([s11.x, s11.y, s11.z]);
+        const r01 = rot([s01.x, s01.y, s01.z]);
+        const pr = [proj(r00), proj(r10), proj(r11), proj(r01)];
+        const avgD = 0.25 * (pr[0][2] + pr[1][2] + pr[2][2] + pr[3][2]);
+        const K = s00.K;
+        let fill;
+        if (state.showCurv) {
+          const kn = Math.tanh(K * 0.9);
+          fill = kn >= 0
+            ? `rgba(${Math.round(35 + kn * 155)}, ${Math.round(52 + kn * 75)}, ${Math.round(92 - kn * 30)}, 0.42)`
+            : `rgba(${Math.round(22 + (-kn) * 35)}, ${Math.round(68 + (-kn) * 115)}, ${Math.round(115 + (-kn) * 120)}, 0.42)`;
+        } else {
+          fill = 'rgba(30, 52, 86, 0.36)';
+        }
+        drawItems.push({ kind: 'quad', d: avgD, pr, fill });
+      }
+    }
+
+    // Add geodesic curve segments slightly offset toward camera (-0.06 depth) so they gleam crisply on the surface!
+    for (const geo of state.geodesics) {
+      const rp = geo.pts.map(p => proj(rot(p)));
+      for (let i = 0; i < rp.length - 1; i++) {
+        drawItems.push({
+          kind: 'seg',
+          d: 0.5 * (rp[i][2] + rp[i + 1][2]) - 0.08,
+          a: rp[i], b: rp[i + 1],
+          col: geo.col, lw: geo.main ? 3.2 : 2.0
+        });
+      }
+    }
+
+    drawItems.sort((a, b) => b.d - a.d);
+    for (const it of drawItems) {
+      if (it.kind === 'quad') {
+        ctx.beginPath();
+        ctx.moveTo(it.pr[0][0], it.pr[0][1]);
+        ctx.lineTo(it.pr[1][0], it.pr[1][1]);
+        ctx.lineTo(it.pr[2][0], it.pr[2][1]);
+        ctx.lineTo(it.pr[3][0], it.pr[3][1]);
+        ctx.closePath();
+        ctx.fillStyle = it.fill; ctx.fill();
+        ctx.strokeStyle = 'rgba(186,230,253,0.09)'; ctx.lineWidth = 0.6; ctx.stroke();
+      } else {
+        ctx.strokeStyle = it.col; ctx.lineWidth = it.lw; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(it.a[0], it.a[1]); ctx.lineTo(it.b[0], it.b[1]); ctx.stroke();
+      }
+    }
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

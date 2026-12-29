@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Galton Quincunx &amp; Quantum Hadamard Walk - Classical CLT vs Ballistic Interference</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100vw; height: 100dvh; overflow: hidden; background: #070a12; color: #eef2f8; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; user-select: none; }
+  #cv { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; }
+  .hud { position: fixed; top: 14px; left: 16px; pointer-events: none; z-index: 10; }
+  .title { font-size: 16px; font-weight: 700; letter-spacing: 0.09em; color: #fde68a; text-transform: uppercase; text-shadow: 0 2px 12px rgba(0,0,0,0.9); }
+  .sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+  .tel { position: fixed; top: 14px; right: 16px; background: rgba(7,11,20,0.84); backdrop-filter: blur(10px); border: 1px solid rgba(253,230,138,0.26); border-radius: 10px; padding: 10px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.55; z-index: 10; min-width: 244px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .k { color: #8c9eb5; }
+  .v { color: #fde68a; font-weight: 700; }
+  .v-q { color: #38bdf8; font-weight: 700; }
+  .dock { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(7,11,20,0.88); backdrop-filter: blur(12px); border: 1px solid rgba(253,230,138,0.28); border-radius: 14px; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 11px; z-index: 10; max-width: 96vw; }
+  .grp { display: flex; align-items: center; gap: 6px; }
+  .lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; font-weight: 600; }
+  input[type=range] { accent-color: #fbbf24; width: 92px; cursor: pointer; }
+  .btn { background: rgba(255,255,255,0.06); border: 1px solid rgba(253,230,138,0.24); color: #e2e8f0; border-radius: 7px; padding: 5px 10px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+  .btn:hover { background: rgba(251,191,36,0.2); }
+  .btn.active { background: rgba(251,191,36,0.28); border-color: #fbbf24; color: #fef3c7; }
+  .btn.qmode.active { background: rgba(56,189,248,0.28); border-color: #38bdf8; color: #e0f2fe; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="hud">
+  <div class="title">Galton Quincunx &amp; Quantum Hadamard Walk</div>
+  <div class="sub">Classical Binomial -> Gaussian Bell Curve (sigma ~ sqrt(N)) vs Ballistic Twin-Horn Quantum Interference (sigma ~ N)</div>
+</div>
+<div class="tel">
+  <div class="row"><span class="k">REGIME</span><span class="v" id="tReg">Classical Galton CLT</span></div>
+  <div class="row"><span class="k">DROPPED BALLS</span><span class="v" id="tDrop">0</span></div>
+  <div class="row"><span class="k">MEAN / STD DEV</span><span class="v" id="tStat">0.00 | 0.00</span></div>
+  <div class="row"><span class="k">THEORY SIGMA</span><span class="v-q" id="tTh">2.00</span></div>
+</div>
+<div class="dock">
+  <div class="grp">
+    <button class="btn active" data-mode="classical">Classical Quincunx</button>
+    <button class="btn qmode" data-mode="quantum">Quantum Hadamard Walk!</button>
+  </div>
+  <div class="grp">
+    <span class="lbl">Rows</span>
+    <input id="sRows" type="range" min="10" max="20" step="2" value="16">
+  </div>
+  <div class="grp">
+    <span class="lbl">Bias p</span>
+    <input id="sBias" type="range" min="0.25" max="0.75" step="0.01" value="0.50">
+  </div>
+  <div class="grp">
+    <button class="btn" id="bBurst">Drop 250 Burst</button>
+    <button class="btn" id="bReset">Reset Bins</button>
+    <button class="btn" id="bAudio">Peg Ticks: Off</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(2, window.devicePixelRatio || 1);
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const state = {
+    mode: 'classical',
+    rows: 16,
+    bias: 0.50,
+    audio: false,
+    bins: [],
+    total: 0,
+    balls: [],
+    theory: [],
+    quantumCdf: []
+  };
+
+  let ac = null;
+  function tickPeg(colIdx) {
+    if (!state.audio) return;
+    if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)();
+    if (ac.state === 'suspended') ac.resume();
+    const t = ac.currentTime;
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(520 + colIdx * 36, t);
+    g.gain.setValueAtTime(0.018, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.032);
+    o.connect(g); g.connect(ac.destination);
+    o.start(t); o.stop(t + 0.036);
+  }
+
+  // Exact analytical distributions:
+  // Classical Binomial B(N, p) AND Exact 1D Symmetric Quantum Hadamard Walk with |psi_0> = (|L> + i|R>)/sqrt(2)!
+  function recomputeTheory() {
+    const N = state.rows;
+    const nBins = N + 1;
+    state.bins = new Float64Array(nBins);
+    state.total = 0;
+    state.balls = [];
+
+    if (state.mode === 'classical') {
+      // Exact Pascal / Binomial PMF
+      const p = state.bias, q = 1 - p;
+      const pmf = new Float64Array(nBins);
+      let c = 1;
+      for (let k = 0; k <= N; k++) {
+        if (k > 0) c = c * (N - k + 1) / k;
+        pmf[k] = c * Math.pow(p, k) * Math.pow(q, N - k);
+      }
+      state.theory = pmf;
+    } else {
+      // Exact Discrete-Time Quantum Walk using Unitary Coin C = [[cos th, sin th],[sin th, -cos th]]
+      // At bias=0.50 -> exact Hadamard coin (theta = pi/4) with symmetric initial spin (1/sqrt(2), i/sqrt(2))!
+      const th = state.bias * Math.PI * 0.5;
+      const cs = Math.cos(th), sn = Math.sin(th);
+      const size = 2 * N + 1;
+      let aLre = new Float64Array(size), aLim = new Float64Array(size);
+      let aRre = new Float64Array(size), aRim = new Float64Array(size);
+      aLre[N] = Math.SQRT1_2;
+      aRim[N] = Math.SQRT1_2; // symmetric |L> + i|R> gives gorgeous symmetric twin ballistic horns!
+
+      for (let step = 0; step < N; step++) {
+        const nLre = new Float64Array(size), nLim = new Float64Array(size);
+        const nRre = new Float64Array(size), nRim = new Float64Array(size);
+        for (let i = 1; i < size - 1; i++) {
+          const lre = aLre[i], lim = aLim[i], rre = aRre[i], rim = aRim[i];
+          if (lre === 0 && lim === 0 && rre === 0 && rim === 0) continue;
+          // Coin rotation
+          const cLre = cs * lre + sn * rre, cLim = cs * lim + sn * rim;
+          const cRre = sn * lre - cs * rre, cRim = sn * lim - cs * rim;
+          // Conditional Shift: L moves left (-1), R moves right (+1)
+          nLre[i - 1] += cLre; nLim[i - 1] += cLim;
+          nRre[i + 1] += cRre; nRim[i + 1] += cRim;
+        }
+        aLre = nLre; aLim = nLim; aRre = nRre; aRim = nRim;
+      }
+      // After N steps, nonzero amplitudes sit at parity N -> map position (-N + 2k) to bin k in [0..N]
+      const pmf = new Float64Array(nBins);
+      let s = 0;
+      for (let k = 0; k <= N; k++) {
+        const pos = 2 * k;
+        const prob = aLre[pos]**2 + aLim[pos]**2 + aRre[pos]**2 + aRim[pos]**2;
+        pmf[k] = prob; s += prob;
+      }
+      const cdf = new Float64Array(nBins);
+      let acc = 0;
+      for (let k = 0; k <= N; k++) { pmf[k] /= (s || 1); acc += pmf[k]; cdf[k] = acc; }
+      state.theory = pmf;
+      state.quantumCdf = cdf;
+    }
+
+    // Analytical mean & sigma
+    let mu = 0, v2 = 0;
+    for (let k = 0; k <= N; k++) mu += k * state.theory[k];
+    for (let k = 0; k <= N; k++) v2 += (k - mu) * (k - mu) * state.theory[k];
+    document.getElementById('tTh').textContent = Math.sqrt(v2).toFixed(2) + ' bins';
+    document.getElementById('tReg').textContent = state.mode === 'classical' ? 'Classical Galton CLT' : 'Quantum Hadamard Walk';
+  }
+
+  function spawnBall() {
+    const N = state.rows;
+    if (state.mode === 'classical') {
+      const path = [0];
+      let x = 0;
+      for (let r = 0; r < N; r++) {
+        x += Math.random() < state.bias ? 0.5 : -0.5;
+        path.push(x);
+      }
+      const bin = Math.round(x + N * 0.5);
+      state.balls.push({ path, rowF: 0, bin, speed: 0.28 + Math.random() * 0.14 });
+    } else {
+      // Sample exact quantum measurement bin from Born-rule |psi|^2 CDF, then animate coherent wave-packet path to that detector!
+      const u = Math.random();
+      let bin = 0;
+      while (bin < N && state.quantumCdf[bin] < u) bin++;
+      const targetX = bin - N * 0.5;
+      const path = [0];
+      let x = 0;
+      for (let r = 0; r < N; r++) {
+        const rem = N - r;
+        const needRight = (targetX - x) + rem * 0.5; // integer right steps left
+        const pStep = Math.max(0, Math.min(1, needRight / rem));
+        x += Math.random() < pStep ? 0.5 : -0.5;
+        path.push(x);
+      }
+      state.balls.push({ path, rowF: 0, bin, speed: 0.30 + Math.random() * 0.14 });
+    }
+  }
+
+  // Controls
+  document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => {
+    state.mode = b.dataset.mode;
+    document.querySelectorAll('[data-mode]').forEach(x => x.classList.toggle('active', x === b));
+    recomputeTheory();
+  }));
+  document.getElementById('sRows').addEventListener('input', e => { state.rows = parseInt(e.target.value, 10); recomputeTheory(); });
+  document.getElementById('sBias').addEventListener('input', e => { state.bias = parseFloat(e.target.value); recomputeTheory(); });
+  document.getElementById('bReset').addEventListener('click', recomputeTheory);
+  document.getElementById('bBurst').addEventListener('click', () => {
+    for (let i = 0; i < 250; i++) {
+      if (state.mode === 'classical') {
+        let k = 0;
+        for (let r = 0; r < state.rows; r++) if (Math.random() < state.bias) k++;
+        state.bins[k]++; state.total++;
+      } else {
+        const u = Math.random();
+        let b = 0;
+        while (b < state.rows && state.quantumCdf[b] < u) b++;
+        state.bins[b]++; state.total++;
+      }
+    }
+  });
+  document.getElementById('bAudio').addEventListener('click', function() {
+    state.audio = !state.audio;
+    this.textContent = state.audio ? 'Peg Ticks: On' : 'Peg Ticks: Off';
+    this.classList.toggle('active', state.audio);
+  });
+
+  recomputeTheory();
+
+  function frame() {
+    // Continuously drop balls
+    if (state.balls.length < 48) { spawnBall(); spawnBall(); }
+
+    const N = state.rows;
+    const nBins = N + 1;
+
+    // Background dark walnut/obsidian gallery
+    const bg = ctx.createRadialGradient(W * 0.5, H * 0.4, 30, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
+    bg.addColorStop(0, state.mode === 'quantum' ? '#0c1d36' : '#1b1612');
+    bg.addColorStop(0.65, '#090d16');
+    bg.addColorStop(1, '#04060c');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    const pegTop = H * 0.13, pegBot = H * 0.56;
+    const rowDy = (pegBot - pegTop) / N;
+    const binDx = Math.min((W * 0.76) / nBins, rowDy * 1.45);
+    const binTop = pegBot + 16, binBot = H * 0.85;
+    const binH = binBot - binTop;
+
+    // Draw brass pegs (or glowing cyan optical beam-splitters in Quantum mode!)
+    for (let r = 0; r < N; r++) {
+      const py = pegTop + r * rowDy;
+      for (let j = 0; j <= r; j++) {
+        const px = W * 0.5 + (j - r * 0.5) * binDx;
+        ctx.beginPath(); ctx.arc(px, py, 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = state.mode === 'quantum' ? '#7dd3fc' : '#eab308';
+        ctx.fill();
+      }
+    }
+
+    // Advance & render falling balls / quantum wave packets
+    for (let i = state.balls.length - 1; i >= 0; i--) {
+      const b = state.balls[i];
+      b.rowF += b.speed;
+      if (b.rowF >= N) {
+        state.bins[b.bin]++;
+        state.total++;
+        if (Math.random() < 0.25) tickPeg(b.bin);
+        state.balls.splice(i, 1);
+        continue;
+      }
+      const r0 = Math.floor(b.rowF);
+      const frac = b.rowF - r0;
+      const xPos = b.path[r0] * (1 - frac) + b.path[r0 + 1] * frac;
+      const px = W * 0.5 + xPos * binDx;
+      const py = pegTop + b.rowF * rowDy - Math.sin(frac * Math.PI) * 5;
+      ctx.beginPath(); ctx.arc(px, py, 4.2, 0, Math.PI * 2);
+      ctx.fillStyle = state.mode === 'quantum' ? '#38bdf8' : '#fef08a';
+      ctx.fill();
+    }
+
+    // Draw histogram bins & exact analytical overlay curve!
+    let maxP = Math.max(...state.theory) * 1.15;
+    if (state.total > 20) {
+      for (let k = 0; k < nBins; k++) {
+        const emp = state.bins[k] / state.total;
+        if (emp * 1.1 > maxP) maxP = emp * 1.1;
+      }
+    }
+
+    for (let k = 0; k < nBins; k++) {
+      const cx = W * 0.5 + (k - N * 0.5) * binDx;
+      // Bin divider rails
+      ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(cx - binDx * 0.5, binTop); ctx.lineTo(cx - binDx * 0.5, binBot); ctx.stroke();
+
+      if (state.total > 0) {
+        const frac = state.bins[k] / state.total;
+        const hBar = Math.min(binH, (frac / maxP) * binH);
+        const grad = ctx.createLinearGradient(0, binBot - hBar, 0, binBot);
+        if (state.mode === 'quantum') {
+          grad.addColorStop(0, '#38bdf8'); grad.addColorStop(1, '#1d4ed8');
+        } else {
+          grad.addColorStop(0, '#fcd34d'); grad.addColorStop(1, '#b45309');
+        }
+        ctx.fillStyle = grad;
+        ctx.fillRect(cx - binDx * 0.42, binBot - hBar, binDx * 0.84, hBar);
+      }
+    }
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.beginPath(); ctx.moveTo(W * 0.5 - nBins * binDx * 0.5, binBot); ctx.lineTo(W * 0.5 + nBins * binDx * 0.5, binBot); ctx.stroke();
+
+    // Analytical Theory Curve (Gaussian Bell vs Quantum Twin-Horn!)
+    ctx.beginPath();
+    for (let k = 0; k < nBins; k++) {
+      const cx = W * 0.5 + (k - N * 0.5) * binDx;
+      const cy = binBot - (state.theory[k] / maxP) * binH;
+      if (k === 0) ctx.moveTo(cx, cy); else ctx.lineTo(cx, cy);
+    }
+    ctx.strokeStyle = state.mode === 'quantum' ? '#f472b6' : '#ffffff';
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+
+    // Empirical mean & std dev telemetry
+    document.getElementById('tDrop').textContent = state.total.toLocaleString();
+    if (state.total > 0) {
+      let em = 0, ev = 0;
+      for (let k = 0; k < nBins; k++) em += k * (state.bins[k] / state.total);
+      for (let k = 0; k < nBins; k++) ev += (k - em) * (k - em) * (state.bins[k] / state.total);
+      document.getElementById('tStat').textContent = `${(em - N * 0.5).toFixed(2)} | ${Math.sqrt(ev).toFixed(2)}`;
+    }
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

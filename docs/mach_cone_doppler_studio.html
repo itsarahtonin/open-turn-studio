@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Supersonic Mach Cone, Doppler Shift &amp; Cherenkov Shockwave Lab</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100vw; height: 100dvh; overflow: hidden; background: #050914; color: #eef2f8; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; user-select: none; }
+  #cv { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; cursor: crosshair; }
+  .hud { position: fixed; top: 14px; left: 16px; pointer-events: none; z-index: 10; }
+  .title { font-size: 16px; font-weight: 700; letter-spacing: 0.09em; color: #38bdf8; text-transform: uppercase; text-shadow: 0 2px 12px rgba(0,0,0,0.9); }
+  .sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+  .tel { position: fixed; top: 14px; right: 16px; background: rgba(6,11,22,0.84); backdrop-filter: blur(10px); border: 1px solid rgba(56,189,248,0.28); border-radius: 10px; padding: 10px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.55; z-index: 10; min-width: 242px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .k { color: #8c9eb5; }
+  .v { color: #fde68a; font-weight: 700; }
+  .v-boom { color: #fb7185; font-weight: 700; }
+  .dock { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(6,11,22,0.88); backdrop-filter: blur(12px); border: 1px solid rgba(56,189,248,0.3); border-radius: 14px; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 11px; z-index: 10; max-width: 96vw; }
+  .grp { display: flex; align-items: center; gap: 6px; }
+  .lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; font-weight: 600; }
+  input[type=range] { accent-color: #38bdf8; width: 104px; cursor: pointer; }
+  .btn { background: rgba(255,255,255,0.06); border: 1px solid rgba(56,189,248,0.25); color: #e2e8f0; border-radius: 7px; padding: 5px 10px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+  .btn:hover { background: rgba(56,189,248,0.22); }
+  .btn.active { background: rgba(56,189,248,0.3); border-color: #38bdf8; color: #e0f2fe; }
+  .hint { position: fixed; left: 16px; bottom: 82px; font-size: 10px; color: #8c9eb5; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="hud">
+  <div class="title">Supersonic Mach Cone &amp; Cherenkov Shockwave Lab</div>
+  <div class="sub">Acoustic Doppler Shift, Transonic Prandtl-Glauert Wall, Mach Cone sin(theta) = 1/M &amp; Live Flyby Audio</div>
+</div>
+<div class="tel">
+  <div class="row"><span class="k">MACH NUMBER M</span><span class="v" id="tMach">1.65 (Supersonic)</span></div>
+  <div class="row"><span class="k">CONE HALF-ANGLE</span><span class="v" id="tAng">37.3 deg</span></div>
+  <div class="row"><span class="k">DOPPLER RATIO</span><span class="v" id="tDop">1.00x</span></div>
+  <div class="row"><span class="k">MIC STATUS</span><span class="v" id="tBoom">Listening</span></div>
+</div>
+<div class="hint">Drag the golden Microphone (MIC) anywhere, or switch to Pointer Flight to fly the jet yourself!</div>
+<div class="dock">
+  <div class="grp">
+    <button class="btn" data-mach="0.65">Subsonic 0.65M</button>
+    <button class="btn" data-mach="1.00">Sound Barrier 1.0M</button>
+    <button class="btn active" data-mach="1.65">Supersonic 1.65M</button>
+    <button class="btn" data-mach="2.60">Hypersonic 2.6M</button>
+  </div>
+  <div class="grp">
+    <span class="lbl">Mach</span>
+    <input id="sMach" type="range" min="0.2" max="3.2" step="0.05" value="1.65">
+  </div>
+  <div class="grp">
+    <button class="btn active" data-path="linear">Flyby</button>
+    <button class="btn" data-path="circle">Orbit</button>
+    <button class="btn" data-path="pointer">Fly w/ Mouse</button>
+  </div>
+  <div class="grp">
+    <button class="btn" id="bCher">Cherenkov Blue</button>
+    <button class="btn" id="bAudio">Doppler Audio: Off</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(2, window.devicePixelRatio || 1);
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const C_WAVE = 195; // px/sec wave propagation speed
+  const state = {
+    mach: 1.65,
+    path: 'linear',
+    cherenkov: false,
+    audio: false,
+    src: { x: 80, y: H * 0.44, vx: C_WAVE * 1.65, vy: 0 },
+    mic: { x: W * 0.56, y: H * 0.68 },
+    dragMic: false,
+    ptr: { x: W * 0.5, y: H * 0.45 },
+    rings: [],
+    emitAcc: 0,
+    orbitAng: 0,
+    boomFlash: 0,
+    waveHist: new Float32Array(120)
+  };
+
+  // Web Audio live Doppler jet hum + supersonic N-wave sonic boom crack!
+  let ac = null, jetOsc = null, jetGain = null;
+  function initAudio() {
+    if (ac) return;
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    jetOsc = ac.createOscillator();
+    jetOsc.type = 'sawtooth'; jetOsc.frequency.value = 180;
+    const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 720;
+    jetGain = ac.createGain(); jetGain.gain.value = 0;
+    jetOsc.connect(lp); lp.connect(jetGain); jetGain.connect(ac.destination);
+    jetOsc.start();
+  }
+  function triggerBoom() {
+    state.boomFlash = 1.0;
+    if (!state.audio || !ac) return;
+    const t = ac.currentTime;
+    const buf = ac.createBuffer(1, Math.floor(ac.sampleRate * 0.22), ac.sampleRate);
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) {
+      const u = i / d.length;
+      // Classic double N-wave sonic boom envelope!
+      d[i] = (Math.random() * 2 - 1) * Math.exp(-u * 11) + 0.6 * Math.sin(u * 35) * Math.exp(-u * 14);
+    }
+    const src = ac.createBufferSource(); src.buffer = buf;
+    const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 340;
+    const g = ac.createGain(); g.gain.setValueAtTime(0.24, t);
+    src.connect(lp); lp.connect(g); g.connect(ac.destination);
+    src.start(t);
+  }
+
+  // Controls
+  const sMach = document.getElementById('sMach');
+  sMach.addEventListener('input', () => { state.mach = parseFloat(sMach.value); });
+  document.querySelectorAll('[data-mach]').forEach(b => b.addEventListener('click', () => {
+    state.mach = parseFloat(b.dataset.mach); sMach.value = state.mach.toFixed(2);
+    document.querySelectorAll('[data-mach]').forEach(x => x.classList.toggle('active', x === b));
+  }));
+  document.querySelectorAll('[data-path]').forEach(b => b.addEventListener('click', () => {
+    state.path = b.dataset.path;
+    document.querySelectorAll('[data-path]').forEach(x => x.classList.toggle('active', x === b));
+  }));
+  document.getElementById('bCher').addEventListener('click', function() {
+    state.cherenkov = !state.cherenkov; this.classList.toggle('active', state.cherenkov);
+  });
+  document.getElementById('bAudio').addEventListener('click', function() {
+    state.audio = !state.audio;
+    if (state.audio) { initAudio(); if (ac.state === 'suspended') ac.resume(); }
+    else if (jetGain) jetGain.gain.setTargetAtTime(0, ac.currentTime, 0.06);
+    this.textContent = state.audio ? 'Doppler Audio: On' : 'Doppler Audio: Off';
+    this.classList.toggle('active', state.audio);
+  });
+
+  cv.addEventListener('pointerdown', e => {
+    if (Math.hypot(e.clientX - state.mic.x, e.clientY - state.mic.y) < 28) {
+      state.dragMic = true; cv.setPointerCapture(e.pointerId);
+    } else {
+      state.ptr = { x: e.clientX, y: e.clientY };
+    }
+  });
+  cv.addEventListener('pointermove', e => {
+    state.ptr = { x: e.clientX, y: e.clientY };
+    if (state.dragMic) { state.mic.x = e.clientX; state.mic.y = e.clientY; }
+  });
+  cv.addEventListener('pointerup', () => { state.dragMic = false; });
+
+  let lastT = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.04, (now - lastT) / 1000);
+    lastT = now;
+
+    // Move source craft
+    const spd = C_WAVE * state.mach;
+    if (state.path === 'linear') {
+      state.src.vx = spd; state.src.vy = 0;
+      state.src.x += state.src.vx * dt;
+      state.src.y = H * 0.42;
+      if (state.src.x > W + 160) { state.src.x = -120; state.rings = []; }
+    } else if (state.path === 'circle') {
+      const rOrb = Math.min(W, H) * 0.24;
+      const omega = spd / Math.max(80, rOrb);
+      state.orbitAng += omega * dt;
+      const nx = W * 0.5 + Math.cos(state.orbitAng) * rOrb;
+      const ny = H * 0.46 + Math.sin(state.orbitAng) * rOrb;
+      state.src.vx = (nx - state.src.x) / Math.max(1e-4, dt);
+      state.src.vy = (ny - state.src.y) / Math.max(1e-4, dt);
+      state.src.x = nx; state.src.y = ny;
+    } else {
+      const dx = state.ptr.x - state.src.x, dy = state.ptr.y - state.src.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 4) {
+        const step = Math.min(d, spd * dt);
+        state.src.vx = (dx / d) * (step / Math.max(1e-4, dt));
+        state.src.vy = (dy / d) * (step / Math.max(1e-4, dt));
+        state.src.x += (dx / d) * step;
+        state.src.y += (dy / d) * step;
+      } else { state.src.vx *= 0.8; state.src.vy *= 0.8; }
+    }
+
+    // Emit wavefront shells regularly
+    state.emitAcc += dt;
+    const emitInt = 0.048;
+    while (state.emitAcc >= emitInt) {
+      state.emitAcc -= emitInt;
+      state.rings.push({ x: state.src.x, y: state.src.y, r: 0, hitMic: false });
+    }
+
+    // Advance wavefronts & count simultaneous arrivals at Mic -> Sonic Boom detection!
+    let arrivals = 0;
+    for (let i = state.rings.length - 1; i >= 0; i--) {
+      const rg = state.rings[i];
+      const prevR = rg.r;
+      rg.r += C_WAVE * dt;
+      const dm = Math.hypot(state.mic.x - rg.x, state.mic.y - rg.y);
+      if (!rg.hitMic && prevR <= dm && rg.r >= dm) {
+        rg.hitMic = true;
+        arrivals++;
+      }
+      if (rg.r > Math.max(W, H) * 1.15) state.rings.splice(i, 1);
+    }
+    if (arrivals >= 2 && state.boomFlash < 0.25) triggerBoom();
+    state.boomFlash = Math.max(0, state.boomFlash - dt * 2.4);
+
+    // Real-time Doppler frequency ratio at microphone
+    const rx = state.mic.x - state.src.x, ry = state.mic.y - state.src.y;
+    const rDist = Math.hypot(rx, ry) + 1e-4;
+    const vRadial = (state.src.vx * rx + state.src.vy * ry) / rDist;
+    const dopDen = Math.max(0.18, Math.abs(1.0 - vRadial / C_WAVE));
+    const dopRatio = Math.min(4.5, 1.0 / dopDen);
+
+    if (state.audio && ac && jetGain) {
+      const t = ac.currentTime;
+      jetOsc.frequency.setTargetAtTime(160 * dopRatio, t, 0.04);
+      const vol = Math.min(0.10, 420 / (rDist + 120) * 0.06);
+      jetGain.gain.setTargetAtTime(vol, t, 0.06);
+    }
+
+    // Telemetry
+    const regime = state.mach < 0.95 ? 'Subsonic' : (state.mach <= 1.05 ? 'TRANSONIC!' : (state.mach < 2.2 ? 'Supersonic' : 'Hypersonic'));
+    document.getElementById('tMach').textContent = `${state.mach.toFixed(2)} (${regime})`;
+    document.getElementById('tAng').textContent = state.mach > 1.001
+      ? `${(Math.asin(1 / state.mach) * 180 / Math.PI).toFixed(1)} deg`
+      : 'None (Subsonic)';
+    document.getElementById('tDop').textContent = `${dopRatio.toFixed(2)}x`;
+    const bEl = document.getElementById('tBoom');
+    bEl.textContent = state.boomFlash > 0.15 ? 'SONIC BOOM SHOCK!' : 'Listening';
+    bEl.className = state.boomFlash > 0.15 ? 'v-boom' : 'v';
+
+    // Background
+    const bg = ctx.createRadialGradient(state.src.x, state.src.y, 15, W * 0.5, H * 0.5, Math.max(W, H) * 0.78);
+    if (state.cherenkov) {
+      bg.addColorStop(0, '#0a2b5e');
+      bg.addColorStop(0.55, '#051430');
+      bg.addColorStop(1, '#020712');
+    } else {
+      bg.addColorStop(0, '#101d33');
+      bg.addColorStop(0.58, '#070e1c');
+      bg.addColorStop(1, '#03060d');
+    }
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Draw expanding acoustic / Cherenkov wavefront spheres!
+    for (const rg of state.rings) {
+      const fade = Math.max(0.05, 1.0 - rg.r / (Math.max(W, H) * 0.85));
+      ctx.beginPath(); ctx.arc(rg.x, rg.y, rg.r, 0, Math.PI * 2);
+      if (state.cherenkov) {
+        ctx.strokeStyle = `rgba(56, 196, 255, ${(fade * 0.65).toFixed(2)})`;
+      } else {
+        ctx.strokeStyle = `rgba(125, 211, 252, ${(fade * 0.52).toFixed(2)})`;
+      }
+      ctx.lineWidth = state.cherenkov ? 2.2 : 1.5;
+      ctx.stroke();
+    }
+
+    // Draw exact theoretical Mach Cone tangent shock lines when M > 1!
+    const vMag = Math.hypot(state.src.vx, state.src.vy);
+    if (vMag > C_WAVE * 1.01) {
+      const head = Math.atan2(state.src.vy, state.src.vx);
+      const muAng = Math.asin(C_WAVE / vMag);
+      const len = Math.max(W, H) * 0.85;
+      ctx.save();
+      ctx.strokeStyle = state.cherenkov ? 'rgba(96,230,255,0.92)' : 'rgba(253,224,71,0.88)';
+      ctx.lineWidth = 2.6;
+      for (const sgn of [-1, 1]) {
+        const a = head + Math.PI + sgn * muAng;
+        ctx.beginPath();
+        ctx.moveTo(state.src.x, state.src.y);
+        ctx.lineTo(state.src.x + Math.cos(a) * len, state.src.y + Math.sin(a) * len);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Draw Jet / Cherenkov Particle nose icon
+    const hAng = Math.atan2(state.src.vy, state.src.vx);
+    ctx.save();
+    ctx.translate(state.src.x, state.src.y);
+    ctx.rotate(hAng);
+    const ng = ctx.createRadialGradient(0, 0, 2, 0, 0, 32);
+    ng.addColorStop(0, state.cherenkov ? '#60e6ff' : '#fde68a');
+    ng.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.beginPath(); ctx.arc(0, 0, 32, 0, Math.PI * 2); ctx.fillStyle = ng; ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(16, 0); ctx.lineTo(-10, -8); ctx.lineTo(-6, 0); ctx.lineTo(-10, 8); ctx.closePath();
+    ctx.fillStyle = '#ffffff'; ctx.fill();
+    ctx.restore();
+
+    // Draw Stationary Observer Microphone (glows coral-red on Sonic Boom!)
+    const mx = state.mic.x, my = state.mic.y;
+    if (state.boomFlash > 0.05) {
+      ctx.beginPath(); ctx.arc(mx, my, 18 + (1 - state.boomFlash) * 44, 0, Math.PI * 2);
+      ctx.strokeStyle = `rgba(251,113,133,${state.boomFlash.toFixed(2)})`; ctx.lineWidth = 3; ctx.stroke();
+    }
+    ctx.beginPath(); ctx.arc(mx, my, 11, 0, Math.PI * 2);
+    ctx.fillStyle = state.boomFlash > 0.2 ? '#fb7185' : '#1e293b'; ctx.fill();
+    ctx.strokeStyle = '#fde68a'; ctx.lineWidth = 2.2; ctx.stroke();
+    ctx.fillStyle = '#fde68a'; ctx.font = '700 10px ui-monospace, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('MIC', mx, my - 16);
+    ctx.textAlign = 'left';
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

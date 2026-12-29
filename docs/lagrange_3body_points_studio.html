@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Lagrange Restricted 3-Body Lab - Roche Potential, L1..L5 &amp; Horseshoe Orbits</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100vw; height: 100dvh; overflow: hidden; background: #050812; color: #eef2f8; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; user-select: none; }
+  #cv { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; cursor: crosshair; }
+  .hud { position: fixed; top: 14px; left: 16px; pointer-events: none; z-index: 10; }
+  .title { font-size: 16px; font-weight: 700; letter-spacing: 0.09em; color: #7dd3fc; text-transform: uppercase; text-shadow: 0 2px 12px rgba(0,0,0,0.9); }
+  .sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+  .tel { position: fixed; top: 14px; right: 16px; background: rgba(7,11,22,0.84); backdrop-filter: blur(10px); border: 1px solid rgba(125,211,252,0.26); border-radius: 10px; padding: 10px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.55; z-index: 10; min-width: 244px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .k { color: #8c9eb5; }
+  .v { color: #fde68a; font-weight: 700; }
+  .dock { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(7,11,22,0.88); backdrop-filter: blur(12px); border: 1px solid rgba(125,211,252,0.28); border-radius: 14px; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; z-index: 10; max-width: 96vw; }
+  .grp { display: flex; align-items: center; gap: 6px; }
+  .lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; font-weight: 600; }
+  input[type=range] { accent-color: #38bdf8; width: 96px; cursor: pointer; }
+  .btn { background: rgba(255,255,255,0.06); border: 1px solid rgba(125,211,252,0.24); color: #e2e8f0; border-radius: 7px; padding: 5px 10px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+  .btn:hover { background: rgba(56,189,248,0.22); }
+  .btn.active { background: rgba(56,189,248,0.3); border-color: #38bdf8; color: #e0f2fe; }
+  .hint { position: fixed; left: 16px; bottom: 82px; font-size: 10px; color: #8c9eb5; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="hud">
+  <div class="title">Lagrange Restricted 3-Body Observatory</div>
+  <div class="sub">Co-Rotating Roche Potential, Lagrange Equilibria (L1..L5), Jacobi Constant &amp; Routh Stability (mu &lt; 0.0385)</div>
+</div>
+<div class="tel">
+  <div class="row"><span class="k">MASS RATIO mu</span><span class="v" id="tMu">0.01215 (Earth-Moon)</span></div>
+  <div class="row"><span class="k">L4/L5 STABILITY</span><span class="v" id="tStab">Stable (mu &lt; 0.0385)</span></div>
+  <div class="row"><span class="k">JACOBI CONSTANT</span><span class="v" id="tCj">3.000</span></div>
+  <div class="row"><span class="k">ACTIVE PROBES</span><span class="v" id="tProbes">1</span></div>
+</div>
+<div class="hint">Click &amp; drag anywhere in the rotating frame to launch a custom spacecraft with initial velocity!</div>
+<div class="dock">
+  <div class="grp">
+    <button class="btn active" data-orb="trojan">L4/L5 Trojans</button>
+    <button class="btn" data-orb="horseshoe">Horseshoe Orbit</button>
+    <button class="btn" data-orb="fig8">Apollo Figure-8</button>
+    <button class="btn" data-orb="l2">L2 Halo Transit</button>
+  </div>
+  <div class="grp">
+    <span class="lbl">mu</span>
+    <input id="sMu" type="range" min="0.002" max="0.18" step="0.001" value="0.015">
+  </div>
+  <div class="grp">
+    <button class="btn active" id="bHill">Zero-Vel Hill</button>
+    <button class="btn active" id="bRun">Running</button>
+    <button class="btn" id="bClear">Clear Probes</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight;
+  const GW = 240, GH = 144;
+  const off = document.createElement('canvas');
+  off.width = GW; off.height = GH;
+  const octx = off.getContext('2d');
+  const imgData = octx.createImageData(GW, GH);
+
+  function resize() { W = window.innerWidth; H = window.innerHeight; cv.width = W; cv.height = H; state.dirtyBg = true; }
+  window.addEventListener('resize', resize);
+
+  const state = {
+    mu: 0.015,
+    showHill: true,
+    running: true,
+    dirtyBg: true,
+    probes: [],
+    dragStart: null,
+    dragCur: null,
+    lagrange: {}
+  };
+
+  function viewScale() { return Math.min(W, H) * 0.285; }
+  const toScreen = (x, y) => [W * 0.5 + x * viewScale(), H * 0.5 - y * viewScale()];
+  const fromScreen = (px, py) => [(px - W * 0.5) / viewScale(), (H * 0.5 - py) / viewScale()];
+
+  // Effective rotating potential Omega(x, y) = 0.5*(x^2 + y^2) + (1-mu)/r1 + mu/r2
+  function omegaPot(x, y, mu) {
+    const r1 = Math.hypot(x + mu, y) + 1e-6;
+    const r2 = Math.hypot(x - (1 - mu), y) + 1e-6;
+    return 0.5 * (x * x + y * y) + (1 - mu) / r1 + mu / r2;
+  }
+
+  function accel(x, y, vx, vy, mu) {
+    const dx1 = x + mu, dx2 = x - (1 - mu);
+    const r1 = Math.hypot(dx1, y), r2 = Math.hypot(dx2, y);
+    const r13 = Math.max(1e-5, r1 * r1 * r1), r23 = Math.max(1e-5, r2 * r2 * r2);
+    // Rotating frame equations of motion (Coriolis + centrifugal + gravity):
+    const ax = 2 * vy + x - (1 - mu) * dx1 / r13 - mu * dx2 / r23;
+    const ay = -2 * vx + y - (1 - mu) * y / r13 - mu * y / r23;
+    return [ax, ay];
+  }
+
+  function jacobiC(p) {
+    return 2 * omegaPot(p.x, p.y, state.mu) - (p.vx * p.vx + p.vy * p.vy);
+  }
+
+  // Exact Newton-Raphson solver for collinear Lagrange points L1, L2, L3 + equilateral L4, L5
+  function solveLagrange(mu) {
+    const dOmDx = x => x - (1 - mu) * (x + mu) / Math.pow(Math.abs(x + mu), 3) - mu * (x - 1 + mu) / Math.pow(Math.abs(x - 1 + mu), 3);
+    const bisect = (a, b) => {
+      let lo = a, hi = b, flo = dOmDx(lo);
+      for (let i = 0; i < 45; i++) {
+        const mid = 0.5 * (lo + hi);
+        if (dOmDx(mid) * flo <= 0) hi = mid; else { lo = mid; flo = dOmDx(mid); }
+      }
+      return 0.5 * (lo + hi);
+    };
+    const x1 = bisect(-mu + 0.02, 1 - mu - 0.02);
+    const x2 = bisect(1 - mu + 0.02, 2.2);
+    const x3 = bisect(-2.2, -mu - 0.02);
+    const s3 = Math.sqrt(3) * 0.5;
+    return {
+      L1: [x1, 0], L2: [x2, 0], L3: [x3, 0],
+      L4: [0.5 - mu, s3], L5: [0.5 - mu, -s3]
+    };
+  }
+
+  function renderRocheBg() {
+    state.lagrange = solveLagrange(state.mu);
+    const sc = viewScale();
+    const d = imgData.data;
+    const cjProbe = (state.showHill && state.probes.length) ? jacobiC(state.probes[0]) : -1;
+    for (let gy = 0; gy < GH; gy++) {
+      const py = (gy + 0.5) / GH * H;
+      const y = (H * 0.5 - py) / sc;
+      for (let gx = 0; gx < GW; gx++) {
+        const px = (gx + 0.5) / GW * W;
+        const x = (px - W * 0.5) / sc;
+        const om = omegaPot(x, y, state.mu);
+        const twoOm = 2 * om;
+        // Smooth elevation bands + contour lines!
+        const norm = Math.max(0, Math.min(1, (twoOm - 2.75) / 1.85));
+        const contour = Math.abs((twoOm * 7.5) - Math.round(twoOm * 7.5)) < 0.055;
+        const forbidden = (cjProbe > 0 && twoOm < cjProbe);
+
+        let r = 8 + norm * 38;
+        let g = 14 + norm * 78;
+        let b = 30 + norm * 110;
+        if (contour) { r += 36; g += 56; b += 74; }
+        if (forbidden) { r = r * 0.45 + 32; g = g * 0.42 + 12; b = b * 0.45 + 22; }
+        const p4 = (gy * GW + gx) * 4;
+        d[p4] = Math.min(255, r); d[p4 + 1] = Math.min(255, g); d[p4 + 2] = Math.min(255, b); d[p4 + 3] = 255;
+      }
+    }
+    octx.putImageData(imgData, 0, 0);
+    state.dirtyBg = false;
+  }
+
+  function loadPreset(kind) {
+    state.probes = [];
+    const lg = solveLagrange(state.mu);
+    if (kind === 'trojan') {
+      // Twin Trojan asteroids librating gracefully around L4 & L5!
+      state.probes.push({ x: lg.L4[0] + 0.04, y: lg.L4[1] - 0.03, vx: 0.02, vy: 0.02, col: '#fde68a', trail: [] });
+      state.probes.push({ x: lg.L5[0] - 0.03, y: lg.L5[1] + 0.04, vx: -0.02, vy: 0.02, col: '#34d399', trail: [] });
+    } else if (kind === 'horseshoe') {
+      state.mu = 0.008; document.getElementById('sMu').value = '0.008';
+      state.probes.push({ x: -1.022, y: 0.0, vx: 0.0, vy: 0.042, col: '#38bdf8', trail: [] });
+    } else if (kind === 'fig8') {
+      state.mu = 0.012; document.getElementById('sMu').value = '0.012';
+      // Classic Apollo-style Earth-Moon free-return cycler loop!
+      state.probes.push({ x: -0.012 - 0.14, y: 0.0, vx: 0.0, vy: -3.28, col: '#fb7185', trail: [] });
+    } else {
+      state.mu = 0.015; document.getElementById('sMu').value = '0.015';
+      const lg2 = solveLagrange(state.mu);
+      state.probes.push({ x: lg2.L2[0] - 0.02, y: 0.08, vx: 0.05, vy: -0.18, col: '#c084fc', trail: [] });
+    }
+    state.dirtyBg = true;
+    syncTel();
+  }
+
+  function syncTel() {
+    document.getElementById('tMu').textContent = state.mu.toFixed(4) + (Math.abs(state.mu - 0.012) < 0.004 ? ' (Earth-Moon)' : '');
+    const st = document.getElementById('tStab');
+    st.textContent = state.mu < 0.03852 ? 'Stable (mu < 0.0385)' : 'UNSTABLE (mu > 0.0385)';
+    st.style.color = state.mu < 0.03852 ? '#34d399' : '#fb7185';
+    document.getElementById('tProbes').textContent = String(state.probes.length);
+    if (state.probes.length) document.getElementById('tCj').textContent = jacobiC(state.probes[0]).toFixed(4);
+  }
+
+  // Controls
+  document.querySelectorAll('[data-orb]').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('[data-orb]').forEach(x => x.classList.toggle('active', x === b));
+    loadPreset(b.dataset.orb);
+  }));
+  document.getElementById('sMu').addEventListener('input', e => {
+    state.mu = parseFloat(e.target.value);
+    state.dirtyBg = true;
+    syncTel();
+  });
+  document.getElementById('bHill').addEventListener('click', function() {
+    state.showHill = !state.showHill; this.classList.toggle('active', state.showHill); state.dirtyBg = true;
+  });
+  document.getElementById('bRun').addEventListener('click', function() {
+    state.running = !state.running; this.textContent = state.running ? 'Running' : 'Paused'; this.classList.toggle('active', state.running);
+  });
+  document.getElementById('bClear').addEventListener('click', () => { state.probes = []; state.dirtyBg = true; syncTel(); });
+
+  cv.addEventListener('pointerdown', e => {
+    state.dragStart = [e.clientX, e.clientY];
+    state.dragCur = [e.clientX, e.clientY];
+    cv.setPointerCapture(e.pointerId);
+  });
+  cv.addEventListener('pointermove', e => { if (state.dragStart) state.dragCur = [e.clientX, e.clientY]; });
+  cv.addEventListener('pointerup', () => {
+    if (!state.dragStart) return;
+    const [x, y] = fromScreen(state.dragStart[0], state.dragStart[1]);
+    const vx = (state.dragCur[0] - state.dragStart[0]) * 0.006;
+    const vy = -(state.dragCur[1] - state.dragStart[1]) * 0.006;
+    const cols = ['#fde68a', '#38bdf8', '#34d399', '#fb7185', '#c084fc'];
+    state.probes.unshift({ x, y, vx, vy, col: cols[state.probes.length % cols.length], trail: [] });
+    if (state.probes.length > 8) state.probes.pop();
+    state.dragStart = null; state.dragCur = null;
+    state.dirtyBg = true;
+    syncTel();
+  });
+
+  function rk4Step(p, dt) {
+    const mu = state.mu;
+    const k1a = accel(p.x, p.y, p.vx, p.vy, mu);
+    const x2 = p.x + 0.5 * dt * p.vx, y2 = p.y + 0.5 * dt * p.vy;
+    const vx2 = p.vx + 0.5 * dt * k1a[0], vy2 = p.vy + 0.5 * dt * k1a[1];
+    const k2a = accel(x2, y2, vx2, vy2, mu);
+
+    const x3 = p.x + 0.5 * dt * vx2, y3 = p.y + 0.5 * dt * vy2;
+    const vx3 = p.vx + 0.5 * dt * k2a[0], vy3 = p.vy + 0.5 * dt * k2a[1];
+    const k3a = accel(x3, y3, vx3, vy3, mu);
+
+    const x4 = p.x + dt * vx3, y4 = p.y + dt * vy3;
+    const vx4 = p.vx + dt * k3a[0], vy4 = p.vy + dt * k3a[1];
+    const k4a = accel(x4, y4, vx4, vy4, mu);
+
+    p.x += (dt / 6) * (p.vx + 2 * vx2 + 2 * vx3 + vx4);
+    p.y += (dt / 6) * (p.vy + 2 * vy2 + 2 * vy3 + vy4);
+    p.vx += (dt / 6) * (k1a[0] + 2 * k2a[0] + 2 * k3a[0] + k4a[0]);
+    p.vy += (dt / 6) * (k1a[1] + 2 * k2a[1] + 2 * k3a[1] + k4a[1]);
+  }
+
+  resize();
+  loadPreset('trojan');
+
+  function frame() {
+    if (state.dirtyBg) renderRocheBg();
+    if (state.running) {
+      for (const p of state.probes) {
+        for (let s = 0; s < 10; s++) {
+          const r1 = Math.hypot(p.x + state.mu, p.y);
+          const r2 = Math.hypot(p.x - (1 - state.mu), p.y);
+          const dt = Math.min(0.008, Math.max(0.0008, Math.min(r1, r2) * 0.02));
+          rk4Step(p, dt);
+        }
+        p.trail.push([p.x, p.y]);
+        if (p.trail.length > 520) p.trail.shift();
+      }
+      if (state.probes.length) document.getElementById('tCj').textContent = jacobiC(state.probes[0]).toFixed(4);
+    }
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(off, 0, 0, W, H);
+
+    // Draw equilateral L4/L5 triangle dashed guide
+    const [m1x, m1y] = toScreen(-state.mu, 0);
+    const [m2x, m2y] = toScreen(1 - state.mu, 0);
+    ctx.save();
+    ctx.setLineDash([4, 6]);
+    ctx.strokeStyle = 'rgba(255,255,255,0.16)'; ctx.lineWidth = 1.2;
+    for (const k of ['L4', 'L5']) {
+      const [lx, ly] = toScreen(state.lagrange[k][0], state.lagrange[k][1]);
+      ctx.beginPath(); ctx.moveTo(m1x, m1y); ctx.lineTo(lx, ly); ctx.lineTo(m2x, m2y); ctx.stroke();
+    }
+    ctx.restore();
+
+    // Draw 5 Lagrange Points L1..L5!
+    for (const k of ['L1','L2','L3','L4','L5']) {
+      const [lx, ly] = toScreen(state.lagrange[k][0], state.lagrange[k][1]);
+      ctx.strokeStyle = (k === 'L4' || k === 'L5') ? '#34d399' : '#fb7185';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.moveTo(lx - 5, ly - 5); ctx.lineTo(lx + 5, ly + 5);
+      ctx.moveTo(lx + 5, ly - 5); ctx.lineTo(lx - 5, ly + 5); ctx.stroke();
+      ctx.fillStyle = '#e2e8f0'; ctx.font = '700 10px ui-monospace, monospace';
+      ctx.fillText(k, lx + 8, ly - 6);
+    }
+
+    // Primary M1 (Earth/Sun) and Secondary M2 (Moon/Jupiter)
+    const r1Px = 15 + (1 - state.mu) * 7;
+    const g1 = ctx.createRadialGradient(m1x - 4, m1y - 4, 2, m1x, m1y, r1Px * 1.9);
+    g1.addColorStop(0, '#bae6fd'); g1.addColorStop(0.45, '#0284c7'); g1.addColorStop(1, 'rgba(2,132,199,0)');
+    ctx.beginPath(); ctx.arc(m1x, m1y, r1Px * 1.9, 0, Math.PI * 2); ctx.fillStyle = g1; ctx.fill();
+    ctx.beginPath(); ctx.arc(m1x, m1y, r1Px, 0, Math.PI * 2); ctx.fillStyle = '#38bdf8'; ctx.fill();
+
+    const r2Px = 7 + state.mu * 30;
+    const g2 = ctx.createRadialGradient(m2x - 2, m2y - 2, 1, m2x, m2y, r2Px * 2.0);
+    g2.addColorStop(0, '#fef08a'); g2.addColorStop(0.45, '#f59e0b'); g2.addColorStop(1, 'rgba(245,158,11,0)');
+    ctx.beginPath(); ctx.arc(m2x, m2y, r2Px * 2.0, 0, Math.PI * 2); ctx.fillStyle = g2; ctx.fill();
+    ctx.beginPath(); ctx.arc(m2x, m2y, r2Px, 0, Math.PI * 2); ctx.fillStyle = '#fcd34d'; ctx.fill();
+
+    // Draw probe trails & spacecraft
+    for (const p of state.probes) {
+      if (p.trail.length > 1) {
+        ctx.beginPath();
+        for (let i = 0; i < p.trail.length; i++) {
+          const [tx, ty] = toScreen(p.trail[i][0], p.trail[i][1]);
+          if (i === 0) ctx.moveTo(tx, ty); else ctx.lineTo(tx, ty);
+        }
+        ctx.strokeStyle = p.col; ctx.lineWidth = 2.0; ctx.stroke();
+      }
+      const [px, py] = toScreen(p.x, p.y);
+      ctx.beginPath(); ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff'; ctx.fill();
+      ctx.strokeStyle = p.col; ctx.lineWidth = 2; ctx.stroke();
+    }
+
+    // Launch slingshot arrow while dragging
+    if (state.dragStart && state.dragCur) {
+      ctx.strokeStyle = '#fde68a'; ctx.lineWidth = 2.2;
+      ctx.beginPath(); ctx.moveTo(state.dragStart[0], state.dragStart[1]); ctx.lineTo(state.dragCur[0], state.dragCur[1]); ctx.stroke();
+      ctx.beginPath(); ctx.arc(state.dragStart[0], state.dragStart[1], 5, 0, Math.PI * 2); ctx.fillStyle = '#fde68a'; ctx.fill();
+    }
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
