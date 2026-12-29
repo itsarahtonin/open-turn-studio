@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CHIP-ROUTE-STUDIO - Multi-Layer VLSI Silicon Router &amp; Crosstalk Inspector</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #050912;
+    --panel: rgba(10, 16, 30, 0.88);
+    --border: rgba(56, 189, 248, 0.28);
+    --gold: #fbbf24;
+    --cyan: #38bdf8;
+    --violet: #c084fc;
+    --mint: #34d399;
+    --rose: #fb7185;
+    --text: #eef6ff;
+    --muted: #8ea5c4;
+  }
+  * { box-sizing: border-box; user-select: none; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 100vw; height: 100dvh;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
+  }
+  #cv {
+    position: fixed; inset: 0;
+    width: 100vw; height: 100dvh;
+    display: block; cursor: crosshair;
+  }
+  .hud-top {
+    position: fixed; top: 12px; left: 12px; right: 12px;
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    pointer-events: none; z-index: 10;
+  }
+  .bar {
+    pointer-events: auto;
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    background: var(--panel); backdrop-filter: blur(10px);
+    border: 1px solid var(--border); border-radius: 12px;
+    padding: 8px 13px; box-shadow: 0 12px 32px rgba(0,0,0,0.58);
+  }
+  .title { font-weight: 800; font-size: 14px; letter-spacing: 0.07em; color: #fff; }
+  .badge {
+    font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 999px;
+    background: rgba(52,211,153,0.18); color: var(--mint); border: 1px solid rgba(52,211,153,0.38);
+  }
+  .stat { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .stat strong { color: var(--gold); }
+  button, select {
+    background: rgba(20, 32, 58, 0.92); color: var(--text);
+    border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 8px;
+    padding: 5px 10px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+  }
+  button:hover, select:hover { border-color: var(--cyan); background: rgba(30, 48, 86, 0.96); }
+  button.active { background: rgba(56,189,248,0.24); border-color: var(--cyan); color: #fff; }
+  button.gold { background: rgba(251,191,36,0.22); border-color: var(--gold); color: #fef3c7; }
+  button.mint { background: rgba(52,211,153,0.22); border-color: var(--mint); color: #d1fae5; }
+  button.rose { background: rgba(251,113,133,0.18); border-color: var(--rose); color: #ffe4e6; }
+  .dock {
+    position: fixed; bottom: 14px; left: 14px;
+    width: min(390px, calc(100vw - 28px));
+    background: var(--panel); backdrop-filter: blur(12px);
+    border: 1px solid var(--border); border-radius: 14px;
+    padding: 12px 14px; z-index: 10;
+    box-shadow: 0 18px 46px rgba(0,0,0,0.65);
+    transition: transform 0.22s ease;
+  }
+  .dock.collapsed { transform: translateY(calc(100% - 40px)); }
+  .dock-hdr {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 9px; cursor: pointer;
+  }
+  .dock-hdr span { font-size: 11.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--cyan); }
+  .row { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+  .net-list { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; max-height: 92px; overflow-y: auto; }
+  .hint {
+    position: fixed; bottom: 14px; right: 14px;
+    background: rgba(10, 16, 30, 0.78); border: 1px solid rgba(56,189,248,0.22);
+    border-radius: 10px; padding: 7px 11px; font-size: 11px; color: var(--muted);
+    pointer-events: none; z-index: 9;
+  }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div class="hud-top">
+  <div class="bar">
+    <span class="title">CHIP-ROUTE-STUDIO</span>
+    <span class="badge" id="lblDrc">DRC: Ready</span>
+    <span class="stat">Wire: <strong id="stWire">0</strong></span>
+    <span class="stat">Vias: <strong id="stVia">0</strong></span>
+    <span class="stat">Xtalk: <strong id="stXtalk">0</strong></span>
+    <span class="stat">Cost: <strong id="stCost">0.0</strong></span>
+  </div>
+  <div class="bar">
+    <button class="mint" id="btnAuto">Auto-Route (A* Steiner)</button>
+    <button class="gold" id="btnRip">Rip-Up &amp; Optimize</button>
+    <button class="rose" id="btnClear">Clear Traces</button>
+  </div>
+</div>
+
+<div class="dock" id="dock">
+  <div class="dock-hdr" id="dockToggle">
+    <span>3-Layer Silicon Floorplan &amp; Manual Trace Brush</span>
+    <span id="dockArrow" style="color:var(--gold);">[ - ]</span>
+  </div>
+  <div class="row" id="chipBtns"></div>
+  <div class="row" id="layerBtns">
+    <button class="active" data-l="0" style="border-color:#fbbf24;color:#fde68a;">M1 Gold (Horiz)</button>
+    <button data-l="1" style="border-color:#38bdf8;color:#bae6fd;">M2 Cyan (Vert)</button>
+    <button data-l="2" style="border-color:#c084fc;color:#e9d5ff;">M3 Violet (Express)</button>
+    <button id="btnErase" class="rose">Erase Net</button>
+  </div>
+  <div style="font-size:10.5px;color:var(--muted);margin-bottom:4px;">Select Active Net (click/drag on grid to route; press 1/2/3 to switch metal layer &amp; drop Via!):</div>
+  <div class="net-list" id="netBtns"></div>
+</div>
+
+<div class="hint">Drag grid to draw trace | Keys 1 / 2 / 3 switch metal layer &amp; auto-drop Via | Click Auto-Route to see optimal 3D routing!</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const LAYER_COLS = ["#fbbf24", "#38bdf8", "#c084fc"];
+  const NET_PAL = ["#fbbf24", "#38bdf8", "#34d399", "#fb7185", "#c084fc", "#f97316", "#2dd4bf", "#a3e635", "#f472b6", "#60a5fa", "#facc15", "#818cf8"];
+
+  function buildChips() {
+    // C1: 16x16 SRAM Crossbar & Clock Tree
+    const b1 = [];
+    for (let L = 0; L < 2; L++) for (let x = 6; x < 10; x++) for (let y = 6; y < 10; y++) b1.push([L, x, y]);
+    const n1 = [];
+    for (let i = 0; i < 7; i++) n1.push({ id: "N" + i, wt: i < 2 ? 2.0 : 1.0, pins: [[0, 1, 1 + i * 2], [0, 14, 14 - i * 2]] });
+    n1.push({ id: "CLK", wt: 3.0, pins: [[0, 8, 1], [0, 3, 8], [0, 12, 8], [0, 8, 14]] });
+
+    // C2: 20x20 Dual-Core ALU Mesh
+    const b2 = [];
+    for (let L = 0; L < 2; L++) {
+      for (let x = 4; x < 8; x++) for (let y = 4; y < 10; y++) b2.push([L, x, y]);
+      for (let x = 12; x < 16; x++) for (let y = 10; y < 16; y++) b2.push([L, x, y]);
+    }
+    const n2 = [
+      { id: "CLK", wt: 3.0, pins: [[0, 2, 2], [0, 10, 10], [0, 17, 17], [0, 17, 2]] },
+      { id: "BUS0", wt: 2.2, pins: [[0, 2, 17], [0, 10, 3], [0, 17, 8]] },
+      { id: "BUS1", wt: 2.2, pins: [[0, 2, 12], [0, 9, 17], [0, 18, 12]] },
+      { id: "ALU0", wt: 1.0, pins: [[0, 3, 3], [0, 11, 15]] },
+      { id: "ALU1", wt: 1.0, pins: [[0, 3, 15], [0, 15, 3]] },
+      { id: "ALU2", wt: 1.0, pins: [[0, 8, 2], [0, 16, 16]] },
+      { id: "ALU3", wt: 1.0, pins: [[0, 2, 8], [0, 18, 6]] },
+      { id: "ALU4", wt: 1.0, pins: [[0, 6, 18], [0, 14, 2]] }
+    ];
+
+    // C3: 24x24 Twin-Canyon Switchbox
+    const b3 = [];
+    for (let L = 0; L < 3; L++) {
+      for (let x = 10; x < 14; x++) {
+        for (let y = 0; y < 6; y++) b3.push([L, x, y]);
+        for (let y = 10; y < 14; y++) b3.push([L, x, y]);
+        for (let y = 18; y < 24; y++) b3.push([L, x, y]);
+      }
+    }
+    const n3 = [];
+    for (let i = 0; i < 10; i++) {
+      const yL = 2 + i * 2, yR = 21 - i * 2;
+      n3.push({ id: "S" + i, wt: i % 3 === 0 ? 2.0 : 1.0, pins: [[0, 2 + (i % 2) * 2, yL], [0, 21 - (i % 2) * 2, yR]] });
+    }
+    n3.push({ id: "BUS_N", wt: 3.0, pins: [[0, 2, 7], [0, 12, 7], [0, 21, 7]] });
+    n3.push({ id: "BUS_S", wt: 3.0, pins: [[0, 2, 16], [0, 12, 16], [0, 21, 16]] });
+
+    return [
+      { id: "C1", name: "SRAM Crossbar (16x16)", W: 16, H: 16, blockages: b1, nets: n1 },
+      { id: "C2", name: "Dual-Core ALU (20x20)", W: 20, H: 20, blockages: b2, nets: n2 },
+      { id: "C3", name: "Twin-Canyon Switchbox (24x24)", W: 24, H: 24, blockages: b3, nets: n3 }
+    ];
+  }
+
+  const CHIPS = buildChips();
+  let chipIdx = 0;
+  let activeLayer = 0;
+  let activeNet = 0;
+  let routes = {}; // netId -> array of [L1,x1,y1,L2,x2,y2]
+  let lastEval = { ok: true, wire: 0, vias: 0, xtalk: 0, cost: 0, shorts: new Set(), connected: {} };
+
+  const key3 = (L, x, y) => L + "," + x + "," + y;
+
+  function evaluateAll() {
+    const chip = CHIPS[chipIdx];
+    const blocked = new Set(chip.blockages.map(c => key3(c[0], c[1], c[2])));
+    const owner = new Map();
+    const shorts = new Set();
+    const connected = {};
+    let totWire = 0, totVias = 0, wCost = 0;
+
+    for (const net of chip.nets) {
+      for (const p of net.pins) owner.set(key3(p[0], p[1], p[2]), net.id);
+    }
+
+    for (const net of chip.nets) {
+      const edges = routes[net.id] || [];
+      const adj = new Map();
+      const seenE = new Set();
+      let nw = 0, nwrong = 0, nv = 0;
+      for (const e of edges) {
+        const k1 = key3(e[0], e[1], e[2]), k2 = key3(e[3], e[4], e[5]);
+        for (const k of [k1, k2]) {
+          if (blocked.has(k)) shorts.add(k);
+          if (owner.has(k) && owner.get(k) !== net.id) shorts.add(k);
+          else owner.set(k, net.id);
+        }
+        const ek = k1 < k2 ? k1 + "|" + k2 : k2 + "|" + k1;
+        if (seenE.has(ek)) continue;
+        seenE.add(ek);
+        if (!adj.has(k1)) adj.set(k1, []);
+        if (!adj.has(k2)) adj.set(k2, []);
+        adj.get(k1).push(k2); adj.get(k2).push(k1);
+        if (e[0] !== e[3]) nv++;
+        else {
+          nw++;
+          if ((e[0] === 0 && e[2] !== e[5]) || (e[0] === 1 && e[1] !== e[4])) nwrong++;
+        }
+      }
+      // BFS check connectivity
+      const p0 = key3(net.pins[0][0], net.pins[0][1], net.pins[0][2]);
+      const vis = new Set([p0]);
+      const q = [p0];
+      while (q.length) {
+        const cur = q.shift();
+        for (const nb of (adj.get(cur) || [])) if (!vis.has(nb)) { vis.add(nb); q.push(nb); }
+      }
+      connected[net.id] = net.pins.every(p => vis.has(key3(p[0], p[1], p[2])));
+      totWire += nw; totVias += nv;
+      wCost += net.wt * (nw + 0.45 * nwrong + 4.5 * nv);
+    }
+
+    // Crosstalk count
+    let xtalk = 0;
+    for (const [k, nid] of owner.entries()) {
+      const [L, x, y] = k.split(",").map(Number);
+      for (const [nx, ny] of [[x + 1, y], [x, y + 1]]) {
+        const o2 = owner.get(key3(L, nx, ny));
+        if (o2 && o2 !== nid) xtalk++;
+      }
+    }
+
+    const allConn = chip.nets.every(n => connected[n.id]);
+    const ok = allConn && shorts.size === 0;
+    const cost = wCost + 1.2 * xtalk;
+    lastEval = { ok, allConn, wire: totWire, vias: totVias, xtalk, cost, shorts, connected };
+
+    document.getElementById("stWire").textContent = String(totWire);
+    document.getElementById("stVia").textContent = String(totVias);
+    document.getElementById("stXtalk").textContent = String(xtalk);
+    document.getElementById("stCost").textContent = cost.toFixed(1);
+    const badge = document.getElementById("lblDrc");
+    if (shorts.size > 0) {
+      badge.textContent = "DRC SHORT (" + shorts.size + ")!";
+      badge.style.color = "#fb7185";
+      badge.style.borderColor = "#fb7185";
+    } else if (allConn) {
+      badge.textContent = "DRC CLEAN (100% Connected!)";
+      badge.style.color = "#34d399";
+      badge.style.borderColor = "#34d399";
+    } else {
+      const nOk = chip.nets.filter(n => connected[n.id]).length;
+      badge.textContent = "Routed " + nOk + " / " + chip.nets.length + " Nets";
+      badge.style.color = "#fbbf24";
+      badge.style.borderColor = "#fbbf24";
+    }
+    renderNetButtons();
+  }
+
+  function autoRoute(xtalkAware) {
+    const chip = CHIPS[chipIdx];
+    const W = chip.W, H = chip.H;
+    const blocked = new Set(chip.blockages.map(c => key3(c[0], c[1], c[2])));
+    const pinOwner = new Map();
+    for (const net of chip.nets) for (const p of net.pins) pinOwner.set(key3(p[0], p[1], p[2]), net.id);
+
+    const occupied = new Map();
+    for (const k of blocked) occupied.set(k, "__BLK__");
+    for (const [k, v] of pinOwner.entries()) occupied.set(k, v);
+
+    routes = {};
+    const order = chip.nets.slice().sort((a, b) => b.wt - a.wt);
+    for (const net of order) {
+      const tree = new Set([key3(net.pins[0][0], net.pins[0][1], net.pins[0][2])]);
+      const edges = [];
+      for (let pi = 1; pi < net.pins.length; pi++) {
+        const tgt = net.pins[pi];
+        const tKey = key3(tgt[0], tgt[1], tgt[2]);
+        if (tree.has(tKey)) continue;
+        // Multi-source A* with crosstalk repulsion when xtalkAware=true
+        const dist = new Map(), par = new Map(), open = [];
+        for (const sk of tree) {
+          const [sL, sx, sy] = sk.split(",").map(Number);
+          dist.set(sk, 0);
+          open.push([Math.abs(sx - tgt[1]) + Math.abs(sy - tgt[2]) + 4.5 * Math.abs(sL - tgt[0]), 0, sk]);
+        }
+        let found = false;
+        while (open.length) {
+          let bi = 0;
+          for (let i = 1; i < open.length; i++) if (open[i][0] < open[bi][0]) bi = i;
+          const [, g, uKey] = open.splice(bi, 1)[0];
+          if (g > (dist.get(uKey) ?? 1e9) + 1e-9) continue;
+          if (uKey === tKey) { found = true; break; }
+          const [L, x, y] = uKey.split(",").map(Number);
+          const steps = [[0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1], [1, 0, 0], [-1, 0, 0]];
+          for (const [dL, dx, dy] of steps) {
+            const nL = L + dL, nx = x + dx, ny = y + dy;
+            if (nL < 0 || nL >= 3 || nx < 0 || nx >= W || ny < 0 || ny >= H) continue;
+            const vKey = key3(nL, nx, ny);
+            const occ = occupied.get(vKey);
+            if (vKey !== tKey && !tree.has(vKey) && occ && occ !== net.id) continue;
+            let sc = dL !== 0 ? 4.5 * net.wt : ((L === 0 && dy !== 0) || (L === 1 && dx !== 0) ? 1.45 * net.wt : 1.0 * net.wt);
+            if (xtalkAware && dL === 0) {
+              for (const [ax, ay] of [[nx + 1, ny], [nx - 1, ny], [nx, ny + 1], [nx, ny - 1]]) {
+                const ao = occupied.get(key3(nL, ax, ay));
+                if (ao && ao !== net.id && ao !== "__BLK__") sc += 1.35;
+              }
+            }
+            const ng = g + sc;
+            if (ng < (dist.get(vKey) ?? 1e9)) {
+              dist.set(vKey, ng);
+              par.set(vKey, uKey);
+              const h = (Math.abs(nx - tgt[1]) + Math.abs(ny - tgt[2]) + 4.5 * Math.abs(nL - tgt[0])) * net.wt;
+              open.push([ng + h, ng, vKey]);
+            }
+          }
+        }
+        if (found) {
+          let cur = tKey;
+          while (!tree.has(cur)) {
+            const prv = par.get(cur);
+            const [aL, ax, ay] = prv.split(",").map(Number);
+            const [bL, bx, by] = cur.split(",").map(Number);
+            edges.push([aL, ax, ay, bL, bx, by]);
+            tree.add(cur);
+            occupied.set(cur, net.id);
+            cur = prv;
+          }
+        }
+      }
+      routes[net.id] = edges;
+    }
+    evaluateAll();
+  }
+
+  function renderNetButtons() {
+    const chip = CHIPS[chipIdx];
+    const el = document.getElementById("netBtns");
+    el.innerHTML = "";
+    chip.nets.forEach((n, i) => {
+      const b = document.createElement("button");
+      const ok = lastEval.connected[n.id];
+      b.textContent = (ok ? "* " : "") + n.id + (n.wt > 1.5 ? " (x" + n.wt + ")" : "");
+      b.style.borderColor = NET_PAL[i % NET_PAL.length];
+      b.classList.toggle("active", i === activeNet);
+      b.onclick = () => { activeNet = i; renderNetButtons(); };
+      el.appendChild(b);
+    });
+  }
+
+  const chipBtns = document.getElementById("chipBtns");
+  function selectChip(i) {
+    chipIdx = i; activeNet = 0; routes = {};
+    Array.from(chipBtns.children).forEach((b, idx) => b.classList.toggle("active", idx === i));
+    autoRoute(true);
+  }
+  CHIPS.forEach((c, i) => {
+    const b = document.createElement("button");
+    b.textContent = c.id + ": " + c.name.split(" ")[0];
+    b.onclick = () => selectChip(i);
+    chipBtns.appendChild(b);
+  });
+
+  function setLayer(L) {
+    activeLayer = L;
+    document.querySelectorAll("#layerBtns [data-l]").forEach(b => b.classList.toggle("active", parseInt(b.dataset.l, 10) === L));
+  }
+  document.querySelectorAll("#layerBtns [data-l]").forEach(b => {
+    b.onclick = () => setLayer(parseInt(b.dataset.l, 10));
+  });
+  document.getElementById("btnErase").onclick = () => {
+    const nid = CHIPS[chipIdx].nets[activeNet].id;
+    routes[nid] = [];
+    evaluateAll();
+  };
+  document.getElementById("btnClear").onclick = () => { routes = {}; evaluateAll(); };
+  document.getElementById("btnAuto").onclick = () => autoRoute(false);
+  document.getElementById("btnRip").onclick = () => autoRoute(true);
+  document.getElementById("dockToggle").onclick = () => {
+    const d = document.getElementById("dock");
+    d.classList.toggle("collapsed");
+    document.getElementById("dockArrow").textContent = d.classList.contains("collapsed") ? "[ + ]" : "[ - ]";
+  };
+
+  // Manual trace drawing + keyboard layer-switch Via drop
+  const cv = document.getElementById("cv");
+  let drawing = false, lastCell = null; // [L, x, y]
+
+  function gridGeom(W, H) {
+    const chip = CHIPS[chipIdx];
+    const padX = 24, padT = 68, padB = 24;
+    const sz = Math.min((W - padX * 2) / chip.W, (H - padT - padB) / chip.H);
+    const ox = (W - sz * chip.W) * 0.5;
+    const oy = padT + (H - padT - padB - sz * chip.H) * 0.5;
+    return { sz, ox, oy };
+  }
+  function cellAt(e) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const g = gridGeom(cv.width, cv.height);
+    const x = Math.floor((e.clientX * dpr - g.ox) / g.sz);
+    const y = Math.floor((e.clientY * dpr - g.oy) / g.sz);
+    const chip = CHIPS[chipIdx];
+    if (x < 0 || x >= chip.W || y < 0 || y >= chip.H) return null;
+    return [activeLayer, x, y];
+  }
+  function appendStep(a, b) {
+    const nid = CHIPS[chipIdx].nets[activeNet].id;
+    if (!routes[nid]) routes[nid] = [];
+    // Walk Manhattan / Via unit steps from a to b
+    let [cL, cx, cy] = a;
+    const [tL, tx, ty] = b;
+    while (cL !== tL) {
+      const nL = cL + Math.sign(tL - cL);
+      routes[nid].push([cL, cx, cy, nL, cx, cy]);
+      cL = nL;
+    }
+    while (cx !== tx) {
+      const nx = cx + Math.sign(tx - cx);
+      routes[nid].push([cL, cx, cy, cL, nx, cy]);
+      cx = nx;
+    }
+    while (cy !== ty) {
+      const ny = cy + Math.sign(ty - cy);
+      routes[nid].push([cL, cx, cy, cL, cx, ny]);
+      cy = ny;
+    }
+    evaluateAll();
+  }
+
+  cv.addEventListener("pointerdown", e => {
+    const c = cellAt(e);
+    if (!c) return;
+    drawing = true; lastCell = c;
+    cv.setPointerCapture(e.pointerId);
+  });
+  cv.addEventListener("pointermove", e => {
+    if (!drawing || !lastCell) return;
+    const c = cellAt(e);
+    if (!c) return;
+    if (c[0] !== lastCell[0] || c[1] !== lastCell[1] || c[2] !== lastCell[2]) {
+      appendStep(lastCell, c);
+      lastCell = c;
+    }
+  });
+  window.addEventListener("pointerup", () => { drawing = false; lastCell = null; });
+  window.addEventListener("keydown", e => {
+    if (e.key === "1" || e.key === "2" || e.key === "3") {
+      const nl = parseInt(e.key, 10) - 1;
+      setLayer(nl);
+      if (drawing && lastCell && lastCell[0] !== nl) {
+        const nxt = [nl, lastCell[1], lastCell[2]];
+        appendStep(lastCell, nxt);
+        lastCell = nxt;
+      }
+    }
+  });
+
+  function render() {
+    requestAnimationFrame(render);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = Math.floor(window.innerWidth * dpr);
+    const H = Math.floor(window.innerHeight * dpr);
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    const ctx = cv.getContext("2d");
+    ctx.fillStyle = "#040812";
+    ctx.fillRect(0, 0, W, H);
+
+    const chip = CHIPS[chipIdx];
+    const g = gridGeom(W, H);
+    const sz = g.sz;
+
+    // Silicon wafer substrate
+    ctx.fillStyle = "#081122";
+    ctx.fillRect(g.ox, g.oy, chip.W * sz, chip.H * sz);
+
+    // Track grid
+    ctx.strokeStyle = "rgba(56,189,248,0.09)";
+    ctx.lineWidth = 1;
+    for (let x = 0; x <= chip.W; x++) {
+      ctx.beginPath(); ctx.moveTo(g.ox + x * sz, g.oy); ctx.lineTo(g.ox + x * sz, g.oy + chip.H * sz); ctx.stroke();
+    }
+    for (let y = 0; y <= chip.H; y++) {
+      ctx.beginPath(); ctx.moveTo(g.ox, g.oy + y * sz); ctx.lineTo(g.ox + chip.W * sz, g.oy + y * sz); ctx.stroke();
+    }
+
+    // Macro keep-out blockages
+    const blk2 = new Set();
+    for (const [L, x, y] of chip.blockages) {
+      const k = x + "," + y;
+      if (blk2.has(k)) continue;
+      blk2.add(k);
+      ctx.fillStyle = L === 2 ? "rgba(251,113,133,0.22)" : "rgba(71,85,105,0.42)";
+      ctx.fillRect(g.ox + x * sz + 1, g.oy + y * sz + 1, sz - 2, sz - 2);
+      ctx.strokeStyle = "rgba(148,163,184,0.35)";
+      ctx.strokeRect(g.ox + x * sz + 1, g.oy + y * sz + 1, sz - 2, sz - 2);
+    }
+
+    // Draw routed traces layer-by-layer (M1 -> M2 -> M3)
+    for (let L = 0; L < 3; L++) {
+      chip.nets.forEach((net, ni) => {
+        const edges = routes[net.id] || [];
+        const isAct = ni === activeNet;
+        ctx.strokeStyle = LAYER_COLS[L];
+        ctx.globalAlpha = L === activeLayer ? (isAct ? 1.0 : 0.85) : 0.45;
+        ctx.lineWidth = (L === 2 ? 0.30 : 0.24) * sz;
+        ctx.lineCap = "round";
+        for (const e of edges) {
+          if (e[0] === L && e[3] === L) {
+            const x1 = g.ox + (e[1] + 0.5) * sz, y1 = g.oy + (e[2] + 0.5) * sz;
+            const x2 = g.ox + (e[4] + 0.5) * sz, y2 = g.oy + (e[5] + 0.5) * sz;
+            ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+          }
+        }
+      });
+    }
+    ctx.globalAlpha = 1.0;
+
+    // Draw inter-layer copper Vias
+    for (const net of chip.nets) {
+      for (const e of (routes[net.id] || [])) {
+        if (e[0] !== e[3]) {
+          const x = g.ox + (e[1] + 0.5) * sz, y = g.oy + (e[2] + 0.5) * sz;
+          ctx.fillStyle = "#fff";
+          ctx.strokeStyle = "#fbbf24";
+          ctx.lineWidth = 2 * dpr;
+          ctx.beginPath(); ctx.arc(x, y, sz * 0.22, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        }
+      }
+    }
+
+    // Draw Pin Pads
+    chip.nets.forEach((net, ni) => {
+      const col = NET_PAL[ni % NET_PAL.length];
+      for (const [, px, py] of net.pins) {
+        const x = g.ox + (px + 0.5) * sz, y = g.oy + (py + 0.5) * sz;
+        ctx.fillStyle = col;
+        ctx.strokeStyle = ni === activeNet ? "#fff" : "#081122";
+        ctx.lineWidth = (ni === activeNet ? 2.5 : 1.5) * dpr;
+        ctx.beginPath(); ctx.arc(x, y, sz * 0.34, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = "#040812";
+        ctx.font = "bold " + Math.max(8, sz * 0.26) + "px ui-monospace, monospace";
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText(net.id.slice(0, 3), x, y);
+      }
+    });
+
+    // DRC Short-Circuit Sparks!
+    for (const sk of lastEval.shorts) {
+      const [, sx, sy] = sk.split(",").map(Number);
+      const x = g.ox + (sx + 0.5) * sz, y = g.oy + (sy + 0.5) * sz;
+      ctx.strokeStyle = "#fb7185";
+      ctx.lineWidth = 3 * dpr;
+      ctx.beginPath(); ctx.arc(x, y, sz * 0.45, 0, Math.PI * 2); ctx.stroke();
+    }
+  }
+
+  selectChip(0);
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>

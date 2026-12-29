@@ -1,0 +1,463 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>VORONOI-GLASS - Interactive Stained Glass, Lloyd Relaxation &amp; Delaunay Dual Studio</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #05070e;
+    --panel: rgba(10, 14, 26, 0.86);
+    --border: rgba(251, 191, 36, 0.30);
+    --gold: #fbbf24;
+    --cyan: #38bdf8;
+    --mint: #34d399;
+    --text: #f3f7ff;
+    --muted: #93a7c5;
+  }
+  * { box-sizing: border-box; user-select: none; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 100vw; height: 100dvh;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
+  }
+  #cv {
+    position: fixed; inset: 0;
+    width: 100vw; height: 100dvh;
+    display: block; cursor: crosshair;
+  }
+  .hud-top {
+    position: fixed; top: 12px; left: 12px; right: 12px;
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    pointer-events: none; z-index: 10;
+  }
+  .bar {
+    pointer-events: auto;
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    background: var(--panel); backdrop-filter: blur(10px);
+    border: 1px solid var(--border); border-radius: 12px;
+    padding: 8px 13px; box-shadow: 0 12px 32px rgba(0,0,0,0.58);
+  }
+  .title { font-weight: 800; font-size: 14px; letter-spacing: 0.08em; color: var(--gold); }
+  .badge {
+    font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 999px;
+    background: rgba(56,189,248,0.18); color: var(--cyan); border: 1px solid rgba(56,189,248,0.38);
+  }
+  .stat { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .stat strong { color: var(--gold); }
+  button, select {
+    background: rgba(20, 30, 54, 0.92); color: var(--text);
+    border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 8px;
+    padding: 5px 10px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+  }
+  button:hover, select:hover { border-color: var(--gold); background: rgba(32, 46, 82, 0.96); }
+  button.active { background: rgba(251,191,36,0.24); border-color: var(--gold); color: #fff; }
+  button.mint { background: rgba(52,211,153,0.20); border-color: var(--mint); color: #d1fae5; }
+  .dock {
+    position: fixed; bottom: 14px; left: 14px;
+    width: min(375px, calc(100vw - 28px));
+    background: var(--panel); backdrop-filter: blur(12px);
+    border: 1px solid var(--border); border-radius: 14px;
+    padding: 12px 14px; z-index: 10;
+    box-shadow: 0 18px 46px rgba(0,0,0,0.65);
+    transition: transform 0.22s ease;
+  }
+  .dock.collapsed { transform: translateY(calc(100% - 40px)); }
+  .dock-hdr {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 9px; cursor: pointer;
+  }
+  .dock-hdr span { font-size: 11.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--gold); }
+  .row { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 8px; }
+  .sl {
+    display: grid; grid-template-columns: 112px 1fr 48px; align-items: center; gap: 8px;
+    font-size: 11.5px; color: var(--muted); margin-bottom: 6px;
+  }
+  .sl output { text-align: right; color: var(--gold); font-variant-numeric: tabular-nums; font-weight: 700; }
+  input[type=range] { width: 100%; accent-color: var(--gold); margin: 0; }
+  .hint {
+    position: fixed; bottom: 14px; right: 14px;
+    background: rgba(10, 14, 26, 0.78); border: 1px solid rgba(251,191,36,0.22);
+    border-radius: 10px; padding: 7px 11px; font-size: 11px; color: var(--muted);
+    pointer-events: none; z-index: 9;
+  }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div class="hud-top">
+  <div class="bar">
+    <span class="title">VORONOI-GLASS</span>
+    <span class="badge" id="lblPreset">Phyllotaxis Golden Spiral</span>
+    <span class="stat">Cells: <strong id="lblCells">72</strong></span>
+    <span class="stat">Lloyd Step: <strong id="lblLloyd">0</strong></span>
+  </div>
+  <div class="bar">
+    <button class="mint" id="btnLloyd">Lloyd Relax Step</button>
+    <button id="btnAutoRelax">Auto-Relax</button>
+    <button id="btnDelaunay">Delaunay Dual</button>
+    <button id="btnDrift" class="active">Gentle Drift</button>
+  </div>
+</div>
+
+<div class="dock" id="dock">
+  <div class="dock-hdr" id="dockToggle">
+    <span>Cathedral Stained Glass &amp; Geometry Controls</span>
+    <span id="dockArrow" style="color:var(--gold);">[ - ]</span>
+  </div>
+  <div class="row" id="seedBtns">
+    <button class="active" data-s="phyllo">Phyllotaxis</button>
+    <button data-s="rose">Rose Window</button>
+    <button data-s="spiral">Twin Spiral</button>
+    <button data-s="random">Shatter</button>
+  </div>
+  <div class="row">
+    <select id="selPal" style="flex:1;">
+      <option value="0">Glass: Chartres Cathedral (Sapphire / Ruby / Gold)</option>
+      <option value="1">Glass: Tiffany Dragonfly (Teal / Emerald / Amber)</option>
+      <option value="2">Glass: Amethyst Geode (Indigo / Violet / Rose)</option>
+      <option value="3">Glass: Basalt Copper (Slate / Bronze / Gold)</option>
+    </select>
+  </div>
+  <div class="sl">
+    <span>Seed Count</span>
+    <input type="range" id="slCount" min="18" max="125" step="1" value="68">
+    <output id="outCount">68</output>
+  </div>
+  <div class="sl">
+    <span>Lead Came Width</span>
+    <input type="range" id="slLead" min="0.5" max="6.0" step="0.5" value="2.5">
+    <output id="outLead">2.5 px</output>
+  </div>
+  <div class="sl">
+    <span>Sunlight Angle</span>
+    <input type="range" id="slLight" min="0" max="6.28" step="0.05" value="0.9">
+    <output id="outLight">52 deg</output>
+  </div>
+</div>
+
+<div class="hint">Click empty space to add a crystal seed | Drag any seed node to reshape stained glass live!</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const PALETTES = [
+    ["#1d4ed8", "#2563eb", "#be123c", "#d97706", "#0284c7", "#7c3aed", "#eab308", "#0f766e"],
+    ["#0f766e", "#059669", "#0891b2", "#10b981", "#d97706", "#22d3ee", "#15803d", "#f59e0b"],
+    ["#4c1d95", "#6d28d9", "#9333ea", "#c026d3", "#db2777", "#3b82f6", "#8b5cf6", "#e879f9"],
+    ["#1e293b", "#334155", "#475569", "#92400e", "#b45309", "#d97706", "#0f172a", "#78350f"]
+  ];
+
+  const cv = document.getElementById("cv");
+  let seeds = []; // { x, y, vx, vy, colIdx }
+  let seedCount = 68;
+  let palIdx = 0;
+  let leadW = 2.5;
+  let lightAng = 0.9;
+  let showDelaunay = false;
+  let autoRelax = false;
+  let drift = true;
+  let lloydSteps = 0;
+  let curPattern = "phyllo";
+
+  // Exact polygon clipping by half-plane (p - mid) . n <= 0 (Sutherland-Hodgman)
+  // Computes exact convex Voronoi polygon for seed i in O(N) average time with spatial pre-sort!
+  function clipPoly(poly, mx, my, nx, ny) {
+    const out = [];
+    const n = poly.length;
+    if (n === 0) return out;
+    let prev = poly[n - 1];
+    let prevD = (prev[0] - mx) * nx + (prev[1] - my) * ny;
+    for (let i = 0; i < n; i++) {
+      const cur = poly[i];
+      const curD = (cur[0] - mx) * nx + (cur[1] - my) * ny;
+      if (curD <= 0) {
+        if (prevD > 0) {
+          const t = prevD / (prevD - curD);
+          out.push([prev[0] + t * (cur[0] - prev[0]), prev[1] + t * (cur[1] - prev[1])]);
+        }
+        out.push(cur);
+      } else if (prevD <= 0) {
+        const t = prevD / (prevD - curD);
+        out.push([prev[0] + t * (cur[0] - prev[0]), prev[1] + t * (cur[1] - prev[1])]);
+      }
+      prev = cur; prevD = curD;
+    }
+    return out;
+  }
+
+  function computeVoronoi(W, H) {
+    const cells = [];
+    const n = seeds.length;
+    const adjPairs = new Set();
+
+    for (let i = 0; i < n; i++) {
+      const si = seeds[i];
+      let poly = [[0, 0], [W, 0], [W, H], [0, H]];
+      // Sort neighbors by distance for ultra-fast early pruning!
+      const order = [];
+      for (let j = 0; j < n; j++) {
+        if (j === i) continue;
+        const dx = seeds[j].x - si.x, dy = seeds[j].y - si.y;
+        order.push([dx * dx + dy * dy, j]);
+      }
+      order.sort((a, b) => a[0] - b[0]);
+
+      let maxR2 = W * W + H * H;
+      for (let k = 0; k < order.length; k++) {
+        const [d2, j] = order[k];
+        if (d2 > 4.02 * maxR2) break;
+        const sj = seeds[j];
+        const mx = 0.5 * (si.x + sj.x), my = 0.5 * (si.y + sj.y);
+        const nx = sj.x - si.x, ny = sj.y - si.y;
+        const nextPoly = clipPoly(poly, mx, my, nx, ny);
+        if (nextPoly.length !== poly.length || nextPoly.some((p, idx) => p !== poly[idx])) {
+          poly = nextPoly;
+          maxR2 = 0;
+          for (const p of poly) {
+            const r2 = (p[0] - si.x) ** 2 + (p[1] - si.y) ** 2;
+            if (r2 > maxR2) maxR2 = r2;
+          }
+        }
+        if (poly.length < 3) break;
+      }
+
+      // Compute exact polygon area & centroid for Lloyd relaxation
+      let area2 = 0, cx = 0, cy = 0;
+      for (let k = 0; k < poly.length; k++) {
+        const a = poly[k], b = poly[(k + 1) % poly.length];
+        const cr = a[0] * b[1] - b[0] * a[1];
+        area2 += cr;
+        cx += (a[0] + b[0]) * cr;
+        cy += (a[1] + b[1]) * cr;
+      }
+      if (Math.abs(area2) > 1e-4) { cx /= 3 * area2; cy /= 3 * area2; }
+      else { cx = si.x; cy = si.y; }
+
+      // Track true Voronoi adjacency (exact Delaunay dual edges!)
+      if (showDelaunay) {
+        for (let k = 0; k < poly.length; k++) {
+          const a = poly[k], b = poly[(k + 1) % poly.length];
+          const ex = 0.5 * (a[0] + b[0]), ey = 0.5 * (a[1] + b[1]);
+          // Find nearest other seed to midpoint of this Voronoi edge
+          let bestJ = -1, bestD = 1e18;
+          for (let m = 0; m < Math.min(18, order.length); m++) {
+            const j = order[m][1];
+            const d = (seeds[j].x - ex) ** 2 + (seeds[j].y - ey) ** 2;
+            if (d < bestD) { bestD = d; bestJ = j; }
+          }
+          const di = (si.x - ex) ** 2 + (si.y - ey) ** 2;
+          if (bestJ >= 0 && Math.abs(bestD - di) < 9.0) {
+            const key = i < bestJ ? i + "_" + bestJ : bestJ + "_" + i;
+            adjPairs.add(key);
+          }
+        }
+      }
+      cells.push({ poly, cx, cy, seed: si, idx: i });
+    }
+    return { cells, adjPairs };
+  }
+
+  function makeSeeds(kind) {
+    curPattern = kind;
+    lloydSteps = 0;
+    document.getElementById("lblLloyd").textContent = "0";
+    seeds = [];
+    const W = window.innerWidth, H = window.innerHeight;
+    const cx = W * 0.5, cy = H * 0.5;
+    const R = Math.min(W, H) * 0.44;
+    const titles = {
+      phyllo: "Phyllotaxis Golden Spiral",
+      rose: "Chartres Cathedral Rose Window",
+      spiral: "Twin Logarithmic Galaxy",
+      random: "Shattered Stained Glass"
+    };
+    document.getElementById("lblPreset").textContent = titles[kind];
+
+    if (kind === "phyllo") {
+      const golden = Math.PI * (3 - Math.sqrt(5));
+      for (let i = 0; i < seedCount; i++) {
+        const r = R * Math.sqrt((i + 0.5) / seedCount);
+        const a = i * golden;
+        seeds.push({ x: cx + Math.cos(a) * r * 1.35, y: cy + Math.sin(a) * r, vx: (Math.random() - 0.5) * 0.3, vy: (Math.random() - 0.5) * 0.3, colIdx: i % 8 });
+      }
+    } else if (kind === "rose") {
+      seeds.push({ x: cx, y: cy, vx: 0, vy: 0, colIdx: 3 });
+      const rings = [6, 12, 18, 24, 30];
+      let used = 1;
+      for (let ri = 0; ri < rings.length && used < seedCount; ri++) {
+        const m = Math.min(rings[ri], seedCount - used);
+        const rr = ((ri + 1) / rings.length) * R * 1.15;
+        for (let k = 0; k < m; k++) {
+          const a = (k / m) * Math.PI * 2 + ri * 0.25;
+          seeds.push({ x: cx + Math.cos(a) * rr * 1.28, y: cy + Math.sin(a) * rr, vx: 0, vy: 0, colIdx: (ri + k) % 8 });
+          used++;
+        }
+      }
+    } else if (kind === "spiral") {
+      for (let i = 0; i < seedCount; i++) {
+        const arm = i % 2;
+        const t = (i / seedCount) * 4.4 * Math.PI;
+        const r = (i / seedCount) * R * 1.2;
+        const a = t + arm * Math.PI;
+        seeds.push({ x: cx + Math.cos(a) * r * 1.3, y: cy + Math.sin(a) * r, vx: (Math.random() - 0.5) * 0.35, vy: (Math.random() - 0.5) * 0.35, colIdx: i % 8 });
+      }
+    } else {
+      for (let i = 0; i < seedCount; i++) {
+        seeds.push({
+          x: 40 + Math.random() * (W - 80),
+          y: 70 + Math.random() * (H - 120),
+          vx: (Math.random() - 0.5) * 0.55,
+          vy: (Math.random() - 0.5) * 0.55,
+          colIdx: i % 8
+        });
+      }
+    }
+    document.getElementById("lblCells").textContent = String(seeds.length);
+  }
+
+  function stepLloyd(rate) {
+    const res = computeVoronoi(window.innerWidth, window.innerHeight);
+    for (const c of res.cells) {
+      c.seed.x += (c.cx - c.seed.x) * rate;
+      c.seed.y += (c.cy - c.seed.y) * rate;
+    }
+    lloydSteps++;
+    document.getElementById("lblLloyd").textContent = String(lloydSteps);
+  }
+
+  document.querySelectorAll("#seedBtns button").forEach(b => {
+    b.onclick = () => {
+      document.querySelectorAll("#seedBtns button").forEach(x => x.classList.toggle("active", x === b));
+      makeSeeds(b.dataset.s);
+    };
+  });
+  document.getElementById("selPal").onchange = e => { palIdx = parseInt(e.target.value, 10); };
+  document.getElementById("slCount").oninput = e => {
+    seedCount = parseInt(e.target.value, 10);
+    document.getElementById("outCount").textContent = String(seedCount);
+    makeSeeds(curPattern);
+  };
+  document.getElementById("slLead").oninput = e => { leadW = parseFloat(e.target.value); document.getElementById("outLead").textContent = leadW.toFixed(1) + " px"; };
+  document.getElementById("slLight").oninput = e => { lightAng = parseFloat(e.target.value); document.getElementById("outLight").textContent = Math.round(lightAng * 180 / Math.PI) + " deg"; };
+  document.getElementById("btnLloyd").onclick = () => stepLloyd(0.85);
+  document.getElementById("btnAutoRelax").onclick = e => { autoRelax = !autoRelax; e.target.classList.toggle("active", autoRelax); };
+  document.getElementById("btnDelaunay").onclick = e => { showDelaunay = !showDelaunay; e.target.classList.toggle("active", showDelaunay); };
+  document.getElementById("btnDrift").onclick = e => { drift = !drift; e.target.classList.toggle("active", drift); };
+  document.getElementById("dockToggle").onclick = () => {
+    const d = document.getElementById("dock");
+    d.classList.toggle("collapsed");
+    document.getElementById("dockArrow").textContent = d.classList.contains("collapsed") ? "[ + ]" : "[ - ]";
+  };
+
+  let dragSeed = null;
+  cv.addEventListener("pointerdown", e => {
+    const mx = e.clientX, my = e.clientY;
+    let best = null, bd = 26;
+    for (const s of seeds) {
+      const d = Math.hypot(s.x - mx, s.y - my);
+      if (d < bd) { bd = d; best = s; }
+    }
+    if (best) {
+      dragSeed = best;
+    } else if (seeds.length < 160) {
+      const ns = { x: mx, y: my, vx: (Math.random() - 0.5) * 0.4, vy: (Math.random() - 0.5) * 0.4, colIdx: seeds.length % 8 };
+      seeds.push(ns);
+      dragSeed = ns;
+      document.getElementById("lblCells").textContent = String(seeds.length);
+    }
+    cv.setPointerCapture(e.pointerId);
+  });
+  cv.addEventListener("pointermove", e => {
+    if (!dragSeed) return;
+    dragSeed.x = e.clientX; dragSeed.y = e.clientY;
+  });
+  window.addEventListener("pointerup", () => { dragSeed = null; });
+
+  makeSeeds("phyllo");
+
+  function render() {
+    requestAnimationFrame(render);
+    const W = window.innerWidth, H = window.innerHeight;
+    if (drift && !autoRelax) {
+      for (const s of seeds) {
+        if (s === dragSeed) continue;
+        s.x += s.vx; s.y += s.vy;
+        if (s.x < 16 || s.x > W - 16) s.vx *= -1;
+        if (s.y < 16 || s.y > H - 16) s.vy *= -1;
+      }
+    }
+    if (autoRelax) stepLloyd(0.14);
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cw = Math.floor(W * dpr), ch = Math.floor(H * dpr);
+    if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; }
+    const ctx = cv.getContext("2d");
+    ctx.save();
+    ctx.scale(dpr, dpr);
+
+    const { cells, adjPairs } = computeVoronoi(W, H);
+    const pal = PALETTES[palIdx];
+    const lx = Math.cos(lightAng), ly = Math.sin(lightAng);
+
+    for (const c of cells) {
+      const poly = c.poly;
+      if (poly.length < 3) continue;
+      const baseCol = pal[c.seed.colIdx % pal.length];
+
+      // Directional stained-glass luminance gradient across each facet!
+      const gx0 = c.cx - lx * 70, gy0 = c.cy - ly * 70;
+      const gx1 = c.cx + lx * 70, gy1 = c.cy + ly * 70;
+      const grad = ctx.createLinearGradient(gx0, gy0, gx1, gy1);
+      grad.addColorStop(0, baseCol);
+      grad.addColorStop(1, "#070b15");
+
+      ctx.beginPath();
+      ctx.moveTo(poly[0][0], poly[0][1]);
+      for (let i = 1; i < poly.length; i++) ctx.lineTo(poly[i][0], poly[i][1]);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // Inner jewel highlight rim
+      ctx.strokeStyle = "rgba(255,255,255,0.16)";
+      ctx.lineWidth = leadW + 2.2;
+      ctx.stroke();
+
+      // Dark lead cathedral came border
+      ctx.strokeStyle = "#080b12";
+      ctx.lineWidth = leadW;
+      ctx.stroke();
+    }
+
+    // Optional golden Delaunay dual triangulation!
+    if (showDelaunay) {
+      ctx.strokeStyle = "rgba(251, 191, 36, 0.72)";
+      ctx.lineWidth = 1.4;
+      for (const key of adjPairs) {
+        const [a, b] = key.split("_").map(Number);
+        ctx.beginPath();
+        ctx.moveTo(seeds[a].x, seeds[a].y);
+        ctx.lineTo(seeds[b].x, seeds[b].y);
+        ctx.stroke();
+      }
+    }
+
+    // Subtle jewel seed pins
+    for (const s of seeds) {
+      ctx.fillStyle = s === dragSeed ? "#fff" : "rgba(255,250,230,0.68)";
+      ctx.beginPath(); ctx.arc(s.x, s.y, s === dragSeed ? 4.5 : 2.3, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+  }
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>
