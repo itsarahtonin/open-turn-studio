@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Victorian 3-Pendulum Harmonograph - Just Intonation Silk Ribbon Studio</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100vw; height: 100dvh; overflow: hidden; background: #090b10; color: #f2ece0; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; user-select: none; }
+  #cv { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; }
+  .hud { position: fixed; top: 14px; left: 16px; pointer-events: none; z-index: 10; }
+  .title { font-size: 16px; font-weight: 700; letter-spacing: 0.09em; color: #f6d58e; text-transform: uppercase; text-shadow: 0 2px 12px rgba(0,0,0,0.9); }
+  .sub { font-size: 11px; color: #9aa5b6; margin-top: 2px; }
+  .tel { position: fixed; top: 14px; right: 16px; background: rgba(10,12,18,0.82); backdrop-filter: blur(10px); border: 1px solid rgba(246,213,142,0.26); border-radius: 10px; padding: 10px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.55; z-index: 10; min-width: 232px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .k { color: #8c9bb0; }
+  .v { color: #f6d58e; font-weight: 700; }
+  .dock { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(10,12,18,0.86); backdrop-filter: blur(12px); border: 1px solid rgba(246,213,142,0.28); border-radius: 14px; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 11px; z-index: 10; max-width: 96vw; }
+  .grp { display: flex; align-items: center; gap: 6px; }
+  .lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #9aa5b6; font-weight: 600; }
+  input[type=range] { accent-color: #eab308; width: 88px; cursor: pointer; }
+  .btn { background: rgba(255,255,255,0.06); border: 1px solid rgba(246,213,142,0.24); color: #e2e8f0; border-radius: 7px; padding: 5px 10px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+  .btn:hover { background: rgba(234,179,8,0.2); }
+  .btn.active { background: rgba(234,179,8,0.28); border-color: #eab308; color: #fef08a; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="hud">
+  <div class="title">Victorian 3-Pendulum Harmonograph</div>
+  <div class="sub">1871 Tisley Coupled Damped Pendulums, Just Intonation Frequency Ratios &amp; Moire Silk Ribbons</div>
+</div>
+<div class="tel">
+  <div class="row"><span class="k">INTERVAL RATIO</span><span class="v" id="tInt">3 : 2 (Perfect 5th)</span></div>
+  <div class="row"><span class="k">ROTARY TABLE</span><span class="v" id="tRot">f3 = 3.005 Hz</span></div>
+  <div class="row"><span class="k">DETUNE DRIFT</span><span class="v" id="tDet">+0.008 Hz</span></div>
+  <div class="row"><span class="k">DAMPING TAU</span><span class="v" id="tDamp">0.0045 /s</span></div>
+</div>
+<div class="dock">
+  <div class="grp">
+    <button class="btn active" data-int="fifth">3:2 Fifth</button>
+    <button class="btn" data-int="fourth">4:3 Fourth</button>
+    <button class="btn" data-int="third">5:4 Maj 3rd</button>
+    <button class="btn" data-int="octave">2:1 Octave</button>
+    <button class="btn" data-int="golden">Golden Phi</button>
+  </div>
+  <div class="grp">
+    <span class="lbl">Detune</span>
+    <input id="sDet" type="range" min="0.001" max="0.032" step="0.001" value="0.008">
+  </div>
+  <div class="grp">
+    <span class="lbl">Phase</span>
+    <input id="sPh" type="range" min="0" max="6.28" step="0.04" value="1.57">
+  </div>
+  <div class="grp">
+    <span class="lbl">Damp</span>
+    <input id="sDamp" type="range" min="0.0015" max="0.012" step="0.0005" value="0.0045">
+  </div>
+  <div class="grp">
+    <button class="btn active" data-style="gold">Midnight Gold</button>
+    <button class="btn" data-style="cyan">Aether Cyan</button>
+    <button class="btn" data-style="ink">Parchment Ink</button>
+  </div>
+  <div class="grp">
+    <button class="btn" id="bRedraw">Re-Trace</button>
+    <button class="btn" id="bAudio">Just Chord: Off</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(2, window.devicePixelRatio || 1);
+  const traceCv = document.createElement('canvas');
+  const tctx = traceCv.getContext('2d');
+
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    traceCv.width = cv.width; traceCv.height = cv.height;
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    tctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    resetTrace();
+  }
+
+  const PRESETS = {
+    fifth:  { f1: 2.0, f2: 3.0, f3: 3.0, label: '3 : 2 (Perfect 5th)', ratio: 1.5 },
+    fourth: { f1: 3.0, f2: 4.0, f3: 2.0, label: '4 : 3 (Perfect 4th)', ratio: 4/3 },
+    third:  { f1: 4.0, f2: 5.0, f3: 2.0, label: '5 : 4 (Major 3rd)', ratio: 1.25 },
+    octave: { f1: 1.0, f2: 2.0, f3: 3.0, label: '2 : 1 (Octave + 5th)', ratio: 2.0 },
+    golden: { f1: 2.0, f2: 3.236, f3: 1.618, label: 'Phi : 1 (Golden Spiral)', ratio: 1.618 }
+  };
+
+  const state = {
+    preset: 'fifth',
+    detune: 0.008,
+    phase: 1.57,
+    damp: 0.0045,
+    style: 'gold',
+    audio: false,
+    simT: 0,
+    lastPt: null
+  };
+
+  // Web Audio pure Just Intonation harmonic chord!
+  let ac = null, o1 = null, o2 = null, o3 = null, gNode = null;
+  function initAudio() {
+    if (ac) return;
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    o1 = ac.createOscillator(); o2 = ac.createOscillator(); o3 = ac.createOscillator();
+    o1.type = 'sine'; o2.type = 'sine'; o3.type = 'triangle';
+    gNode = ac.createGain(); gNode.gain.value = 0;
+    o1.connect(gNode); o2.connect(gNode); o3.connect(gNode); gNode.connect(ac.destination);
+    o1.start(); o2.start(); o3.start();
+  }
+  function updateAudio() {
+    if (!state.audio || !ac) return;
+    const p = PRESETS[state.preset];
+    const t = ac.currentTime;
+    const base = 220;
+    o1.frequency.setTargetAtTime(base, t, 0.06);
+    o2.frequency.setTargetAtTime(base * p.ratio + state.detune * 40, t, 0.06);
+    o3.frequency.setTargetAtTime(base * 0.5, t, 0.06);
+    gNode.gain.setTargetAtTime(0.045, t, 0.08);
+  }
+
+  function evalHarmonograph(t) {
+    const p = PRESETS[state.preset];
+    const R = Math.min(W, H) * 0.37;
+    const d1 = Math.exp(-state.damp * t);
+    const d2 = Math.exp(-state.damp * 1.08 * t);
+    const d3 = Math.exp(-state.damp * 0.85 * t);
+    const f1 = p.f1;
+    const f2 = p.f2 + state.detune;
+    const f3 = p.f3 - state.detune * 0.65;
+    // Lateral X/Y pendulums + Rotary table pendulum
+    const x1 = Math.sin(f1 * t + state.phase) * d1;
+    const y1 = Math.sin(f2 * t) * d2;
+    const rx = Math.cos(f3 * t + 0.5) * d3 * 0.45;
+    const ry = Math.sin(f3 * t + 0.5) * d3 * 0.45;
+    return [W * 0.5 + (x1 * 0.68 + rx) * R, H * 0.49 + (y1 * 0.68 + ry) * R];
+  }
+
+  function resetTrace() {
+    state.simT = 0;
+    state.lastPt = evalHarmonograph(0);
+    if (state.style === 'ink') {
+      tctx.fillStyle = '#f4ebd9';
+    } else if (state.style === 'cyan') {
+      tctx.fillStyle = '#061121';
+    } else {
+      tctx.fillStyle = '#090b10';
+    }
+    tctx.fillRect(0, 0, W, H);
+    // Subtle engraved circle frame on drawing plate
+    tctx.strokeStyle = state.style === 'ink' ? 'rgba(92,72,46,0.18)' : 'rgba(246,213,142,0.14)';
+    tctx.lineWidth = 1.2;
+    tctx.beginPath();
+    tctx.arc(W * 0.5, H * 0.49, Math.min(W, H) * 0.43, 0, Math.PI * 2);
+    tctx.stroke();
+
+    const p = PRESETS[state.preset];
+    document.getElementById('tInt').textContent = p.label;
+    document.getElementById('tRot').textContent = `f3 = ${(p.f3 - state.detune * 0.65).toFixed(3)} Hz`;
+    document.getElementById('tDet').textContent = `+${state.detune.toFixed(3)} Hz`;
+    document.getElementById('tDamp').textContent = `${state.damp.toFixed(4)} /s`;
+    updateAudio();
+  }
+
+  // Controls
+  document.querySelectorAll('[data-int]').forEach(b => b.addEventListener('click', () => {
+    state.preset = b.dataset.int;
+    document.querySelectorAll('[data-int]').forEach(x => x.classList.toggle('active', x === b));
+    resetTrace();
+  }));
+  document.querySelectorAll('[data-style]').forEach(b => b.addEventListener('click', () => {
+    state.style = b.dataset.style;
+    document.querySelectorAll('[data-style]').forEach(x => x.classList.toggle('active', x === b));
+    resetTrace();
+  }));
+  document.getElementById('sDet').addEventListener('input', e => { state.detune = parseFloat(e.target.value); resetTrace(); });
+  document.getElementById('sPh').addEventListener('input', e => { state.phase = parseFloat(e.target.value); resetTrace(); });
+  document.getElementById('sDamp').addEventListener('input', e => { state.damp = parseFloat(e.target.value); resetTrace(); });
+  document.getElementById('bRedraw').addEventListener('click', resetTrace);
+  document.getElementById('bAudio').addEventListener('click', function() {
+    state.audio = !state.audio;
+    if (state.audio) { initAudio(); if (ac.state === 'suspended') ac.resume(); updateAudio(); }
+    else if (gNode) gNode.gain.setTargetAtTime(0, ac.currentTime, 0.06);
+    this.textContent = state.audio ? 'Just Chord: On' : 'Just Chord: Off';
+    this.classList.toggle('active', state.audio);
+  });
+
+  window.addEventListener('resize', resize);
+  resize();
+
+  function frame() {
+    const dt = 0.012;
+    const stepsPerFrame = 55;
+    if (state.simT < 420) {
+      tctx.lineWidth = 0.95;
+      tctx.lineCap = 'round';
+      for (let k = 0; k < stepsPerFrame; k++) {
+        state.simT += dt;
+        const pt = evalHarmonograph(state.simT);
+        const prog = Math.min(1, state.simT / 380);
+        if (state.style === 'gold') {
+          const r = Math.round(252 - prog * 95);
+          const g = Math.round(218 - prog * 42);
+          const b = Math.round(125 + prog * 125);
+          tctx.strokeStyle = `rgba(${r},${g},${b},${(0.46 - prog * 0.22).toFixed(2)})`;
+        } else if (state.style === 'cyan') {
+          const r = Math.round(56 + prog * 165);
+          const g = Math.round(218 - prog * 80);
+          const b = Math.round(255 - prog * 25);
+          tctx.strokeStyle = `rgba(${r},${g},${b},${(0.46 - prog * 0.22).toFixed(2)})`;
+        } else {
+          tctx.strokeStyle = `rgba(38,26,18,${(0.38 - prog * 0.18).toFixed(2)})`;
+        }
+        tctx.beginPath();
+        tctx.moveTo(state.lastPt[0], state.lastPt[1]);
+        tctx.lineTo(pt[0], pt[1]);
+        tctx.stroke();
+        state.lastPt = pt;
+      }
+    }
+
+    // Blit accumulated silk-ribbon drawing + live Victorian brass stylus arm overlay!
+    ctx.drawImage(traceCv, 0, 0, W, H);
+
+    if (state.lastPt) {
+      const [px, py] = state.lastPt;
+      const piv1 = [W * 0.14, H * 0.49];
+      const piv2 = [W * 0.50, H * 0.08];
+      ctx.strokeStyle = state.style === 'ink' ? 'rgba(138,94,36,0.45)' : 'rgba(234,179,8,0.34)';
+      ctx.lineWidth = 2.0;
+      ctx.beginPath(); ctx.moveTo(piv1[0], piv1[1]); ctx.lineTo(px, py); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(piv2[0], piv2[1]); ctx.lineTo(px, py); ctx.stroke();
+      // Glowing brass pen nib
+      ctx.beginPath(); ctx.arc(px, py, 4.2, 0, Math.PI * 2);
+      ctx.fillStyle = state.style === 'ink' ? '#9a3412' : '#fef08a';
+      ctx.fill();
+    }
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

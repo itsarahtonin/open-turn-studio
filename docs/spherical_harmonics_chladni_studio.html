@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Spherical Harmonics 3D - Resonant Y_l^m Eigenmodes &amp; Nodal Contours Lab</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100vw; height: 100dvh; overflow: hidden; background: #060913; color: #eef2f8; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; user-select: none; }
+  #cv { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; cursor: grab; }
+  #cv:active { cursor: grabbing; }
+  .hud { position: fixed; top: 14px; left: 16px; pointer-events: none; z-index: 10; }
+  .title { font-size: 16px; font-weight: 700; letter-spacing: 0.09em; color: #fde68a; text-transform: uppercase; text-shadow: 0 2px 12px rgba(0,0,0,0.9); }
+  .sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+  .tel { position: fixed; top: 14px; right: 16px; background: rgba(7,12,24,0.82); backdrop-filter: blur(10px); border: 1px solid rgba(253,230,138,0.26); border-radius: 10px; padding: 10px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.55; z-index: 10; min-width: 244px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .k { color: #8c9eb5; }
+  .v { color: #fde68a; font-weight: 700; }
+  .dock { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(7,12,24,0.86); backdrop-filter: blur(12px); border: 1px solid rgba(253,230,138,0.28); border-radius: 14px; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 11px; z-index: 10; max-width: 96vw; }
+  .grp { display: flex; align-items: center; gap: 6px; }
+  .lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; font-weight: 600; }
+  input[type=range] { accent-color: #fbbf24; width: 88px; cursor: pointer; }
+  .btn { background: rgba(255,255,255,0.06); border: 1px solid rgba(253,230,138,0.24); color: #e2e8f0; border-radius: 7px; padding: 5px 10px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+  .btn:hover { background: rgba(251,191,36,0.2); }
+  .btn.active { background: rgba(251,191,36,0.28); border-color: #fbbf24; color: #fef3c7; }
+  .hint { position: fixed; right: 16px; bottom: 84px; font-size: 10px; color: #8c9eb5; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="hud">
+  <div class="title">3D Spherical Harmonics Y(l, m) Resonator</div>
+  <div class="sub">Quantum Angular Eigenstates, Helioseismology Oscillations &amp; Glowing Nodal Chladni Contours</div>
+</div>
+<div class="tel">
+  <div class="row"><span class="k">EIGENMODE</span><span class="v" id="tMode">Y(l=5, m=3)</span></div>
+  <div class="row"><span class="k">EIGENVALUE l(l+1)</span><span class="v" id="tEig">30</span></div>
+  <div class="row"><span class="k">NODAL RINGS</span><span class="v" id="tNod">2 lat | 3 lon</span></div>
+  <div class="row"><span class="k">ORBITAL CLASS</span><span class="v" id="tOrb">h-orbital (5)</span></div>
+</div>
+<div class="hint">Drag to orbit 3D | Scroll to zoom | Try Superposition or Orbital Lobes!</div>
+<div class="dock">
+  <div class="grp">
+    <span class="lbl">Degree l</span>
+    <input id="sL" type="range" min="1" max="9" step="1" value="5">
+  </div>
+  <div class="grp">
+    <span class="lbl">Order m</span>
+    <input id="sM" type="range" min="0" max="5" step="1" value="3">
+  </div>
+  <div class="grp">
+    <span class="lbl">Amp</span>
+    <input id="sAmp" type="range" min="0.10" max="0.72" step="0.02" value="0.38">
+  </div>
+  <div class="grp">
+    <button class="btn active" data-geom="vib">Vibrating Sphere</button>
+    <button class="btn" data-geom="lobe">Orbital Lobes |Y|</button>
+  </div>
+  <div class="grp">
+    <button class="btn" id="bSuper">Superpose Mode 2</button>
+    <button class="btn active" id="bNod">Nodal Lines</button>
+    <button class="btn" id="bAudio">Resonance: Off</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(2, window.devicePixelRatio || 1);
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const ORB = ['s','p','d','f','g','h','i','k','l','m'];
+  const state = {
+    l: 5, m: 3, amp: 0.38,
+    geom: 'vib',
+    superpose: false,
+    showNodal: true,
+    audio: false,
+    yaw: 0.4, pitch: 0.36, zoom: 1.0,
+    drag: false, lx: 0, ly: 0,
+    t: 0
+  };
+
+  // Exact Associated Legendre Polynomial P_l^m(x) with Condon-Shortley normalization
+  function assocLegendre(l, m, x) {
+    let pmm = 1.0;
+    if (m > 0) {
+      const somx2 = Math.sqrt(Math.max(0, (1 - x) * (1 + x)));
+      let fact = 1.0;
+      for (let i = 1; i <= m; i++) {
+        pmm *= -fact * somx2;
+        fact += 2.0;
+      }
+    }
+    if (l === m) return pmm;
+    let pmmp1 = x * (2 * m + 1) * pmm;
+    if (l === m + 1) return pmmp1;
+    let pll = 0.0;
+    for (let ll = m + 2; ll <= l; ll++) {
+      pll = ((2 * ll - 1) * x * pmmp1 - (ll + m - 1) * pmm) / (ll - m);
+      pmm = pmmp1;
+      pmmp1 = pll;
+    }
+    return pll;
+  }
+
+  function fact(n) { let r = 1; for (let i = 2; i <= n; i++) r *= i; return r; }
+
+  function realYlm(l, m, th, ph) {
+    const am = Math.abs(m);
+    const norm = Math.sqrt(((2 * l + 1) / (4 * Math.PI)) * (fact(l - am) / fact(l + am)));
+    const p = assocLegendre(l, am, Math.cos(th));
+    const raw = norm * p * (am === 0 ? 1.0 : Math.SQRT2 * Math.cos(am * ph));
+    // Normalize nicely to ~[-1, 1] across degrees l for smooth visual scaling
+    return raw * 2.25;
+  }
+
+  // Web Audio pure spherical-cavity harmonic chord tuned to sqrt(l(l+1))!
+  let ac = null, osc1 = null, osc2 = null, gNode = null;
+  function initAudio() {
+    if (ac) return;
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    osc1 = ac.createOscillator(); osc2 = ac.createOscillator();
+    osc1.type = 'sine'; osc2.type = 'triangle';
+    gNode = ac.createGain(); gNode.gain.value = 0;
+    osc1.connect(gNode); osc2.connect(gNode); gNode.connect(ac.destination);
+    osc1.start(); osc2.start();
+  }
+  function updateAudio() {
+    if (!state.audio || !ac) return;
+    const t = ac.currentTime;
+    const f1 = 110 * Math.sqrt(state.l * (state.l + 1)) * 0.55;
+    const f2 = f1 * (1 + (state.m + 1) / (state.l + 2) * 0.5);
+    osc1.frequency.setTargetAtTime(f1, t, 0.06);
+    osc2.frequency.setTargetAtTime(f2, t, 0.06);
+    gNode.gain.setTargetAtTime(0.055, t, 0.08);
+  }
+
+  // UI listeners
+  const sL = document.getElementById('sL'), sM = document.getElementById('sM');
+  function syncTel() {
+    sM.max = String(state.l);
+    if (state.m > state.l) { state.m = state.l; sM.value = String(state.m); }
+    document.getElementById('tMode').textContent = state.superpose
+      ? `Y(${state.l},${state.m}) + Y(${Math.min(9, state.l + 1)},${Math.max(0, state.m - 1)})`
+      : `Y(l=${state.l}, m=${state.m})`;
+    document.getElementById('tEig').textContent = String(state.l * (state.l + 1));
+    document.getElementById('tNod').textContent = `${state.l - state.m} lat | ${state.m} lon`;
+    document.getElementById('tOrb').textContent = `${ORB[state.l] || 'n'}-orbital (l=${state.l})`;
+    updateAudio();
+  }
+  sL.addEventListener('input', () => { state.l = parseInt(sL.value, 10); syncTel(); });
+  sM.addEventListener('input', () => { state.m = parseInt(sM.value, 10); syncTel(); });
+  document.getElementById('sAmp').addEventListener('input', e => { state.amp = parseFloat(e.target.value); });
+  document.querySelectorAll('[data-geom]').forEach(b => b.addEventListener('click', () => {
+    state.geom = b.dataset.geom;
+    document.querySelectorAll('[data-geom]').forEach(x => x.classList.toggle('active', x === b));
+  }));
+  document.getElementById('bSuper').addEventListener('click', function() {
+    state.superpose = !state.superpose; this.classList.toggle('active', state.superpose); syncTel();
+  });
+  document.getElementById('bNod').addEventListener('click', function() {
+    state.showNodal = !state.showNodal; this.classList.toggle('active', state.showNodal);
+  });
+  document.getElementById('bAudio').addEventListener('click', function() {
+    state.audio = !state.audio;
+    if (state.audio) { initAudio(); if (ac.state === 'suspended') ac.resume(); updateAudio(); }
+    else if (gNode) gNode.gain.setTargetAtTime(0, ac.currentTime, 0.06);
+    this.textContent = state.audio ? 'Resonance: On' : 'Resonance: Off';
+    this.classList.toggle('active', state.audio);
+  });
+
+  cv.addEventListener('pointerdown', e => { state.drag = true; state.lx = e.clientX; state.ly = e.clientY; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointermove', e => {
+    if (!state.drag) return;
+    state.yaw += (e.clientX - state.lx) * 0.008;
+    state.pitch = Math.max(-1.42, Math.min(1.42, state.pitch + (e.clientY - state.ly) * 0.008));
+    state.lx = e.clientX; state.ly = e.clientY;
+  });
+  cv.addEventListener('pointerup', () => { state.drag = false; });
+  cv.addEventListener('wheel', e => {
+    e.preventDefault();
+    state.zoom = Math.max(0.55, Math.min(2.0, state.zoom * (e.deltaY > 0 ? 0.93 : 1.07)));
+  }, { passive: false });
+
+  syncTel();
+
+  const NTH = 36, NPH = 64;
+  function frame() {
+    state.t += 0.032;
+    if (!state.drag) state.yaw += 0.004;
+
+    const bg = ctx.createRadialGradient(W * 0.5, H * 0.48, 30, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
+    bg.addColorStop(0, '#121a30');
+    bg.addColorStop(0.58, '#080c19');
+    bg.addColorStop(1, '#03050a');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    const cy = Math.cos(state.yaw), sy = Math.sin(state.yaw);
+    const cp = Math.cos(state.pitch), sp = Math.sin(state.pitch);
+    const fov = Math.min(W, H) * 0.72 * state.zoom;
+    const camZ = 4.5;
+
+    function rot(p) {
+      const x1 = p[0] * cy - p[1] * sy;
+      const y1 = p[0] * sy + p[1] * cy;
+      const z1 = p[2];
+      return [x1, y1 * cp - z1 * sp, y1 * sp + z1 * cp];
+    }
+
+    const oscA = Math.cos(state.t);
+    const oscB = Math.cos(state.t * 1.42 + 0.8);
+    const l2 = Math.min(9, state.l + 1), m2 = Math.max(0, state.m - 1);
+
+    const grid = [];
+    const vals = [];
+    for (let i = 0; i <= NTH; i++) {
+      const th = (i / NTH) * Math.PI;
+      const st = Math.sin(th), ct = Math.cos(th);
+      const row = [], vrow = [];
+      for (let j = 0; j <= NPH; j++) {
+        const ph = (j / NPH) * Math.PI * 2;
+        let yv = realYlm(state.l, state.m, th, ph) * (state.geom === 'vib' ? oscA : 1.0);
+        if (state.superpose) {
+          yv = 0.72 * yv + 0.55 * realYlm(l2, m2, th, ph + state.t * 0.35) * (state.geom === 'vib' ? oscB : 1.0);
+        }
+        const r = state.geom === 'vib'
+          ? Math.max(0.28, 1.0 + state.amp * yv)
+          : Math.max(0.06, Math.abs(yv) * (0.95 + state.amp * 0.65));
+        const p3 = [r * st * Math.cos(ph), r * st * Math.sin(ph), r * ct];
+        row.push(rot(p3));
+        vrow.push(yv);
+      }
+      grid.push(row);
+      vals.push(vrow);
+    }
+
+    const light = [-0.46, -0.62, 0.63];
+    const quads = [];
+    for (let i = 0; i < NTH; i++) {
+      for (let j = 0; j < NPH; j++) {
+        const p00 = grid[i][j], p10 = grid[i + 1][j], p11 = grid[i + 1][j + 1], p01 = grid[i][j + 1];
+        const e1 = [p10[0] - p00[0], p10[1] - p00[1], p10[2] - p00[2]];
+        const e2 = [p01[0] - p00[0], p01[1] - p00[1], p01[2] - p00[2]];
+        let nx = e1[1] * e2[2] - e1[2] * e2[1];
+        let ny = e1[2] * e2[0] - e1[0] * e2[2];
+        let nz = e1[0] * e2[1] - e1[1] * e2[0];
+        const nl = Math.hypot(nx, ny, nz) || 1;
+        nx /= nl; ny /= nl; nz /= nl;
+        // Backface cull for smooth solid sphere!
+        const cxq = 0.25 * (p00[0] + p10[0] + p11[0] + p01[0]);
+        const cyq = 0.25 * (p00[1] + p10[1] + p11[1] + p01[1]);
+        const czq = 0.25 * (p00[2] + p10[2] + p11[2] + p01[2]);
+        const vx = -cxq, vy = camZ - cyq, vz = -czq;
+        const vl = Math.hypot(vx, vy, vz) || 1;
+        const ndotv = (nx * vx + ny * vy + nz * vz) / vl;
+        if (ndotv < -0.12) continue;
+
+        const yv = 0.25 * (vals[i][j] + vals[i + 1][j] + vals[i + 1][j + 1] + vals[i][j + 1]);
+        const nodal = state.showNodal && Math.abs(yv) < 0.095;
+        const diff = Math.max(0, nx * light[0] + ny * light[1] + nz * light[2]);
+        const hx = light[0] + vx / vl, hy = light[1] + vy / vl, hz = light[2] + vz / vl;
+        const hl = Math.hypot(hx, hy, hz) || 1;
+        const spec = Math.pow(Math.max(0, (nx * hx + ny * hy + nz * hz) / hl), 26);
+        const fres = Math.pow(1 - Math.max(0, ndotv), 2.8);
+
+        let ar, ag, ab;
+        if (nodal) {
+          ar = 250; ag = 248; ab = 225;
+        } else if (yv >= 0) {
+          const mag = Math.min(1, yv * 1.15);
+          ar = 52 + mag * 202; ag = 70 + mag * 135; ab = 88 - mag * 35;
+        } else {
+          const mag = Math.min(1, -yv * 1.15);
+          ar = 24 + mag * 22; ag = 82 + mag * 138; ab = 130 + mag * 124;
+        }
+        const rr = Math.min(255, Math.round(ar * (0.24 + 0.78 * diff) + 215 * spec + 55 * fres));
+        const gg = Math.min(255, Math.round(ag * (0.24 + 0.78 * diff) + 215 * spec + 95 * fres));
+        const bb = Math.min(255, Math.round(ab * (0.26 + 0.76 * diff) + 220 * spec + 135 * fres));
+
+        const pr = [p00, p10, p11, p01].map(p => {
+          const d = camZ - p[1];
+          const sc = fov / Math.max(1.0, d);
+          return [W * 0.5 + p[0] * sc, H * 0.49 - p[2] * sc, d];
+        });
+        const avgD = 0.25 * (pr[0][2] + pr[1][2] + pr[2][2] + pr[3][2]);
+        quads.push({ pr, d: avgD, fill: `rgb(${rr},${gg},${bb})` });
+      }
+    }
+
+    quads.sort((a, b) => b.d - a.d);
+    for (const q of quads) {
+      ctx.beginPath();
+      ctx.moveTo(q.pr[0][0], q.pr[0][1]);
+      ctx.lineTo(q.pr[1][0], q.pr[1][1]);
+      ctx.lineTo(q.pr[2][0], q.pr[2][1]);
+      ctx.lineTo(q.pr[3][0], q.pr[3][1]);
+      ctx.closePath();
+      ctx.fillStyle = q.fill;
+      ctx.fill();
+      ctx.strokeStyle = q.fill;
+      ctx.lineWidth = 0.5;
+      ctx.stroke();
+    }
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Through the Desert - Season 68 Hex Caravan &amp; Territory Arena</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100vw; height: 100dvh; overflow: hidden; background: #140d0a; color: #f6ead6; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; user-select: none; }
+  #cv { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; cursor: pointer; }
+  .hud { position: fixed; top: 12px; left: 16px; pointer-events: none; z-index: 10; }
+  .title { font-size: 16px; font-weight: 700; letter-spacing: 0.09em; color: #fcd34d; text-transform: uppercase; text-shadow: 0 2px 12px rgba(0,0,0,0.9); }
+  .sub { font-size: 11px; color: #cbb69a; margin-top: 2px; }
+  .board-panel { position: fixed; top: 12px; right: 16px; background: rgba(20,13,10,0.86); backdrop-filter: blur(10px); border: 1px solid rgba(252,211,77,0.28); border-radius: 10px; padding: 10px 13px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.5; z-index: 10; min-width: 244px; }
+  .p-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 2px 6px; border-radius: 5px; }
+  .p-row.active { background: rgba(252,211,77,0.18); border: 1px solid rgba(252,211,77,0.45); }
+  .pools { display: flex; gap: 6px; margin-top: 7px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.1); justify-content: space-between; }
+  .pool-pill { display: flex; align-items: center; gap: 4px; font-size: 10px; font-weight: 700; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  .dock { position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); background: rgba(20,13,10,0.88); backdrop-filter: blur(12px); border: 1px solid rgba(252,211,77,0.3); border-radius: 14px; padding: 9px 15px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; z-index: 10; max-width: 96vw; }
+  .btn { background: rgba(255,255,255,0.07); border: 1px solid rgba(252,211,77,0.26); color: #f6ead6; border-radius: 7px; padding: 5px 10px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+  .btn:hover { background: rgba(252,211,77,0.22); }
+  .btn.active { background: rgba(252,211,77,0.3); border-color: #fcd34d; color: #fef3c7; }
+  .col-btn { width: 24px; height: 24px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.35); cursor: pointer; transition: transform 0.12s; }
+  .col-btn.active { transform: scale(1.2); border-color: #ffffff; box-shadow: 0 0 10px rgba(255,255,255,0.7); }
+  .status { position: fixed; left: 16px; bottom: 76px; background: rgba(20,13,10,0.84); border: 1px solid rgba(252,211,77,0.25); border-radius: 8px; padding: 6px 11px; font-size: 11px; color: #fde68a; z-index: 10; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="hud">
+  <div class="title">Through the Desert - Season 68 Arena</div>
+  <div class="sub">Hex Caravan Networks, Oasis Connections (+5), Longest Caravans (+10) &amp; Enclosed Territory (+1/hex)</div>
+</div>
+<div class="board-panel" id="scorePanel"></div>
+<div class="status" id="statusBar">Select a color below and click any glowing hex to place your Rider!</div>
+<div class="dock">
+  <div style="display:flex;align-items:center;gap:6px;" id="colorDock"></div>
+  <button class="btn active" id="bHuman">Play vs 3 AI</button>
+  <button class="btn" id="bWatch">4-AI Spectate</button>
+  <button class="btn" id="bNew">New Desert</button>
+  <button class="btn" id="bAudio">Oud Audio: Off</button>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(2, window.devicePixelRatio || 1);
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const ROWS = 11, COLS = 11, NHEX = ROWS * COLS;
+  const COLORS = ['#f472b6', '#facc15', '#fb923c', '#c084fc', '#2dd4bf'];
+  const CNAMES = ['Pink', 'Yellow', 'Orange', 'Purple', 'Turquoise'];
+  const P_NAMES = ['You (Caravan I)', 'AI Explorer', 'AI Vesper', 'AI Sable'];
+  const P_BADGE = ['I', 'E', 'V', 'S'];
+
+  const NBRS = [];
+  for (let r = 0; r < ROWS; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const ds = (r % 2 === 0) ? [[-1,-1],[-1,0],[0,-1],[0,1],[1,-1],[1,0]] : [[-1,0],[-1,1],[0,-1],[0,1],[1,0],[1,1]];
+      const arr = [];
+      for (const [dr, dc] of ds) {
+        const nr = r + dr, nc = c + dc;
+        if (nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS) arr.push(nr * COLS + nc);
+      }
+      NBRS.push(arr);
+    }
+  }
+
+  let ac = null;
+  function chime(freq) {
+    if (!state.audio) return;
+    if (!ac) ac = new (window.AudioContext || window.webkitAudioContext)();
+    if (ac.state === 'suspended') ac.resume();
+    const t = ac.currentTime;
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = 'triangle'; o.frequency.setValueAtTime(freq, t);
+    g.gain.setValueAtTime(0.06, t);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
+    o.connect(g); g.connect(ac.destination);
+    o.start(t); o.stop(t + 0.18);
+  }
+
+  const state = {
+    spectate: false,
+    audio: false,
+    owner: new Int8Array(NHEX).fill(-1),
+    colorOf: new Int8Array(NHEX).fill(-1),
+    oases: new Set(),
+    holes: new Map(),
+    pools: [25, 25, 25, 25, 25],
+    holePts: [0, 0, 0, 0],
+    placedRiders: [[false,false,false,false,false],[false,false,false,false,false],[false,false,false,false,false],[false,false,false,false,false]],
+    phase: 'rider', // 'rider', 'camel', 'done'
+    riderRound: 0,
+    riderIdx: 0,
+    curPlayer: 0,
+    camelStep: 0,
+    selColor: 0,
+    hoverHex: -1,
+    enclosedOwner: new Int8Array(NHEX).fill(-1),
+    aiTimer: 0
+  };
+
+  function newGame() {
+    state.owner.fill(-1); state.colorOf.fill(-1); state.enclosedOwner.fill(-1);
+    state.oases = new Set(); state.holes = new Map();
+    state.pools = [25, 25, 25, 25, 25];
+    state.holePts = [0, 0, 0, 0];
+    state.placedRiders = Array.from({ length: 4 }, () => [false,false,false,false,false]);
+    state.phase = 'rider'; state.riderRound = 0; state.riderIdx = 0;
+    state.curPlayer = 0; state.camelStep = 0; state.selColor = 0;
+
+    // 5 spaced Oases in interior
+    const interior = [];
+    for (let r = 1; r < ROWS - 1; r++) for (let c = 1; c < COLS - 1; c++) interior.push(r * COLS + c);
+    for (let i = interior.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [interior[i], interior[j]] = [interior[j], interior[i]];
+    }
+    const oList = [];
+    for (const h of interior) {
+      const r = Math.floor(h / COLS), c = h % COLS;
+      if (oList.every(oh => Math.abs(r - Math.floor(oh / COLS)) + Math.abs(c - (oh % COLS)) >= 4)) {
+        oList.push(h); state.oases.add(h);
+        if (oList.length === 5) break;
+      }
+    }
+    const oaAdj = new Set(state.oases);
+    for (const oh of state.oases) for (const nb of NBRS[oh]) oaAdj.add(nb);
+    const cands = [];
+    for (let h = 0; h < NHEX; h++) if (!oaAdj.has(h)) cands.push(h);
+    for (let i = cands.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [cands[i], cands[j]] = [cands[j], cands[i]];
+    }
+    const vals = [3,3,3,3,2,2,2,2,2,2,2,2,1,1,1,1,1,1,1,1];
+    for (const v of vals) {
+      let placed = false;
+      for (const h of cands) {
+        if (!state.holes.has(h) && NBRS[h].every(nb => !state.holes.has(nb))) {
+          state.holes.set(h, v); placed = true; break;
+        }
+      }
+      if (!placed) for (const h of cands) if (!state.holes.has(h)) { state.holes.set(h, v); break; }
+    }
+    computeScores();
+    updateUI();
+  }
+
+  function legalRiders(p) {
+    const out = [];
+    for (let h = 0; h < NHEX; h++) {
+      if (state.owner[h] >= 0 || state.oases.has(h) || state.holes.has(h)) continue;
+      const adjCols = new Set();
+      for (const nb of NBRS[h]) if (state.owner[nb] >= 0) adjCols.add(state.colorOf[nb]);
+      for (let col = 0; col < 5; col++) {
+        if (!state.placedRiders[p][col] && !adjCols.has(col)) out.push([col, h]);
+      }
+    }
+    return out;
+  }
+
+  function legalCamels(p) {
+    const out = [], seen = new Set();
+    for (let h = 0; h < NHEX; h++) {
+      if (state.owner[h] !== p) continue;
+      const col = state.colorOf[h];
+      if (state.pools[col] <= 0) continue;
+      for (const nb of NBRS[h]) {
+        if (state.owner[nb] >= 0 || state.oases.has(nb)) continue;
+        const k = col * 200 + nb;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        let bad = false;
+        for (const nb2 of NBRS[nb]) {
+          if (state.owner[nb2] >= 0 && state.owner[nb2] !== p && state.colorOf[nb2] === col) { bad = true; break; }
+        }
+        if (!bad) out.push([col, nb]);
+      }
+    }
+    return out;
+  }
+
+  function computeScores() {
+    const counts = Array.from({ length: 4 }, () => [0,0,0,0,0]);
+    const oTouch = Array.from({ length: 4 }, () => Array.from({ length: 5 }, () => new Set()));
+    for (let h = 0; h < NHEX; h++) {
+      const p = state.owner[h];
+      if (p >= 0) {
+        const col = state.colorOf[h];
+        counts[p][col]++;
+        for (const nb of NBRS[h]) if (state.oases.has(nb)) oTouch[p][col].add(nb);
+      }
+    }
+    const oasisPts = [0,0,0,0], longPts = [0,0,0,0], encPts = [0,0,0,0];
+    for (let p = 0; p < 4; p++) for (let c = 0; c < 5; c++) oasisPts[p] += 5 * oTouch[p][c].size;
+    for (let c = 0; c < 5; c++) {
+      let mx = 0;
+      for (let p = 0; p < 4; p++) if (counts[p][c] > mx) mx = counts[p][c];
+      if (mx > 0) {
+        const ws = [];
+        for (let p = 0; p < 4; p++) if (counts[p][c] === mx) ws.push(p);
+        for (const w of ws) longPts[w] += 10 / ws.length;
+      }
+    }
+    state.enclosedOwner.fill(-1);
+    const vis = new Uint8Array(NHEX);
+    for (let h = 0; h < NHEX; h++) {
+      if (vis[h] || state.owner[h] >= 0 || state.oases.has(h)) continue;
+      const q = [h]; vis[h] = 1;
+      const comp = [];
+      const touch = new Set();
+      while (q.length) {
+        const u = q.pop(); comp.push(u);
+        for (const nb of NBRS[u]) {
+          if (state.owner[nb] >= 0) touch.add(state.owner[nb] * 10 + state.colorOf[nb]);
+          else if (!state.oases.has(nb) && !vis[nb]) { vis[nb] = 1; q.push(nb); }
+        }
+      }
+      if (touch.size === 1 && comp.length < 55) {
+        const ep = Math.floor([...touch][0] / 10);
+        encPts[ep] += comp.length;
+        for (const u of comp) state.enclosedOwner[u] = ep;
+      }
+    }
+    return [0,1,2,3].map(p => ({
+      total: state.holePts[p] + oasisPts[p] + longPts[p] + encPts[p],
+      holes: state.holePts[p], oases: oasisPts[p], long: longPts[p], enc: encPts[p]
+    }));
+  }
+
+  function applyMove(col, h) {
+    const p = state.curPlayer;
+    state.owner[h] = p;
+    state.colorOf[h] = col;
+    chime(290 + col * 68 + (state.holes.has(h) ? 140 : 0));
+
+    if (state.phase === 'rider') {
+      state.placedRiders[p][col] = true;
+      state.riderIdx++;
+      if (state.riderIdx >= 4) { state.riderIdx = 0; state.riderRound++; }
+      if (state.riderRound >= 5) {
+        state.phase = 'camel'; state.curPlayer = 0; state.camelStep = 0;
+      } else {
+        state.curPlayer = (state.riderRound % 2 === 0) ? state.riderIdx : (3 - state.riderIdx);
+        // Auto-select an unplaced color for human
+        if (state.curPlayer === 0 && !state.spectate) {
+          const nextC = state.placedRiders[0].findIndex(x => !x);
+          if (nextC >= 0) state.selColor = nextC;
+        }
+      }
+    } else if (state.phase === 'camel') {
+      state.pools[col]--;
+      if (state.holes.has(h)) {
+        state.holePts[p] += state.holes.get(h);
+        state.holes.delete(h);
+      }
+      if (state.pools[col] <= 0) {
+        state.phase = 'done';
+      } else {
+        state.camelStep++;
+        if (state.camelStep >= 2 || legalCamels(p).length === 0) {
+          state.camelStep = 0;
+          state.curPlayer = (state.curPlayer + 1) % 4;
+          // Skip deadlocked players
+          let tries = 0;
+          while (legalCamels(state.curPlayer).length === 0 && tries < 4) {
+            state.curPlayer = (state.curPlayer + 1) % 4; tries++;
+          }
+          if (tries >= 4) state.phase = 'done';
+        }
+      }
+    }
+    updateUI();
+  }
+
+  function aiPickMove(p) {
+    if (state.phase === 'rider') {
+      const lm = legalRiders(p);
+      let best = lm[0], bv = -1e9;
+      for (const [col, h] of lm) {
+        let v = Math.random() * 0.6;
+        for (const nb of NBRS[h]) {
+          if (state.oases.has(nb)) v += 7;
+          if (state.holes.has(nb)) v += 2.3 * state.holes.get(nb);
+        }
+        v -= 0.22 * (Math.abs(Math.floor(h / COLS) - 5) + Math.abs((h % COLS) - 5));
+        if (v > bv) { bv = v; best = [col, h]; }
+      }
+      return best;
+    } else {
+      const lm = legalCamels(p);
+      if (!lm.length) return null;
+      const counts = Array.from({ length: 4 }, () => [0,0,0,0,0]);
+      const oTouch = Array.from({ length: 5 }, () => new Set());
+      for (let h = 0; h < NHEX; h++) {
+        if (state.owner[h] >= 0) {
+          counts[state.owner[h]][state.colorOf[h]]++;
+          if (state.owner[h] === p) for (const nb of NBRS[h]) if (state.oases.has(nb)) oTouch[state.colorOf[h]].add(nb);
+        }
+      }
+      let best = lm[0], bv = -1e9;
+      for (const [col, h] of lm) {
+        let v = Math.random() * 0.35;
+        if (state.holes.has(h)) v += 4.0 * state.holes.get(h);
+        for (const nb of NBRS[h]) {
+          if (state.oases.has(nb) && !oTouch[col].has(nb)) v += 6.5;
+          if (state.holes.has(nb) && state.owner[nb] < 0) v += 0.9 * state.holes.get(nb);
+        }
+        const myC = counts[p][col];
+        let oppM = 0;
+        for (let op = 0; op < 4; op++) if (op !== p && counts[op][col] > oppM) oppM = counts[op][col];
+        if (myC === oppM) v += 2.5;
+        else if (myC === oppM - 1) v += 1.7;
+        if (v > bv) { bv = v; best = [col, h]; }
+      }
+      return best;
+    }
+  }
+
+  function updateUI() {
+    const sc = computeScores();
+    const panel = document.getElementById('scorePanel');
+    let html = sc.map((s, p) => {
+      const nm = state.spectate ? ['AI Explorer', 'AI Vesper', 'AI Sable', 'AI Pip'][p] : P_NAMES[p];
+      const act = (state.phase !== 'done' && state.curPlayer === p) ? ' active' : '';
+      return `<div class="p-row${act}"><span>[${P_BADGE[p]}] ${nm}</span><b>${s.total.toFixed(1)}</b></div>`;
+    }).join('');
+    html += '<div class="pools">' + state.pools.map((cnt, c) =>
+      `<span class="pool-pill"><span class="dot" style="background:${COLORS[c]}"></span>${cnt}</span>`
+    ).join('') + '</div>';
+    panel.innerHTML = html;
+
+    const st = document.getElementById('statusBar');
+    if (state.phase === 'done') {
+      const mx = Math.max(...sc.map(x => x.total));
+      const wi = sc.findIndex(x => x.total === mx);
+      const wn = state.spectate ? ['AI Explorer', 'AI Vesper', 'AI Sable', 'AI Pip'][wi] : P_NAMES[wi];
+      st.textContent = `CARAVAN COMPLETE! Winner: ${wn} with ${mx.toFixed(1)} pts! Click New Desert to play again.`;
+    } else if (!state.spectate && state.curPlayer === 0) {
+      st.textContent = state.phase === 'rider'
+        ? `Your turn (Setup): Place your ${CNAMES[state.selColor]} Rider on any glowing hex!`
+        : `Your turn (Camel ${state.camelStep + 1}/2): Click a glowing hex adjacent to your ${CNAMES[state.selColor]} caravan (or pick another color).`;
+    } else {
+      st.textContent = `${state.spectate ? 'Spectating' : 'AI thinking'}... Turn: Player ${state.curPlayer + 1}`;
+    }
+
+    // Color dock buttons
+    const cd = document.getElementById('colorDock');
+    cd.innerHTML = '';
+    for (let c = 0; c < 5; c++) {
+      const b = document.createElement('button');
+      b.className = 'col-btn' + (state.selColor === c ? ' active' : '');
+      b.style.background = COLORS[c];
+      b.title = `${CNAMES[c]} (${state.pools[c]} left)`;
+      b.onclick = () => { state.selColor = c; updateUI(); };
+      cd.appendChild(b);
+    }
+  }
+
+  // Layout geometry for 11x11 hex board
+  function boardGeom() {
+    const availW = W - 60, availH = H - 155;
+    const rad = Math.min(availW / ((COLS + 0.5) * Math.sqrt(3)), availH / (ROWS * 1.5 + 0.6));
+    const dx = rad * Math.sqrt(3), dy = rad * 1.5;
+    const x0 = W * 0.46 - (COLS - 0.5) * dx * 0.5 + dx * 0.5;
+    const y0 = H * 0.50 - (ROWS - 1) * dy * 0.5;
+    return { rad, dx, dy, x0, y0 };
+  }
+  function hexXY(h, g) {
+    const r = Math.floor(h / COLS), c = h % COLS;
+    return [g.x0 + c * g.dx + (r % 2 === 1 ? g.dx * 0.5 : 0), g.y0 + r * g.dy];
+  }
+
+  cv.addEventListener('pointermove', e => {
+    const g = boardGeom();
+    let best = -1, bd = g.rad * 0.95;
+    for (let h = 0; h < NHEX; h++) {
+      const [hx, hy] = hexXY(h, g);
+      const d = Math.hypot(e.clientX - hx, e.clientY - hy);
+      if (d < bd) { bd = d; best = h; }
+    }
+    state.hoverHex = best;
+  });
+  cv.addEventListener('pointerdown', () => {
+    if (state.spectate || state.phase === 'done' || state.curPlayer !== 0 || state.hoverHex < 0) return;
+    const lm = state.phase === 'rider' ? legalRiders(0) : legalCamels(0);
+    // Allow clicking directly on a hex matching selColor, or auto-pick if unique color legal on that hex!
+    const exact = lm.find(([col, h]) => col === state.selColor && h === state.hoverHex);
+    if (exact) { applyMove(exact[0], exact[1]); return; }
+    const anyCol = lm.filter(([col, h]) => h === state.hoverHex);
+    if (anyCol.length === 1) { state.selColor = anyCol[0][0]; applyMove(anyCol[0][0], anyCol[0][1]); }
+  });
+
+  document.getElementById('bHuman').addEventListener('click', function() {
+    state.spectate = false; this.classList.add('active'); document.getElementById('bWatch').classList.remove('active'); updateUI();
+  });
+  document.getElementById('bWatch').addEventListener('click', function() {
+    state.spectate = true; this.classList.add('active'); document.getElementById('bHuman').classList.remove('active'); updateUI();
+  });
+  document.getElementById('bNew').addEventListener('click', newGame);
+  document.getElementById('bAudio').addEventListener('click', function() {
+    state.audio = !state.audio;
+    this.textContent = state.audio ? 'Oud Audio: On' : 'Oud Audio: Off';
+    this.classList.toggle('active', state.audio);
+  });
+
+  newGame();
+
+  function frame(ts) {
+    // AI step pacing
+    if (state.phase !== 'done' && (state.spectate || state.curPlayer !== 0)) {
+      if (ts - state.aiTimer > (state.spectate ? 90 : 210)) {
+        state.aiTimer = ts;
+        const mv = aiPickMove(state.curPlayer);
+        if (mv) applyMove(mv[0], mv[1]);
+      }
+    }
+
+    const bg = ctx.createRadialGradient(W * 0.48, H * 0.45, 40, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
+    bg.addColorStop(0, '#2c1c13');
+    bg.addColorStop(0.65, '#19100c');
+    bg.addColorStop(1, '#0d0806');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    const g = boardGeom();
+    const legalSet = new Set();
+    if (!state.spectate && state.phase !== 'done' && state.curPlayer === 0) {
+      const lm = state.phase === 'rider' ? legalRiders(0) : legalCamels(0);
+      for (const [col, h] of lm) if (col === state.selColor) legalSet.add(h);
+    }
+
+    for (let h = 0; h < NHEX; h++) {
+      const [hx, hy] = hexXY(h, g);
+      ctx.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const a = (k * 60 - 30) * Math.PI / 180;
+        const px = hx + Math.cos(a) * (g.rad * 0.96), py = hy + Math.sin(a) * (g.rad * 0.96);
+        if (k === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+
+      const own = state.owner[h];
+      const enc = state.enclosedOwner[h];
+      if (state.oases.has(h)) {
+        ctx.fillStyle = '#0f5c49';
+      } else if (own >= 0) {
+        ctx.fillStyle = '#2d2018';
+      } else if (enc >= 0) {
+        ctx.fillStyle = enc === 0 ? 'rgba(252,211,77,0.24)' : 'rgba(56,189,248,0.18)';
+      } else if (legalSet.has(h)) {
+        ctx.fillStyle = h === state.hoverHex ? 'rgba(252,211,77,0.34)' : 'rgba(252,211,77,0.13)';
+      } else {
+        ctx.fillStyle = '#241812';
+      }
+      ctx.fill();
+      ctx.strokeStyle = legalSet.has(h) ? 'rgba(252,211,77,0.65)' : 'rgba(214,168,104,0.22)';
+      ctx.lineWidth = legalSet.has(h) ? 1.5 : 1;
+      ctx.stroke();
+
+      if (state.oases.has(h)) {
+        ctx.beginPath(); ctx.arc(hx, hy, g.rad * 0.44, 0, Math.PI * 2);
+        ctx.fillStyle = '#38bdf8'; ctx.fill();
+        ctx.fillStyle = '#ecfdf5'; ctx.font = `700 ${Math.max(9, g.rad * 0.42)}px system-ui`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('+5', hx, hy);
+      } else if (state.holes.has(h)) {
+        const val = state.holes.get(h);
+        ctx.beginPath(); ctx.arc(hx, hy, g.rad * 0.34, 0, Math.PI * 2);
+        ctx.fillStyle = val === 3 ? '#0284c7' : val === 2 ? '#0369a1' : '#1e3a5f';
+        ctx.fill();
+        ctx.strokeStyle = '#7dd3fc'; ctx.lineWidth = 1.4; ctx.stroke();
+        ctx.fillStyle = '#f0f9ff'; ctx.font = `700 ${Math.max(9, g.rad * 0.42)}px system-ui`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(String(val), hx, hy);
+      } else if (own >= 0) {
+        const cc = COLORS[state.colorOf[h]];
+        ctx.beginPath(); ctx.arc(hx, hy, g.rad * 0.56, 0, Math.PI * 2);
+        ctx.fillStyle = cc; ctx.fill();
+        ctx.strokeStyle = own === 0 ? '#ffffff' : '#1c120d';
+        ctx.lineWidth = own === 0 ? 2.4 : 1.6;
+        ctx.stroke();
+        ctx.fillStyle = '#140d0a'; ctx.font = `800 ${Math.max(9, g.rad * 0.46)}px ui-monospace, monospace`;
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(P_BADGE[own], hx, hy + 0.5);
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

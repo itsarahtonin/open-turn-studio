@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kelvin-Helmholtz Shear Instability - Atmospheric Vortex Billows Lab</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100vw; height: 100dvh; overflow: hidden; background: #070b14; color: #eef2f6; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; user-select: none; }
+  #cv { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; cursor: crosshair; }
+  .hud { position: fixed; top: 14px; left: 16px; pointer-events: none; z-index: 10; }
+  .title { font-size: 16px; font-weight: 700; letter-spacing: 0.09em; color: #fde68a; text-transform: uppercase; text-shadow: 0 2px 12px rgba(0,0,0,0.9); }
+  .sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+  .tel { position: fixed; top: 14px; right: 16px; background: rgba(7,12,22,0.82); backdrop-filter: blur(10px); border: 1px solid rgba(253,230,138,0.24); border-radius: 10px; padding: 10px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.55; z-index: 10; min-width: 236px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .k { color: #8c9eb5; }
+  .v { color: #fde68a; font-weight: 700; }
+  .v-stab { color: #34d399; font-weight: 700; }
+  .v-inst { color: #fb7185; font-weight: 700; }
+  .dock { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(7,12,22,0.86); backdrop-filter: blur(12px); border: 1px solid rgba(253,230,138,0.26); border-radius: 14px; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 11px; z-index: 10; max-width: 96vw; }
+  .grp { display: flex; align-items: center; gap: 6px; }
+  .lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; font-weight: 600; }
+  input[type=range] { accent-color: #f59e0b; width: 92px; cursor: pointer; }
+  .btn { background: rgba(255,255,255,0.06); border: 1px solid rgba(253,230,138,0.24); color: #e2e8f0; border-radius: 7px; padding: 5px 10px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+  .btn:hover { background: rgba(245,158,11,0.2); }
+  .btn.active { background: rgba(245,158,11,0.28); border-color: #f59e0b; color: #fef3c7; }
+  .hint { position: fixed; right: 16px; bottom: 84px; font-size: 10px; color: #8c9eb5; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="hud">
+  <div class="title">Kelvin-Helmholtz Shear Instability</div>
+  <div class="sub">2D Boussinesq Incompressible Navier-Stokes, Miles-Howard Richardson Criterion (Ri &lt; 0.25) &amp; Cat's-Eye Billows</div>
+</div>
+<div class="tel">
+  <div class="row"><span class="k">RICHARDSON Ri</span><span class="v-inst" id="tRi">0.062 (Unstable)</span></div>
+  <div class="row"><span class="k">SHEAR DELTA-U</span><span class="v" id="tShear">2.40 m/s</span></div>
+  <div class="row"><span class="k">ENSTROPHY</span><span class="v" id="tEns">0.00</span></div>
+  <div class="row"><span class="k">WAVE MODES</span><span class="v" id="tMode">m = 3 billows</span></div>
+</div>
+<div class="hint">Drag across the fluid to inject shear ripples &amp; vortices | Space: Pause/Run</div>
+<div class="dock">
+  <div class="grp">
+    <span class="lbl">Shear</span>
+    <input id="sShear" type="range" min="0.8" max="3.4" step="0.05" value="2.3">
+  </div>
+  <div class="grp">
+    <span class="lbl">Gravity g</span>
+    <input id="sGrav" type="range" min="0" max="1.6" step="0.02" value="0.22">
+  </div>
+  <div class="grp">
+    <button class="btn active" data-pal="jupiter">Jupiter Bands</button>
+    <button class="btn" data-pal="ocean">Abyssal Teal</button>
+    <button class="btn" data-pal="vort">Vorticity Curl</button>
+  </div>
+  <div class="grp">
+    <button class="btn" id="bReset">Re-Seed Shear</button>
+    <button class="btn active" id="bRun">Running</button>
+    <button class="btn" id="bAudio">Wind Audio: Off</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight;
+  function resize() { W = window.innerWidth; H = window.innerHeight; cv.width = W; cv.height = H; }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // Fast 2D periodic-X, slip-Y incompressible fluid grid (224 x 126)
+  const NX = 224, NY = 126, N = NX * NY;
+  let u = new Float32Array(N), v = new Float32Array(N);
+  let u2 = new Float32Array(N), v2 = new Float32Array(N);
+  let dye = new Float32Array(N), dye2 = new Float32Array(N);
+  let div = new Float32Array(N), p = new Float32Array(N), p2 = new Float32Array(N);
+  let curl = new Float32Array(N);
+
+  const off = document.createElement('canvas');
+  off.width = NX; off.height = NY;
+  const octx = off.getContext('2d');
+  const imgData = octx.createImageData(NX, NY);
+
+  const state = {
+    shear: 2.3,
+    grav: 0.22,
+    pal: 'jupiter',
+    running: true,
+    audio: false,
+    drag: false,
+    lx: 0, ly: 0,
+    modes: 3
+  };
+
+  function idx(x, y) {
+    const xx = ((x % NX) + NX) % NX;
+    const yy = y < 0 ? 0 : (y >= NY ? NY - 1 : y);
+    return yy * NX + xx;
+  }
+
+  function seedShear() {
+    const mid = NY * 0.5;
+    const thick = 4.6;
+    const U0 = state.shear * 1.15;
+    for (let y = 0; y < NY; y++) {
+      const dy = (y - mid) / thick;
+      const th = Math.tanh(dy);
+      for (let x = 0; x < NX; x++) {
+        const i = y * NX + x;
+        const ph = (x / NX) * Math.PI * 2;
+        // Opposing horizontal jet streams + small sinusoidal Kelvin-Helmholtz perturbation!
+        u[i] = -U0 * th;
+        const env = Math.exp(-dy * dy * 0.35);
+        v[i] = env * (0.28 * Math.sin(state.modes * ph) + 0.08 * Math.sin((state.modes + 2) * ph + 0.9));
+        dye[i] = 0.5 + 0.5 * Math.tanh((y - mid + 1.4 * Math.sin(state.modes * ph)) / 2.8);
+      }
+    }
+    p.fill(0);
+  }
+  seedShear();
+
+  function advect(src, dst, dt) {
+    for (let y = 0; y < NY; y++) {
+      for (let x = 0; x < NX; x++) {
+        const i = y * NX + x;
+        let sx = x - u[i] * dt;
+        let sy = y - v[i] * dt;
+        // Periodic X, clamped Y
+        sx = ((sx % NX) + NX) % NX;
+        if (sy < 0) sy = 0;
+        if (sy > NY - 1.001) sy = NY - 1.001;
+        const x0 = Math.floor(sx), y0 = Math.floor(sy);
+        const x1 = (x0 + 1) % NX, y1 = Math.min(NY - 1, y0 + 1);
+        const fx = sx - x0, fy = sy - y0;
+        const v00 = src[y0 * NX + x0], v10 = src[y0 * NX + x1];
+        const v01 = src[y1 * NX + x0], v11 = src[y1 * NX + x1];
+        dst[i] = (v00 * (1 - fx) + v10 * fx) * (1 - fy) + (v01 * (1 - fx) + v11 * fx) * fy;
+      }
+    }
+  }
+
+  function stepFluid() {
+    const dt = 0.42;
+    // Boussinesq buoyancy stratification: heavier lower fluid (dye=1) sinks, lighter upper fluid (dye=0) rises
+    const gForce = state.grav * 0.14;
+    if (gForce > 0) {
+      for (let i = 0; i < N; i++) {
+        v[i] += (dye[i] - 0.5) * gForce * dt;
+      }
+    }
+
+    // Vorticity confinement for crisp billow spirals!
+    let ensSum = 0;
+    for (let y = 1; y < NY - 1; y++) {
+      for (let x = 0; x < NX; x++) {
+        const xl = (x - 1 + NX) % NX, xr = (x + 1) % NX;
+        const c = 0.5 * ((v[y * NX + xr] - v[y * NX + xl]) - (u[(y + 1) * NX + x] - u[(y - 1) * NX + x]));
+        curl[y * NX + x] = c;
+        ensSum += c * c;
+      }
+    }
+    const epsV = 0.065;
+    for (let y = 2; y < NY - 2; y++) {
+      for (let x = 0; x < NX; x++) {
+        const xl = (x - 1 + NX) % NX, xr = (x + 1) % NX;
+        const gx = Math.abs(curl[y * NX + xr]) - Math.abs(curl[y * NX + xl]);
+        const gy = Math.abs(curl[(y + 1) * NX + x]) - Math.abs(curl[(y - 1) * NX + x]);
+        const gl = Math.hypot(gx, gy) + 1e-6;
+        const c = curl[y * NX + x];
+        u[y * NX + x] += (gy / gl) * c * epsV * dt;
+        v[y * NX + x] -= (gx / gl) * c * epsV * dt;
+      }
+    }
+
+    // Advect velocities & scalar dye
+    advect(u, u2, dt);
+    advect(v, v2, dt);
+    advect(dye, dye2, dt);
+    let tmp = u; u = u2; u2 = tmp;
+    tmp = v; v = v2; v2 = tmp;
+    tmp = dye; dye = dye2; dye2 = tmp;
+
+    // Top/bottom free-slip walls: v = 0, gentle jet replenishment near top/bottom boundary
+    const U0 = state.shear * 1.15;
+    for (let x = 0; x < NX; x++) {
+      v[x] = 0; v[(NY - 1) * NX + x] = 0;
+      u[x] = u[x] * 0.94 + U0 * 0.06;
+      u[(NY - 1) * NX + x] = u[(NY - 1) * NX + x] * 0.94 - U0 * 0.06;
+    }
+
+    // Divergence & Pressure Projection (22 Jacobi passes)
+    for (let y = 1; y < NY - 1; y++) {
+      for (let x = 0; x < NX; x++) {
+        const xl = (x - 1 + NX) % NX, xr = (x + 1) % NX;
+        div[y * NX + x] = -0.5 * ((u[y * NX + xr] - u[y * NX + xl]) + (v[(y + 1) * NX + x] - v[(y - 1) * NX + x]));
+      }
+    }
+    for (let it = 0; it < 20; it++) {
+      for (let y = 1; y < NY - 1; y++) {
+        for (let x = 0; x < NX; x++) {
+          const xl = (x - 1 + NX) % NX, xr = (x + 1) % NX;
+          p2[y * NX + x] = 0.25 * (div[y * NX + x] + p[y * NX + xl] + p[y * NX + xr] + p[(y - 1) * NX + x] + p[(y + 1) * NX + x]);
+        }
+      }
+      for (let x = 0; x < NX; x++) {
+        p2[x] = p2[NX + x];
+        p2[(NY - 1) * NX + x] = p2[(NY - 2) * NX + x];
+      }
+      tmp = p; p = p2; p2 = tmp;
+    }
+    for (let y = 1; y < NY - 1; y++) {
+      for (let x = 0; x < NX; x++) {
+        const xl = (x - 1 + NX) % NX, xr = (x + 1) % NX;
+        u[y * NX + x] -= 0.5 * (p[y * NX + xr] - p[y * NX + xl]);
+        v[y * NX + x] -= 0.5 * (p[(y + 1) * NX + x] - p[(y - 1) * NX + x]);
+      }
+    }
+    return ensSum / N;
+  }
+
+  // Web Audio atmospheric wind-shear swoosh
+  let ac = null, windFilter = null, windGain = null;
+  function initAudio() {
+    if (ac) return;
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    const buf = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
+    const src = ac.createBufferSource(); src.buffer = buf; src.loop = true;
+    windFilter = ac.createBiquadFilter(); windFilter.type = 'bandpass'; windFilter.Q.value = 3.2; windFilter.frequency.value = 420;
+    windGain = ac.createGain(); windGain.gain.value = 0;
+    src.connect(windFilter); windFilter.connect(windGain); windGain.connect(ac.destination);
+    src.start();
+  }
+
+  // Controls
+  document.getElementById('sShear').addEventListener('input', e => { state.shear = parseFloat(e.target.value); });
+  document.getElementById('sGrav').addEventListener('input', e => { state.grav = parseFloat(e.target.value); });
+  document.querySelectorAll('[data-pal]').forEach(b => b.addEventListener('click', () => {
+    state.pal = b.dataset.pal;
+    document.querySelectorAll('[data-pal]').forEach(x => x.classList.toggle('active', x === b));
+  }));
+  document.getElementById('bReset').addEventListener('click', () => {
+    state.modes = state.modes === 3 ? 4 : (state.modes === 4 ? 2 : 3);
+    document.getElementById('tMode').textContent = `m = ${state.modes} billows`;
+    seedShear();
+  });
+  document.getElementById('bRun').addEventListener('click', function() {
+    state.running = !state.running;
+    this.textContent = state.running ? 'Running' : 'Paused';
+    this.classList.toggle('active', state.running);
+  });
+  document.getElementById('bAudio').addEventListener('click', function() {
+    state.audio = !state.audio;
+    if (state.audio) { initAudio(); if (ac.state === 'suspended') ac.resume(); }
+    else if (windGain) windGain.gain.setTargetAtTime(0, ac.currentTime, 0.06);
+    this.textContent = state.audio ? 'Wind Audio: On' : 'Wind Audio: Off';
+    this.classList.toggle('active', state.audio);
+  });
+  window.addEventListener('keydown', e => { if (e.code === 'Space') { e.preventDefault(); document.getElementById('bRun').click(); } });
+
+  cv.addEventListener('pointerdown', e => { state.drag = true; state.lx = e.clientX; state.ly = e.clientY; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointermove', e => {
+    if (!state.drag) return;
+    const gx = Math.floor((e.clientX / W) * NX);
+    const gy = Math.floor((e.clientY / H) * NY);
+    const fx = (e.clientX - state.lx) * 0.22;
+    const fy = (e.clientY - state.ly) * 0.22;
+    state.lx = e.clientX; state.ly = e.clientY;
+    for (let dy = -5; dy <= 5; dy++) {
+      for (let dx = -5; dx <= 5; dx++) {
+        const d2 = dx * dx + dy * dy;
+        if (d2 > 25) continue;
+        const w = Math.exp(-d2 / 10);
+        const i = idx(gx + dx, gy + dy);
+        u[i] += fx * w; v[i] += fy * w;
+      }
+    }
+  });
+  cv.addEventListener('pointerup', () => { state.drag = false; });
+
+  function frame() {
+    let ens = 0;
+    if (state.running) {
+      ens = stepFluid();
+      ens = stepFluid();
+    }
+
+    // Miles-Howard Richardson Number: Ri = (g * delta_rho / rho) * h / (delta_U)^2
+    const ri = (state.grav * 0.65) / Math.max(0.05, state.shear * state.shear);
+    const riEl = document.getElementById('tRi');
+    riEl.textContent = ri.toFixed(3) + (ri < 0.25 ? ' (Unstable!)' : ' (Stable)');
+    riEl.className = ri < 0.25 ? 'v-inst' : 'v-stab';
+    document.getElementById('tShear').textContent = state.shear.toFixed(2) + ' m/s';
+    document.getElementById('tEns').textContent = (ens * 100).toFixed(2);
+
+    if (state.audio && ac && windGain) {
+      const t = ac.currentTime;
+      windFilter.frequency.setTargetAtTime(220 + Math.min(1400, ens * 6500), t, 0.08);
+      windGain.gain.setTargetAtTime(Math.min(0.09, 0.02 + ens * 0.8), t, 0.08);
+    }
+
+    const data = imgData.data;
+    for (let i = 0; i < N; i++) {
+      const d = Math.max(0, Math.min(1, dye[i]));
+      const c = curl[i];
+      let r, g, b;
+      if (state.pal === 'jupiter') {
+        // Cream-gold upper clouds -> amber-ochre shear interface -> deep sapphire-rust lower jet
+        const edge = 4 * d * (1 - d);
+        r = 18 + (1 - d) * 218 + edge * 55 + Math.max(0, c) * 35;
+        g = 34 + (1 - d) * 162 + edge * 32;
+        b = 72 + d * 88 + (1 - d) * 95 - edge * 48;
+      } else if (state.pal === 'ocean') {
+        const edge = 4 * d * (1 - d);
+        r = 8 + edge * 165 + (1 - d) * 38;
+        g = 24 + (1 - d) * 165 + edge * 90;
+        b = 58 + (1 - d) * 175 + d * 42;
+      } else {
+        const s = Math.tanh(c * 2.4);
+        r = s > 0 ? 18 + s * 235 : 14;
+        g = 18 + Math.abs(s) * 135;
+        b = s < 0 ? 28 + (-s) * 225 : 22;
+      }
+      const p4 = i * 4;
+      data[p4] = Math.min(255, Math.max(0, r));
+      data[p4 + 1] = Math.min(255, Math.max(0, g));
+      data[p4 + 2] = Math.min(255, Math.max(0, b));
+      data[p4 + 3] = 255;
+    }
+    octx.putImageData(imgData, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(off, 0, 0, W, H);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
