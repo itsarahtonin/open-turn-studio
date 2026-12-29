@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Feynman QED Path Integral - Sum-Over-Histories &amp; Diffraction Grating Lab</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100vw; height: 100dvh; overflow: hidden; background: #070913; color: #edf2f7; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; user-select: none; }
+  #cv { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; cursor: pointer; }
+  .hud { position: fixed; top: 14px; left: 16px; pointer-events: none; z-index: 10; }
+  .title { font-size: 16px; font-weight: 700; letter-spacing: 0.09em; color: #fde68a; text-transform: uppercase; text-shadow: 0 2px 12px rgba(0,0,0,0.9); }
+  .sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+  .tel { position: fixed; top: 14px; right: 16px; background: rgba(9,13,24,0.84); backdrop-filter: blur(10px); border: 1px solid rgba(253,230,138,0.26); border-radius: 10px; padding: 10px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.55; z-index: 10; min-width: 248px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .k { color: #94a3b8; }
+  .v { color: #fde68a; font-weight: 700; }
+  .v2 { color: #38bdf8; font-weight: 700; }
+  .dock { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(9,13,24,0.88); backdrop-filter: blur(12px); border: 1px solid rgba(253,230,138,0.28); border-radius: 14px; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 11px; z-index: 10; max-width: 96vw; }
+  .grp { display: flex; align-items: center; gap: 6px; }
+  .lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; font-weight: 600; }
+  input[type=range] { accent-color: #fbbf24; width: 92px; cursor: pointer; }
+  .btn { background: rgba(255,255,255,0.06); border: 1px solid rgba(253,230,138,0.24); color: #e2e8f0; border-radius: 7px; padding: 5px 10px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+  .btn:hover { background: rgba(251,191,36,0.2); }
+  .btn.active { background: rgba(251,191,36,0.28); border-color: #fbbf24; color: #fef3c7; }
+  .hint { position: fixed; left: 16px; bottom: 82px; font-size: 10px; color: #8c9eb5; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="hud">
+  <div class="title">Feynman QED Path Integral Lab</div>
+  <div class="sub">Sum-Over-Histories Phasor Clocks, Stationary Phase, Snell's Law &amp; Diffraction Grating Carving</div>
+</div>
+<div class="tel">
+  <div class="row"><span class="k">MODE</span><span class="v" id="tMode">Mirror Reflection</span></div>
+  <div class="row"><span class="k">ACTIVE PATHS</span><span class="v" id="tPaths">36 / 36</span></div>
+  <div class="row"><span class="k">RESULTANT |A|</span><span class="v2" id="tAmp">0.00</span></div>
+  <div class="row"><span class="k">PROBABILITY |A|^2</span><span class="v" id="tProb">0.0%</span></div>
+  <div class="row"><span class="k">STATIONARY x*</span><span class="v" id="tStat">0.50</span></div>
+</div>
+<div class="hint">Drag Source (S) or Detector (D) | Click/drag along mirror segments to scrape or restore silver!</div>
+<div class="dock">
+  <div class="grp">
+    <button class="btn active" data-mode="mirror">Mirror QED</button>
+    <button class="btn" data-mode="refract">Snell Refraction</button>
+  </div>
+  <div class="grp">
+    <span class="lbl">Freq</span>
+    <input id="sFreq" type="range" min="0.45" max="1.65" step="0.02" value="0.95">
+  </div>
+  <div class="grp">
+    <span class="lbl">n2 Glass</span>
+    <input id="sN2" type="range" min="1.0" max="2.4" step="0.02" value="1.52">
+  </div>
+  <div class="grp">
+    <button class="btn" id="bFull">Full Mirror</button>
+    <button class="btn" id="bGrate">Carve Side Grating!</button>
+    <button class="btn" id="bSide">Side Strip Only</button>
+  </div>
+  <div class="grp">
+    <button class="btn" id="bAudio">Harmonic: Off</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(2, window.devicePixelRatio || 1);
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const NSEG = 40;
+  const state = {
+    mode: 'mirror',
+    freq: 0.95,
+    n2: 1.52,
+    src: { x: 0.22, y: 0.22 },
+    det: { x: 0.78, y: 0.22 },
+    enabled: new Array(NSEG).fill(true),
+    drag: null,
+    paintVal: false,
+    hoverSeg: -1,
+    audio: false,
+    phaseSpin: 0
+  };
+
+  // Layout geometry
+  function geom() {
+    const padX = W * 0.08;
+    const mirrorL = padX, mirrorR = W - padX;
+    const mirrorY = state.mode === 'mirror' ? H * 0.50 : H * 0.42;
+    const cornCx = W * 0.77, cornCy = H * 0.74, cornR = Math.min(W * 0.17, H * 0.16);
+    const timeY = H * 0.62;
+    return { mirrorL, mirrorR, mirrorY, cornCx, cornCy, cornR, timeY };
+  }
+
+  function opticalTime(segIdx) {
+    const g = geom();
+    const t = (segIdx + 0.5) / NSEG;
+    const mx = g.mirrorL + t * (g.mirrorR - g.mirrorL);
+    const my = g.mirrorY;
+    const sx = state.src.x * W, sy = state.src.y * H;
+    const dx = state.det.x * W, dy = state.det.y * H;
+    const d1 = Math.hypot(mx - sx, my - sy);
+    const d2 = Math.hypot(dx - mx, dy - my);
+    const n2eff = state.mode === 'refract' ? state.n2 : 1.0;
+    return (d1 + n2eff * d2) / Math.max(1, W);
+  }
+
+  function computePhasors() {
+    const k = state.freq * 72.0;
+    const arr = [];
+    let minT = 1e9, minIdx = 0;
+    for (let i = 0; i < NSEG; i++) {
+      const ot = opticalTime(i);
+      if (ot < minT) { minT = ot; minIdx = i; }
+      const ph = ot * k;
+      arr.push({ i, ot, ph, ux: Math.cos(ph), uy: Math.sin(ph), on: state.enabled[i] });
+    }
+    let sx = 0, sy = 0, onCnt = 0;
+    for (const p of arr) {
+      if (p.on) { sx += p.ux; sy += p.uy; onCnt++; }
+    }
+    const amp = Math.hypot(sx, sy);
+    return { arr, sx, sy, amp, onCnt, minT, minIdx };
+  }
+
+  // Carve Feynman's famous Diffraction Grating on the right-side non-specular strip!
+  function carveSideGrating() {
+    const res = computePhasors();
+    // Pick right-hand non-stationary zone (segments 25..38) and keep ONLY arrows whose cosine agrees with target phase!
+    const refPh = res.arr[31].ph;
+    for (let i = 0; i < NSEG; i++) {
+      if (i < 24 || i > 38) {
+        state.enabled[i] = false;
+      } else {
+        const diff = Math.cos(res.arr[i].ph - refPh);
+        state.enabled[i] = diff > 0.15;
+      }
+    }
+  }
+
+  // Web Audio crystalline resonance proportional to quantum probability |A|^2
+  let ac = null, osc1 = null, osc2 = null, gNode = null;
+  function initAudio() {
+    if (ac) return;
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    osc1 = ac.createOscillator(); osc2 = ac.createOscillator();
+    osc1.type = 'sine'; osc2.type = 'triangle';
+    osc1.frequency.value = 330; osc2.frequency.value = 495;
+    gNode = ac.createGain(); gNode.gain.value = 0;
+    osc1.connect(gNode); osc2.connect(gNode); gNode.connect(ac.destination);
+    osc1.start(); osc2.start();
+  }
+  function updateAudio(prob) {
+    if (!state.audio || !ac) return;
+    const t = ac.currentTime;
+    const baseF = 240 + state.freq * 220;
+    osc1.frequency.setTargetAtTime(baseF, t, 0.05);
+    osc2.frequency.setTargetAtTime(baseF * 1.5, t, 0.05);
+    gNode.gain.setTargetAtTime(Math.min(0.11, prob * 0.095), t, 0.06);
+  }
+
+  // Controls
+  document.querySelectorAll('[data-mode]').forEach(b => b.addEventListener('click', () => {
+    state.mode = b.dataset.mode;
+    document.querySelectorAll('[data-mode]').forEach(x => x.classList.toggle('active', x === b));
+    if (state.mode === 'refract') {
+      state.src = { x: 0.20, y: 0.18 };
+      state.det = { x: 0.72, y: 0.66 };
+      document.getElementById('tMode').textContent = 'Snell Refraction';
+    } else {
+      state.src = { x: 0.22, y: 0.22 };
+      state.det = { x: 0.78, y: 0.22 };
+      document.getElementById('tMode').textContent = 'Mirror Reflection';
+    }
+    state.enabled.fill(true);
+  }));
+  document.getElementById('sFreq').addEventListener('input', e => { state.freq = parseFloat(e.target.value); });
+  document.getElementById('sN2').addEventListener('input', e => { state.n2 = parseFloat(e.target.value); });
+  document.getElementById('bFull').addEventListener('click', () => { state.enabled.fill(true); });
+  document.getElementById('bSide').addEventListener('click', () => {
+    for (let i = 0; i < NSEG; i++) state.enabled[i] = (i >= 24 && i <= 38);
+  });
+  document.getElementById('bGrate').addEventListener('click', carveSideGrating);
+  document.getElementById('bAudio').addEventListener('click', function() {
+    state.audio = !state.audio;
+    if (state.audio) { initAudio(); if (ac.state === 'suspended') ac.resume(); }
+    else if (gNode) gNode.gain.setTargetAtTime(0, ac.currentTime, 0.05);
+    this.textContent = state.audio ? 'Harmonic: On' : 'Harmonic: Off';
+    this.classList.toggle('active', state.audio);
+  });
+
+  // Pointer interaction: drag Source S, Detector D, or paint mirror segments
+  function hitSeg(px, py) {
+    const g = geom();
+    if (Math.abs(py - g.mirrorY) < 28 && px >= g.mirrorL && px <= g.mirrorR) {
+      return Math.min(NSEG - 1, Math.max(0, Math.floor((px - g.mirrorL) / (g.mirrorR - g.mirrorL) * NSEG)));
+    }
+    return -1;
+  }
+
+  cv.addEventListener('pointerdown', e => {
+    const sx = state.src.x * W, sy = state.src.y * H;
+    const dx = state.det.x * W, dy = state.det.y * H;
+    if (Math.hypot(e.clientX - sx, e.clientY - sy) < 26) { state.drag = 'src'; cv.setPointerCapture(e.pointerId); return; }
+    if (Math.hypot(e.clientX - dx, e.clientY - dy) < 26) { state.drag = 'det'; cv.setPointerCapture(e.pointerId); return; }
+    const seg = hitSeg(e.clientX, e.clientY);
+    if (seg >= 0) {
+      state.drag = 'seg';
+      state.paintVal = !state.enabled[seg];
+      state.enabled[seg] = state.paintVal;
+      cv.setPointerCapture(e.pointerId);
+    }
+  });
+  cv.addEventListener('pointermove', e => {
+    const g = geom();
+    state.hoverSeg = hitSeg(e.clientX, e.clientY);
+    if (!state.drag) return;
+    if (state.drag === 'src') {
+      state.src.x = Math.max(0.08, Math.min(0.92, e.clientX / W));
+      state.src.y = Math.max(0.10, Math.min((g.mirrorY - 36) / H, e.clientY / H));
+    } else if (state.drag === 'det') {
+      state.det.x = Math.max(0.08, Math.min(0.92, e.clientX / W));
+      if (state.mode === 'mirror') {
+        state.det.y = Math.max(0.10, Math.min((g.mirrorY - 36) / H, e.clientY / H));
+      } else {
+        state.det.y = Math.max((g.mirrorY + 36) / H, Math.min(0.76, e.clientY / H));
+      }
+    } else if (state.drag === 'seg') {
+      const seg = hitSeg(e.clientX, e.clientY);
+      if (seg >= 0) state.enabled[seg] = state.paintVal;
+    }
+  });
+  cv.addEventListener('pointerup', () => { state.drag = null; });
+
+  function frame() {
+    state.phaseSpin += 0.03;
+    const g = geom();
+    const res = computePhasors();
+
+    // Update Telemetry
+    const maxRefAmp = 13.0;
+    const probNorm = Math.min(1.0, (res.amp / maxRefAmp) ** 2);
+    document.getElementById('tPaths').textContent = `${res.onCnt} / ${NSEG}`;
+    document.getElementById('tAmp').textContent = res.amp.toFixed(2);
+    document.getElementById('tProb').textContent = (probNorm * 100).toFixed(1) + '%';
+    document.getElementById('tStat').textContent = ((res.minIdx + 0.5) / NSEG).toFixed(2);
+    updateAudio(probNorm);
+
+    // Background
+    ctx.fillStyle = '#070913';
+    ctx.fillRect(0, 0, W, H);
+
+    // Glass slab shading in refraction mode
+    if (state.mode === 'refract') {
+      const gl = ctx.createLinearGradient(0, g.mirrorY, 0, H);
+      gl.addColorStop(0, 'rgba(30, 88, 138, 0.28)');
+      gl.addColorStop(1, 'rgba(10, 28, 52, 0.12)');
+      ctx.fillStyle = gl;
+      ctx.fillRect(0, g.mirrorY, W, H - g.mirrorY);
+    }
+
+    const sx = state.src.x * W, sy = state.src.y * H;
+    const dx = state.det.x * W, dy = state.det.y * H;
+    const segW = (g.mirrorR - g.mirrorL) / NSEG;
+
+    // Draw all quantum photon paths from S -> mirror segment -> D
+    for (const p of res.arr) {
+      const mx = g.mirrorL + (p.i + 0.5) * segW;
+      const my = g.mirrorY;
+      const isStat = (p.i === res.minIdx);
+      if (!p.on) continue;
+      const align = (p.ux * res.sx + p.uy * res.sy) / (res.amp + 1e-6);
+      const alpha = isStat ? 0.85 : (0.14 + Math.max(0, align) * 0.28);
+      ctx.strokeStyle = isStat
+        ? 'rgba(253, 224, 71, 0.88)'
+        : align > 0.35 ? `rgba(56, 189, 248, ${alpha.toFixed(2)})` : `rgba(148, 163, 184, ${(alpha * 0.7).toFixed(2)})`;
+      ctx.lineWidth = isStat ? 2.2 : 1.05;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy); ctx.lineTo(mx, my); ctx.lineTo(dx, dy);
+      ctx.stroke();
+    }
+
+    // Draw Mirror / Interface segments (silvered = bright cyan-gold, scraped = dark hollow)
+    for (let i = 0; i < NSEG; i++) {
+      const x0 = g.mirrorL + i * segW;
+      const on = state.enabled[i];
+      ctx.fillStyle = on ? (i === state.hoverSeg ? '#fde68a' : '#7dd3fc') : 'rgba(30,41,59,0.45)';
+      ctx.fillRect(x0 + 1, g.mirrorY - 4, segW - 2, 8);
+      if (!on) {
+        ctx.strokeStyle = 'rgba(100,116,139,0.35)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x0 + 1, g.mirrorY - 4, segW - 2, 8);
+      }
+    }
+
+    // Individual Feynman Stopwatch Clocks right under each segment!
+    const clockY = state.mode === 'mirror' ? g.mirrorY + 34 : g.mirrorY + 28;
+    const clockR = Math.min(11, segW * 0.42);
+    for (const p of res.arr) {
+      const mx = g.mirrorL + (p.i + 0.5) * segW;
+      ctx.save();
+      ctx.globalAlpha = p.on ? 0.92 : 0.18;
+      ctx.beginPath(); ctx.arc(mx, clockY, clockR, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(15,23,42,0.82)'; ctx.fill();
+      ctx.strokeStyle = p.i === res.minIdx ? '#fde68a' : 'rgba(125,211,252,0.42)';
+      ctx.lineWidth = p.i === res.minIdx ? 1.8 : 1;
+      ctx.stroke();
+      // Arrow hand
+      ctx.beginPath(); ctx.moveTo(mx, clockY);
+      ctx.lineTo(mx + p.ux * (clockR - 1.5), clockY - p.uy * (clockR - 1.5));
+      ctx.strokeStyle = p.i === res.minIdx ? '#fde68a' : '#38bdf8';
+      ctx.lineWidth = 1.7;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Lower-left panel: Optical Travel Time Curve t(x) showing Fermat's Stationary Phase trough!
+    const gx0 = g.mirrorL, gy0 = H * 0.63, gw = W * 0.46, gh = H * 0.21;
+    ctx.fillStyle = 'rgba(10,16,30,0.78)';
+    ctx.strokeStyle = 'rgba(148,163,184,0.22)';
+    ctx.lineWidth = 1;
+    ctx.fillRect(gx0, gy0, gw, gh);
+    ctx.strokeRect(gx0, gy0, gw, gh);
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '600 10px ui-monospace, monospace';
+    ctx.fillText('OPTICAL PATH TIME t(x) - STATIONARY PHASE TROUGH', gx0 + 10, gy0 + 16);
+
+    let maxT = 0;
+    for (const p of res.arr) if (p.ot > maxT) maxT = p.ot;
+    const spanT = Math.max(0.05, maxT - res.minT);
+    ctx.beginPath();
+    for (let i = 0; i < NSEG; i++) {
+      const px = gx0 + 16 + (i / (NSEG - 1)) * (gw - 32);
+      const py = gy0 + gh - 18 - ((res.arr[i].ot - res.minT) / spanT) * (gh - 42);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.2; ctx.stroke();
+    // Highlight stationary minimum dot
+    const stX = gx0 + 16 + (res.minIdx / (NSEG - 1)) * (gw - 32);
+    ctx.beginPath(); ctx.arc(stX, gy0 + gh - 18, 5, 0, Math.PI * 2);
+    ctx.fillStyle = '#fde68a'; ctx.fill();
+
+    // Lower-right panel: Live Tip-to-Tail Feynman Cornu-Spiral Phasor Vector Sum!
+    const px0 = W * 0.57, py0 = H * 0.60, pw = W * 0.35, ph = H * 0.25;
+    ctx.fillStyle = 'rgba(10,16,30,0.82)';
+    ctx.strokeStyle = 'rgba(253,230,138,0.28)';
+    ctx.lineWidth = 1.2;
+    ctx.fillRect(px0, py0, pw, ph);
+    ctx.strokeRect(px0, py0, pw, ph);
+    ctx.fillStyle = '#fde68a';
+    ctx.font = '600 10px ui-monospace, monospace';
+    ctx.fillText('TIP-TO-TAIL PHASOR SUM (CORNU SPIRAL -> RESULTANT |A|)', px0 + 10, py0 + 16);
+
+    // Compute bounding box of chain to auto-center neatly inside panel
+    let cx = 0, cy = 0;
+    const chain = [[0, 0]];
+    for (const p of res.arr) {
+      if (!p.on) continue;
+      cx += p.ux; cy += p.uy;
+      chain.push([cx, cy]);
+    }
+    let minX = 0, maxX = 0, minY = 0, maxY = 0;
+    for (const [x, y] of chain) {
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+    }
+    const spanX = Math.max(4, maxX - minX), spanY = Math.max(4, maxY - minY);
+    const sc = Math.min((pw - 42) / spanX, (ph - 44) / spanY);
+    const ox = px0 + pw * 0.5 - 0.5 * (minX + maxX) * sc;
+    const oy = py0 + ph * 0.54 + 0.5 * (minY + maxY) * sc;
+
+    // Draw individual chain arrows
+    ctx.beginPath();
+    for (let i = 0; i < chain.length; i++) {
+      const vx = ox + chain[i][0] * sc, vy = oy - chain[i][1] * sc;
+      if (i === 0) ctx.moveTo(vx, vy); else ctx.lineTo(vx, vy);
+    }
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.0; ctx.stroke();
+
+    // Draw glowing golden resultant vector from start to finish!
+    const xEnd = ox + cx * sc, yEnd = oy - cy * sc;
+    ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(xEnd, yEnd);
+    ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 3.2; ctx.stroke();
+    ctx.beginPath(); ctx.arc(xEnd, yEnd, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#fef08a'; ctx.fill();
+
+    // Source (S) & Detector (D) luminous orbs
+    const drawOrb = (x, y, label, col, glowR) => {
+      const gr = ctx.createRadialGradient(x, y, 2, x, y, glowR);
+      gr.addColorStop(0, col); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.beginPath(); ctx.arc(x, y, glowR, 0, Math.PI * 2); ctx.fillStyle = gr; ctx.fill();
+      ctx.beginPath(); ctx.arc(x, y, 12, 0, Math.PI * 2);
+      ctx.fillStyle = '#0f172a'; ctx.fill();
+      ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.stroke();
+      ctx.fillStyle = '#ffffff'; ctx.font = '700 12px system-ui, sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(label, x, y);
+      ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    };
+    drawOrb(sx, sy, 'S', '#38bdf8', 30);
+    drawOrb(dx, dy, 'D', '#fbbf24', 22 + probNorm * 38);
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

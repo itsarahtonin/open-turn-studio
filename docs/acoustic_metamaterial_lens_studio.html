@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Acoustic Metamaterial Lens - 2D Foldy-Lax Multiple-Scattering Lab</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100vw; height: 100dvh; overflow: hidden; background: #050a14; color: #e8f1fb; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; user-select: none; }
+  #cv { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; cursor: crosshair; }
+  .hud { position: fixed; top: 14px; left: 16px; pointer-events: none; z-index: 10; }
+  .title { font-size: 16px; font-weight: 700; letter-spacing: 0.09em; color: #7dd3fc; text-transform: uppercase; text-shadow: 0 2px 12px rgba(0,0,0,0.9); }
+  .sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+  .tel { position: fixed; top: 14px; right: 16px; background: rgba(7,13,24,0.82); backdrop-filter: blur(10px); border: 1px solid rgba(56,189,248,0.28); border-radius: 10px; padding: 10px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.55; z-index: 10; min-width: 230px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .k { color: #8da2bd; }
+  .v { color: #fde68a; font-weight: 700; }
+  .dock { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(7,13,24,0.86); backdrop-filter: blur(12px); border: 1px solid rgba(56,189,248,0.28); border-radius: 14px; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 11px; z-index: 10; max-width: 96vw; }
+  .grp { display: flex; align-items: center; gap: 6px; }
+  .lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; font-weight: 600; }
+  input[type=range] { accent-color: #38bdf8; width: 96px; cursor: pointer; }
+  .btn { background: rgba(255,255,255,0.06); border: 1px solid rgba(56,189,248,0.25); color: #e2e8f0; border-radius: 7px; padding: 5px 10px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+  .btn:hover { background: rgba(56,189,248,0.2); }
+  .btn.active { background: rgba(56,189,248,0.28); border-color: #38bdf8; color: #e0f2fe; }
+  .btn.opt { border-color: rgba(251,191,36,0.55); color: #fde68a; }
+  .btn.opt.active { background: rgba(251,191,36,0.24); border-color: #fbbf24; }
+  .hint { position: fixed; right: 16px; bottom: 84px; font-size: 10px; color: #7f95b0; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="hud">
+  <div class="title">Acoustic Metamaterial Lens</div>
+  <div class="sub">Exact Passive 2D Foldy-Lax Multiple-Scattering Helmholtz Solver &amp; Inverse Wave Optimizer</div>
+</div>
+<div class="tel">
+  <div class="row"><span class="k">MISSION</span><span class="v" id="tMode">Superlens</span></div>
+  <div class="row"><span class="k">WAVELENGTH</span><span class="v" id="tLam">1.00 m</span></div>
+  <div class="row"><span class="k">FOCAL GAIN</span><span class="v" id="tGain">1.00x</span></div>
+  <div class="row"><span class="k">CONTRAST / CLOAK</span><span class="v" id="tCon">0.0 dB</span></div>
+  <div class="row"><span class="k">SCATTERERS</span><span class="v" id="tN">20 rods</span></div>
+</div>
+<div class="hint">Drag any scatterer cylinder to sculpt the live acoustic wavefront | Click Auto-Optimize!</div>
+<div class="dock">
+  <div class="grp">
+    <button class="btn active" data-preset="lens">Superlens</button>
+    <button class="btn" data-preset="twin">Twin Focus</button>
+    <button class="btn" data-preset="steer">45 deg Deflector</button>
+    <button class="btn" data-preset="cloak">Invisibility Cloak</button>
+  </div>
+  <div class="grp">
+    <span class="lbl">Freq</span>
+    <input id="sFreq" type="range" min="0.72" max="1.42" step="0.01" value="1.00">
+  </div>
+  <div class="grp">
+    <button class="btn active" data-vis="both">Wave + Glow</button>
+    <button class="btn" data-vis="int">Intensity</button>
+    <button class="btn" data-vis="phase">Real Wave</button>
+  </div>
+  <div class="grp">
+    <button class="btn opt" id="bOpt">Auto-Optimize</button>
+    <button class="btn" id="bAudio">Tone: Off</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight;
+  const GW = 160, GH = 92;
+  const off = document.createElement('canvas');
+  off.width = GW; off.height = GH;
+  const octx = off.getContext('2d');
+  const imgData = octx.createImageData(GW, GH);
+
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = W; cv.height = H;
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const XMIN = -4.2, XMAX = 6.2, YMIN = -3.4, YMAX = 3.4;
+  const toX = x => (x - XMIN) / (XMAX - XMIN) * W;
+  const toY = y => (YMAX - y) / (YMAX - YMIN) * H;
+  const fromX = px => XMIN + (px / W) * (XMAX - XMIN);
+  const fromY = py => YMAX - (py / H) * (YMAX - YMIN);
+
+  // Fast accurate Bessel J0(x) and Neumann Y0(x) for real x > 0 (Abramowitz & Stegun 9.4)
+  function besselJ0(x) {
+    const ax = Math.abs(x);
+    if (ax < 8.0) {
+      const y = x * x;
+      const ans1 = 57568490574.0 + y * (-13362590354.0 + y * (651619640.7 + y * (-11214424.18 + y * (77392.33017 + y * (-184.9052456)))));
+      const ans2 = 57568490411.0 + y * (1029532985.0 + y * (9494680.718 + y * (59272.64853 + y * (267.8532712 + y))));
+      return ans1 / ans2;
+    }
+    const z = 8.0 / ax, y = z * z, xx = ax - 0.785398164;
+    const ans1 = 1.0 + y * (-0.1098628627e-2 + y * (0.2734510407e-4 + y * (-0.2073370639e-5 + y * 0.2093887211e-6)));
+    const ans2 = -0.1562499995e-1 + y * (0.1430488765e-3 + y * (-0.6911147651e-5 + y * (0.7621095161e-6 - y * 0.934945152e-7)));
+    return Math.sqrt(0.636619772 / ax) * (Math.cos(xx) * ans1 - z * Math.sin(xx) * ans2);
+  }
+  function besselY0(x) {
+    if (x < 8.0) {
+      const y = x * x;
+      const ans1 = -2957821389.0 + y * (7062834065.0 + y * (-512359803.6 + y * (10879881.29 + y * (-86327.92757 + y * 228.4622733))));
+      const ans2 = 40076544269.0 + y * (745249964.8 + y * (7189466.438 + y * (47447.26470 + y * (226.1030244 + y))));
+      return (ans1 / ans2) + 0.636619772 * besselJ0(x) * Math.log(x);
+    }
+    const z = 8.0 / x, y = z * z, xx = x - 0.785398164;
+    const ans1 = 1.0 + y * (-0.1098628627e-2 + y * (0.2734510407e-4 + y * (-0.2073370639e-5 + y * 0.2093887211e-6)));
+    const ans2 = -0.1562499995e-1 + y * (0.1430488765e-3 + y * (-0.6911147651e-5 + y * (0.7621095161e-6 + y * (-0.934945152e-7))));
+    return Math.sqrt(0.636619772 / x) * (Math.sin(xx) * ans1 + z * Math.cos(xx) * ans2);
+  }
+
+  // Complex Gaussian elimination with partial pivoting: solve M * c = b
+  function solveComplex(Mre, Mim, bre, bim, n) {
+    const are = Mre.slice(), aim = Mim.slice();
+    const xre = bre.slice(), xim = bim.slice();
+    for (let i = 0; i < n; i++) {
+      let piv = i, maxv = 0;
+      for (let r = i; r < n; r++) {
+        const idx = r * n + i;
+        const mag = are[idx] * are[idx] + aim[idx] * aim[idx];
+        if (mag > maxv) { maxv = mag; piv = r; }
+      }
+      if (piv !== i) {
+        for (let c = i; c < n; c++) {
+          let t = are[i * n + c]; are[i * n + c] = are[piv * n + c]; are[piv * n + c] = t;
+          t = aim[i * n + c]; aim[i * n + c] = aim[piv * n + c]; aim[piv * n + c] = t;
+        }
+        let tb = xre[i]; xre[i] = xre[piv]; xre[piv] = tb;
+        tb = xim[i]; xim[i] = xim[piv]; xim[piv] = tb;
+      }
+      const di = i * n + i;
+      const dr = are[di], dm = aim[di], denom = dr * dr + dm * dm + 1e-18;
+      for (let r = i + 1; r < n; r++) {
+        const ri = r * n + i;
+        const mr = (are[ri] * dr + aim[ri] * dm) / denom;
+        const mi = (aim[ri] * dr - are[ri] * dm) / denom;
+        for (let c = i + 1; c < n; c++) {
+          const ic = i * n + c, rc = r * n + c;
+          are[rc] -= mr * are[ic] - mi * aim[ic];
+          aim[rc] -= mr * aim[ic] + mi * are[ic];
+        }
+        xre[r] -= mr * xre[i] - mi * xim[i];
+        xim[r] -= mr * xim[i] + mi * xre[i];
+      }
+    }
+    const cre = new Float64Array(n), cim = new Float64Array(n);
+    for (let i = n - 1; i >= 0; i--) {
+      let sr = xre[i], si = xim[i];
+      for (let c = i + 1; c < n; c++) {
+        const ic = i * n + c;
+        sr -= are[ic] * cre[c] - aim[ic] * cim[c];
+        si -= are[ic] * cim[c] + aim[ic] * cre[c];
+      }
+      const di = i * n + i;
+      const dr = are[di], dm = aim[di], denom = dr * dr + dm * dm + 1e-18;
+      cre[i] = (sr * dr + si * dm) / denom;
+      cim[i] = (si * dr - sr * dm) / denom;
+    }
+    return { cre, cim };
+  }
+
+  const state = {
+    preset: 'lens',
+    vis: 'both',
+    freq: 1.0,
+    optimizing: false,
+    audio: false,
+    dragIdx: -1,
+    pts: [],
+    obsPts: [],
+    phaseAnim: 0,
+    dirty: true,
+    fieldRe: new Float32Array(GW * GH),
+    fieldIm: new Float32Array(GW * GH),
+    sol: null,
+    targets: [[4.4, 0]]
+  };
+
+  function loadPreset(name) {
+    state.preset = name;
+    state.pts = [];
+    state.obsPts = [];
+    if (name === 'lens') {
+      state.targets = [[4.4, 0.0]];
+      for (let i = 0; i < 12; i++) {
+        const y = -2.4 + (i / 11) * 4.8;
+        state.pts.push([-1.2 + 0.22 * y * y, y]);
+      }
+      for (let i = 0; i < 8; i++) {
+        const y = -2.1 + (i / 7) * 4.2;
+        if (Math.abs(y) < 0.35) state.pts.push([-0.2, y]);
+        else state.pts.push([0.65 + 0.16 * y * y, y]);
+      }
+      document.getElementById('tMode').textContent = 'Superlens';
+    } else if (name === 'twin') {
+      state.targets = [[4.5, 1.65], [4.5, -1.65]];
+      for (let i = 0; i < 20; i++) {
+        const col = i < 10 ? -1.1 : 0.7;
+        const y = -2.5 + ((i % 10) / 9) * 5.0;
+        const bend = Math.abs(y) < 0.55 ? 0.5 : -0.15 * Math.abs(y);
+        state.pts.push([col + bend, y]);
+      }
+      document.getElementById('tMode').textContent = 'Twin Hologram';
+    } else if (name === 'steer') {
+      state.targets = [[4.6, 2.3]];
+      for (let i = 0; i < 20; i++) {
+        const row = i % 10, col = Math.floor(i / 10);
+        const y = -2.5 + (row / 9) * 5.0;
+        const x = -1.2 + col * 1.45 - 0.35 * y;
+        state.pts.push([Math.max(-2.3, Math.min(2.3, x)), y]);
+      }
+      document.getElementById('tMode').textContent = '45 deg Deflector';
+    } else {
+      state.targets = [[4.4, 0.0]];
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        state.obsPts.push([0.75 * Math.cos(a), 0.75 * Math.sin(a)]);
+      }
+      for (let i = 0; i < 20; i++) {
+        const a = (i / 20) * Math.PI * 2;
+        const r = (i % 2 === 0) ? 1.45 : 2.15;
+        state.pts.push([r * Math.cos(a), r * Math.sin(a)]);
+      }
+      document.getElementById('tMode').textContent = 'Invisibility Cloak';
+    }
+    document.getElementById('tN').textContent = state.pts.length + ' rods';
+    state.dirty = true;
+  }
+
+  function solveSystem(ptsOverride) {
+    const pts = ptsOverride || state.pts;
+    const all = state.obsPts.length ? state.obsPts.concat(pts) : pts;
+    const n = all.length;
+    const k = Math.PI * 2 * state.freq;
+    const a = 0.14;
+    const Mre = new Float64Array(n * n);
+    const Mim = new Float64Array(n * n);
+    const bre = new Float64Array(n);
+    const bim = new Float64Array(n);
+    const j0a = besselJ0(k * a);
+    const y0a = besselY0(k * a);
+    // Passive Foldy-Lax diagonal: 1 + i Y0(ka)/J0(ka) + tiny damping 0.04
+    const diagRe = 1.04, diagIm = y0a / j0a;
+    for (let i = 0; i < n; i++) {
+      const xi = all[i][0], yi = all[i][1];
+      bre[i] = -Math.cos(k * xi);
+      bim[i] = -Math.sin(k * xi);
+      Mre[i * n + i] = diagRe;
+      Mim[i * n + i] = diagIm;
+      for (let j = i + 1; j < n; j++) {
+        const d = Math.hypot(xi - all[j][0], yi - all[j][1]);
+        const kd = k * Math.max(0.05, d);
+        const att = Math.exp(-0.005 * kd);
+        const hr = besselJ0(kd) * att;
+        const hi = besselY0(kd) * att;
+        Mre[i * n + j] = Mre[j * n + i] = hr;
+        Mim[i * n + j] = Mim[j * n + i] = hi;
+      }
+    }
+    const sol = solveComplex(Mre, Mim, bre, bim, n);
+    return { all, sol, k };
+  }
+
+  function evalPoint(sys, x, y) {
+    const { all, sol, k } = sys;
+    let pr = Math.cos(k * x), pi = Math.sin(k * x);
+    for (let j = 0; j < all.length; j++) {
+      const d = Math.hypot(x - all[j][0], y - all[j][1]);
+      if (d < 0.12) return [0, 0];
+      const kd = k * d;
+      const att = Math.exp(-0.005 * kd);
+      const hr = besselJ0(kd) * att, hi = besselY0(kd) * att;
+      pr += hr * sol.cre[j] - hi * sol.cim[j];
+      pi += hr * sol.cim[j] + hi * sol.cre[j];
+    }
+    return [pr, pi];
+  }
+
+  function objective(pts) {
+    const sys = solveSystem(pts);
+    if (state.preset === 'cloak') {
+      let err = 0;
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        const sx = 4.2 * Math.cos(a), sy = 3.1 * Math.sin(a);
+        const [pr, pi] = evalPoint(sys, sx, sy);
+        const ir = Math.cos(sys.k * sx), ii = Math.sin(sys.k * sx);
+        err += (pr - ir) * (pr - ir) + (pi - ii) * (pi - ii);
+      }
+      return -err;
+    }
+    let targSum = 0, sideSum = 0;
+    for (const [tx, ty] of state.targets) {
+      const [pr, pi] = evalPoint(sys, tx, ty);
+      targSum += pr * pr + pi * pi;
+    }
+    const tx0 = state.targets[0][0];
+    for (const sy of [-2.8, -1.8, -0.8, 0.0, 0.8, 1.8, 2.8]) {
+      if (state.targets.some(t => Math.abs(t[1] - sy) < 0.7)) continue;
+      const [pr, pi] = evalPoint(sys, tx0, sy);
+      sideSum += pr * pr + pi * pi;
+    }
+    return targSum / (1 + 0.35 * sideSum);
+  }
+
+  function recomputeField() {
+    const sys = solveSystem(state.pts);
+    state.sol = sys;
+    for (let gy = 0; gy < GH; gy++) {
+      const y = YMAX - (gy + 0.5) / GH * (YMAX - YMIN);
+      for (let gx = 0; gx < GW; gx++) {
+        const x = XMIN + (gx + 0.5) / GW * (XMAX - XMIN);
+        const [pr, pi] = evalPoint(sys, x, y);
+        const idx = gy * GW + gx;
+        state.fieldRe[idx] = pr;
+        state.fieldIm[idx] = pi;
+      }
+    }
+    // Telemetry
+    let avgGain = 0;
+    for (const [tx, ty] of state.targets) {
+      const [pr, pi] = evalPoint(sys, tx, ty);
+      avgGain += pr * pr + pi * pi;
+    }
+    avgGain /= state.targets.length;
+    document.getElementById('tLam').textContent = (1 / state.freq).toFixed(2) + ' m';
+    document.getElementById('tGain').textContent = avgGain.toFixed(2) + 'x';
+    if (state.preset === 'cloak') {
+      const err = -objective(state.pts) / 16;
+      const db = -10 * Math.log10(Math.max(1e-4, err / 0.25));
+      document.getElementById('tCon').textContent = (db >= 0 ? '+' : '') + db.toFixed(1) + ' dB';
+    } else {
+      const tx0 = state.targets[0][0];
+      let sm = 0, cnt = 0;
+      for (const sy of [-2.4, -1.2, 0, 1.2, 2.4]) {
+        if (state.targets.some(t => Math.abs(t[1] - sy) < 0.7)) continue;
+        const [pr, pi] = evalPoint(sys, tx0, sy);
+        sm += pr * pr + pi * pi; cnt++;
+      }
+      const db = 10 * Math.log10((avgGain + 1e-6) / ((sm / Math.max(1, cnt)) + 1e-6));
+      document.getElementById('tCon').textContent = (db >= 0 ? '+' : '') + db.toFixed(1) + ' dB';
+    }
+    updateAudio(avgGain);
+    state.dirty = false;
+  }
+
+  // Web Audio gentle acoustic standing-wave harmonic drone
+  let ac = null, osc = null, gainNode = null;
+  function initAudio() {
+    if (ac) return;
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    osc = ac.createOscillator();
+    osc.type = 'sine'; osc.frequency.value = 330;
+    gainNode = ac.createGain(); gainNode.gain.value = 0;
+    osc.connect(gainNode); gainNode.connect(ac.destination);
+    osc.start();
+  }
+  function updateAudio(gainVal) {
+    if (!state.audio || !ac) return;
+    const t = ac.currentTime;
+    osc.frequency.setTargetAtTime(240 * state.freq, t, 0.05);
+    gainNode.gain.setTargetAtTime(Math.min(0.14, 0.015 + Math.log1p(gainVal) * 0.04), t, 0.08);
+  }
+
+  // UI listeners
+  document.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('[data-preset]').forEach(x => x.classList.toggle('active', x === b));
+    loadPreset(b.dataset.preset);
+  }));
+  document.querySelectorAll('[data-vis]').forEach(b => b.addEventListener('click', () => {
+    state.vis = b.dataset.vis;
+    document.querySelectorAll('[data-vis]').forEach(x => x.classList.toggle('active', x === b));
+  }));
+  document.getElementById('sFreq').addEventListener('input', e => { state.freq = parseFloat(e.target.value); state.dirty = true; });
+  document.getElementById('bOpt').addEventListener('click', function() {
+    state.optimizing = !state.optimizing;
+    this.classList.toggle('active', state.optimizing);
+    this.textContent = state.optimizing ? 'Optimizing...' : 'Auto-Optimize';
+  });
+  document.getElementById('bAudio').addEventListener('click', function() {
+    state.audio = !state.audio;
+    if (state.audio) { initAudio(); if (ac.state === 'suspended') ac.resume(); state.dirty = true; }
+    else if (gainNode) gainNode.gain.setTargetAtTime(0, ac.currentTime, 0.05);
+    this.textContent = state.audio ? 'Tone: On' : 'Tone: Off';
+    this.classList.toggle('active', state.audio);
+  });
+
+  // Drag individual scatterers
+  cv.addEventListener('pointerdown', e => {
+    const mx = fromX(e.clientX), my = fromY(e.clientY);
+    let best = -1, bd = 0.42;
+    for (let i = 0; i < state.pts.length; i++) {
+      const d = Math.hypot(mx - state.pts[i][0], my - state.pts[i][1]);
+      if (d < bd) { bd = d; best = i; }
+    }
+    state.dragIdx = best;
+    if (best >= 0) cv.setPointerCapture(e.pointerId);
+  });
+  cv.addEventListener('pointermove', e => {
+    if (state.dragIdx < 0) return;
+    let nx = Math.max(-2.6, Math.min(2.6, fromX(e.clientX)));
+    let ny = Math.max(-3.0, Math.min(3.0, fromY(e.clientY)));
+    if (state.preset === 'cloak') {
+      const r = Math.hypot(nx, ny);
+      if (r < 1.15) { nx *= 1.15 / Math.max(0.01, r); ny *= 1.15 / Math.max(0.01, r); }
+    }
+    state.pts[state.dragIdx] = [nx, ny];
+    state.dirty = true;
+  });
+  cv.addEventListener('pointerup', () => { state.dragIdx = -1; });
+
+  loadPreset('lens');
+
+  function stepOptimizer() {
+    let curObj = objective(state.pts);
+    for (let t = 0; t < 4; t++) {
+      const idx = Math.floor(Math.random() * state.pts.length);
+      const old = state.pts[idx];
+      let nx = old[0] + (Math.random() - 0.5) * 0.42;
+      let ny = old[1] + (Math.random() - 0.5) * 0.42;
+      nx = Math.max(-2.4, Math.min(2.4, nx));
+      ny = Math.max(-2.8, Math.min(2.8, ny));
+      if (state.preset === 'cloak') {
+        const r = Math.hypot(nx, ny);
+        if (r < 1.15 || r > 3.1) continue;
+      }
+      let ok = true;
+      for (let j = 0; j < state.pts.length; j++) {
+        if (j !== idx && Math.hypot(nx - state.pts[j][0], ny - state.pts[j][1]) < 0.34) { ok = false; break; }
+      }
+      if (!ok) continue;
+      state.pts[idx] = [nx, ny];
+      const val = objective(state.pts);
+      if (val > curObj) { curObj = val; state.dirty = true; }
+      else state.pts[idx] = old;
+    }
+  }
+
+  function frame() {
+    if (state.optimizing) stepOptimizer();
+    if (state.dirty) recomputeField();
+    state.phaseAnim -= 0.11;
+    const ca = Math.cos(state.phaseAnim), sa = Math.sin(state.phaseAnim);
+    const data = imgData.data;
+    for (let i = 0; i < GW * GH; i++) {
+      const re = state.fieldRe[i], im = state.fieldIm[i];
+      const I = re * re + im * im;
+      const wave = re * ca - im * sa;
+      let r, g, b;
+      if (state.vis === 'phase') {
+        const s = Math.max(-1, Math.min(1, wave * 0.65));
+        r = s > 0 ? 12 + s * 238 : 10;
+        g = 20 + Math.abs(s) * 145;
+        b = s < 0 ? 28 + (-s) * 224 : 26;
+      } else if (state.vis === 'int') {
+        const v = Math.min(1, Math.log1p(I * 1.4) / Math.log1p(12));
+        r = 8 + 52 * v + 210 * Math.pow(v, 2.1);
+        g = 14 + 135 * v + 110 * Math.pow(v, 2.4);
+        b = 30 + 175 * Math.pow(v, 0.72) - 65 * Math.pow(v, 2.6);
+      } else {
+        const v = Math.min(1, Math.log1p(I * 1.35) / Math.log1p(11));
+        const wn = wave / (Math.sqrt(I) + 0.35);
+        r = 10 + 46 * v + 205 * Math.pow(v, 2.15) + Math.max(0, wn) * (18 + 38 * v);
+        g = 16 + 128 * v + 112 * Math.pow(v, 2.35) + Math.max(0, wn) * (24 + 42 * v);
+        b = 32 + 168 * Math.pow(v, 0.75) - 62 * Math.pow(v, 2.7) + Math.max(0, -wn) * (26 + 44 * v);
+      }
+      const p4 = i * 4;
+      data[p4] = Math.min(255, Math.max(0, r));
+      data[p4 + 1] = Math.min(255, Math.max(0, g));
+      data[p4 + 2] = Math.min(255, Math.max(0, b));
+      data[p4 + 3] = 255;
+    }
+    octx.putImageData(imgData, 0, 0);
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(off, 0, 0, W, H);
+
+    // Draw obstacle if cloak mode
+    if (state.preset === 'cloak') {
+      const rPx = 0.75 / (XMAX - XMIN) * W;
+      ctx.beginPath(); ctx.arc(toX(0), toY(0), rPx, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(15,23,42,0.9)'; ctx.fill();
+      ctx.strokeStyle = '#fb7185'; ctx.lineWidth = 2.5; ctx.stroke();
+    }
+
+    // Draw target focal crosshairs
+    for (const [tx, ty] of state.targets) {
+      const fx = toX(tx), fy = toY(ty);
+      ctx.strokeStyle = 'rgba(253,224,71,0.85)'; ctx.lineWidth = 1.8;
+      ctx.beginPath(); ctx.arc(fx, fy, 15, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(fx - 22, fy); ctx.lineTo(fx - 8, fy);
+      ctx.moveTo(fx + 8, fy); ctx.lineTo(fx + 22, fy);
+      ctx.moveTo(fx, fy - 22); ctx.lineTo(fx, fy - 8);
+      ctx.moveTo(fx, fy + 8); ctx.lineTo(fx, fy + 22);
+      ctx.stroke();
+    }
+
+    // Draw draggable scatterer rods
+    const rodR = Math.max(6, 0.14 / (XMAX - XMIN) * W);
+    for (let i = 0; i < state.pts.length; i++) {
+      const px = toX(state.pts[i][0]), py = toY(state.pts[i][1]);
+      ctx.beginPath(); ctx.arc(px, py, rodR, 0, Math.PI * 2);
+      ctx.fillStyle = i === state.dragIdx ? '#38bdf8' : '#0b1628';
+      ctx.fill();
+      ctx.strokeStyle = '#7dd3fc'; ctx.lineWidth = 2; ctx.stroke();
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
