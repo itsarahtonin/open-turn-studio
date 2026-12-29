@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FOURIER-EPICYCLE - Interactive Complex DFT Drawing &amp; Harmonic Clockwork Studio</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #050812;
+    --panel: rgba(9, 15, 30, 0.85);
+    --border: rgba(251, 191, 36, 0.28);
+    --gold: #fbbf24;
+    --cyan: #38bdf8;
+    --rose: #fb7185;
+    --mint: #34d399;
+    --text: #f3f7ff;
+    --muted: #93a7c5;
+  }
+  * { box-sizing: border-box; user-select: none; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 100vw; height: 100dvh;
+    overflow: hidden;
+    background: radial-gradient(circle at 50% 48%, #121f3d 0%, #050812 72%);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
+  }
+  #cv {
+    position: fixed; inset: 0;
+    width: 100vw; height: 100dvh;
+    display: block; cursor: crosshair;
+  }
+  .hud-top {
+    position: fixed; top: 12px; left: 12px; right: 12px;
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    pointer-events: none; z-index: 10;
+  }
+  .bar {
+    pointer-events: auto;
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    background: var(--panel); backdrop-filter: blur(10px);
+    border: 1px solid var(--border); border-radius: 12px;
+    padding: 8px 13px; box-shadow: 0 12px 32px rgba(0,0,0,0.52);
+  }
+  .title { font-weight: 800; font-size: 14px; letter-spacing: 0.06em; color: #fff; }
+  .badge {
+    font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 999px;
+    background: rgba(251,191,36,0.18); color: var(--gold); border: 1px solid rgba(251,191,36,0.38);
+  }
+  .stat { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .stat strong { color: var(--cyan); }
+  button {
+    background: rgba(20, 32, 58, 0.92); color: var(--text);
+    border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 8px;
+    padding: 5px 10px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+  }
+  button:hover { border-color: var(--gold); background: rgba(30, 48, 86, 0.96); }
+  button.active { background: rgba(251,191,36,0.22); border-color: var(--gold); color: #fff; }
+  button.mint { background: rgba(52,211,153,0.18); border-color: var(--mint); color: #d1fae5; }
+  .dock {
+    position: fixed; bottom: 14px; left: 14px;
+    width: min(375px, calc(100vw - 28px));
+    background: var(--panel); backdrop-filter: blur(12px);
+    border: 1px solid var(--border); border-radius: 14px;
+    padding: 12px 14px; z-index: 10;
+    box-shadow: 0 18px 46px rgba(0,0,0,0.62);
+    transition: transform 0.22s ease;
+  }
+  .dock.collapsed { transform: translateY(calc(100% - 40px)); }
+  .dock-hdr {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 9px; cursor: pointer;
+  }
+  .dock-hdr span { font-size: 11.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--gold); }
+  .row { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 9px; }
+  .sl {
+    display: grid; grid-template-columns: 114px 1fr 48px; align-items: center; gap: 8px;
+    font-size: 11.5px; color: var(--muted); margin-bottom: 7px;
+  }
+  .sl output { text-align: right; color: var(--gold); font-variant-numeric: tabular-nums; font-weight: 700; }
+  input[type=range] { width: 100%; accent-color: var(--gold); margin: 0; }
+  .spec-wrap {
+    height: 46px; background: rgba(5, 9, 18, 0.78);
+    border: 1px solid rgba(56,189,248,0.22); border-radius: 8px; overflow: hidden;
+  }
+  .spec-wrap canvas { width: 100%; height: 100%; display: block; }
+  .hint {
+    position: fixed; bottom: 14px; right: 14px;
+    background: rgba(9, 15, 30, 0.76); border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 10px; padding: 7px 11px; font-size: 11px; color: var(--muted);
+    pointer-events: none; z-index: 9;
+  }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div class="hud-top">
+  <div class="bar">
+    <span class="title">FOURIER-EPICYCLE</span>
+    <span class="badge" id="lblPreset">Butterfly Curve</span>
+    <span class="stat">Active Harmonics: <strong id="lblHarm">80 / 240</strong></span>
+    <span class="stat">Energy Captured: <strong id="lblEnergy">99.9%</strong></span>
+  </div>
+  <div class="bar">
+    <button class="mint" id="btnAudio">Harmonic Synth: OFF</button>
+    <button id="btnFollow">Follow Tip</button>
+    <button id="btnCircles" class="active">Epicycle Rings</button>
+    <button id="btnPause">Pause</button>
+  </div>
+</div>
+
+<div class="dock" id="dock">
+  <div class="dock-hdr" id="dockToggle">
+    <span>Complex DFT &amp; Silhouette Lab</span>
+    <span id="dockArrow" style="color:var(--gold);">[ - ]</span>
+  </div>
+  <div class="row" id="presetBtns"></div>
+  <div class="sl">
+    <span>Harmonics (N)</span>
+    <input type="range" id="slN" min="2" max="240" step="1" value="90">
+    <output id="outN">90</output>
+  </div>
+  <div class="sl">
+    <span>Trace Speed</span>
+    <input type="range" id="slSpeed" min="0.15" max="2.5" step="0.05" value="0.85">
+    <output id="outSpeed">0.85x</output>
+  </div>
+  <div class="sl">
+    <span>Trail Glow</span>
+    <input type="range" id="slGlow" min="0.3" max="1.0" step="0.05" value="0.85">
+    <output id="outGlow">85%</output>
+  </div>
+  <div style="font-size:10.5px;color:var(--muted);margin-bottom:4px;">Top 32 Complex Fourier Amplitudes |c_k| (Sorted):</div>
+  <div class="spec-wrap"><canvas id="specCv"></canvas></div>
+</div>
+
+<div class="hint">Click &amp; drag anywhere to draw your own closed curve -> Instant Complex DFT!</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const SAMPLES = 240;
+
+  // Resample a closed polyline uniformly by arc length to SAMPLES complex points centered at origin
+  function resampleClosed(pts, count) {
+    if (pts.length < 3) return [];
+    const closed = pts.slice();
+    closed.push(pts[0]);
+    const cum = [0];
+    for (let i = 1; i < closed.length; i++) {
+      cum.push(cum[i - 1] + Math.hypot(closed[i][0] - closed[i - 1][0], closed[i][1] - closed[i - 1][1]));
+    }
+    const total = cum[cum.length - 1] || 1;
+    const out = [];
+    let seg = 0;
+    for (let k = 0; k < count; k++) {
+      const target = (k / count) * total;
+      while (seg < cum.length - 2 && cum[seg + 1] < target) seg++;
+      const d = cum[seg + 1] - cum[seg] || 1;
+      const t = (target - cum[seg]) / d;
+      out.push([
+        closed[seg][0] + t * (closed[seg + 1][0] - closed[seg][0]),
+        closed[seg][1] + t * (closed[seg + 1][1] - closed[seg][1])
+      ]);
+    }
+    // Center and normalize radius to ~1.0
+    let cx = 0, cy = 0;
+    for (const p of out) { cx += p[0]; cy += p[1]; }
+    cx /= out.length; cy /= out.length;
+    let maxR = 1e-6;
+    for (const p of out) {
+      p[0] -= cx; p[1] -= cy;
+      maxR = Math.max(maxR, Math.hypot(p[0], p[1]));
+    }
+    return out.map(p => [p[0] / maxR, p[1] / maxR]);
+  }
+
+  // Exact Complex DFT: c_k = (1/N) * sum_{n=0}^{N-1} z_n * exp(-2*pi*i*k*n / N)
+  // Frequencies mapped symmetrically k in [-N/2 .. N/2-1]
+  function computeDFT(pts) {
+    const N = pts.length;
+    const terms = [];
+    let totalEnergy = 0;
+    for (let k = -Math.floor(N / 2); k < Math.ceil(N / 2); k++) {
+      let re = 0, im = 0;
+      for (let n = 0; n < N; n++) {
+        const phi = (-2 * Math.PI * k * n) / N;
+        const c = Math.cos(phi), s = Math.sin(phi);
+        const x = pts[n][0], y = pts[n][1];
+        re += x * c - y * s;
+        im += x * s + y * c;
+      }
+      re /= N; im /= N;
+      const amp = Math.hypot(re, im);
+      const phase = Math.atan2(im, re);
+      totalEnergy += amp * amp;
+      terms.push({ freq: k, re, im, amp, phase });
+    }
+    terms.sort((a, b) => b.amp - a.amp);
+    return { terms, totalEnergy: Math.max(1e-12, totalEnergy) };
+  }
+
+  // Handcrafted parametric & artistic silhouette presets
+  function makePresets() {
+    const butterfly = [];
+    for (let i = 0; i < 360; i++) {
+      const t = (i / 360) * Math.PI * 2;
+      const r = Math.exp(Math.cos(t)) - 2 * Math.cos(4 * t) + Math.pow(Math.sin(t / 12), 5);
+      butterfly.push([Math.sin(t) * r, -Math.cos(t) * r]);
+    }
+
+    const piShape = [
+      [-1.0, -0.75], [1.05, -0.75], [1.05, -0.48], [0.55, -0.48],
+      [0.52, 0.55], [0.78, 0.72], [0.95, 0.55], [1.02, 0.72],
+      [0.72, 0.96], [0.35, 0.85], [0.24, 0.52], [0.24, -0.48],
+      [-0.25, -0.48], [-0.30, 0.45], [-0.52, 0.92], [-0.88, 0.92],
+      [-0.95, 0.72], [-0.68, 0.65], [-0.56, 0.35], [-0.55, -0.48],
+      [-0.88, -0.45], [-1.05, -0.25], [-1.15, -0.45]
+    ];
+
+    const trefoil = [];
+    for (let i = 0; i < 300; i++) {
+      const t = (i / 300) * Math.PI * 2;
+      trefoil.push([Math.sin(t) + 2 * Math.sin(2 * t), Math.cos(t) - 2 * Math.cos(2 * t)]);
+    }
+
+    const star = [];
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2 - Math.PI / 2;
+      const r = i % 2 === 0 ? 1.0 : 0.36;
+      star.push([Math.cos(a) * r, Math.sin(a) * r]);
+    }
+
+    const cat = [
+      [-0.75, 0.75], [-0.85, 0.15], [-0.72, -0.28], [-0.78, -0.95],
+      [-0.32, -0.58], [0.0, -0.64], [0.32, -0.58], [0.78, -0.95],
+      [0.72, -0.28], [0.85, 0.15], [0.75, 0.75], [0.38, 0.92],
+      [0.0, 0.96], [-0.38, 0.92]
+    ];
+
+    const rocket = [
+      [0.0, -1.05], [0.28, -0.62], [0.35, -0.10], [0.35, 0.38],
+      [0.78, 0.85], [0.72, 0.98], [0.30, 0.72], [0.20, 0.85],
+      [0.0, 1.05], [-0.20, 0.85], [-0.30, 0.72], [-0.72, 0.98],
+      [-0.78, 0.85], [-0.35, 0.38], [-0.35, -0.10], [-0.28, -0.62]
+    ];
+
+    const heart = [];
+    for (let i = 0; i < 240; i++) {
+      const t = (i / 240) * Math.PI * 2;
+      const x = 16 * Math.pow(Math.sin(t), 3);
+      const y = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
+      heart.push([x, y]);
+    }
+
+    return [
+      { name: "Butterfly", title: "Temple Fay Butterfly Curve", pts: butterfly },
+      { name: "Pi", title: "Calligraphic Pi", pts: piShape },
+      { name: "Trefoil", title: "Celtic Trefoil Knot", pts: trefoil },
+      { name: "Cat", title: "Origami Cat Silhouette", pts: cat },
+      { name: "Rocket", title: "Orbital Rocket", pts: rocket },
+      { name: "Star", title: "Heptagram Starburst", pts: star },
+      { name: "Heart", title: "Parametric Cardioid Heart", pts: heart }
+    ];
+  }
+
+  const PRESETS = makePresets();
+  let dft = { terms: [], totalEnergy: 1 };
+  let targetPts = [];
+  let trace = [];
+  let timeT = 0;
+  let maxN = 90;
+  let speed = 0.85;
+  let trailGlow = 0.85;
+  let showCircles = true;
+  let followTip = false;
+  let paused = false;
+
+  // Drawing mode
+  let drawing = false;
+  let rawDraw = [];
+
+  // Optional Web Audio harmonic sonifier (top 8 epicycles -> pure overtone chord!)
+  let audioCtx = null, masterGain = null, oscs = [], gains = [], audioOn = false;
+
+  function initAudio() {
+    if (audioCtx) return;
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    masterGain = audioCtx.createGain();
+    masterGain.gain.value = 0.0;
+    masterGain.connect(audioCtx.destination);
+    for (let i = 0; i < 8; i++) {
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = i % 2 === 0 ? "sine" : "triangle";
+      osc.frequency.value = 110 * (i + 1);
+      g.gain.value = 0.0;
+      osc.connect(g);
+      g.connect(masterGain);
+      osc.start();
+      oscs.push(osc);
+      gains.push(g);
+    }
+  }
+
+  function updateAudioSpectrum() {
+    if (!audioCtx || !audioOn) return;
+    const now = audioCtx.currentTime;
+    const top = dft.terms.filter(t => t.freq !== 0).slice(0, 8);
+    const maxA = top.length ? top[0].amp : 1;
+    for (let i = 0; i < 8; i++) {
+      if (i < top.length) {
+        const k = Math.min(16, Math.abs(top[i].freq));
+        const freq = 110 * (1 + k * 0.5);
+        oscs[i].frequency.setTargetAtTime(freq, now, 0.08);
+        gains[i].gain.setTargetAtTime(0.14 * (top[i].amp / maxA) / (1 + i * 0.35), now, 0.08);
+      } else {
+        gains[i].gain.setTargetAtTime(0.0, now, 0.08);
+      }
+    }
+  }
+
+  function drawSpectrumMini() {
+    const sc = document.getElementById("specCv");
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const rect = sc.getBoundingClientRect();
+    sc.width = Math.max(80, Math.floor(rect.width * dpr));
+    sc.height = Math.max(30, Math.floor(rect.height * dpr));
+    const ctx = sc.getContext("2d");
+    ctx.clearRect(0, 0, sc.width, sc.height);
+    const top = dft.terms.slice(0, 32);
+    if (!top.length) return;
+    const maxA = top[0].amp || 1;
+    const bw = sc.width / top.length;
+    for (let i = 0; i < top.length; i++) {
+      const h = Math.pow(top[i].amp / maxA, 0.55) * (sc.height - 6 * dpr);
+      ctx.fillStyle = i < maxN ? (i < 6 ? "#fbbf24" : "#38bdf8") : "rgba(148,163,184,0.22)";
+      ctx.fillRect(i * bw + 1, sc.height - h - 2 * dpr, Math.max(1, bw - 2), h);
+    }
+  }
+
+  function updateEnergyLabel() {
+    const used = Math.min(maxN, dft.terms.length);
+    let e = 0;
+    for (let i = 0; i < used; i++) e += dft.terms[i].amp * dft.terms[i].amp;
+    const pct = Math.min(100, (e / dft.totalEnergy) * 100);
+    document.getElementById("lblHarm").textContent = used + " / " + dft.terms.length;
+    document.getElementById("lblEnergy").textContent = pct.toFixed(pct > 99.5 ? 2 : 1) + "%";
+    drawSpectrumMini();
+  }
+
+  function loadCurve(pts, title) {
+    targetPts = resampleClosed(pts, SAMPLES);
+    dft = computeDFT(targetPts);
+    trace = [];
+    timeT = 0;
+    document.getElementById("lblPreset").textContent = title;
+    updateEnergyLabel();
+    updateAudioSpectrum();
+  }
+
+  const pBtns = document.getElementById("presetBtns");
+  PRESETS.forEach((p, idx) => {
+    const b = document.createElement("button");
+    b.textContent = p.name;
+    b.onclick = () => {
+      Array.from(pBtns.children).forEach((x, j) => x.classList.toggle("active", j === idx));
+      loadCurve(p.pts, p.title);
+    };
+    pBtns.appendChild(b);
+  });
+
+  document.getElementById("slN").oninput = e => {
+    maxN = parseInt(e.target.value, 10);
+    document.getElementById("outN").textContent = String(maxN);
+    trace = [];
+    updateEnergyLabel();
+  };
+  document.getElementById("slSpeed").oninput = e => {
+    speed = parseFloat(e.target.value);
+    document.getElementById("outSpeed").textContent = speed.toFixed(2) + "x";
+  };
+  document.getElementById("slGlow").oninput = e => {
+    trailGlow = parseFloat(e.target.value);
+    document.getElementById("outGlow").textContent = Math.round(trailGlow * 100) + "%";
+  };
+  document.getElementById("btnCircles").onclick = e => { showCircles = !showCircles; e.target.classList.toggle("active", showCircles); };
+  document.getElementById("btnFollow").onclick = e => { followTip = !followTip; e.target.classList.toggle("active", followTip); };
+  document.getElementById("btnPause").onclick = e => { paused = !paused; e.target.textContent = paused ? "Resume" : "Pause"; };
+  document.getElementById("btnAudio").onclick = e => {
+    initAudio();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+    audioOn = !audioOn;
+    masterGain.gain.setTargetAtTime(audioOn ? 0.28 : 0.0, audioCtx.currentTime, 0.08);
+    e.target.textContent = audioOn ? "Harmonic Synth: ON" : "Harmonic Synth: OFF";
+    e.target.classList.toggle("active", audioOn);
+    if (audioOn) updateAudioSpectrum();
+  };
+  document.getElementById("dockToggle").onclick = () => {
+    const d = document.getElementById("dock");
+    d.classList.toggle("collapsed");
+    document.getElementById("dockArrow").textContent = d.classList.contains("collapsed") ? "[ + ]" : "[ - ]";
+  };
+
+  const cv = document.getElementById("cv");
+  cv.addEventListener("pointerdown", e => {
+    drawing = true;
+    rawDraw = [[e.clientX, e.clientY]];
+    cv.setPointerCapture(e.pointerId);
+  });
+  cv.addEventListener("pointermove", e => {
+    if (!drawing) return;
+    const prev = rawDraw[rawDraw.length - 1];
+    if (Math.hypot(e.clientX - prev[0], e.clientY - prev[1]) > 4) {
+      rawDraw.push([e.clientX, e.clientY]);
+    }
+  });
+  cv.addEventListener("pointerup", () => {
+    if (!drawing) return;
+    drawing = false;
+    if (rawDraw.length >= 10) {
+      Array.from(pBtns.children).forEach(x => x.classList.remove("active"));
+      loadCurve(rawDraw, "Custom Freehand DFT");
+    }
+  });
+
+  function render() {
+    requestAnimationFrame(render);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = Math.floor(window.innerWidth * dpr);
+    const H = Math.floor(window.innerHeight * dpr);
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    const ctx = cv.getContext("2d");
+    ctx.clearRect(0, 0, W, H);
+
+    const scale = Math.min(W, H) * 0.35;
+    let cx = W * 0.5, cy = H * 0.5;
+
+    if (drawing) {
+      ctx.strokeStyle = "#fbbf24";
+      ctx.lineWidth = 3 * dpr;
+      ctx.beginPath();
+      rawDraw.forEach((p, i) => {
+        if (i === 0) ctx.moveTo(p[0] * dpr, p[1] * dpr);
+        else ctx.lineTo(p[0] * dpr, p[1] * dpr);
+      });
+      ctx.stroke();
+      return;
+    }
+
+    const used = Math.min(maxN, dft.terms.length);
+    if (!paused) {
+      timeT = (timeT + (Math.PI * 2 / SAMPLES) * speed) % (Math.PI * 2);
+    }
+
+    // Evaluate epicycle chain
+    let x = 0, y = 0;
+    const joints = [[0, 0]];
+    for (let i = 0; i < used; i++) {
+      const term = dft.terms[i];
+      const ang = term.freq * timeT + term.phase;
+      x += term.amp * Math.cos(ang);
+      y += term.amp * Math.sin(ang);
+      joints.push([x, y]);
+    }
+
+    if (!paused) {
+      trace.push([x, y]);
+      if (trace.length > SAMPLES * 1.15) trace.shift();
+    }
+
+    const camZoom = followTip ? 2.1 : 1.0;
+    const s = scale * camZoom;
+    if (followTip) {
+      cx = W * 0.5 - x * s;
+      cy = H * 0.5 - y * s;
+    }
+
+    // Subtle target ghost contour
+    if (targetPts.length > 2) {
+      ctx.strokeStyle = "rgba(148,163,184,0.14)";
+      ctx.lineWidth = 1.4 * dpr;
+      ctx.beginPath();
+      targetPts.forEach((p, i) => {
+        const px = cx + p[0] * s, py = cy + p[1] * s;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.closePath();
+      ctx.stroke();
+    }
+
+    // Epicycle rings and vectors
+    if (showCircles) {
+      for (let i = 0; i < used; i++) {
+        const p0 = joints[i], p1 = joints[i + 1];
+        const r = dft.terms[i].amp * s;
+        if (r < 0.8 * dpr) continue;
+        ctx.strokeStyle = i < 6 ? "rgba(251,191,36,0.34)" : "rgba(56,189,248,0.18)";
+        ctx.lineWidth = (i < 4 ? 1.5 : 1.0) * dpr;
+        ctx.beginPath();
+        ctx.arc(cx + p0[0] * s, cy + p0[1] * s, r, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = i < 6 ? "rgba(253,230,138,0.75)" : "rgba(186,230,253,0.45)";
+        ctx.beginPath();
+        ctx.moveTo(cx + p0[0] * s, cy + p0[1] * s);
+        ctx.lineTo(cx + p1[0] * s, cy + p1[1] * s);
+        ctx.stroke();
+      }
+    }
+
+    // Glowing traced Fourier path
+    if (trace.length > 1) {
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      for (let i = 1; i < trace.length; i++) {
+        const frac = i / trace.length;
+        const hue = (195 + frac * 145) % 360;
+        ctx.strokeStyle = "hsla(" + hue.toFixed(0) + ", 95%, 64%, " + (0.18 + 0.82 * frac * trailGlow).toFixed(2) + ")";
+        ctx.lineWidth = (1.6 + 2.4 * frac) * dpr;
+        ctx.beginPath();
+        ctx.moveTo(cx + trace[i - 1][0] * s, cy + trace[i - 1][1] * s);
+        ctx.lineTo(cx + trace[i][0] * s, cy + trace[i][1] * s);
+        ctx.stroke();
+      }
+    }
+
+    // Luminous pen tip star
+    const tx = cx + x * s, ty = cy + y * s;
+    ctx.fillStyle = "#fff";
+    ctx.shadowColor = "#fbbf24";
+    ctx.shadowBlur = 14 * dpr;
+    ctx.beginPath(); ctx.arc(tx, ty, 4.5 * dpr, 0, Math.PI * 2); ctx.fill();
+    ctx.shadowBlur = 0;
+  }
+
+  pBtns.children[0].classList.add("active");
+  loadCurve(PRESETS[0].pts, PRESETS[0].title);
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>

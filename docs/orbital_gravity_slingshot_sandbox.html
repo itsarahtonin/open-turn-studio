@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GRAVITY-SLINGSHOT - Interactive N-Body, Figure-8 Choreography &amp; Lagrange Sandbox</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #03060f;
+    --panel: rgba(8, 14, 28, 0.85);
+    --border: rgba(56, 189, 248, 0.28);
+    --gold: #fbbf24;
+    --cyan: #38bdf8;
+    --mint: #34d399;
+    --rose: #fb7185;
+    --text: #eef6ff;
+    --muted: #8ea5c4;
+  }
+  * { box-sizing: border-box; user-select: none; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 100vw; height: 100dvh;
+    overflow: hidden;
+    background: radial-gradient(circle at 50% 50%, #0a1428 0%, #03060f 75%);
+    color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
+  }
+  #cv {
+    position: fixed; inset: 0;
+    width: 100vw; height: 100dvh;
+    display: block; cursor: crosshair;
+  }
+  .hud-top {
+    position: fixed; top: 12px; left: 12px; right: 12px;
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    pointer-events: none; z-index: 10;
+  }
+  .bar {
+    pointer-events: auto;
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    background: var(--panel); backdrop-filter: blur(10px);
+    border: 1px solid var(--border); border-radius: 12px;
+    padding: 8px 13px; box-shadow: 0 12px 32px rgba(0,0,0,0.55);
+  }
+  .title { font-weight: 800; font-size: 14px; letter-spacing: 0.07em; color: #fff; }
+  .badge {
+    font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 999px;
+    background: rgba(251,191,36,0.18); color: var(--gold); border: 1px solid rgba(251,191,36,0.38);
+  }
+  .stat { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .stat strong { color: var(--cyan); }
+  button, select {
+    background: rgba(20, 32, 58, 0.92); color: var(--text);
+    border: 1px solid rgba(148, 163, 184, 0.3); border-radius: 8px;
+    padding: 5px 10px; font-size: 11.5px; font-weight: 700; cursor: pointer;
+  }
+  button:hover, select:hover { border-color: var(--gold); background: rgba(30, 48, 86, 0.96); }
+  button.active { background: rgba(56,189,248,0.24); border-color: var(--cyan); color: #fff; }
+  button.gold { background: rgba(251,191,36,0.22); border-color: var(--gold); color: #fef3c7; }
+  .dock {
+    position: fixed; bottom: 14px; left: 14px;
+    width: min(370px, calc(100vw - 28px));
+    background: var(--panel); backdrop-filter: blur(12px);
+    border: 1px solid var(--border); border-radius: 14px;
+    padding: 12px 14px; z-index: 10;
+    box-shadow: 0 18px 46px rgba(0,0,0,0.62);
+    transition: transform 0.22s ease;
+  }
+  .dock.collapsed { transform: translateY(calc(100% - 40px)); }
+  .dock-hdr {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 9px; cursor: pointer;
+  }
+  .dock-hdr span { font-size: 11.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--gold); }
+  .row { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 9px; }
+  .sl {
+    display: grid; grid-template-columns: 116px 1fr 48px; align-items: center; gap: 8px;
+    font-size: 11.5px; color: var(--muted); margin-bottom: 7px;
+  }
+  .sl output { text-align: right; color: var(--gold); font-variant-numeric: tabular-nums; font-weight: 700; }
+  input[type=range] { width: 100%; accent-color: var(--gold); margin: 0; }
+  .hint {
+    position: fixed; bottom: 14px; right: 14px;
+    background: rgba(8, 14, 28, 0.78); border: 1px solid rgba(56,189,248,0.22);
+    border-radius: 10px; padding: 7px 11px; font-size: 11px; color: var(--muted);
+    pointer-events: none; z-index: 9;
+  }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div class="hud-top">
+  <div class="bar">
+    <span class="title">GRAVITY-SLINGSHOT</span>
+    <span class="badge" id="lblPreset">Figure-8 3-Body Braid</span>
+    <span class="stat">Bodies: <strong id="lblBodies">3</strong></span>
+    <span class="stat">Total E: <strong id="lblEnergy">--</strong></span>
+  </div>
+  <div class="bar">
+    <button id="btnTrails" class="active">Orbit Trails</button>
+    <button id="btnCoM">Center on CoM</button>
+    <button id="btnPause">Pause</button>
+    <button class="gold" id="btnReset">Reset Preset</button>
+  </div>
+</div>
+
+<div class="dock" id="dock">
+  <div class="dock-hdr" id="dockToggle">
+    <span>Celestial Mechanics &amp; Slingshot Launcher</span>
+    <span id="dockArrow" style="color:var(--gold);">[ - ]</span>
+  </div>
+  <div class="row" id="presetBtns"></div>
+  <div class="sl">
+    <span>Launch Mass</span>
+    <input type="range" id="slMass" min="0.05" max="8.0" step="0.05" value="0.6">
+    <output id="outMass">0.60</output>
+  </div>
+  <div class="sl">
+    <span>Time Warp</span>
+    <input type="range" id="slWarp" min="0.1" max="3.0" step="0.05" value="1.0">
+    <output id="outWarp">1.00x</output>
+  </div>
+  <div class="sl">
+    <span>Zoom Scale</span>
+    <input type="range" id="slZoom" min="0.35" max="2.5" step="0.05" value="1.0">
+    <output id="outZoom">1.00x</output>
+  </div>
+</div>
+
+<div class="hint">Click &amp; drag anywhere to launch a new body with live Kepler trajectory preview | Scroll to zoom!</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const G = 1.0;
+  const SOFT = 0.015;
+  const COLORS = ["#fbbf24", "#38bdf8", "#fb7185", "#34d399", "#c084fc", "#f97316", "#e2e8f0"];
+
+  let bodies = [];
+  let presetIdx = 0;
+  let launchMass = 0.6;
+  let timeWarp = 1.0;
+  let zoom = 1.0;
+  let showTrails = true;
+  let centerCoM = false;
+  let paused = false;
+  let camScale = 180;
+
+  // Starfield background (fixed screen coords)
+  const stars = Array.from({ length: 180 }, () => ({
+    x: Math.random(), y: Math.random(),
+    r: 0.6 + Math.random() * 1.4,
+    a: 0.2 + Math.random() * 0.65
+  }));
+
+  function addBody(x, y, vx, vy, m, col, rad, maxTrail) {
+    bodies.push({
+      x, y, vx, vy, ax: 0, ay: 0, m,
+      col: col || COLORS[bodies.length % COLORS.length],
+      r: rad || Math.max(3, Math.min(18, 3.2 + Math.pow(m, 0.36) * 4.2)),
+      trail: [],
+      maxTrail: maxTrail || 280
+    });
+  }
+
+  function computeAccels(list) {
+    const n = list.length;
+    for (let i = 0; i < n; i++) { list[i].ax = 0; list[i].ay = 0; }
+    for (let i = 0; i < n; i++) {
+      const a = list[i];
+      for (let j = i + 1; j < n; j++) {
+        const b = list[j];
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const r2 = dx * dx + dy * dy + SOFT * SOFT;
+        const invR3 = G / (r2 * Math.sqrt(r2));
+        const fx = dx * invR3, fy = dy * invR3;
+        a.ax += fx * b.m; a.ay += fy * b.m;
+        b.ax -= fx * a.m; b.ay -= fy * a.m;
+      }
+    }
+  }
+
+  const PRESETS = [
+    {
+      name: "Figure-8", title: "Figure-8 3-Body Choreography", scale: 240,
+      build() {
+        // Exact Chenciner-Montgomery 2000 3-body periodic braid (m1=m2=m3=1)
+        const x1 = 0.97000436, y1 = -0.24308753;
+        const vx3 = -0.93240737, vy3 = -0.86473146;
+        addBody(x1, y1, -vx3 / 2, -vy3 / 2, 1.0, "#38bdf8", 9, 460);
+        addBody(-x1, -y1, -vx3 / 2, -vy3 / 2, 1.0, "#fbbf24", 9, 460);
+        addBody(0, 0, vx3, vy3, 1.0, "#fb7185", 9, 460);
+      }
+    },
+    {
+      name: "Lagrange L4/L5", title: "Sun-Jupiter Trojan Lagrange Pockets", scale: 165,
+      build() {
+        const M = 18.0, mJ = 0.32, R = 1.6;
+        const vJ = Math.sqrt(G * (M + mJ) / R);
+        const vS = -(mJ / M) * vJ;
+        addBody(-R * mJ / (M + mJ), 0, 0, vS, M, "#fbbf24", 18, 90);
+        addBody(R * M / (M + mJ), 0, 0, vJ, mJ, "#f97316", 9, 320);
+        // Spawn 70 Trojan asteroids near L4 (+60 deg) and L5 (-60 deg)!
+        for (const sgn of [1, -1]) {
+          for (let k = 0; k < 32; k++) {
+            const ang = sgn * (Math.PI / 3) + (Math.random() - 0.5) * 0.24;
+            const r = R * (1 + (Math.random() - 0.5) * 0.06);
+            const x = Math.cos(ang) * r, y = Math.sin(ang) * r;
+            const v = Math.sqrt(G * M / r);
+            addBody(x, y, -Math.sin(ang) * v, Math.cos(ang) * v, 1e-4, sgn > 0 ? "#38bdf8" : "#34d399", 2.3, 45);
+          }
+        }
+      }
+    },
+    {
+      name: "Binary Suns", title: "Circumbinary Twin-Sun System", scale: 155,
+      build() {
+        const M = 8.0, d = 0.45;
+        const v = Math.sqrt(G * M / (4 * d));
+        addBody(-d, 0, 0, -v, M, "#fbbf24", 14, 240);
+        addBody(d, 0, 0, v, M, "#38bdf8", 14, 240);
+        for (const [r, col] of [[1.65, "#34d399"], [2.25, "#c084fc"], [2.95, "#fb7185"]]) {
+          const vp = Math.sqrt(G * (2 * M) / r);
+          addBody(r, 0, 0, vp, 0.04, col, 5.5, 360);
+        }
+      }
+    },
+    {
+      name: "Slingshot", title: "Voyager Gravity-Assist Slingshot", scale: 140,
+      build() {
+        const M = 22.0, mJ = 1.6, R = 1.75;
+        const vJ = Math.sqrt(G * M / R);
+        addBody(0, 0, 0, 0, M, "#fbbf24", 18, 60);
+        // Gas giant approaching from below-right
+        addBody(R * 0.72, -R * 0.69, vJ * 0.69, vJ * 0.72, mJ, "#f97316", 11, 340);
+        // 3 probes on slightly different approach angles to compare slingshot boosts!
+        for (const [off, col] of [[-0.08, "#38bdf8"], [0.0, "#34d399"], [0.08, "#c084fc"]]) {
+          addBody(-2.3, -0.95 + off, 2.55, 0.65, 1e-4, col, 4.2, 420);
+        }
+      }
+    },
+    {
+      name: "Accretion", title: "Protoplanetary Disk Accretion", scale: 145,
+      build() {
+        const M = 20.0;
+        addBody(0, 0, 0, 0, M, "#fbbf24", 17, 40);
+        for (let i = 0; i < 110; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const r = 0.75 + Math.random() * 1.95;
+          const v = Math.sqrt(G * M / r) * (0.94 + Math.random() * 0.12);
+          const m = 0.008 + Math.random() * 0.04;
+          addBody(Math.cos(ang) * r, Math.sin(ang) * r, -Math.sin(ang) * v, Math.cos(ang) * v, m, COLORS[i % 5], 2.5 + m * 24, 30);
+        }
+      }
+    }
+  ];
+
+  function loadPreset(i) {
+    presetIdx = i;
+    bodies = [];
+    const p = PRESETS[i];
+    camScale = p.scale;
+    p.build();
+    computeAccels(bodies);
+    document.getElementById("lblPreset").textContent = p.title;
+    Array.from(document.getElementById("presetBtns").children).forEach((b, idx) => b.classList.toggle("active", idx === i));
+  }
+
+  const pBtns = document.getElementById("presetBtns");
+  PRESETS.forEach((p, i) => {
+    const b = document.createElement("button");
+    b.textContent = p.name;
+    b.onclick = () => loadPreset(i);
+    pBtns.appendChild(b);
+  });
+
+  document.getElementById("slMass").oninput = e => { launchMass = parseFloat(e.target.value); document.getElementById("outMass").textContent = launchMass.toFixed(2); };
+  document.getElementById("slWarp").oninput = e => { timeWarp = parseFloat(e.target.value); document.getElementById("outWarp").textContent = timeWarp.toFixed(2) + "x"; };
+  document.getElementById("slZoom").oninput = e => { zoom = parseFloat(e.target.value); document.getElementById("outZoom").textContent = zoom.toFixed(2) + "x"; };
+  document.getElementById("btnTrails").onclick = e => { showTrails = !showTrails; e.target.classList.toggle("active", showTrails); };
+  document.getElementById("btnCoM").onclick = e => { centerCoM = !centerCoM; e.target.classList.toggle("active", centerCoM); };
+  document.getElementById("btnPause").onclick = e => { paused = !paused; e.target.textContent = paused ? "Resume" : "Pause"; };
+  document.getElementById("btnReset").onclick = () => loadPreset(presetIdx);
+  document.getElementById("dockToggle").onclick = () => {
+    const d = document.getElementById("dock");
+    d.classList.toggle("collapsed");
+    document.getElementById("dockArrow").textContent = d.classList.contains("collapsed") ? "[ + ]" : "[ - ]";
+  };
+
+  // Symplectic Velocity Verlet step with inelastic merger on close collision
+  function stepPhysics(dt) {
+    const n = bodies.length;
+    for (let i = 0; i < n; i++) {
+      const b = bodies[i];
+      b.vx += 0.5 * b.ax * dt;
+      b.vy += 0.5 * b.ay * dt;
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+    }
+    computeAccels(bodies);
+    for (let i = 0; i < n; i++) {
+      const b = bodies[i];
+      b.vx += 0.5 * b.ax * dt;
+      b.vy += 0.5 * b.ay * dt;
+    }
+
+    // Check close collisions (inelastic accretion merge)
+    if (bodies.length > 3 && presetIdx === 4) {
+      const dead = new Set();
+      for (let i = 0; i < bodies.length; i++) {
+        if (dead.has(i)) continue;
+        for (let j = i + 1; j < bodies.length; j++) {
+          if (dead.has(j)) continue;
+          const a = bodies[i], b = bodies[j];
+          const minD = (a.r + b.r) / (camScale * 1.4);
+          const d = Math.hypot(b.x - a.x, b.y - a.y);
+          if (d < minD) {
+            const big = a.m >= b.m ? a : b;
+            const sm = a.m >= b.m ? b : a;
+            const tm = big.m + sm.m;
+            big.vx = (big.vx * big.m + sm.vx * sm.m) / tm;
+            big.vy = (big.vy * big.m + sm.vy * sm.m) / tm;
+            big.m = tm;
+            big.r = Math.min(20, 3.0 + Math.pow(tm, 0.36) * 4.0);
+            dead.add(a.m >= b.m ? j : i);
+          }
+        }
+      }
+      if (dead.size > 0) {
+        bodies = bodies.filter((_, idx) => !dead.has(idx));
+        computeAccels(bodies);
+      }
+    }
+  }
+
+  function totalEnergy() {
+    let K = 0, U = 0;
+    for (let i = 0; i < bodies.length; i++) {
+      const a = bodies[i];
+      K += 0.5 * a.m * (a.vx * a.vx + a.vy * a.vy);
+      for (let j = i + 1; j < bodies.length; j++) {
+        const b = bodies[j];
+        const r = Math.sqrt((b.x - a.x) ** 2 + (b.y - a.y) ** 2 + SOFT * SOFT);
+        U -= G * a.m * b.m / r;
+      }
+    }
+    return K + U;
+  }
+
+  // Interactive slingshot drag-to-launch with live future trajectory preview!
+  const cv = document.getElementById("cv");
+  let launchDrag = null; // { sx, sy, cx, cy }
+  function getCenterOffset() {
+    if (!centerCoM || bodies.length === 0) return [0, 0];
+    let mx = 0, my = 0, tm = 0;
+    for (const b of bodies) { mx += b.x * b.m; my += b.y * b.m; tm += b.m; }
+    return [mx / Math.max(1e-9, tm), my / Math.max(1e-9, tm)];
+  }
+  function screenToWorld(sx, sy) {
+    const [cx0, cy0] = getCenterOffset();
+    const s = camScale * zoom;
+    return [cx0 + (sx - window.innerWidth * 0.5) / s, cy0 + (sy - window.innerHeight * 0.5) / s];
+  }
+  cv.addEventListener("pointerdown", e => {
+    launchDrag = { sx: e.clientX, sy: e.clientY, cx: e.clientX, cy: e.clientY };
+    cv.setPointerCapture(e.pointerId);
+  });
+  cv.addEventListener("pointermove", e => {
+    if (!launchDrag) return;
+    launchDrag.cx = e.clientX; launchDrag.cy = e.clientY;
+  });
+  cv.addEventListener("pointerup", () => {
+    if (!launchDrag) return;
+    const [wx, wy] = screenToWorld(launchDrag.sx, launchDrag.sy);
+    const vx = (launchDrag.sx - launchDrag.cx) * 0.018 / zoom;
+    const vy = (launchDrag.sy - launchDrag.cy) * 0.018 / zoom;
+    addBody(wx, wy, vx, vy, launchMass, COLORS[bodies.length % COLORS.length], null, 340);
+    computeAccels(bodies);
+    launchDrag = null;
+  });
+  cv.addEventListener("wheel", e => {
+    e.preventDefault();
+    zoom = Math.max(0.3, Math.min(3.0, zoom * (1 - e.deltaY * 0.0008)));
+    document.getElementById("slZoom").value = zoom.toFixed(2);
+    document.getElementById("outZoom").textContent = zoom.toFixed(2) + "x";
+  }, { passive: false });
+
+  loadPreset(0);
+
+  let frameCnt = 0;
+  function render() {
+    requestAnimationFrame(render);
+    frameCnt++;
+
+    if (!paused) {
+      const subSteps = 8;
+      const dt = (0.011 * timeWarp) / subSteps;
+      for (let s = 0; s < subSteps; s++) stepPhysics(dt);
+      if (showTrails && frameCnt % 2 === 0) {
+        for (const b of bodies) {
+          b.trail.push([b.x, b.y]);
+          if (b.trail.length > b.maxTrail) b.trail.shift();
+        }
+      }
+    }
+
+    if (frameCnt % 15 === 0) {
+      document.getElementById("lblBodies").textContent = String(bodies.length);
+      document.getElementById("lblEnergy").textContent = totalEnergy().toFixed(2);
+    }
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const W = Math.floor(window.innerWidth * dpr);
+    const H = Math.floor(window.innerHeight * dpr);
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    const ctx = cv.getContext("2d");
+    ctx.fillStyle = "#03060f";
+    ctx.fillRect(0, 0, W, H);
+
+    // Starfield
+    for (const st of stars) {
+      ctx.fillStyle = "rgba(210, 232, 255, " + st.a.toFixed(2) + ")";
+      ctx.fillRect(st.x * W, st.y * H, st.r * dpr, st.r * dpr);
+    }
+
+    const [cx0, cy0] = getCenterOffset();
+    const s = camScale * zoom * dpr;
+    const toScr = (x, y) => [W * 0.5 + (x - cx0) * s, H * 0.5 + (y - cy0) * s];
+
+    // Orbit trails
+    if (showTrails) {
+      for (const b of bodies) {
+        if (b.trail.length < 2) continue;
+        ctx.strokeStyle = b.col;
+        ctx.lineWidth = Math.max(1.0, Math.min(2.4, b.r * 0.25)) * dpr;
+        ctx.globalAlpha = 0.52;
+        ctx.beginPath();
+        b.trail.forEach((pt, idx) => {
+          const [px, py] = toScr(pt[0], pt[1]);
+          if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+        });
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1.0;
+    }
+
+    // Bodies with luminous halo
+    for (const b of bodies) {
+      const [px, py] = toScr(b.x, b.y);
+      const rad = Math.max(2.2, b.r * Math.min(1.5, Math.sqrt(zoom))) * dpr;
+      ctx.fillStyle = b.col;
+      if (b.m >= 0.8) {
+        ctx.shadowColor = b.col;
+        ctx.shadowBlur = 18 * dpr;
+      }
+      ctx.beginPath(); ctx.arc(px, py, rad, 0, Math.PI * 2); ctx.fill();
+      ctx.shadowBlur = 0;
+    }
+
+    // Live Keplerian slingshot launch preview!
+    if (launchDrag) {
+      const [wx, wy] = screenToWorld(launchDrag.sx, launchDrag.sy);
+      let px = wx, py = wy;
+      let vx = (launchDrag.sx - launchDrag.cx) * 0.018 / zoom;
+      let vy = (launchDrag.sy - launchDrag.cy) * 0.018 / zoom;
+
+      // Velocity arrow
+      ctx.strokeStyle = "#fbbf24";
+      ctx.lineWidth = 2 * dpr;
+      ctx.beginPath();
+      ctx.moveTo(launchDrag.sx * dpr, launchDrag.sy * dpr);
+      ctx.lineTo((launchDrag.sx + (launchDrag.sx - launchDrag.cx)) * dpr, (launchDrag.sy + (launchDrag.sy - launchDrag.cy)) * dpr);
+      ctx.stroke();
+
+      // Predicted dotted trajectory in current static field
+      ctx.strokeStyle = "rgba(56,189,248,0.85)";
+      ctx.setLineDash([4 * dpr, 4 * dpr]);
+      ctx.beginPath();
+      const [sx0, sy0] = toScr(px, py);
+      ctx.moveTo(sx0, sy0);
+      const pdt = 0.016;
+      for (let k = 0; k < 140; k++) {
+        let ax = 0, ay = 0;
+        for (const b of bodies) {
+          const dx = b.x - px, dy = b.y - py;
+          const r2 = dx * dx + dy * dy + SOFT * SOFT;
+          const f = G * b.m / (r2 * Math.sqrt(r2));
+          ax += dx * f; ay += dy * f;
+        }
+        vx += ax * pdt; vy += ay * pdt;
+        px += vx * pdt; py += vy * pdt;
+        const [sx, sy] = toScr(px, py);
+        ctx.lineTo(sx, sy);
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+  requestAnimationFrame(render);
+})();
+</script>
+</body>
+</html>
