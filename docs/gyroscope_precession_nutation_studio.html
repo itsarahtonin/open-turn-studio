@@ -1,0 +1,761 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>GYROSCOPE-PRECESSION-3D | Euler Rigid-Body Top, Torque &amp; Nutation Lab</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #070912;
+    --panel: rgba(12, 16, 29, 0.84);
+    --border: rgba(148, 163, 184, 0.22);
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --gold: #f59e0b;
+    --cyan: #38bdf8;
+    --rose: #fb7185;
+    --emerald: #34d399;
+  }
+  html, body {
+    width: 100vw;
+    height: 100dvh;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    user-select: none;
+  }
+  #stage {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100dvh;
+    display: block;
+    touch-action: none;
+    cursor: grab;
+  }
+  #stage:active { cursor: grabbing; }
+  .hud-top {
+    position: fixed;
+    top: 14px;
+    left: 16px;
+    right: 16px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    pointer-events: none;
+    z-index: 10;
+  }
+  .title-card {
+    background: var(--panel);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 11px 16px;
+    pointer-events: auto;
+    max-width: 470px;
+  }
+  .title-card h1 { font-size: 15px; letter-spacing: 0.11em; font-weight: 800; color: #f8fafc; }
+  .title-card p { margin-top: 3px; font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+  .badge-row { display: flex; gap: 8px; pointer-events: auto; }
+  .pill {
+    background: var(--panel);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 7px 13px;
+    font-size: 11.5px;
+    font-weight: 700;
+    color: var(--text);
+    cursor: pointer;
+  }
+  .pill:hover { border-color: rgba(245, 158, 11, 0.7); }
+
+  .controls {
+    position: fixed;
+    top: 78px;
+    right: 16px;
+    width: 288px;
+    max-height: calc(100dvh - 102px);
+    overflow-y: auto;
+    background: var(--panel);
+    backdrop-filter: blur(14px);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 14px;
+    z-index: 12;
+    transition: transform 0.22s ease, opacity 0.22s ease;
+  }
+  .controls.collapsed { transform: translateX(318px); opacity: 0; pointer-events: none; }
+  .sec-title {
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 0.12em;
+    color: var(--muted);
+    text-transform: uppercase;
+    margin: 10px 0 7px;
+  }
+  .sec-title:first-child { margin-top: 0; }
+  .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button.ctrl {
+    background: rgba(30, 41, 59, 0.72);
+    border: 1px solid rgba(148, 163, 184, 0.24);
+    color: var(--text);
+    border-radius: 9px;
+    padding: 7px 8px;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  button.ctrl:hover { border-color: rgba(245, 158, 11, 0.65); }
+  button.ctrl.active { background: rgba(245, 158, 11, 0.22); border-color: var(--gold); color: #fff; }
+  .slider-row { margin: 8px 0; }
+  .slider-head {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--muted);
+    margin-bottom: 3px;
+  }
+  .slider-head span:last-child { color: #f8fafc; font-weight: 700; font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: #f59e0b; cursor: pointer; }
+  .metric-box {
+    background: rgba(7, 9, 18, 0.65);
+    border: 1px solid rgba(148, 163, 184, 0.16);
+    border-radius: 10px;
+    padding: 9px 10px;
+    margin-top: 8px;
+    font-size: 11.5px;
+    line-height: 1.55;
+  }
+  .metric-line { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+  .hint-bar {
+    position: fixed;
+    left: 16px;
+    bottom: 14px;
+    background: var(--panel);
+    backdrop-filter: blur(10px);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 6px 14px;
+    font-size: 11px;
+    color: var(--muted);
+    z-index: 10;
+    pointer-events: none;
+  }
+  .hint-bar strong { color: #f8fafc; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div class="hud-top">
+  <div class="title-card">
+    <h1>GYROSCOPE-PRECESSION-3D</h1>
+    <p>Exact Lagrange Heavy Symmetric Top integrated via RK4 Euler-angle equations: compare cusp nutation, looping nutation, steady precession, and zero-spin gravitational collapse with live L and torque vectors.</p>
+  </div>
+  <div class="badge-row">
+    <button class="pill" id="nudgeBtn">Nudge Rotor (N)</button>
+    <button class="pill" id="togglePanelBtn">Controls (\)</button>
+  </div>
+</div>
+
+<aside class="controls" id="controlsPanel">
+  <div class="sec-title">Lagrange Top Regimes</div>
+  <div class="btn-grid">
+    <button class="ctrl active" data-preset="cusp">Cusp Nutation</button>
+    <button class="ctrl" data-preset="loop">Looping Nutation</button>
+    <button class="ctrl" data-preset="steady">Steady Precession</button>
+    <button class="ctrl" data-preset="sleeping">Sleeping Top</button>
+  </div>
+
+  <div class="sec-title">Physical Parameters</div>
+  <div class="slider-row">
+    <div class="slider-head"><span>Rotor Spin (omega_s)</span><span id="spinVal">22.0 rad/s</span></div>
+    <input type="range" id="spinSlider" min="0" max="45" step="0.5" value="22">
+  </div>
+  <div class="slider-row">
+    <div class="slider-head"><span>Initial Tilt (theta_0)</span><span id="tiltVal">38 deg</span></div>
+    <input type="range" id="tiltSlider" min="4" max="78" step="1" value="38">
+  </div>
+  <div class="slider-row">
+    <div class="slider-head"><span>Gravity (mgl / I_1)</span><span id="gravVal">9.8</span></div>
+    <input type="range" id="gravSlider" min="0" max="24" step="0.5" value="9.8">
+  </div>
+  <div class="slider-row">
+    <div class="slider-head"><span>Pivot Friction</span><span id="dampVal">0.00</span></div>
+    <input type="range" id="dampSlider" min="0" max="0.25" step="0.01" value="0">
+  </div>
+
+  <div class="sec-title">Overlays &amp; Controls</div>
+  <div class="btn-grid">
+    <button class="ctrl active" id="vecBtn">Vectors (L, tau)</button>
+    <button class="ctrl active" id="trailBtn">Apex Trace</button>
+    <button class="ctrl" id="pauseBtn">Pause (P)</button>
+    <button class="ctrl" id="resetBtn">Reset (R)</button>
+  </div>
+
+  <div class="sec-title">Live Rigid-Body Telemetry</div>
+  <div class="metric-box">
+    <div class="metric-line"><span>Tilt Angle (theta)</span><span id="mTheta" style="color:#38bdf8">38.0 deg</span></div>
+    <div class="metric-line"><span>Precession (phi_dot)</span><span id="mPhiDot" style="color:#f59e0b">0.00 rad/s</span></div>
+    <div class="metric-line"><span>Theory Steady Omega_p</span><span id="mOmegaP" style="color:#34d399">0.00 rad/s</span></div>
+    <div class="metric-line"><span>Angular Momentum |L|</span><span id="mL">0.00</span></div>
+    <div class="metric-line"><span>Torque |r x mg|</span><span id="mTau" style="color:#fb7185">0.00</span></div>
+    <div class="metric-line"><span>Total Energy E</span><span id="mEnergy">0.00 J</span></div>
+  </div>
+</aside>
+
+<div class="hint-bar">
+  <strong>Drag Canvas:</strong> Orbit 3D Camera &nbsp;|&nbsp; <strong>Scroll:</strong> Zoom &nbsp;|&nbsp; <strong>N:</strong> Tap Rotor &nbsp;|&nbsp; <strong>P:</strong> Pause &nbsp;|&nbsp; <strong>R:</strong> Reset
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(W * DPR);
+    canvas.height = Math.round(H * DPR);
+    canvas.style.width = W + 'px';
+    canvas.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // Heavy symmetric top inertia moments: I1 = I2 (transverse at pivot), I3 (symmetry axis)
+  const I1 = 1.0;
+  const I3 = 0.62;
+  const R_DISK = 0.56;
+  const L_ROD = 1.05;
+  const L_CM = 0.72;
+
+  const state = {
+    preset: 'cusp',
+    theta: 38 * Math.PI / 180,
+    thetaDot: 0,
+    phi: 0,
+    phiDot: 0,
+    psi: 0,
+    omegaS: 22.0,     // spin component along symmetry axis: psiDot + phiDot * cos(theta)
+    mgl: 9.8,
+    damping: 0.0,
+    paused: false,
+    showVectors: true,
+    showTrail: true,
+    trail: [],
+    camYaw: 0.65,
+    camPitch: 0.42,
+    camDist: 3.7
+  };
+
+  function applyPreset(name) {
+    state.preset = name;
+    state.trail = [];
+    state.phi = 0;
+    state.psi = 0;
+    state.damping = 0.0;
+    if (name === 'cusp') {
+      state.omegaS = 22.0;
+      state.theta = 38 * Math.PI / 180;
+      state.thetaDot = 0;
+      state.phiDot = 0;
+      state.mgl = 9.8;
+    } else if (name === 'loop') {
+      state.omegaS = 18.0;
+      state.theta = 42 * Math.PI / 180;
+      state.thetaDot = 0;
+      state.phiDot = -1.65;
+      state.mgl = 10.5;
+    } else if (name === 'steady') {
+      state.omegaS = 26.0;
+      state.theta = 45 * Math.PI / 180;
+      state.thetaDot = 0;
+      state.mgl = 9.8;
+      // Exact slow steady precession root of: (I1 - I3) cos(th) w^2 - I3*omegaS*w + mgl = 0
+      const a = (I1 - I3) * Math.cos(state.theta);
+      const b = -I3 * state.omegaS;
+      const c = state.mgl;
+      const disc = Math.max(0, b * b - 4 * a * c);
+      state.phiDot = (-b - Math.sqrt(disc)) / (2 * a);
+    } else if (name === 'sleeping') {
+      state.omegaS = 34.0;
+      state.theta = 6 * Math.PI / 180;
+      state.thetaDot = 0.15;
+      state.phiDot = 0.2;
+      state.mgl = 9.8;
+    }
+    syncSliders();
+  }
+
+  function syncSliders() {
+    document.getElementById('spinSlider').value = state.omegaS;
+    document.getElementById('spinVal').textContent = state.omegaS.toFixed(1) + ' rad/s';
+    document.getElementById('tiltSlider').value = Math.round(state.theta * 180 / Math.PI);
+    document.getElementById('tiltVal').textContent = Math.round(state.theta * 180 / Math.PI) + ' deg';
+    document.getElementById('gravSlider').value = state.mgl;
+    document.getElementById('gravVal').textContent = state.mgl.toFixed(1);
+    document.getElementById('dampSlider').value = state.damping;
+    document.getElementById('dampVal').textContent = state.damping.toFixed(2);
+  }
+
+  // Exact Lagrange Heavy Symmetric Top ODEs:
+  // Conserved (when damping=0): p_psi = I3 * omegaS, p_phi = I1*sin^2(th)*phiDot + p_psi*cos(th)
+  // Using direct acceleration form so damping and nudges work seamlessly:
+  // thetaDD = sin(th)*cos(th)*phiDot^2 - (I3/I1)*omegaS*sin(th)*phiDot + (mgl/I1)*sin(th) - c*thetaDot
+  // phiDD   = ((I3/I1)*omegaS*thetaDot - 2*cos(th)*thetaDot*phiDot) / sin(th) - c*phiDot
+  // psiDot  = omegaS - phiDot * cos(th)
+  function deriv(th, thD, ph, phD, ps, omS) {
+    const s = Math.sin(th);
+    const c = Math.cos(th);
+    const safeS = Math.abs(s) < 0.025 ? (s >= 0 ? 0.025 : -0.025) : s;
+    const thDD = s * c * phD * phD - (I3 / I1) * omS * s * phD + (state.mgl / I1) * s - state.damping * thD;
+    const phDD = ((I3 / I1) * omS * thD - 2 * c * thD * phD) / safeS - state.damping * phD;
+    const psD = omS - phD * c;
+    const omSD = -state.damping * 0.12 * omS;
+    return [thD, thDD, phD, phDD, psD, omSD];
+  }
+
+  function stepRK4(dt) {
+    const y0 = [state.theta, state.thetaDot, state.phi, state.phiDot, state.psi, state.omegaS];
+    const k1 = deriv(...y0);
+    const y1 = y0.map((v, i) => v + 0.5 * dt * k1[i]);
+    const k2 = deriv(...y1);
+    const y2 = y0.map((v, i) => v + 0.5 * dt * k2[i]);
+    const k3 = deriv(...y2);
+    const y3 = y0.map((v, i) => v + dt * k3[i]);
+    const k4 = deriv(...y3);
+
+    state.theta += (dt / 6) * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]);
+    state.thetaDot += (dt / 6) * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1]);
+    state.phi += (dt / 6) * (k1[2] + 2 * k2[2] + 2 * k3[2] + k4[2]);
+    state.phiDot += (dt / 6) * (k1[3] + 2 * k2[3] + 2 * k3[3] + k4[3]);
+    state.psi += (dt / 6) * (k1[4] + 2 * k2[4] + 2 * k3[4] + k4[4]);
+    state.omegaS = Math.max(0, state.omegaS + (dt / 6) * (k1[5] + 2 * k2[5] + 2 * k3[5] + k4[5]));
+
+    // Floor boundary at 112 deg (pedestal rim)
+    const maxTh = 112 * Math.PI / 180;
+    if (state.theta > maxTh) {
+      state.theta = maxTh;
+      state.thetaDot = -Math.abs(state.thetaDot) * 0.45;
+    }
+    if (state.theta < 0.03) {
+      state.theta = 0.03;
+      state.thetaDot = Math.abs(state.thetaDot) * 0.8;
+    }
+  }
+
+  // Orthonormal body basis in world coordinates (Z up!)
+  function getBasis() {
+    const th = state.theta, ph = state.phi;
+    const sth = Math.sin(th), cth = Math.cos(th);
+    const sph = Math.sin(ph), cph = Math.cos(ph);
+    // Symmetry axis e3
+    const e3 = [sth * cph, sth * sph, cth];
+    // Theta-direction unit vector (meridian)
+    const eTh = [cth * cph, cth * sph, -sth];
+    // Phi-direction unit vector (azimuthal)
+    const ePh = [-sph, cph, 0];
+    return { e3, eTh, ePh };
+  }
+
+  function project(p) {
+    const cy = Math.cos(state.camYaw), sy = Math.sin(state.camYaw);
+    const cp = Math.cos(state.camPitch), sp = Math.sin(state.camPitch);
+    // Rotate around world Z by camYaw
+    const x1 = p[0] * cy - p[1] * sy;
+    const y1 = p[0] * sy + p[1] * cy;
+    const z1 = p[2] - 0.38;
+    // Pitch view (camera looks from -Y toward origin)
+    const rx = x1;
+    const ry = z1 * cp + y1 * sp;
+    const rz = -z1 * sp + y1 * cp + state.camDist;
+
+    const panelOpen = !document.getElementById('controlsPanel').classList.contains('collapsed');
+    const cx = (panelOpen && W > 920) ? (W - 290) * 0.5 : W * 0.5;
+    const cyScr = H * 0.55;
+    const fov = Math.min(W, H) * 0.92;
+    const scale = fov / Math.max(0.4, rz);
+    return { x: cx + rx * scale, y: cyScr - ry * scale, z: rz, s: scale };
+  }
+
+  function drawLine3D(a, b, color, width, dash) {
+    const pa = project(a), pb = project(b);
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.lineCap = 'round';
+    if (dash) ctx.setLineDash(dash);
+    ctx.beginPath();
+    ctx.moveTo(pa.x, pa.y);
+    ctx.lineTo(pb.x, pb.y);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawArrow3D(origin, vec, color, label) {
+    const end = [origin[0] + vec[0], origin[1] + vec[1], origin[2] + vec[2]];
+    const pa = project(origin), pb = project(end);
+    const dx = pb.x - pa.x, dy = pb.y - pa.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 4) return;
+    const ux = dx / len, uy = dy / len;
+
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 2.8;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(pa.x, pa.y);
+    ctx.lineTo(pb.x, pb.y);
+    ctx.stroke();
+
+    const head = 11;
+    ctx.beginPath();
+    ctx.moveTo(pb.x, pb.y);
+    ctx.lineTo(pb.x - ux * head - uy * 5, pb.y - uy * head + ux * 5);
+    ctx.lineTo(pb.x - ux * head + uy * 5, pb.y - uy * head - ux * 5);
+    ctx.closePath();
+    ctx.fill();
+
+    if (label) {
+      ctx.font = '800 12px "Segoe UI", system-ui, sans-serif';
+      ctx.fillText(label, pb.x + ux * 10 + 4, pb.y + uy * 10 + 4);
+    }
+    ctx.restore();
+  }
+
+  function draw() {
+    const { e3, eTh, ePh } = getBasis();
+
+    // Deep laboratory radial gradient
+    const bg = ctx.createRadialGradient(W * 0.44, H * 0.46, 30, W * 0.44, H * 0.5, Math.max(W, H) * 0.72);
+    bg.addColorStop(0, '#131b31');
+    bg.addColorStop(0.6, '#090e1c');
+    bg.addColorStop(1, '#04060d');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Pedestal floor grid & concentric compass rings at z = -0.35
+    const zFloor = -0.32;
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.12)';
+    ctx.lineWidth = 1;
+    for (let r = 0.4; r <= 1.65; r += 0.4) {
+      ctx.beginPath();
+      for (let i = 0; i <= 64; i++) {
+        const a = (i / 64) * Math.PI * 2;
+        const p = project([Math.cos(a) * r, Math.sin(a) * r, zFloor]);
+        if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+      }
+      ctx.stroke();
+    }
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2;
+      drawLine3D([0, 0, zFloor], [Math.cos(a) * 1.6, Math.sin(a) * 1.6, zFloor], 'rgba(148,163,184,0.1)', 1);
+    }
+
+    // Reference vertical Z axis & unit nutation sphere wireframe
+    drawLine3D([0, 0, zFloor], [0, 0, 1.38], 'rgba(148, 163, 184, 0.3)', 1.2, [4, 4]);
+    const pZ = project([0, 0, 1.44]);
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.65)';
+    ctx.font = '700 11px monospace';
+    ctx.fillText('Z (vertical)', pZ.x + 6, pZ.y);
+
+    // Nutation reference sphere equator (radius L_ROD)
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.12)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let i = 0; i <= 72; i++) {
+      const a = (i / 72) * Math.PI * 2;
+      const p = project([Math.cos(a) * L_ROD, Math.sin(a) * L_ROD, 0]);
+      if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y);
+    }
+    ctx.stroke();
+
+    // Brass pedestal cone from zFloor to pivot [0,0,0]
+    const pPivot = project([0, 0, 0]);
+    const basePts = [];
+    for (let i = 0; i < 24; i++) {
+      const a = (i / 24) * Math.PI * 2;
+      basePts.push(project([Math.cos(a) * 0.24, Math.sin(a) * 0.24, zFloor]));
+    }
+    const pedGrad = ctx.createLinearGradient(pPivot.x - 40, pPivot.y, pPivot.x + 40, pPivot.y + 80);
+    pedGrad.addColorStop(0, '#94a3b8');
+    pedGrad.addColorStop(0.5, '#334155');
+    pedGrad.addColorStop(1, '#0f172a');
+    ctx.fillStyle = pedGrad;
+    ctx.beginPath();
+    ctx.moveTo(pPivot.x, pPivot.y);
+    let minX = basePts[0], maxX = basePts[0];
+    for (const bp of basePts) {
+      if (bp.x < minX.x) minX = bp;
+      if (bp.x > maxX.x) maxX = bp;
+    }
+    ctx.lineTo(maxX.x, maxX.y);
+    ctx.lineTo(minX.x, minX.y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    basePts.forEach((bp, i) => i === 0 ? ctx.moveTo(bp.x, bp.y) : ctx.lineTo(bp.x, bp.y));
+    ctx.closePath();
+    ctx.fillStyle = '#1e293b';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(148,163,184,0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Apex nutation trail (ribbon on sphere of radius L_ROD)
+    if (state.showTrail && state.trail.length > 2) {
+      for (let i = 1; i < state.trail.length; i++) {
+        const alpha = (i / state.trail.length) * 0.92;
+        const pa = project(state.trail[i - 1]);
+        const pb = project(state.trail[i]);
+        ctx.strokeStyle = `rgba(56, 189, 248, ${alpha})`;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(pa.x, pa.y);
+        ctx.lineTo(pb.x, pb.y);
+        ctx.stroke();
+      }
+    }
+
+    // Gyroscope lower spindle (pivot -> disk)
+    const cm = [e3[0] * L_CM, e3[1] * L_CM, e3[2] * L_CM];
+    const tip = [e3[0] * L_ROD, e3[1] * L_ROD, e3[2] * L_ROD];
+    drawLine3D([0, 0, 0], cm, '#cbd5e1', 5.5);
+
+    // Spinning brass flywheel rotor (multi-layer metallic cylinder with spokes showing exact psi spin!)
+    const segs = 48;
+    const thick = 0.08;
+    const topRing = [], botRing = [];
+    for (let i = 0; i < segs; i++) {
+      const ang = (i / segs) * Math.PI * 2 + state.psi;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      const rx = (eTh[0] * ca + ePh[0] * sa) * R_DISK;
+      const ry = (eTh[1] * ca + ePh[1] * sa) * R_DISK;
+      const rz = (eTh[2] * ca + ePh[2] * sa) * R_DISK;
+      topRing.push(project([cm[0] + rx + e3[0] * thick, cm[1] + ry + e3[1] * thick, cm[2] + rz + e3[2] * thick]));
+      botRing.push(project([cm[0] + rx - e3[0] * thick, cm[1] + ry - e3[1] * thick, cm[2] + rz - e3[2] * thick]));
+    }
+
+    // Draw flywheel outer rim quads (depth-sorted)
+    const quads = [];
+    for (let i = 0; i < segs; i++) {
+      const j = (i + 1) % segs;
+      const zAvg = (topRing[i].z + topRing[j].z + botRing[i].z + botRing[j].z) * 0.25;
+      const shade = 0.55 + 0.45 * Math.cos((i / segs) * Math.PI * 2 + 0.9);
+      quads.push({ i, j, zAvg, shade });
+    }
+    quads.sort((a, b) => b.zAvg - a.zAvg);
+    for (const q of quads) {
+      const r = Math.round(170 + 78 * q.shade);
+      const g = Math.round(108 + 70 * q.shade);
+      const b = Math.round(22 + 28 * q.shade);
+      ctx.fillStyle = `rgb(${r},${g},${b})`;
+      ctx.beginPath();
+      ctx.moveTo(topRing[q.i].x, topRing[q.i].y);
+      ctx.lineTo(topRing[q.j].x, topRing[q.j].y);
+      ctx.lineTo(botRing[q.j].x, botRing[q.j].y);
+      ctx.lineTo(botRing[q.i].x, botRing[q.i].y);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Draw visible face of flywheel (top or bottom depending on camera dot)
+    const pTopC = project([cm[0] + e3[0] * thick, cm[1] + e3[1] * thick, cm[2] + e3[2] * thick]);
+    const pBotC = project([cm[0] - e3[0] * thick, cm[1] - e3[1] * thick, cm[2] - e3[2] * thick]);
+    const faceRing = (pTopC.z < pBotC.z) ? topRing : botRing;
+    const faceSign = (pTopC.z < pBotC.z) ? 1 : -1;
+
+    const faceGrad = ctx.createRadialGradient(pTopC.x - 14, pTopC.y - 14, 4, pTopC.x, pTopC.y, R_DISK * pTopC.s);
+    faceGrad.addColorStop(0, '#fde68a');
+    faceGrad.addColorStop(0.55, '#d97706');
+    faceGrad.addColorStop(0.88, '#92400e');
+    faceGrad.addColorStop(1, '#fbbf24');
+    ctx.fillStyle = faceGrad;
+    ctx.beginPath();
+    faceRing.forEach((pt, idx) => idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y));
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#fef3c7';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // 6 engraved spokes + crimson index dot so spin speed is unmistakable
+    const faceCenter = [cm[0] + e3[0] * thick * faceSign, cm[1] + e3[1] * thick * faceSign, cm[2] + e3[2] * thick * faceSign];
+    for (let k = 0; k < 6; k++) {
+      const ang = (k / 6) * Math.PI * 2 + state.psi;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      const rimPt = [
+        faceCenter[0] + (eTh[0] * ca + ePh[0] * sa) * R_DISK * 0.9,
+        faceCenter[1] + (eTh[1] * ca + ePh[1] * sa) * R_DISK * 0.9,
+        faceCenter[2] + (eTh[2] * ca + ePh[2] * sa) * R_DISK * 0.9
+      ];
+      drawLine3D(faceCenter, rimPt, k === 0 ? '#fb7185' : 'rgba(15, 23, 42, 0.55)', k === 0 ? 3.2 : 1.8);
+    }
+
+    // Upper spindle & glowing cyan apex bead
+    drawLine3D(cm, tip, '#e2e8f0', 4.5);
+    const pTip = project(tip);
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(pTip.x, pTip.y, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(pTip.x - 1.5, pTip.y - 1.5, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // === LIVE PHYSICS VECTORS: L (angular momentum), mg (gravity), tau = r x mg (torque) ===
+    // L = I3*omegaS*e3 + I1*thetaDot*ePh - I1*phiDot*sin(th)*eTh  (wait: omega = thetaDot*eN + phiDot*k + psiDot*e3)
+    // In {e3, eTh, ePh}:
+    // k = cos(th)*e3 - sin(th)*eTh, eN (line of nodes) = -ePh (Wait: eTh x ePh = e3 -> check cross product!)
+    // Let's verify exact right-handed triad:
+    // e3 = [s c, s s, c], eTh = [c c, c s, -s], ePh = [-s_p, c_p, 0].
+    // eTh x ePh = [s c_p, s s_p, c] = e3! YES! Right-handed (eTh, ePh, e3)!
+    // Rotation by +d(theta) moves e3 toward eTh -> rotation axis is +ePh! So omega_th = thetaDot * ePh.
+    // Rotation by +d(phi) is around +k = c*e3 - s*eTh -> omega_ph = phiDot*(c*e3 - s*eTh).
+    // Thus total angular velocity: omega = (-phiDot*sin(th))*eTh + (thetaDot)*ePh + (omegaS)*e3.
+    // And total angular momentum: L = (-I1*phiDot*sin(th))*eTh + (I1*thetaDot)*ePh + (I3*omegaS)*e3.
+    const sth = Math.sin(state.theta);
+    const L_th = -I1 * state.phiDot * sth;
+    const L_ph = I1 * state.thetaDot;
+    const L_3 = I3 * state.omegaS;
+    const Lvec = [
+      L_th * eTh[0] + L_ph * ePh[0] + L_3 * e3[0],
+      L_th * eTh[1] + L_ph * ePh[1] + L_3 * e3[1],
+      L_th * eTh[2] + L_ph * ePh[2] + L_3 * e3[2]
+    ];
+    const Lmag = Math.hypot(Lvec[0], Lvec[1], Lvec[2]);
+
+    // Torque tau = r_cm x (0, 0, -mg) = mgl * sin(th) * ePh! (pushes L horizontally around Z!)
+    const tauMag = state.mgl * Math.abs(sth);
+    const tauVec = [ePh[0] * state.mgl * sth, ePh[1] * state.mgl * sth, ePh[2] * state.mgl * sth];
+
+    if (state.showVectors) {
+      const lScale = 0.048;
+      drawArrow3D([0, 0, 0], [Lvec[0] * lScale, Lvec[1] * lScale, Lvec[2] * lScale], '#34d399', 'L (spin momentum)');
+      const tScale = 0.065;
+      drawArrow3D(cm, [tauVec[0] * tScale, tauVec[1] * tScale, tauVec[2] * tScale], '#fb7185', 'tau = r x mg');
+      if (state.mgl > 0.1) {
+        drawArrow3D(cm, [0, 0, -0.45 * (state.mgl / 9.8)], '#f59e0b', 'mg');
+      }
+    }
+
+    // Energy calculation
+    const T_rot = 0.5 * I1 * (state.thetaDot * state.thetaDot + state.phiDot * state.phiDot * sth * sth) + 0.5 * I3 * state.omegaS * state.omegaS;
+    const U_grav = state.mgl * Math.cos(state.theta);
+    const E_tot = T_rot + U_grav;
+    const omegaP_approx = (I3 * state.omegaS > 0.5) ? (state.mgl / (I3 * state.omegaS)) : 0;
+
+    document.getElementById('mTheta').textContent = (state.theta * 180 / Math.PI).toFixed(1) + ' deg';
+    document.getElementById('mPhiDot').textContent = state.phiDot.toFixed(2) + ' rad/s';
+    document.getElementById('mOmegaP').textContent = omegaP_approx.toFixed(2) + ' rad/s';
+    document.getElementById('mL').textContent = Lmag.toFixed(2);
+    document.getElementById('mTau').textContent = tauMag.toFixed(2);
+    document.getElementById('mEnergy').textContent = E_tot.toFixed(1) + ' J';
+  }
+
+  // Interactive Orbit Camera
+  let dragging = false, lastX = 0, lastY = 0;
+  canvas.addEventListener('pointerdown', e => {
+    dragging = true; lastX = e.clientX; lastY = e.clientY;
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    state.camYaw -= (e.clientX - lastX) * 0.007;
+    state.camPitch = Math.max(-0.2, Math.min(1.35, state.camPitch + (e.clientY - lastY) * 0.007));
+    lastX = e.clientX; lastY = e.clientY;
+  });
+  canvas.addEventListener('pointerup', () => { dragging = false; });
+  canvas.addEventListener('wheel', e => {
+    e.preventDefault();
+    state.camDist = Math.max(2.2, Math.min(6.2, state.camDist + e.deltaY * 0.0025));
+  }, { passive: false });
+
+  // UI controls
+  document.querySelectorAll('[data-preset]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-preset]').forEach(b => b.classList.toggle('active', b === btn));
+      applyPreset(btn.dataset.preset);
+    });
+  });
+  document.getElementById('spinSlider').addEventListener('input', e => {
+    state.omegaS = parseFloat(e.target.value);
+    document.getElementById('spinVal').textContent = state.omegaS.toFixed(1) + ' rad/s';
+  });
+  document.getElementById('tiltSlider').addEventListener('input', e => {
+    state.theta = parseFloat(e.target.value) * Math.PI / 180;
+    state.thetaDot = 0;
+    state.trail = [];
+    document.getElementById('tiltVal').textContent = Math.round(e.target.value) + ' deg';
+  });
+  document.getElementById('gravSlider').addEventListener('input', e => {
+    state.mgl = parseFloat(e.target.value);
+    document.getElementById('gravVal').textContent = state.mgl.toFixed(1);
+  });
+  document.getElementById('dampSlider').addEventListener('input', e => {
+    state.damping = parseFloat(e.target.value);
+    document.getElementById('dampVal').textContent = state.damping.toFixed(2);
+  });
+  document.getElementById('vecBtn').addEventListener('click', e => {
+    state.showVectors = !state.showVectors;
+    e.target.classList.toggle('active', state.showVectors);
+  });
+  document.getElementById('trailBtn').addEventListener('click', e => {
+    state.showTrail = !state.showTrail;
+    e.target.classList.toggle('active', state.showTrail);
+    if (!state.showTrail) state.trail = [];
+  });
+  document.getElementById('pauseBtn').addEventListener('click', e => {
+    state.paused = !state.paused;
+    e.target.classList.toggle('active', state.paused);
+    e.target.textContent = state.paused ? 'Resume (P)' : 'Pause (P)';
+  });
+  document.getElementById('resetBtn').addEventListener('click', () => applyPreset(state.preset));
+  document.getElementById('nudgeBtn').addEventListener('click', () => {
+    state.thetaDot += 1.4;
+    state.phiDot -= 0.7;
+  });
+  document.getElementById('togglePanelBtn').addEventListener('click', () => {
+    document.getElementById('controlsPanel').classList.toggle('collapsed');
+  });
+
+  window.addEventListener('keydown', e => {
+    if (e.key === 'n' || e.key === 'N') document.getElementById('nudgeBtn').click();
+    else if (e.key === 'p' || e.key === 'P') document.getElementById('pauseBtn').click();
+    else if (e.key === 'r' || e.key === 'R') applyPreset(state.preset);
+    else if (e.key === '\\') document.getElementById('controlsPanel').classList.toggle('collapsed');
+  });
+
+  applyPreset('cusp');
+
+  let lastT = performance.now();
+  function frame(now) {
+    const rawDt = Math.min(0.032, (now - lastT) / 1000);
+    lastT = now;
+    if (!state.paused) {
+      const sub = 10;
+      const dt = rawDt / sub;
+      for (let i = 0; i < sub; i++) stepRK4(dt);
+      const { e3 } = getBasis();
+      state.trail.push([e3[0] * L_ROD, e3[1] * L_ROD, e3[2] * L_ROD]);
+      if (state.trail.length > 480) state.trail.shift();
+    }
+    draw();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
