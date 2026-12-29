@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LASER-COOLING-OPTICAL-MOLASSES | Doppler Cooling & Magneto-Optical Trap (MOT)</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100vw;height:100dvh;overflow:hidden;background:#040711;color:#e2e8f0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;user-select:none}
+#app{display:grid;grid-template-columns:1fr 330px;width:100vw;height:100dvh}
+#stage{display:grid;grid-template-rows:1.2fr 0.8fr;gap:12px;padding:14px;width:100%;height:100%;min-height:0}
+.pane{position:relative;background:#080f1f;border:1px solid #1e293b;border-radius:14px;overflow:hidden}
+.plbl{position:absolute;top:10px;left:12px;z-index:2;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#fb7185;background:rgba(4,7,17,0.88);padding:4px 10px;border-radius:8px;border:1px solid rgba(251,113,133,0.38)}
+canvas{width:100%;height:100%;display:block}
+aside{background:#091020;border-left:1px solid #1e293b;padding:14px 16px;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+.sec{background:#0e182e;border:1px solid #1e293b;border-radius:12px;padding:11px 12px}
+.sec h2{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:#7dd3fc;margin-bottom:8px}
+.row{display:flex;justify-content:space-between;align-items:center;font-size:12px;margin:5px 0 2px;color:#cbd5e1}
+.val{color:#facc15;font-variant-numeric:tabular-nums;font-weight:700}
+input[type=range]{width:100%;accent-color:#fb7185;cursor:pointer}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px}
+button{background:#13213e;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:7px 8px;font-size:12px;font-weight:600;cursor:pointer;transition:.15s}
+button:hover,button.active{background:#311b36;border-color:#fb7185;color:#fff}
+.kpi{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.kbox{background:#070c18;border:1px solid #1e293b;border-radius:8px;padding:7px 8px}
+.klbl{font-size:10px;color:#94a3b8;text-transform:uppercase;letter-spacing:.06em}
+.kval{font-size:13px;font-weight:800;color:#4ade80;font-variant-numeric:tabular-nums;margin-top:2px}
+@media(max-width:860px){#app{grid-template-columns:1fr;grid-template-rows:58dvh 42dvh}aside{border-left:none;border-top:1px solid #1e293b}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <div class="pane"><div class="plbl">2D RUBIDIUM-87 MAGNETO-OPTICAL TRAP (MOT) CHAMBER</div><canvas id="trapCv"></canvas></div>
+    <div class="pane"><div class="plbl">OPTICAL MOLASSES DOPPLER FORCE F(v) &amp; VELOCITY COOLING</div><canvas id="forceCv"></canvas></div>
+  </div>
+  <aside>
+    <div class="sec">
+      <h2>Laser Regimes</h2>
+      <div class="btns">
+        <button id="pMot" class="active">Optimal MOT (-0.5 G)</button>
+        <button id="pMol">Pure Molasses (B=0)</button>
+        <button id="pBlue">Blue-Detuned HEAT!</button>
+        <button id="pOff">Lasers OFF (Hot Gas)</button>
+      </div>
+    </div>
+    <div class="sec">
+      <h2>Laser &amp; Magnetic Controls</h2>
+      <div class="row"><span>Detuning (delta / Gamma)</span><span class="val" id="vDet">-0.60 G</span></div>
+      <input id="sDet" type="range" min="-2.5" max="1.5" step="0.05" value="-0.60">
+      <div class="row"><span>Laser Intensity (I / I_sat)</span><span class="val" id="vInt">1.20</span></div>
+      <input id="sInt" type="range" min="0.0" max="3.0" step="0.1" value="1.20">
+      <div class="row"><span>Quadrupole Grad (dB/dr)</span><span class="val" id="vMag">12 G/cm</span></div>
+      <input id="sMag" type="range" min="0" max="28" step="1" value="12">
+    </div>
+    <div class="sec">
+      <h2>Ultracold Cloud Telemetry</h2>
+      <div class="kpi">
+        <div class="kbox"><div class="klbl">Cloud Temp T</div><div class="kval" id="kTemp">180 uK</div></div>
+        <div class="kbox"><div class="klbl">Doppler Limit</div><div class="kval" id="kDop">146 uK</div></div>
+        <div class="kbox"><div class="klbl">RMS Speed</div><div class="kval" id="kVrms">0.24 m/s</div></div>
+        <div class="kbox"><div class="klbl">Regime</div><div class="kval" id="kReg">COOLING</div></div>
+      </div>
+    </div>
+    <div class="sec">
+      <h2>Chamber Actions</h2>
+      <div class="btns">
+        <button id="bHeat">Inject Hot Atoms</button>
+        <button id="bPhot" class="active">Fluorescence: ON</button>
+      </div>
+    </div>
+  </aside>
+</div>
+<script>
+const trapCv = document.getElementById('trapCv'), forceCv = document.getElementById('forceCv');
+const S = { det: -0.60, intensity: 1.20, bGrad: 12, showPhot: true };
+let atoms = [], photons = [];
+
+function injectAtoms() {
+  atoms = [];
+  for (let i = 0; i < 95; i++) {
+    const ang = Math.random() * Math.PI * 2, spd = 0.8 + Math.random() * 2.2;
+    atoms.push({
+      x: (Math.random() - 0.5) * 1.5, y: (Math.random() - 0.5) * 1.1,
+      vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd
+    });
+  }
+}
+
+// Exact 1D optical molasses scattering force (in Gamma=1, k=1 natural units):
+// F(v, x) = s0 / (1 + s0 + 4*(delta - v - b*x)^2) - s0 / (1 + s0 + 4*(delta + v + b*x)^2)
+// Wait: for opposing beams (+k from left, -k from right):
+// +k beam pushes RIGHT, atom moving RIGHT (+v) sees Doppler shift -k*v => detuning_eff = delta - v!
+// So if delta < 0 (red detuned), atom moving RIGHT (+v) shifts FURTHER off resonance with +k,
+// and CLOSER to resonance with -k beam (detuning_eff = delta + v -> 0)! Thus -k pushes LEFT, DAMPING v!
+function optForce(v, pos, det, s0, bCoeff) {
+  if (s0 <= 0.001) return 0;
+  const shift = v + bCoeff * pos;
+  const fPlus  = s0 / (1 + 2 * s0 + 4 * Math.pow(det - shift, 2)); // pushes +
+  const fMinus = s0 / (1 + 2 * s0 + 4 * Math.pow(det + shift, 2)); // pushes -
+  return (fPlus - fMinus);
+}
+
+function fit(cv) {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w, h };
+}
+
+function render() {
+  const t = fit(trapCv);
+  const w = t.w, h = t.h, cx = w * 0.5, cy = h * 0.52, sc = Math.min(w * 0.42, h * 0.42);
+  t.ctx.fillStyle = '#040711'; t.ctx.fillRect(0, 0, w, h);
+
+  // Draw 4 counter-propagating 780 nm rubidium cooling laser beams!
+  if (S.intensity > 0.02) {
+    const beamCol = S.det <= 0
+      ? `rgba(251,113,133,${(0.08 + 0.14 * Math.min(1, S.intensity / 2)).toFixed(2)})`
+      : `rgba(56,189,248,${(0.08 + 0.14 * Math.min(1, S.intensity / 2)).toFixed(2)})`;
+    const bw = sc * 0.52;
+    t.ctx.fillStyle = beamCol;
+    t.ctx.fillRect(0, cy - bw * 0.5, w, bw);
+    t.ctx.fillRect(cx - bw * 0.5, 0, bw, h);
+    // Beam overlap cooling zone
+    t.ctx.fillStyle = S.det <= 0 ? 'rgba(251,113,133,0.16)' : 'rgba(56,189,248,0.16)';
+    t.ctx.fillRect(cx - bw * 0.5, cy - bw * 0.5, bw, bw);
+  }
+
+  // Quadrupole magnetic trap rings
+  if (S.bGrad > 0) {
+    t.ctx.strokeStyle = 'rgba(250,204,78,0.22)'; t.ctx.lineWidth = 1.4; t.ctx.setLineDash([5, 5]);
+    [0.35, 0.70, 1.05].forEach(r => { t.ctx.beginPath(); t.ctx.arc(cx, cy, r * sc, 0, Math.PI * 2); t.ctx.stroke(); });
+    t.ctx.setLineDash([]);
+  }
+
+  // Integrate atom dynamics with exact Doppler cooling + Zeeman restoring force + spontaneous photon recoil heating!
+  const bCoeff = S.bGrad * 0.045;
+  let v2Sum = 0;
+  for (const a of atoms) {
+    const inX = Math.abs(a.y) < 0.36;
+    const inY = Math.abs(a.x) < 0.36;
+    const fx = inX ? optForce(a.vx, a.x, S.det, S.intensity, bCoeff) : 0;
+    const fy = inY ? optForce(a.vy, a.y, S.det, S.intensity, bCoeff) : 0;
+    const scatRate = ((inX ? 1 : 0) + (inY ? 1 : 0)) * (S.intensity / (1 + 2 * S.intensity + 4 * S.det * S.det));
+    // Quantum spontaneous-emission recoil diffusion sets the real Doppler Temperature Limit!
+    const kick = Math.sqrt(Math.max(0, scatRate)) * 0.048;
+    a.vx += fx * 0.14 + (Math.random() - 0.5) * kick;
+    a.vy += fy * 0.14 + (Math.random() - 0.5) * kick;
+    a.vx = Math.max(-4.5, Math.min(4.5, a.vx));
+    a.vy = Math.max(-4.5, Math.min(4.5, a.vy));
+    a.x += a.vx * 0.015; a.y += a.vy * 0.015;
+    if (Math.abs(a.x) > 1.15) { a.x = Math.sign(a.x) * 1.15; a.vx *= -0.9; }
+    if (Math.abs(a.y) > 0.92) { a.y = Math.sign(a.y) * 0.92; a.vy *= -0.9; }
+    v2Sum += a.vx * a.vx + a.vy * a.vy;
+
+    // Emit random spontaneous fluorescence photon!
+    if (S.showPhot && scatRate > 0.05 && Math.random() < scatRate * 0.08 && photons.length < 40) {
+      const pa = Math.random() * Math.PI * 2;
+      photons.push({ x: cx + a.x * sc, y: cy + a.y * sc, vx: Math.cos(pa) * 4.5, vy: Math.sin(pa) * 4.5, life: 1.0 });
+    }
+
+    const spd = Math.hypot(a.vx, a.vy);
+    const cold = Math.exp(-spd * 1.4);
+    const px = cx + a.x * sc, py = cy + a.y * sc;
+    t.ctx.fillStyle = `rgb(${Math.round(251 - 195 * cold)},${Math.round(113 + 125 * cold)},${Math.round(133 + 115 * cold)})`;
+    t.ctx.beginPath(); t.ctx.arc(px, py, 3.2 + cold * 1.5, 0, Math.PI * 2); t.ctx.fill();
+  }
+
+  for (let i = photons.length - 1; i >= 0; i--) {
+    const p = photons[i];
+    p.x += p.vx; p.y += p.vy; p.life -= 0.045;
+    if (p.life <= 0) { photons.splice(i, 1); continue; }
+    t.ctx.fillStyle = `rgba(254,240,138,${p.life.toFixed(2)})`;
+    t.ctx.beginPath(); t.ctx.arc(p.x, p.y, 2.0, 0, Math.PI * 2); t.ctx.fill();
+  }
+
+  // Bottom Panel: Optical Molasses Force vs Velocity F(v) curve!
+  const f = fit(forceCv);
+  f.ctx.fillStyle = '#060c18'; f.ctx.fillRect(0, 0, f.w, f.h);
+  const padL = 48, padR = 24, padT = 36, padB = 30, pw = f.w - padL - padR, ph = f.h - padT - padB;
+  const midY = padT + ph * 0.5, midX = padL + pw * 0.5;
+  f.ctx.strokeStyle = 'rgba(148,163,184,0.22)'; f.ctx.lineWidth = 1;
+  f.ctx.beginPath(); f.ctx.moveTo(padL, midY); f.ctx.lineTo(padL + pw, midY); f.ctx.moveTo(midX, padT); f.ctx.lineTo(midX, padT + ph); f.ctx.stroke();
+
+  f.ctx.beginPath();
+  for (let i = 0; i <= 200; i++) {
+    const v = -3.2 + 6.4 * (i / 200);
+    const fv = optForce(v, 0, S.det, S.intensity, 0);
+    const x = padL + (i / 200) * pw, y = midY - fv * (ph * 0.72);
+    if (i === 0) f.ctx.moveTo(x, y); else f.ctx.lineTo(x, y);
+  }
+  f.ctx.strokeStyle = S.det < 0 ? '#4ade80' : '#fb7185'; f.ctx.lineWidth = 2.6; f.ctx.stroke();
+
+  // Plot live atom velocities on the F(v) axis!
+  atoms.forEach(a => {
+    const frac = (a.vx + 3.2) / 6.4;
+    if (frac < 0 || frac > 1) return;
+    const x = padL + frac * pw;
+    f.ctx.fillStyle = 'rgba(56,189,248,0.65)';
+    f.ctx.fillRect(x - 1, midY - 5, 2, 10);
+  });
+  f.ctx.fillStyle = '#94a3b8'; f.ctx.font = '600 11px system-ui'; f.ctx.textAlign = 'center';
+  f.ctx.fillText('Atom Velocity v (k*v / Gamma)   |   Negative Slope at v=0 = Viscous Optical Molasses Cooling!', padL + pw * 0.5, f.h - 9);
+
+  // Telemetry
+  const vrms = Math.sqrt(v2Sum / Math.max(1, atoms.length));
+  const tempUk = Math.round(140 + vrms * vrms * 3600);
+  document.getElementById('kTemp').textContent = tempUk >= 1000 ? (tempUk / 1000).toFixed(2) + ' mK' : tempUk + ' uK';
+  document.getElementById('kVrms').textContent = (vrms * 0.45).toFixed(2) + ' m/s';
+  const kr = document.getElementById('kReg');
+  kr.textContent = S.intensity < 0.05 ? 'BALLISTIC' : (S.det < -0.05 ? (S.bGrad > 0 ? 'MOT TRAPPED' : 'MOLASSES') : 'HEATING!');
+  kr.style.color = S.det < -0.05 && S.intensity >= 0.05 ? '#4ade80' : '#fb7185';
+
+  requestAnimationFrame(render);
+}
+
+function sync() {
+  document.getElementById('sDet').value = S.det; document.getElementById('vDet').textContent = (S.det >= 0 ? '+' : '') + S.det.toFixed(2) + ' G';
+  document.getElementById('sInt').value = S.intensity; document.getElementById('vInt').textContent = S.intensity.toFixed(2);
+  document.getElementById('sMag').value = S.bGrad; document.getElementById('vMag').textContent = S.bGrad + ' G/cm';
+}
+function pick(id, det, inten, mag) {
+  ['pMot','pMol','pBlue','pOff'].forEach(k => document.getElementById(k).classList.toggle('active', k === id));
+  S.det = det; S.intensity = inten; S.bGrad = mag; sync();
+}
+document.getElementById('pMot').onclick = () => pick('pMot', -0.60, 1.20, 12);
+document.getElementById('pMol').onclick = () => pick('pMol', -0.55, 1.00, 0);
+document.getElementById('pBlue').onclick = () => pick('pBlue', 0.65, 1.40, 0);
+document.getElementById('pOff').onclick = () => pick('pOff', -0.60, 0.00, 0);
+document.getElementById('sDet').oninput = e => { S.det = +e.target.value; sync(); };
+document.getElementById('sInt').oninput = e => { S.intensity = +e.target.value; sync(); };
+document.getElementById('sMag').oninput = e => { S.bGrad = +e.target.value; sync(); };
+document.getElementById('bHeat').onclick = injectAtoms;
+document.getElementById('bPhot').onclick = e => { S.showPhot = !S.showPhot; e.target.textContent = 'Fluorescence: ' + (S.showPhot ? 'ON' : 'OFF'); e.target.classList.toggle('active', S.showPhot); };
+
+injectAtoms();
+sync();
+render();
+</script>
+</body>
+</html>
