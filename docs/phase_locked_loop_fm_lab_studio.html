@@ -1,0 +1,336 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PHASE-LOCKED-LOOP-FM-LAB | VCO Tracking, Capture Range &amp; FM Demodulator Lab</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #050914; --panel: rgba(11, 16, 30, 0.86); --border: rgba(148, 163, 184, 0.22);
+    --text: #e2e8f0; --muted: #94a3b8; --cyan: #38bdf8; --emerald: #34d399; --amber: #fbbf24; --rose: #fb7185;
+  }
+  html, body { width: 100vw; height: 100dvh; overflow: hidden; background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; user-select: none; }
+  #stage { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; touch-action: none; }
+  .hud-top { position: fixed; top: 14px; left: 16px; right: 16px; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; pointer-events: none; z-index: 10; }
+  .title-card { background: var(--panel); backdrop-filter: blur(12px); border: 1px solid var(--border); border-radius: 14px; padding: 11px 16px; pointer-events: auto; max-width: 500px; }
+  .title-card h1 { font-size: 15px; letter-spacing: 0.11em; font-weight: 800; color: #f8fafc; }
+  .title-card p { margin-top: 3px; font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+  .badge-row { display: flex; gap: 8px; pointer-events: auto; }
+  .pill { background: var(--panel); backdrop-filter: blur(12px); border: 1px solid var(--border); border-radius: 999px; padding: 7px 13px; font-size: 11.5px; font-weight: 700; color: var(--text); cursor: pointer; }
+  .pill:hover { border-color: rgba(56, 189, 248, 0.75); }
+  .controls { position: fixed; top: 78px; right: 16px; width: 292px; max-height: calc(100dvh - 102px); overflow-y: auto; background: var(--panel); backdrop-filter: blur(14px); border: 1px solid var(--border); border-radius: 16px; padding: 14px; z-index: 12; transition: transform 0.22s ease, opacity 0.22s ease; }
+  .controls.collapsed { transform: translateX(322px); opacity: 0; pointer-events: none; }
+  .sec-title { font-size: 10.5px; font-weight: 800; letter-spacing: 0.12em; color: var(--muted); text-transform: uppercase; margin: 10px 0 7px; }
+  .sec-title:first-child { margin-top: 0; }
+  .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button.ctrl { background: rgba(30, 41, 59, 0.72); border: 1px solid rgba(148, 163, 184, 0.24); color: var(--text); border-radius: 9px; padding: 7px 8px; font-size: 11px; font-weight: 700; cursor: pointer; }
+  button.ctrl:hover { border-color: rgba(56, 189, 248, 0.65); }
+  button.ctrl.active { background: rgba(56, 189, 248, 0.22); border-color: var(--cyan); color: #fff; }
+  .slider-row { margin: 8px 0; }
+  .slider-head { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-bottom: 3px; }
+  .slider-head span:last-child { color: #f8fafc; font-weight: 700; font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: #38bdf8; cursor: pointer; }
+  .metric-box { background: rgba(5, 9, 20, 0.68); border: 1px solid rgba(148, 163, 184, 0.16); border-radius: 10px; padding: 9px 10px; margin-top: 8px; font-size: 11.5px; line-height: 1.55; }
+  .metric-line { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+  .hint-bar { position: fixed; left: 16px; bottom: 14px; background: var(--panel); backdrop-filter: blur(10px); border: 1px solid var(--border); border-radius: 999px; padding: 6px 14px; font-size: 11px; color: var(--muted); z-index: 10; pointer-events: none; }
+  .hint-bar strong { color: #f8fafc; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div class="hud-top">
+  <div class="title-card">
+    <h1>PHASE-LOCKED-LOOP-FM-LAB</h1>
+    <p>Second-Order Type-II PLL &amp; FM Radio Demodulator: sweep input frequency, modulate an FM baseband message onto a carrier, and watch the Voltage-Controlled Oscillator (VCO) spiral into phase lock while its control voltage recovers the exact baseband waveform!</p>
+  </div>
+  <div class="badge-row">
+    <button class="pill" id="kickBtn">Phase Step +120 deg (Space)</button>
+    <button class="pill" id="togglePanelBtn">Controls (\)</button>
+  </div>
+</div>
+
+<aside class="controls" id="controlsPanel">
+  <div class="sec-title">Input Signal Mode</div>
+  <div class="btn-grid">
+    <button class="ctrl active" data-sig="fm">FM Sine Message</button>
+    <button class="ctrl" data-sig="step">Freq Step Lock</button>
+    <button class="ctrl" data-sig="fsk">Binary FSK Data</button>
+    <button class="ctrl" data-sig="chirp">Linear Chirp</button>
+  </div>
+
+  <div class="sec-title">Loop Filter &amp; Carrier Controls</div>
+  <div class="slider-row">
+    <div class="slider-head"><span>Input Detuning (df)</span><span id="dfVal">+0.60 Hz</span></div>
+    <input type="range" id="dfSlider" min="-4.0" max="4.0" step="0.1" value="0.6">
+  </div>
+  <div class="slider-row">
+    <div class="slider-head"><span>Loop Bandwidth (omega_n)</span><span id="wnVal">6.0 rad/s</span></div>
+    <input type="range" id="wnSlider" min="1.5" max="16.0" step="0.5" value="6.0">
+  </div>
+  <div class="slider-row">
+    <div class="slider-head"><span>Loop Damping (zeta)</span><span id="zVal">0.70 (Optimal)</span></div>
+    <input type="range" id="zSlider" min="0.12" max="1.80" step="0.04" value="0.70">
+  </div>
+  <div class="slider-row">
+    <div class="slider-head"><span>Channel Noise (SNR)</span><span id="nVal">0.10</span></div>
+    <input type="range" id="nSlider" min="0.0" max="1.2" step="0.05" value="0.10">
+  </div>
+
+  <div class="sec-title">Live PLL Lock Telemetry</div>
+  <div class="metric-box">
+    <div class="metric-line"><span>Lock Status</span><span id="mLock" style="color:#34d399">PHASE LOCKED</span></div>
+    <div class="metric-line"><span>Phase Error (Delta phi)</span><span id="mErr" style="color:#fbbf24">0.0 deg</span></div>
+    <div class="metric-line"><span>VCO Frequency Offset</span><span id="mVco" style="color:#38bdf8">+0.00 Hz</span></div>
+    <div class="metric-line"><span>Cycle Slips</span><span id="mSlip" style="color:#fb7185">0</span></div>
+  </div>
+</aside>
+
+<div class="hint-bar">
+  <strong>Space:</strong> Inject +120 deg Phase Jump &nbsp;|&nbsp; <strong>Lower Damping zeta &lt; 0.3:</strong> Watch Underdamped Phase Ringing &nbsp;|&nbsp; <strong>\:</strong> Controls
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+    canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const F0 = 4.5; // base carrier Hz for clear oscilloscope visualization
+  const state = {
+    sigMode: 'fm',   // 'fm' | 'step' | 'fsk' | 'chirp'
+    df: 0.6,
+    wn: 6.0,
+    zeta: 0.70,
+    noise: 0.10,
+    t: 0,
+    phiIn: 0,
+    phiVco: 0,
+    integ: 0,        // PI loop-filter integrator state
+    vCtrl: 0,
+    slips: 0,
+    waveHist: [],    // {inSig, vcoSig, msg, demod, err}
+    phaseHist: []    // {err, dErr}
+  };
+
+  function messageHz(t) {
+    if (state.sigMode === 'fm') return state.df + 1.35 * Math.sin(t * 2.1);
+    if (state.sigMode === 'fsk') return state.df + (Math.sin(t * 2.6) >= 0 ? 1.15 : -1.15);
+    if (state.sigMode === 'chirp') return state.df + 2.0 * Math.sin(t * 0.65);
+    return state.df;
+  }
+
+  function stepPLL(dt) {
+    const mHz = messageHz(state.t);
+    const omegaIn = Math.PI * 2 * (F0 + mHz);
+    state.phiIn += omegaIn * dt;
+
+    // Exact sinusoidal phase detector + Gaussian channel noise
+    const rawErr = state.phiIn - state.phiVco;
+    // Wrap phase error into [-pi, pi] for cycle-slip detection
+    const wrappedErr = Math.atan2(Math.sin(rawErr), Math.cos(rawErr));
+    const noiseTerm = state.noise * (Math.random() * 2 - 1) * 1.4;
+    const pdOut = Math.sin(rawErr) + noiseTerm;
+
+    // Type-II Active PI Loop Filter: K_p = 2*zeta*wn, K_i = wn^2
+    const kp = 2 * state.zeta * state.wn;
+    const ki = state.wn * state.wn;
+    state.integ += ki * pdOut * dt;
+    state.integ = Math.max(-45, Math.min(45, state.integ));
+    state.vCtrl = kp * pdOut + state.integ; // rad/s VCO offset!
+
+    const prevWrapped = wrappedErr;
+    state.phiVco += (Math.PI * 2 * F0 + state.vCtrl) * dt;
+    const nextRaw = state.phiIn - state.phiVco;
+    if (Math.abs(nextRaw - rawErr) < 2.0 && Math.abs(Math.floor((nextRaw + Math.PI) / (2 * Math.PI)) - Math.floor((rawErr + Math.PI) / (2 * Math.PI))) >= 1) {
+      state.slips++;
+    }
+    state.t += dt;
+  }
+
+  function getLayout() {
+    const panelOpen = !document.getElementById('controlsPanel').classList.contains('collapsed');
+    const rightSpace = (panelOpen && W > 920) ? 324 : 24;
+    const x = 24, y = 84;
+    const w = Math.max(400, W - 48 - rightSpace);
+    const h = Math.max(320, H - 140);
+    const gap = 14;
+    const h1 = Math.round(h * 0.44);
+    const h2 = h - h1 - gap;
+    const wBotL = Math.round(w * 0.62);
+    return { x, y, w, h1, y2: y + h1 + gap, h2, wBotL, xBotR: x + wBotL + gap, wBotR: w - wBotL - gap };
+  }
+
+  function draw() {
+    const L = getLayout();
+    ctx.fillStyle = '#050914';
+    ctx.fillRect(0, 0, W, H);
+
+    // === TOP OSCILLOSCOPE: INPUT CARRIER (CYAN) vs LOCKED VCO (AMBER) ===
+    ctx.fillStyle = 'rgba(11, 16, 30, 0.88)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(L.x, L.y, L.w, L.h1, 16); ctx.fill(); ctx.stroke();
+
+    ctx.font = '700 11px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = '#cbd5e1'; ctx.textAlign = 'left';
+    ctx.fillText('RF CARRIER OSCILLOSCOPE: INPUT SIGNAL (CYAN) vs TRACKING VCO OSCILLATOR (AMBER)', L.x + 14, L.y + 21);
+
+    const hist = state.waveHist;
+    if (hist.length > 2) {
+      const mid1 = L.y + L.h1 * 0.56, amp1 = L.h1 * 0.34;
+      const pad = 16, pw = L.w - pad * 2;
+      ctx.strokeStyle = 'rgba(148,163,184,0.16)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(L.x + pad, mid1); ctx.lineTo(L.x + L.w - pad, mid1); ctx.stroke();
+
+      // Input RF carrier
+      ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      hist.forEach((pt, i) => {
+        const sx = L.x + pad + (i / (hist.length - 1)) * pw;
+        const sy = mid1 - pt.inSig * amp1;
+        if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      });
+      ctx.stroke();
+
+      // Tracking VCO
+      ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      hist.forEach((pt, i) => {
+        const sx = L.x + pad + (i / (hist.length - 1)) * pw;
+        const sy = mid1 - pt.vcoSig * amp1;
+        if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      });
+      ctx.stroke();
+    }
+
+    // === BOTTOM LEFT: FM DEMODULATOR (TRUE MESSAGE vs RECOVERED VCO CONTROL VOLTAGE) ===
+    ctx.fillStyle = 'rgba(11, 16, 30, 0.88)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+    ctx.beginPath(); ctx.roundRect(L.x, L.y2, L.wBotL, L.h2, 16); ctx.fill(); ctx.stroke();
+    ctx.font = '700 11px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = '#cbd5e1'; ctx.textAlign = 'left';
+    ctx.fillText('FM DEMODULATOR: TRUE BASEBAND (DASHED) vs PLL RECOVERED V_ctrl (EMERALD)', L.x + 14, L.y2 + 21);
+
+    if (hist.length > 2) {
+      const mid2 = L.y2 + L.h2 * 0.56, amp2 = L.h2 * 0.11;
+      const pad = 16, pw = L.wBotL - pad * 2;
+      ctx.strokeStyle = 'rgba(148,163,184,0.16)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(L.x + pad, mid2); ctx.lineTo(L.x + L.wBotL - pad, mid2); ctx.stroke();
+
+      // True baseband frequency message
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.65)'; ctx.lineWidth = 1.8; ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      hist.forEach((pt, i) => {
+        const sx = L.x + pad + (i / (hist.length - 1)) * pw;
+        const sy = mid2 - pt.msg * amp2;
+        if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      });
+      ctx.stroke(); ctx.setLineDash([]);
+
+      // Demodulated PLL VCO frequency output
+      ctx.strokeStyle = '#34d399'; ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      hist.forEach((pt, i) => {
+        const sx = L.x + pad + (i / (hist.length - 1)) * pw;
+        const sy = mid2 - pt.demod * amp2;
+        if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+      });
+      ctx.stroke();
+    }
+
+    // === BOTTOM RIGHT: PHASE-ERROR CONSTELLATION DIAL (UNIT CIRCLE LOCK!) ===
+    ctx.fillStyle = 'rgba(11, 16, 30, 0.88)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+    ctx.beginPath(); ctx.roundRect(L.xBotR, L.y2, L.wBotR, L.h2, 16); ctx.fill(); ctx.stroke();
+    ctx.font = '700 11px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = '#cbd5e1'; ctx.textAlign = 'center';
+    ctx.fillText('PHASE LOCK VECTOR', L.xBotR + L.wBotR * 0.5, L.y2 + 21);
+
+    const dcx = L.xBotR + L.wBotR * 0.5, dcy = L.y2 + L.h2 * 0.56;
+    const dr = Math.min(L.wBotR * 0.36, L.h2 * 0.34);
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(dcx, dcy, dr, 0, Math.PI * 2); ctx.stroke();
+    // 0-deg Lock Target notch at right (0 rad)
+    ctx.strokeStyle = '#34d399'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(dcx + dr - 8, dcy); ctx.lineTo(dcx + dr + 8, dcy); ctx.stroke();
+
+    const err = Math.atan2(Math.sin(state.phiIn - state.phiVco), Math.cos(state.phiIn - state.phiVco));
+    const locked = Math.abs(err) < 0.45;
+    const vx = dcx + Math.cos(err) * dr, vy = dcy - Math.sin(err) * dr;
+    ctx.strokeStyle = locked ? '#34d399' : '#fb7185'; ctx.lineWidth = 3.2;
+    ctx.beginPath(); ctx.moveTo(dcx, dcy); ctx.lineTo(vx, vy); ctx.stroke();
+    ctx.fillStyle = locked ? '#34d399' : '#fb7185';
+    ctx.beginPath(); ctx.arc(vx, vy, 7, 0, Math.PI * 2); ctx.fill();
+
+    // Telemetry
+    const lEl = document.getElementById('mLock');
+    lEl.textContent = locked ? 'PHASE LOCKED' : 'ACQUIRING / SLIPPING';
+    lEl.style.color = locked ? '#34d399' : '#fb7185';
+    document.getElementById('mErr').textContent = (err * 180 / Math.PI).toFixed(1) + ' deg';
+    document.getElementById('mVco').textContent = (state.vCtrl / (Math.PI * 2) >= 0 ? '+' : '') + (state.vCtrl / (Math.PI * 2)).toFixed(2) + ' Hz';
+    document.getElementById('mSlip').textContent = String(state.slips);
+  }
+
+  document.querySelectorAll('[data-sig]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-sig]').forEach(b => b.classList.toggle('active', b === btn));
+      state.sigMode = btn.dataset.sig;
+    });
+  });
+  document.getElementById('dfSlider').addEventListener('input', e => {
+    state.df = parseFloat(e.target.value);
+    document.getElementById('dfVal').textContent = (state.df >= 0 ? '+' : '') + state.df.toFixed(2) + ' Hz';
+  });
+  document.getElementById('wnSlider').addEventListener('input', e => {
+    state.wn = parseFloat(e.target.value);
+    document.getElementById('wnVal').textContent = state.wn.toFixed(1) + ' rad/s';
+  });
+  document.getElementById('zSlider').addEventListener('input', e => {
+    state.zeta = parseFloat(e.target.value);
+    const tag = state.zeta < 0.4 ? ' (Ringy!)' : (state.zeta > 1.1 ? ' (Over)' : ' (Optimal)');
+    document.getElementById('zVal').textContent = state.zeta.toFixed(2) + tag;
+  });
+  document.getElementById('nSlider').addEventListener('input', e => {
+    state.noise = parseFloat(e.target.value);
+    document.getElementById('nVal').textContent = state.noise.toFixed(2);
+  });
+  document.getElementById('kickBtn').addEventListener('click', () => { state.phiIn += (120 * Math.PI) / 180; });
+  document.getElementById('togglePanelBtn').addEventListener('click', () => document.getElementById('controlsPanel').classList.toggle('collapsed'));
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Space') { e.preventDefault(); state.phiIn += (120 * Math.PI) / 180; }
+    else if (e.key === '\\') document.getElementById('controlsPanel').classList.toggle('collapsed');
+  });
+
+  let lastT = performance.now();
+  function frame(now) {
+    const rawDt = Math.min(0.032, (now - lastT) / 1000);
+    lastT = now;
+    const sub = 10;
+    for (let s = 0; s < sub; s++) stepPLL(rawDt / sub);
+    state.waveHist.push({
+      inSig: Math.sin(state.phiIn),
+      vcoSig: Math.sin(state.phiVco),
+      msg: messageHz(state.t),
+      demod: state.vCtrl / (Math.PI * 2)
+    });
+    if (state.waveHist.length > 260) state.waveHist.shift();
+    draw();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
