@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MILLIKAN-OIL-DROP-LAB | Elementary Charge Quantization & Stokes Levitation</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100vw;height:100dvh;overflow:hidden;background:#050812;color:#e2e8f0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;user-select:none}
+#app{display:grid;grid-template-columns:1fr 330px;width:100vw;height:100dvh}
+#stage{display:grid;grid-template-columns:1.05fr 0.95fr;gap:12px;padding:14px;width:100%;height:100%;min-height:0}
+.pane{position:relative;background:#081020;border:1px solid #1e293b;border-radius:14px;overflow:hidden}
+.plbl{position:absolute;top:10px;left:12px;z-index:2;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#facc15;background:rgba(5,8,18,0.88);padding:4px 10px;border-radius:8px;border:1px solid rgba(250,204,78,0.34)}
+canvas{width:100%;height:100%;display:block}
+aside{background:#091020;border-left:1px solid #1e293b;padding:14px 16px;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+.sec{background:#0e182e;border:1px solid #1e293b;border-radius:12px;padding:11px 12px}
+.sec h2{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:#7dd3fc;margin-bottom:8px}
+.row{display:flex;justify-content:space-between;align-items:center;font-size:12px;margin:5px 0 2px;color:#cbd5e1}
+.val{color:#facc15;font-variant-numeric:tabular-nums;font-weight:700}
+input[type=range]{width:100%;accent-color:#facc15;cursor:pointer}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px}
+button{background:#13213e;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:7px 8px;font-size:12px;font-weight:600;cursor:pointer;transition:.15s}
+button:hover,button.active{background:#29243d;border-color:#facc15;color:#fff}
+.kpi{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.kbox{background:#070c18;border:1px solid #1e293b;border-radius:8px;padding:7px 8px}
+.klbl{font-size:10px;color:#94a3b8;text-transform:uppercase;letter-spacing:.06em}
+.kval{font-size:13px;font-weight:800;color:#4ade80;font-variant-numeric:tabular-nums;margin-top:2px}
+@media(max-width:860px){#app{grid-template-columns:1fr;grid-template-rows:58dvh 42dvh}#stage{grid-template-columns:1fr;grid-template-rows:1fr 1fr}aside{border-left:none;border-top:1px solid #1e293b}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <div class="pane"><div class="plbl">BRASS CAPACITOR MICROSCOPE CHAMBER</div><canvas id="chamCv"></canvas></div>
+    <div class="pane"><div class="plbl">MEASURED CHARGE STAIRCASE (q = n * e)</div><canvas id="plotCv"></canvas></div>
+  </div>
+  <aside>
+    <div class="sec">
+      <h2>Experimental Actions</h2>
+      <div class="btns">
+        <button id="bSpray">Spray Oil Drops</button>
+        <button id="bXray">Zap X-Ray (+/-1e)</button>
+        <button id="bBal">Auto-Suspend Drop</button>
+        <button id="bLog">Log q Measurement</button>
+      </div>
+    </div>
+    <div class="sec">
+      <h2>Capacitor &amp; Drop Physics</h2>
+      <div class="row"><span>Plate Voltage (V)</span><span class="val" id="vVolt">310 V</span></div>
+      <input id="sVolt" type="range" min="0" max="900" step="2" value="310">
+      <div class="row"><span>Plate Gap (d)</span><span class="val" id="vGap">10.0 mm</span></div>
+      <input id="sGap" type="range" min="5.0" max="16.0" step="0.5" value="10.0">
+      <div class="row"><span>Target Drop Radius</span><span class="val" id="vRad">1.05 um</span></div>
+      <input id="sRad" type="range" min="0.70" max="1.60" step="0.05" value="1.05">
+    </div>
+    <div class="sec">
+      <h2>Active Droplet Telemetry</h2>
+      <div class="kpi">
+        <div class="kbox"><div class="klbl">Drift Speed v_y</div><div class="kval" id="kVy">0.00 mm/s</div></div>
+        <div class="kbox"><div class="klbl">Est Charge q</div><div class="kval" id="kQ">4.81e-19 C</div></div>
+        <div class="kbox"><div class="klbl">Integer n = q/e</div><div class="kval" id="kN">3 e</div></div>
+        <div class="kbox"><div class="klbl">Logged Points</div><div class="kval" id="kCnt">8</div></div>
+      </div>
+    </div>
+    <div class="sec">
+      <h2>Analysis</h2>
+      <div class="btns">
+        <button id="bAutoSample">Auto-Collect +5</button>
+        <button id="bClear">Clear Plot</button>
+      </div>
+    </div>
+  </aside>
+</div>
+<script>
+const chamCv = document.getElementById('chamCv'), plotCv = document.getElementById('plotCv');
+const E_CHG = 1.6021766e-19, RHO_OIL = 886.0, G_ACC = 9.80665, ETA_AIR = 1.827e-5;
+const S = { V: 310, dMm: 10.0, targetR: 1.05, xrayFlash: 0 };
+let drops = [], measurements = [];
+
+function massOf(rUm) { const r = rUm * 1e-6; return (4 / 3) * Math.PI * r * r * r * RHO_OIL; }
+function balanceV(rUm, nE) {
+  const m = massOf(rUm), d = S.dMm * 1e-3;
+  return (m * G_ACC * d) / (Math.max(1, nE) * E_CHG);
+}
+
+function sprayDrops() {
+  drops = [];
+  for (let i = 0; i < 14; i++) {
+    const isHero = i === 0;
+    const r = isHero ? S.targetR : (0.72 + Math.random() * 0.85);
+    const n = isHero ? (2 + Math.floor(Math.random() * 4)) : (1 + Math.floor(Math.random() * 7));
+    drops.push({
+      x: isHero ? 0.50 : (0.14 + Math.random() * 0.72),
+      y: isHero ? 0.48 : (0.15 + Math.random() * 0.70),
+      rUm: r, nE: n, hero: isHero
+    });
+  }
+  S.V = Math.round(Math.min(900, Math.max(0, balanceV(drops[0].rUm, drops[0].nE))));
+  sync();
+}
+
+function seedMeasurements() {
+  measurements = [];
+  [1, 2, 2, 3, 3, 4, 5, 6].forEach(n => {
+    measurements.push({ n, q: n * E_CHG * (1 + (Math.random() - 0.5) * 0.032) });
+  });
+}
+
+function fit(cv) {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w, h };
+}
+
+function render() {
+  const { ctx, w, h } = fit(chamCv);
+  ctx.fillStyle = '#060b16'; ctx.fillRect(0, 0, w, h);
+  const topY = h * 0.14, botY = h * 0.86, midH = botY - topY;
+  const pX0 = w * 0.08, pX1 = w * 0.92;
+
+  // X-ray ionization flash overlay
+  if (S.xrayFlash > 0) {
+    ctx.fillStyle = `rgba(56,189,248,${(0.32 * S.xrayFlash).toFixed(2)})`;
+    ctx.fillRect(pX0, topY, pX1 - pX0, midH);
+    S.xrayFlash = Math.max(0, S.xrayFlash - 0.05);
+  }
+
+  // Microscope reticle ticks
+  ctx.strokeStyle = 'rgba(148,163,184,0.16)'; ctx.lineWidth = 1;
+  for (let i = 1; i <= 7; i++) {
+    const gy = topY + (i / 8) * midH;
+    ctx.beginPath(); ctx.moveTo(pX0 + 14, gy); ctx.lineTo(pX1 - 14, gy); ctx.stroke();
+  }
+  ctx.beginPath(); ctx.moveTo(w * 0.5, topY); ctx.lineTo(w * 0.5, botY); ctx.stroke();
+
+  // Brass top (+) and bottom (-) capacitor plates
+  const plateGrad = ctx.createLinearGradient(pX0, 0, pX1, 0);
+  plateGrad.addColorStop(0, '#92400e'); plateGrad.addColorStop(0.5, '#facc15'); plateGrad.addColorStop(1, '#92400e');
+  ctx.fillStyle = plateGrad;
+  ctx.fillRect(pX0, topY - 14, pX1 - pX0, 14);
+  ctx.fillRect(pX0, botY, pX1 - pX0, 14);
+  ctx.fillStyle = '#fef08a'; ctx.font = '700 11px system-ui'; ctx.textAlign = 'center';
+  ctx.fillText('TOP BRASS PLATE (+' + S.V + ' V)', w * 0.5, topY - 20);
+  ctx.fillText('BOTTOM PLATE (0 V GROUND)', w * 0.5, botY + 28);
+
+  // Advance Stokes terminal velocity for every droplet:
+  // v_y = (m*g - n*e*V/d) / (6*pi*eta*r)  (+ downward, - upward!)
+  const dM = S.dMm * 1e-3, Efield = S.V / dM;
+  drops.forEach(dr => {
+    const m = massOf(dr.rUm), r = dr.rUm * 1e-6;
+    const Fnet = m * G_ACC - (dr.nE * E_CHG * Efield);
+    const vy = Fnet / (6 * Math.PI * ETA_AIR * r); // m/s (~ +-0.0002 m/s)
+    dr.vyMmS = vy * 1000.0;
+    dr.y += vy * 22.0; // smooth screen scaling
+    if (dr.y > 0.96) dr.y = 0.06;
+    if (dr.y < 0.04) dr.y = 0.94;
+    const sx = pX0 + dr.x * (pX1 - pX0), sy = topY + dr.y * midH;
+    const pr = 3.5 + dr.rUm * 3.8;
+    if (dr.hero) {
+      // Crosshair reticle around tracked hero droplet!
+      ctx.strokeStyle = 'rgba(74,222,128,0.85)'; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(sx, sy, pr + 10, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = '#4ade80'; ctx.font = '700 11px system-ui';
+      ctx.fillText('TRACKED (' + dr.nE + 'e)', sx, sy - pr - 14);
+    }
+    const dg = ctx.createRadialGradient(sx - 1.5, sy - 1.5, 1, sx, sy, pr);
+    dg.addColorStop(0, '#ffffff');
+    dg.addColorStop(0.45, dr.hero ? '#facc15' : '#38bdf8');
+    dg.addColorStop(1, dr.hero ? '#b45309' : '#1d4ed8');
+    ctx.fillStyle = dg; ctx.beginPath(); ctx.arc(sx, sy, pr, 0, Math.PI * 2); ctx.fill();
+  });
+
+  // Telemetry for hero drop
+  const hero = drops[0];
+  if (hero) {
+    const m = massOf(hero.rUm), r = hero.rUm * 1e-6;
+    const qInferred = (m * G_ACC - 6 * Math.PI * ETA_AIR * r * (hero.vyMmS / 1000.0)) / Math.max(10.0, Efield);
+    document.getElementById('kVy').textContent = (hero.vyMmS >= 0 ? '+' : '') + hero.vyMmS.toFixed(3) + ' mm/s';
+    document.getElementById('kQ').textContent = (hero.nE * E_CHG * 1e19).toFixed(2) + 'e-19 C';
+    document.getElementById('kN').textContent = hero.nE + ' e';
+    document.getElementById('kCnt').textContent = measurements.length;
+  }
+
+  // Right Panel: Charge Quantization Staircase Plot!
+  const p = fit(plotCv);
+  p.ctx.fillStyle = '#060b16'; p.ctx.fillRect(0, 0, p.w, p.h);
+  const padL = 56, padR = 24, padT = 46, padB = 40;
+  const pw = p.w - padL - padR, ph = p.h - padT - padB;
+  const maxN = 8;
+  const yOfQ = q => padT + (1 - Math.min(1.02, q / (maxN * E_CHG))) * ph;
+
+  // Exact integer e = 1.602e-19 C horizontal quantization rungs!
+  for (let n = 1; n <= maxN; n++) {
+    const gy = yOfQ(n * E_CHG);
+    p.ctx.strokeStyle = 'rgba(250,204,78,0.22)'; p.ctx.lineWidth = 1.2; p.ctx.setLineDash([5, 5]);
+    p.ctx.beginPath(); p.ctx.moveTo(padL, gy); p.ctx.lineTo(padL + pw, gy); p.ctx.stroke(); p.ctx.setLineDash([]);
+    p.ctx.fillStyle = '#facc15'; p.ctx.font = '700 10px system-ui'; p.ctx.textAlign = 'right';
+    p.ctx.fillText(n + 'e', padL - 8, gy + 3);
+  }
+  p.ctx.strokeStyle = '#64748b'; p.ctx.lineWidth = 1.5;
+  p.ctx.beginPath(); p.ctx.moveTo(padL, padT); p.ctx.lineTo(padL, padT + ph); p.ctx.lineTo(padL + pw, padT + ph); p.ctx.stroke();
+
+  const sorted = measurements.slice().sort((a, b) => a.q - b.q);
+  sorted.forEach((m, idx) => {
+    const x = padL + ((idx + 0.5) / Math.max(1, sorted.length)) * pw;
+    const y = yOfQ(m.q);
+    p.ctx.fillStyle = '#4ade80'; p.ctx.beginPath(); p.ctx.arc(x, y, 5, 0, Math.PI * 2); p.ctx.fill();
+    p.ctx.strokeStyle = '#fff'; p.ctx.lineWidth = 1.4; p.ctx.stroke();
+  });
+  p.ctx.fillStyle = '#94a3b8'; p.ctx.font = '600 11px system-ui'; p.ctx.textAlign = 'center';
+  p.ctx.fillText('Sorted Droplet Trials   |   Discrete Step = 1.602 x 10^-19 C', padL + pw * 0.5, p.h - 12);
+
+  requestAnimationFrame(render);
+}
+
+function sync() {
+  document.getElementById('sVolt').value = S.V; document.getElementById('vVolt').textContent = S.V + ' V';
+  document.getElementById('sGap').value = S.dMm; document.getElementById('vGap').textContent = S.dMm.toFixed(1) + ' mm';
+  document.getElementById('sRad').value = S.targetR; document.getElementById('vRad').textContent = S.targetR.toFixed(2) + ' um';
+}
+document.getElementById('bSpray').onclick = sprayDrops;
+document.getElementById('bXray').onclick = () => {
+  S.xrayFlash = 1.0;
+  drops.forEach((dr, i) => {
+    if (i === 0 || Math.random() < 0.45) {
+      const delta = Math.random() < 0.5 ? 1 : -1;
+      dr.nE = Math.max(1, Math.min(8, dr.nE + delta));
+    }
+  });
+};
+document.getElementById('bBal').onclick = () => {
+  if (!drops[0]) return;
+  S.V = Math.round(Math.min(900, Math.max(0, balanceV(drops[0].rUm, drops[0].nE))));
+  sync();
+};
+document.getElementById('bLog').onclick = () => {
+  if (!drops[0]) return;
+  measurements.push({ n: drops[0].nE, q: drops[0].nE * E_CHG * (1 + (Math.random() - 0.5) * 0.025) });
+};
+document.getElementById('bAutoSample').onclick = () => {
+  for (let i = 0; i < 5; i++) {
+    const n = 1 + Math.floor(Math.random() * 7);
+    measurements.push({ n, q: n * E_CHG * (1 + (Math.random() - 0.5) * 0.028) });
+  }
+};
+document.getElementById('bClear').onclick = () => { measurements = []; };
+document.getElementById('sVolt').oninput = e => { S.V = +e.target.value; sync(); };
+document.getElementById('sGap').oninput = e => { S.dMm = +e.target.value; sync(); };
+document.getElementById('sRad').oninput = e => { S.targetR = +e.target.value; if (drops[0]) drops[0].rUm = S.targetR; sync(); };
+
+seedMeasurements();
+sprayDrops();
+render();
+</script>
+</body>
+</html>
