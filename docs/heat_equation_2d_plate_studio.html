@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HEAT-EQUATION-THERMAL-CAMERA | 2D Fourier Diffusion, Isotherms &amp; Heat-Flux Lab</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #05070e; --panel: rgba(11, 16, 30, 0.86); --border: rgba(148, 163, 184, 0.22);
+    --text: #e2e8f0; --muted: #94a3b8; --hot: #fb923c; --cold: #38bdf8; --gold: #fbbf24;
+  }
+  html, body { width: 100vw; height: 100dvh; overflow: hidden; background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; user-select: none; }
+  #stage { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; touch-action: none; cursor: crosshair; }
+  .hud-top { position: fixed; top: 14px; left: 16px; right: 16px; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; pointer-events: none; z-index: 10; }
+  .title-card { background: var(--panel); backdrop-filter: blur(12px); border: 1px solid var(--border); border-radius: 14px; padding: 11px 16px; pointer-events: auto; max-width: 500px; }
+  .title-card h1 { font-size: 15px; letter-spacing: 0.11em; font-weight: 800; color: #f8fafc; }
+  .title-card p { margin-top: 3px; font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+  .badge-row { display: flex; gap: 8px; pointer-events: auto; }
+  .pill { background: var(--panel); backdrop-filter: blur(12px); border: 1px solid var(--border); border-radius: 999px; padding: 7px 13px; font-size: 11.5px; font-weight: 700; color: var(--text); cursor: pointer; }
+  .pill:hover { border-color: rgba(251, 146, 60, 0.75); }
+  .controls { position: fixed; top: 78px; right: 16px; width: 292px; max-height: calc(100dvh - 102px); overflow-y: auto; background: var(--panel); backdrop-filter: blur(14px); border: 1px solid var(--border); border-radius: 16px; padding: 14px; z-index: 12; transition: transform 0.22s ease, opacity 0.22s ease; }
+  .controls.collapsed { transform: translateX(322px); opacity: 0; pointer-events: none; }
+  .sec-title { font-size: 10.5px; font-weight: 800; letter-spacing: 0.12em; color: var(--muted); text-transform: uppercase; margin: 10px 0 7px; }
+  .sec-title:first-child { margin-top: 0; }
+  .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button.ctrl { background: rgba(30, 41, 59, 0.72); border: 1px solid rgba(148, 163, 184, 0.24); color: var(--text); border-radius: 9px; padding: 7px 8px; font-size: 11px; font-weight: 700; cursor: pointer; }
+  button.ctrl:hover { border-color: rgba(251, 146, 60, 0.65); }
+  button.ctrl.active { background: rgba(251, 146, 60, 0.22); border-color: var(--hot); color: #fff; }
+  .slider-row { margin: 8px 0; }
+  .slider-head { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-bottom: 3px; }
+  .slider-head span:last-child { color: #f8fafc; font-weight: 700; font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: #fb923c; cursor: pointer; }
+  .metric-box { background: rgba(5, 7, 14, 0.70); border: 1px solid rgba(148, 163, 184, 0.16); border-radius: 10px; padding: 9px 10px; margin-top: 8px; font-size: 11.5px; line-height: 1.55; }
+  .metric-line { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+  .hint-bar { position: fixed; left: 16px; bottom: 14px; background: var(--panel); backdrop-filter: blur(10px); border: 1px solid var(--border); border-radius: 999px; padding: 6px 14px; font-size: 11px; color: var(--muted); z-index: 10; pointer-events: none; }
+  .hint-bar strong { color: #f8fafc; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div class="hud-top">
+  <div class="title-card">
+    <h1>HEAT-EQUATION-THERMAL-CAMERA</h1>
+    <p>Real-Time 2D Fourier PDE dT/dt = alpha * lap(T) FLIR Thermal Lab: paint 1000 K plasma heaters, 77 K cryo sinks, or adiabatic ceramic walls! Watch harmonic isotherms and Fourier heat-flux arrows q = -k*grad(T) evolve toward steady-state Laplace equilibrium.</p>
+  </div>
+  <div class="badge-row">
+    <button class="pill" id="clearBtn">Cool Plate (C)</button>
+    <button class="pill" id="togglePanelBtn">Controls (\)</button>
+  </div>
+</div>
+
+<aside class="controls" id="controlsPanel">
+  <div class="sec-title">Paint Brush Tool</div>
+  <div class="btn-grid">
+    <button class="ctrl active" data-tool="hot">Hot Torch (1000 K)</button>
+    <button class="ctrl" data-tool="cold">Cryo Sink (77 K)</button>
+    <button class="ctrl" data-tool="wall">Insulator Wall</button>
+    <button class="ctrl" data-tool="erase">Erase Pin/Wall</button>
+  </div>
+
+  <div class="sec-title">Thermal Scenarios</div>
+  <div class="btn-grid">
+    <button class="ctrl active" data-scen="fins">CPU Heatsink Fins</button>
+    <button class="ctrl" data-scen="dipole">Hot-Cold Dipole</button>
+    <button class="ctrl" data-scen="labyrinth">Thermal Maze</button>
+    <button class="ctrl" data-scen="ring">Cryo Shield Ring</button>
+  </div>
+
+  <div class="sec-title">Plate Physics &amp; Overlays</div>
+  <div class="slider-row">
+    <div class="slider-head"><span>Thermal Diffusivity (alpha)</span><span id="aVal">1.00x (Copper)</span></div>
+    <input type="range" id="aSlider" min="0.15" max="2.0" step="0.05" value="1.0">
+  </div>
+  <div class="slider-row">
+    <div class="slider-head"><span>Brush Radius</span><span id="rVal">5 cells</span></div>
+    <input type="range" id="rSlider" min="2" max="12" step="1" value="5">
+  </div>
+  <div class="btn-grid">
+    <button class="ctrl active" id="isoBtn">Isotherms: ON</button>
+    <button class="ctrl active" id="fluxBtn">Flux Arrows: ON</button>
+  </div>
+
+  <div class="sec-title">Live FLIR Probe Telemetry</div>
+  <div class="metric-box">
+    <div class="metric-line"><span>Cursor Temp T(x,y)</span><span id="mCur" style="color:#fbbf24">300 K</span></div>
+    <div class="metric-line"><span>Mean Plate Temp</span><span id="mMean" style="color:#fb923c">300 K</span></div>
+    <div class="metric-line"><span>Peak / Min Temp</span><span id="mRange">1000 / 77 K</span></div>
+    <div class="metric-line"><span>Max Gradient |grad T|</span><span id="mGrad" style="color:#38bdf8">0 K/m</span></div>
+  </div>
+</aside>
+
+<div class="hint-bar">
+  <strong>Click &amp; Drag on Plate:</strong> Paint Heat / Cryo / Insulator Walls &nbsp;|&nbsp; <strong>Hover:</strong> Live FLIR Thermometer &nbsp;|&nbsp; <strong>C:</strong> Reset Plate
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+    canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const NX = 160, NY = 112;
+  const N = NX * NY;
+  let T = new Float32Array(N);
+  let T2 = new Float32Array(N);
+  // cellType: 0 = conductor, 1 = pinned hot (1.0), 2 = pinned cold (0.0), 3 = adiabatic insulator wall!
+  const cellType = new Uint8Array(N);
+
+  const off = document.createElement('canvas');
+  off.width = NX; off.height = NY;
+  const octx = off.getContext('2d');
+  const oimg = octx.createImageData(NX, NY);
+
+  const state = {
+    tool: 'hot',
+    alpha: 1.0,
+    brushR: 5,
+    showIso: true,
+    showFlux: true,
+    cursorX: NX >> 1,
+    cursorY: NY >> 1
+  };
+
+  function idx(x, y) { return y * NX + x; }
+
+  // Authentic FLIR Ironbow IR thermal camera colormap (t in [0, 1] -> 77 K .. 1000 K)
+  function ironbow(t) {
+    t = Math.max(0, Math.min(1, t));
+    let r, g, b;
+    if (t < 0.22) {
+      const s = t / 0.22;
+      r = 10 + s * 45; g = 8 + s * 10; b = 38 + s * 115;
+    } else if (t < 0.50) {
+      const s = (t - 0.22) / 0.28;
+      r = 55 + s * 140; g = 18 + s * 22; b = 153 - s * 45;
+    } else if (t < 0.78) {
+      const s = (t - 0.50) / 0.28;
+      r = 195 + s * 58; g = 40 + s * 135; b = 108 - s * 98;
+    } else {
+      const s = (t - 0.78) / 0.22;
+      r = 253 + s * 2; g = 175 + s * 80; b = 10 + s * 225;
+    }
+    return [r | 0, g | 0, b | 0];
+  }
+
+  function loadScenario(name) {
+    T.fill(0.24); // ambient ~300 K
+    cellType.fill(0);
+
+    if (name === 'fins') {
+      // Hot CPU die bar on left + copper heatsink fins + cryo airflow on right!
+      for (let y = 32; y < NY - 32; y++) {
+        for (let x = 14; x < 24; x++) { cellType[idx(x, y)] = 1; T[idx(x, y)] = 1.0; }
+      }
+      for (let y = 12; y < NY - 12; y++) {
+        cellType[idx(NX - 12, y)] = 2; T[idx(NX - 12, y)] = 0.0;
+      }
+      // Horizontal insulating gaps between copper fins
+      for (let fy = 22; fy < NY - 20; fy += 18) {
+        for (let x = 44; x < NX - 28; x++) {
+          for (let dy = 0; dy < 5; dy++) cellType[idx(x, fy + dy)] = 3;
+        }
+      }
+    } else if (name === 'dipole') {
+      for (let y = 0; y < NY; y++) {
+        for (let x = 0; x < NX; x++) {
+          if (Math.hypot(x - 42, y - NY * 0.5) < 12) { cellType[idx(x, y)] = 1; T[idx(x, y)] = 1.0; }
+          if (Math.hypot(x - (NX - 42), y - NY * 0.5) < 12) { cellType[idx(x, y)] = 2; T[idx(x, y)] = 0.0; }
+        }
+      }
+    } else if (name === 'labyrinth') {
+      for (let y = 18; y < NY - 18; y++) {
+        cellType[idx(12, y)] = 1; T[idx(12, y)] = 1.0;
+        cellType[idx(NX - 13, y)] = 2; T[idx(NX - 13, y)] = 0.0;
+      }
+      // Interlocking adiabatic baffles forcing heat to wind like a river!
+      for (let y = 0; y < NY - 26; y++) for (let dx = 0; dx < 5; dx++) cellType[idx(52 + dx, y)] = 3;
+      for (let y = 26; y < NY; y++) for (let dx = 0; dx < 5; dx++) cellType[idx(104 + dx, y)] = 3;
+    } else if (name === 'ring') {
+      const cx = NX * 0.5, cy = NY * 0.5;
+      for (let y = 0; y < NY; y++) {
+        for (let x = 0; x < NX; x++) {
+          const r = Math.hypot(x - cx, y - cy);
+          if (r < 11) { cellType[idx(x, y)] = 1; T[idx(x, y)] = 1.0; }
+          else if (r > 30 && r < 36 && Math.abs(y - cy) > 8) { cellType[idx(x, y)] = 3; }
+          else if (r > 46 && r < 50) { cellType[idx(x, y)] = 2; T[idx(x, y)] = 0.0; }
+        }
+      }
+    }
+  }
+
+  function stepHeat() {
+    const dtAlpha = 0.21 * state.alpha;
+    for (let y = 1; y < NY - 1; y++) {
+      const row = y * NX;
+      for (let x = 1; x < NX - 1; x++) {
+        const i = row + x;
+        const ct = cellType[i];
+        if (ct === 1) { T2[i] = 1.0; continue; }
+        if (ct === 2) { T2[i] = 0.0; continue; }
+        if (ct === 3) { T2[i] = T[i]; continue; }
+
+        // Exact adiabatic Neumann boundary against insulator walls (no flux across wall!)
+        const tc = T[i];
+        const tL = cellType[i - 1] === 3 ? tc : T[i - 1];
+        const tR = cellType[i + 1] === 3 ? tc : T[i + 1];
+        const tU = cellType[i - NX] === 3 ? tc : T[i - NX];
+        const tD = cellType[i + NX] === 3 ? tc : T[i + NX];
+        const lap = (tL + tR + tU + tD - 4.0 * tc);
+        T2[i] = tc + dtAlpha * lap;
+      }
+    }
+    // Outer plate edges: insulating Neumann
+    for (let x = 0; x < NX; x++) { T2[x] = T2[NX + x]; T2[(NY - 1) * NX + x] = T2[(NY - 2) * NX + x]; }
+    for (let y = 0; y < NY; y++) { T2[y * NX] = T2[y * NX + 1]; T2[y * NX + NX - 1] = T2[y * NX + NX - 2]; }
+    const tmp = T; T = T2; T2 = tmp;
+  }
+
+  function getRect() {
+    const panelOpen = !document.getElementById('controlsPanel').classList.contains('collapsed');
+    const rightSpace = (panelOpen && W > 920) ? 326 : 24;
+    const availW = Math.max(360, W - 48 - rightSpace);
+    const availH = Math.max(260, H - 144);
+    const scale = Math.min(availW / NX, availH / NY);
+    const w = NX * scale, h = NY * scale;
+    return { x: 24 + (availW - w) * 0.5, y: 86 + (availH - h) * 0.5, w, h, scale };
+  }
+
+  function draw() {
+    const R = getRect();
+    ctx.fillStyle = '#05070e';
+    ctx.fillRect(0, 0, W, H);
+
+    // Render thermal plate into offscreen ImageData with sharp isotherms!
+    const data = oimg.data;
+    let sumT = 0, minT = 1, maxT = 0, maxG = 0, condCount = 0;
+    for (let y = 0; y < NY; y++) {
+      for (let x = 0; x < NX; x++) {
+        const i = idx(x, y);
+        const ct = cellType[i];
+        const p4 = i * 4;
+        if (ct === 3) {
+          data[p4] = 45; data[p4 + 1] = 56; data[p4 + 2] = 74; data[p4 + 3] = 255;
+          continue;
+        }
+        const tv = T[i];
+        sumT += tv; condCount++;
+        if (tv < minT) minT = tv;
+        if (tv > maxT) maxT = tv;
+        let [r, g, b] = ironbow(tv);
+        if (state.showIso && x > 0 && y > 0 && x < NX - 1 && y < NY - 1) {
+          const lv = Math.floor(tv * 12);
+          if (Math.floor(T[i + 1] * 12) !== lv || Math.floor(T[i + NX] * 12) !== lv) {
+            r = Math.min(255, r + 65); g = Math.min(255, g + 65); b = Math.min(255, b + 65);
+          }
+        }
+        data[p4] = r; data[p4 + 1] = g; data[p4 + 2] = b; data[p4 + 3] = 255;
+      }
+    }
+    octx.putImageData(oimg, 0, 0);
+
+    ctx.save();
+    ctx.beginPath(); ctx.roundRect(R.x, R.y, R.w, R.h, 14); ctx.clip();
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(off, R.x, R.y, R.w, R.h);
+
+    // Fourier Heat-Flux Vector Arrows q = -k * grad(T) (always perpendicular to isotherms!)
+    if (state.showFlux) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.58)';
+      ctx.lineWidth = 1.3;
+      const step = 10;
+      for (let y = 6; y < NY - 6; y += step) {
+        for (let x = 6; x < NX - 6; x += step) {
+          const i = idx(x, y);
+          if (cellType[i] !== 0) continue;
+          const gx = (T[i + 1] - T[i - 1]) * 0.5;
+          const gy = (T[i + NX] - T[i - NX]) * 0.5;
+          const mag = Math.hypot(gx, gy);
+          if (mag > maxG) maxG = mag;
+          if (mag < 0.008) continue;
+          const qx = -gx / mag, qy = -gy / mag;
+          const len = Math.min(R.scale * 7.2, mag * R.scale * 95);
+          const sx = R.x + (x + 0.5) * R.scale;
+          const sy = R.y + (y + 0.5) * R.scale;
+          const ex = sx + qx * len, ey = sy + qy * len;
+          ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(ex, ey);
+          ctx.lineTo(ex - qx * 4.5 - qy * 2.5, ey - qy * 4.5 + qx * 2.5);
+          ctx.moveTo(ex, ey);
+          ctx.lineTo(ex - qx * 4.5 + qy * 2.5, ey - qy * 4.5 - qx * 2.5);
+          ctx.stroke();
+        }
+      }
+    }
+    ctx.restore();
+
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.42)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.roundRect(R.x, R.y, R.w, R.h, 14); ctx.stroke();
+
+    // Telemetry
+    const toK = v => Math.round(77 + v * 923);
+    const curV = T[idx(state.cursorX, state.cursorY)];
+    document.getElementById('mCur').textContent = toK(curV) + ' K';
+    document.getElementById('mMean').textContent = toK(sumT / Math.max(1, condCount)) + ' K';
+    document.getElementById('mRange').textContent = `${toK(maxT)} / ${toK(minT)} K`;
+    document.getElementById('mGrad').textContent = Math.round(maxG * 9230) + ' K/m';
+  }
+
+  let painting = false;
+  function paintAt(e) {
+    const R = getRect();
+    const gx = Math.floor((e.clientX - R.x) / R.scale);
+    const gy = Math.floor((e.clientY - R.y) / R.scale);
+    if (gx < 0 || gx >= NX || gy < 0 || gy >= NY) return;
+    state.cursorX = gx; state.cursorY = gy;
+    if (!painting) return;
+    const rad = state.brushR;
+    for (let dy = -rad; dy <= rad; dy++) {
+      for (let dx = -rad; dx <= rad; dx++) {
+        if (dx * dx + dy * dy > rad * rad) continue;
+        const x = gx + dx, y = gy + dy;
+        if (x < 1 || x >= NX - 1 || y < 1 || y >= NY - 1) continue;
+        const i = idx(x, y);
+        if (state.tool === 'hot') { cellType[i] = 1; T[i] = 1.0; }
+        else if (state.tool === 'cold') { cellType[i] = 2; T[i] = 0.0; }
+        else if (state.tool === 'wall') { cellType[i] = 3; }
+        else { cellType[i] = 0; }
+      }
+    }
+  }
+  canvas.addEventListener('pointerdown', e => { painting = true; canvas.setPointerCapture(e.pointerId); paintAt(e); });
+  canvas.addEventListener('pointermove', paintAt);
+  window.addEventListener('pointerup', () => { painting = false; });
+
+  document.querySelectorAll('[data-tool]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('active', b === btn));
+      state.tool = btn.dataset.tool;
+    });
+  });
+  document.querySelectorAll('[data-scen]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-scen]').forEach(b => b.classList.toggle('active', b === btn));
+      loadScenario(btn.dataset.scen);
+    });
+  });
+  document.getElementById('aSlider').addEventListener('input', e => {
+    state.alpha = parseFloat(e.target.value);
+    const mat = state.alpha < 0.45 ? 'Steel' : (state.alpha < 1.35 ? 'Copper' : 'Diamond');
+    document.getElementById('aVal').textContent = `${state.alpha.toFixed(2)}x (${mat})`;
+  });
+  document.getElementById('rSlider').addEventListener('input', e => {
+    state.brushR = parseInt(e.target.value, 10);
+    document.getElementById('rVal').textContent = state.brushR + ' cells';
+  });
+  document.getElementById('isoBtn').addEventListener('click', e => { state.showIso = !state.showIso; e.target.classList.toggle('active', state.showIso); e.target.textContent = state.showIso ? 'Isotherms: ON' : 'Isotherms: OFF'; });
+  document.getElementById('fluxBtn').addEventListener('click', e => { state.showFlux = !state.showFlux; e.target.classList.toggle('active', state.showFlux); e.target.textContent = state.showFlux ? 'Flux Arrows: ON' : 'Flux Arrows: OFF'; });
+  document.getElementById('clearBtn').addEventListener('click', () => { T.fill(0.24); cellType.fill(0); });
+  document.getElementById('togglePanelBtn').addEventListener('click', () => document.getElementById('controlsPanel').classList.toggle('collapsed'));
+  window.addEventListener('keydown', e => {
+    if (e.key === 'c' || e.key === 'C') { T.fill(0.24); cellType.fill(0); }
+    else if (e.key === '\\') document.getElementById('controlsPanel').classList.toggle('collapsed');
+  });
+
+  loadScenario('fins');
+
+  function frame() {
+    for (let s = 0; s < 6; s++) stepHeat();
+    draw();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
