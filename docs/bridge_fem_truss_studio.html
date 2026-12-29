@@ -1,0 +1,700 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BRIDGE-FEM: Full-Viewport Interactive Truss Builder, Live Direct-Stiffness FEM &amp; Truck Test</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #07101f;
+    --panel: rgba(10, 18, 34, 0.90);
+    --border: rgba(56, 189, 248, 0.28);
+    --text: #edf4ff;
+    --muted: #8ea5c6;
+    --cyan: #38bdf8;
+    --gold: #fbbf24;
+    --mint: #34d399;
+    --rose: #fb7185;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
+    user-select: none;
+  }
+  #cv {
+    position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block;
+    cursor: crosshair; touch-action: none;
+  }
+  #hud {
+    position: fixed; top: 14px; left: 14px; z-index: 20;
+    width: 298px; max-height: calc(100dvh - 28px); overflow-y: auto;
+    background: var(--panel); backdrop-filter: blur(12px);
+    border: 1px solid var(--border); border-radius: 14px;
+    padding: 13px; box-shadow: 0 18px 48px rgba(0,0,0,0.62);
+    transition: transform 0.22s ease, opacity 0.22s ease;
+  }
+  #hud.collapsed { transform: translateX(-320px); opacity: 0; pointer-events: none; }
+  .headRow { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+  h1 {
+    font-size: 14px; font-weight: 800; letter-spacing: 0.07em;
+    background: linear-gradient(90deg, #38bdf8, #fbbf24, #fb7185);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .sub { font-size: 11px; color: var(--muted); line-height: 1.4; margin-bottom: 8px; }
+  .sec { font-size: 10px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted); margin: 9px 0 5px; }
+  .g2 { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; }
+  .g3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+  button {
+    background: rgba(255,255,255,0.05); color: var(--text);
+    border: 1px solid rgba(148,163,184,0.24); border-radius: 8px;
+    padding: 6px 8px; font-size: 11px; font-weight: 700; cursor: pointer;
+    transition: background 0.12s, border-color 0.12s;
+  }
+  button:hover { background: rgba(56,189,248,0.16); border-color: var(--cyan); }
+  button.active { background: rgba(56,189,248,0.28); border-color: var(--cyan); color: #fff; }
+  button.mint { background: rgba(16,185,129,0.24); border-color: var(--mint); color: #d1fae5; }
+  button.gold { background: rgba(245,158,11,0.24); border-color: var(--gold); color: #fef3c7; }
+  button.rose.active { background: rgba(251,113,133,0.28); border-color: var(--rose); color: #ffe4e6; }
+  .ctrl { display: flex; flex-direction: column; gap: 3px; margin-bottom: 7px; }
+  .ctrlTop { display: flex; justify-content: space-between; font-size: 11px; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+  .ctrlTop span:last-child { color: var(--gold); font-weight: 700; }
+  input[type="range"] { width: 100%; accent-color: var(--cyan); cursor: pointer; height: 5px; }
+  .statusPill {
+    margin-top: 8px; padding: 8px 10px; border-radius: 9px; font-size: 11.5px; font-weight: 700;
+    background: rgba(16,185,129,0.16); border: 1px solid rgba(52,211,153,0.45); color: #a7f3d0;
+    font-variant-numeric: tabular-nums;
+  }
+  .statusPill.fail {
+    background: rgba(251,113,133,0.18); border-color: rgba(251,113,133,0.55); color: #fecdd3;
+  }
+  .stats {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px;
+    margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border);
+  }
+  .stat { background: rgba(255,255,255,0.03); border: 1px solid rgba(148,163,184,0.12); border-radius: 8px; padding: 6px 8px; font-variant-numeric: tabular-nums; }
+  .stat .k { font-size: 9px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); }
+  .stat .v { font-size: 12px; font-weight: 700; color: #f8fafc; margin-top: 1px; }
+  #showBtn {
+    position: fixed; top: 14px; left: 14px; z-index: 25; display: none;
+    background: var(--panel); backdrop-filter: blur(10px); border: 1px solid var(--border);
+    padding: 7px 11px; border-radius: 10px;
+  }
+  #hud.collapsed + #showBtn { display: inline-block; }
+  #hint {
+    position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%);
+    z-index: 15; pointer-events: none;
+    background: rgba(7,14,28,0.90); border: 1px solid var(--border);
+    padding: 6px 14px; border-radius: 999px; font-size: 11.5px; color: #cbd5e1;
+  }
+</style>
+</head>
+<body>
+<canvas id="cv" aria-label="Interactive 2D Finite-Element Bridge Truss Builder canvas"></canvas>
+
+<aside id="hud" aria-label="Bridge FEM controls">
+  <div class="headRow">
+    <h1>BRIDGE-FEM</h1>
+    <button id="hideBtn">Hide</button>
+  </div>
+  <p class="sub">Real-time 2D Direct Stiffness FEM (K u = F), steel yield + Euler column buckling, draggable truss joints, animated truck load test, and 1-click Fully-Stressed bar sizing.</p>
+
+  <div class="sec">Engineering Templates</div>
+  <div class="g2">
+    <button class="tplBtn active" data-tpl="arch">Parabolic Arch</button>
+    <button class="tplBtn" data-tpl="pratt">Pratt Truss</button>
+    <button class="tplBtn" data-tpl="michell">Michell Cantilever</button>
+    <button class="tplBtn" data-tpl="tower">Wind Skyscraper</button>
+  </div>
+
+  <div class="sec">Interactive Tool</div>
+  <div class="g3">
+    <button class="toolBtn active" data-tool="move">Move Joint</button>
+    <button class="toolBtn" data-tool="build">Draw Bar</button>
+    <button class="toolBtn rose" data-tool="del">Delete Bar</button>
+  </div>
+
+  <div class="sec">Live Load Test &amp; Optimizer</div>
+  <div class="g2">
+    <button id="truckBtn" class="gold">Drive Truck: ON</button>
+    <button id="fsdBtn" class="mint">Auto-Size (FSD)</button>
+  </div>
+
+  <div class="ctrl" style="margin-top:8px;">
+    <div class="ctrlTop"><span>External Load Scale</span><span id="vLoad">1.00x</span></div>
+    <input id="slLoad" type="range" min="0.20" max="3.00" step="0.05" value="1.00">
+  </div>
+  <div class="ctrl">
+    <div class="ctrlTop"><span>Elastic Exaggeration</span><span id="vExag">45x</span></div>
+    <input id="slExag" type="range" min="1" max="150" step="1" value="45">
+  </div>
+  <div class="ctrl">
+    <div class="ctrlTop"><span>New Bar Section Area</span><span id="vArea">45 cm2</span></div>
+    <input id="slArea" type="range" min="5" max="150" step="5" value="45">
+  </div>
+
+  <div id="statusPill" class="statusPill">SAFE: All members within yield &amp; buckling limits!</div>
+
+  <div class="stats">
+    <div class="stat"><div class="k">Total Steel Mass</div><div class="v" id="stMass">0 kg</div></div>
+    <div class="stat"><div class="k">Peak Yield Ratio</div><div class="v" id="stStress">0%</div></div>
+    <div class="stat"><div class="k">Peak Buckling</div><div class="v" id="stBuckle">0%</div></div>
+    <div class="stat"><div class="k">Max Deflection</div><div class="v" id="stDefl">0.0 mm</div></div>
+  </div>
+</aside>
+
+<button id="showBtn">Show Controls</button>
+<div id="hint">Drag any free joint to morph the bridge shape live | Cyan = Tension, Coral/Red = Compression (Euler Buckling!)</div>
+
+<script>
+(function () {
+  "use strict";
+
+  const cv = document.getElementById("cv");
+  const ctx = cv.getContext("2d");
+
+  let W = window.innerWidth, H = window.innerHeight;
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.floor(W * dpr);
+    cv.height = Math.floor(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  resize();
+  window.addEventListener("resize", resize);
+
+  // Steel S250 constants matching bridge_fem_bench.py!
+  const E_STEEL = 210e9;
+  const RHO = 7850;
+  const G_ACC = 9.81;
+  const ALLOW_STRESS = 250e6 / 1.5;
+  const SF = 1.5;
+
+  const state = {
+    tpl: "arch",
+    tool: "move",
+    truckOn: true,
+    truckPos: 0.25, // 0..1 across bridge deck
+    loadScale: 1.0,
+    exag: 45,
+    newAreaCm2: 45,
+    worldBox: { xmin: -2, xmax: 22, ymin: -5, ymax: 9 },
+  };
+
+  // Current truss model: nodes = [{x, y, pin, lockedDeck, fx, fy}], bars = [{i, j, a}]
+  let nodes = [];
+  let bars = [];
+  let fem = null;
+
+  function loadTemplate(name) {
+    state.tpl = name;
+    nodes = []; bars = [];
+    if (name === "arch") {
+      state.worldBox = { xmin: -2, xmax: 22, ymin: -4.5, ymax: 8.5 };
+      // Deck nodes 0..5
+      const xs = [0, 4, 8, 12, 16, 20];
+      xs.forEach((x, idx) => nodes.push({ x, y: 0, pin: idx === 0 || idx === 5, deck: idx > 0 && idx < 5, fx: 0, fy: 0 }));
+      // Parabolic arch ribs 6..9
+      const archPts = [[4, 3.4], [8, 5.1], [12, 5.1], [16, 3.4]];
+      archPts.forEach(([x, y]) => nodes.push({ x, y, pin: false, deck: false, fx: 0, fy: 0 }));
+      const edges = [
+        [0,1],[1,2],[2,3],[3,4],[4,5],
+        [0,6],[6,7],[7,8],[8,9],[9,5],
+        [1,6],[2,7],[3,8],[4,9],
+        [6,2],[7,3],[8,2],[9,3],
+      ];
+      edges.forEach(([i, j]) => bars.push({ i, j, a: 0.0045 }));
+      state.truckOn = true;
+    } else if (name === "pratt") {
+      state.worldBox = { xmin: -2, xmax: 22, ymin: -4.5, ymax: 8.5 };
+      const xs = [0, 4, 8, 12, 16, 20];
+      xs.forEach((x, idx) => nodes.push({ x, y: 0, pin: idx === 0 || idx === 5, deck: idx > 0 && idx < 5, fx: 0, fy: 0 }));
+      [4, 8, 12, 16].forEach(x => nodes.push({ x, y: 3.6, pin: false, deck: false, fx: 0, fy: 0 }));
+      const edges = [
+        [0,1],[1,2],[2,3],[3,4],[4,5],
+        [0,6],[6,7],[7,8],[8,9],[9,5],
+        [1,6],[2,7],[3,8],[4,9],
+        [6,2],[7,3],[9,3],[8,2],
+      ];
+      edges.forEach(([i, j]) => bars.push({ i, j, a: 0.0052 }));
+      state.truckOn = true;
+    } else if (name === "michell") {
+      state.worldBox = { xmin: -1, xmax: 10.5, ymin: -4.0, ymax: 4.0 };
+      nodes.push({ x: 0, y: 2.0, pin: true, deck: false, fx: 0, fy: 0 });
+      nodes.push({ x: 0, y: -2.0, pin: true, deck: false, fx: 0, fy: 0 });
+      nodes.push({ x: 8.0, y: 0.0, pin: false, deck: false, fx: 0, fy: -100000 });
+      nodes.push({ x: 2.4, y: 1.7, pin: false, deck: false, fx: 0, fy: 0 });
+      nodes.push({ x: 2.4, y: -1.7, pin: false, deck: false, fx: 0, fy: 0 });
+      nodes.push({ x: 5.2, y: 1.15, pin: false, deck: false, fx: 0, fy: 0 });
+      nodes.push({ x: 5.2, y: -1.15, pin: false, deck: false, fx: 0, fy: 0 });
+      const edges = [
+        [0,3],[3,5],[5,2],
+        [1,4],[4,6],[6,2],
+        [0,4],[1,3],[3,4],[3,6],[4,5],[5,6],
+      ];
+      edges.forEach(([i, j]) => bars.push({ i, j, a: 0.0038 }));
+      state.truckOn = false;
+    } else if (name === "tower") {
+      state.worldBox = { xmin: -7.5, xmax: 7.5, ymin: -1.2, ymax: 19.5 };
+      const levels = [
+        [0, 2.2, true], [4.5, 1.9, false], [9.0, 1.7, false], [13.5, 1.6, false], [18.0, 1.5, false],
+      ];
+      levels.forEach(([y, hw, pin], li) => {
+        const isTop = li === levels.length - 1;
+        nodes.push({ x: -hw, y, pin, deck: false, fx: isTop ? 35000 : 0, fy: isTop ? -65000 : 0 });
+        nodes.push({ x: +hw, y, pin, deck: false, fx: isTop ? 35000 : 0, fy: isTop ? -65000 : 0 });
+      });
+      for (let l = 0; l < levels.length - 1; l++) {
+        const a = l * 2, b = l * 2 + 1, c = (l + 1) * 2, d = (l + 1) * 2 + 1;
+        bars.push({ i: a, j: c, a: 0.0042 }, { i: b, j: d, a: 0.0042 });
+        bars.push({ i: c, j: d, a: 0.0022 });
+        bars.push({ i: a, j: d, a: 0.0025 }, { i: b, j: c, a: 0.0025 });
+      }
+      state.truckOn = false;
+    }
+    document.querySelectorAll(".tplBtn").forEach(b => b.classList.toggle("active", b.dataset.tpl === name));
+    document.getElementById("truckBtn").textContent = "Drive Truck: " + (state.truckOn ? "ON" : "OFF");
+    solveFEM();
+  }
+
+  // Exact dense Gaussian elimination with partial pivoting for small/medium stiffness matrices (N <= 100)
+  function solveLinear(A, b) {
+    const n = b.length;
+    const M = new Array(n);
+    for (let i = 0; i < n; i++) {
+      M[i] = new Float64Array(n + 1);
+      for (let j = 0; j < n; j++) M[i][j] = A[i][j];
+      M[i][n] = b[i];
+    }
+    for (let col = 0; col < n; col++) {
+      let piv = col, maxV = Math.abs(M[col][col]);
+      for (let r = col + 1; r < n; r++) {
+        const v = Math.abs(M[r][col]);
+        if (v > maxV) { maxV = v; piv = r; }
+      }
+      if (maxV < 1e-6) return null;
+      if (piv !== col) { const tmp = M[col]; M[col] = M[piv]; M[piv] = tmp; }
+      const diag = M[col][col];
+      for (let r = col + 1; r < n; r++) {
+        const f = M[r][col] / diag;
+        if (Math.abs(f) < 1e-14) continue;
+        for (let k = col; k <= n; k++) M[r][k] -= f * M[col][k];
+      }
+    }
+    const x = new Float64Array(n);
+    for (let i = n - 1; i >= 0; i--) {
+      let s = M[i][n];
+      for (let j = i + 1; j < n; j++) s -= M[i][j] * x[j];
+      x[i] = s / M[i][i];
+    }
+    return x;
+  }
+
+  function solveFEM() {
+    const nn = nodes.length;
+    const ndof = nn * 2;
+    const K = Array.from({ length: ndof }, () => new Float64Array(ndof));
+    const F = new Float64Array(ndof);
+    let totalMass = 0;
+
+    // External nodal forces (scaled by loadScale)
+    for (let i = 0; i < nn; i++) {
+      F[2 * i] += (nodes[i].fx || 0) * state.loadScale;
+      F[2 * i + 1] += (nodes[i].fy || 0) * state.loadScale;
+    }
+
+    // Moving truck load across bridge deck nodes (arch / pratt)!
+    if ((state.tpl === "arch" || state.tpl === "pratt") && nn >= 6) {
+      const tx = 1.5 + state.truckPos * 17.0;
+      const axles = [tx - 1.4, tx + 1.4];
+      const axleLoad = -90000 * state.loadScale;
+      for (const ax of axles) {
+        // Distribute linearly to nearest two deck nodes at x = 0,4,8,12,16,20
+        const seg = Math.max(0, Math.min(4, Math.floor(ax / 4)));
+        const frac = Math.max(0, Math.min(1, (ax - seg * 4) / 4));
+        F[2 * seg + 1] += axleLoad * (1 - frac);
+        F[2 * (seg + 1) + 1] += axleLoad * frac;
+      }
+    }
+
+    // Assemble element stiffness + self-weight!
+    const barMeta = [];
+    for (let bi = 0; bi < bars.length; bi++) {
+      const b = bars[bi];
+      const n0 = nodes[b.i], n1 = nodes[b.j];
+      const dx = n1.x - n0.x, dy = n1.y - n0.y;
+      const L = Math.hypot(dx, dy);
+      if (L < 0.05) { barMeta.push(null); continue; }
+      const c = dx / L, s = dy / L;
+      const k0 = (E_STEEL * b.a) / L;
+      const dofs = [2 * b.i, 2 * b.i + 1, 2 * b.j, 2 * b.j + 1];
+      const ke = [
+        [c * c, c * s, -c * c, -c * s],
+        [c * s, s * s, -c * s, -s * s],
+        [-c * c, -c * s, c * c, c * s],
+        [-c * s, -s * s, c * s, s * s],
+      ];
+      for (let r = 0; r < 4; r++) {
+        for (let cl = 0; cl < 4; cl++) K[dofs[r]][dofs[cl]] += k0 * ke[r][cl];
+      }
+      const mass = RHO * b.a * L;
+      totalMass += mass;
+      F[2 * b.i + 1] -= 0.5 * mass * G_ACC;
+      F[2 * b.j + 1] -= 0.5 * mass * G_ACC;
+      barMeta.push({ L, c, s, mass });
+    }
+
+    const free = [];
+    for (let i = 0; i < nn; i++) {
+      if (!nodes[i].pin) { free.push(2 * i); free.push(2 * i + 1); }
+    }
+    const nf = free.length;
+    const Kff = Array.from({ length: nf }, (_, r) => {
+      const row = new Float64Array(nf);
+      for (let cl = 0; cl < nf; cl++) row[cl] = K[free[r]][free[cl]];
+      return row;
+    });
+    const Ff = new Float64Array(nf);
+    for (let r = 0; r < nf; r++) Ff[r] = F[free[r]];
+
+    const uFree = solveLinear(Kff, Ff);
+    if (!uFree) {
+      fem = { unstable: true, totalMass, disp: nodes.map(() => [0, 0]), barRes: bars.map(() => ({ force: 0, sr: 0, br: 0 })) };
+      updateHud();
+      return;
+    }
+
+    const uFull = new Float64Array(ndof);
+    for (let r = 0; r < nf; r++) uFull[free[r]] = uFree[r];
+
+    let maxDefl = 0, maxSr = 0, maxBr = 0;
+    const disp = [];
+    for (let i = 0; i < nn; i++) {
+      const ux = uFull[2 * i], uy = uFull[2 * i + 1];
+      disp.push([ux, uy]);
+      maxDefl = Math.max(maxDefl, Math.hypot(ux, uy));
+    }
+
+    const barRes = [];
+    for (let bi = 0; bi < bars.length; bi++) {
+      const bm = barMeta[bi];
+      const b = bars[bi];
+      if (!bm) { barRes.push({ force: 0, sr: 0, br: 0 }); continue; }
+      const du = (uFull[2 * b.j] - uFull[2 * b.i]) * bm.c + (uFull[2 * b.j + 1] - uFull[2 * b.i + 1]) * bm.s;
+      const force = (E_STEEL * b.a / bm.L) * du;
+      const sr = Math.abs(force / b.a) / ALLOW_STRESS;
+      let br = 0;
+      if (force < 0) {
+        const pcr = (Math.PI * E_STEEL * b.a * b.a) / (4 * bm.L * bm.L);
+        br = ((-force) * SF) / Math.max(1e-9, pcr);
+      }
+      maxSr = Math.max(maxSr, sr);
+      maxBr = Math.max(maxBr, br);
+      barRes.push({ force, sr, br, L: bm.L });
+    }
+
+    fem = { unstable: false, totalMass, maxDefl, maxSr, maxBr, disp, barRes };
+    updateHud();
+  }
+
+  // 1-Click Fully-Stressed + Euler-Buckling Iterative Optimizer (10 passes!)
+  function runAutoSizeFSD() {
+    for (let iter = 0; iter < 12; iter++) {
+      solveFEM();
+      if (!fem || fem.unstable) return;
+      for (let bi = 0; bi < bars.length; bi++) {
+        const r = fem.barRes[bi];
+        if (!r || !r.L) continue;
+        const aYield = Math.abs(r.force) / ALLOW_STRESS;
+        const aBuckle = r.force < 0 ? Math.sqrt((4 * r.L * r.L * SF * (-r.force)) / (Math.PI * E_STEEL)) : 0;
+        const aReq = Math.max(0.00015, Math.min(0.05, Math.max(aYield, aBuckle) * 1.04));
+        bars[bi].a = bars[bi].a * 0.35 + aReq * 0.65;
+      }
+    }
+    solveFEM();
+  }
+
+  function updateHud() {
+    if (!fem) return;
+    document.getElementById("stMass").textContent = Math.round(fem.totalMass).toLocaleString() + " kg";
+    const pill = document.getElementById("statusPill");
+    if (fem.unstable) {
+      document.getElementById("stStress").textContent = "UNSTABLE";
+      document.getElementById("stBuckle").textContent = "MECHANISM";
+      document.getElementById("stDefl").textContent = "INF";
+      pill.textContent = "COLLAPSE: Unstable mechanism (add diagonal bracing!)";
+      pill.className = "statusPill fail";
+      return;
+    }
+    document.getElementById("stStress").textContent = Math.round(fem.maxSr * 100) + "%";
+    document.getElementById("stBuckle").textContent = Math.round(fem.maxBr * 100) + "%";
+    document.getElementById("stDefl").textContent = (fem.maxDefl * 1000).toFixed(1) + " mm";
+    if (fem.maxSr > 1.0 || fem.maxBr > 1.0) {
+      pill.textContent = fem.maxBr > fem.maxSr
+        ? "BUCKLING ALERT (" + Math.round(fem.maxBr * 100) + "%) - Click Auto-Size (FSD) or brace strut!"
+        : "YIELD OVERLOAD (" + Math.round(fem.maxSr * 100) + "%) - Click Auto-Size (FSD)!";
+      pill.className = "statusPill fail";
+    } else {
+      pill.textContent = "SAFE & STABLE (SF >= 1.50) | Peak util: " + Math.round(Math.max(fem.maxSr, fem.maxBr) * 100) + "%";
+      pill.className = "statusPill";
+    }
+  }
+
+  function viewTransform() {
+    const hudOpen = !document.getElementById("hud").classList.contains("collapsed");
+    const leftPad = hudOpen ? Math.min(325, W * 0.25) : 28;
+    const wb = state.worldBox;
+    const availW = Math.max(200, W - leftPad - 36);
+    const availH = Math.max(200, H - 72);
+    const sc = Math.min(availW / (wb.xmax - wb.xmin), availH / (wb.ymax - wb.ymin));
+    const cx = leftPad + availW * 0.5 - ((wb.xmin + wb.xmax) * 0.5) * sc;
+    const cy = 36 + availH * 0.5 + ((wb.ymin + wb.ymax) * 0.5) * sc;
+    return { sc, cx, cy };
+  }
+
+  function w2s(x, y, vt) { return [vt.cx + x * vt.sc, vt.cy - y * vt.sc]; }
+  function s2w(sx, sy, vt) { return [(sx - vt.cx) / vt.sc, (vt.cy - sy) / vt.sc]; }
+
+  function render() {
+    const vt = viewTransform();
+    // Blueprint cyanotype gradient background
+    const bg = ctx.createRadialGradient(W * 0.6, H * 0.3, 40, W * 0.55, H * 0.5, Math.max(W, H) * 0.85);
+    bg.addColorStop(0, "#0f1e38");
+    bg.addColorStop(0.6, "#081224");
+    bg.addColorStop(1, "#040912");
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Metric engineering grid (every 1m)
+    const wb = state.worldBox;
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.08)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let gx = Math.floor(wb.xmin); gx <= Math.ceil(wb.xmax); gx++) {
+      const p = w2s(gx, 0, vt);
+      ctx.moveTo(p[0], 0); ctx.lineTo(p[0], H);
+    }
+    for (let gy = Math.floor(wb.ymin); gy <= Math.ceil(wb.ymax); gy++) {
+      const p = w2s(0, gy, vt);
+      ctx.moveTo(0, p[1]); ctx.lineTo(W, p[1]);
+    }
+    ctx.stroke();
+
+    // Canyon & river silhouette for bridge templates
+    if (state.tpl === "arch" || state.tpl === "pratt") {
+      const y0 = w2s(0, 0, vt)[1];
+      const xL = w2s(0, 0, vt)[0], xR = w2s(20, 0, vt)[0];
+      ctx.fillStyle = "rgba(18, 30, 50, 0.82)";
+      ctx.fillRect(0, y0, xL, H - y0);
+      ctx.fillRect(xR, y0, W - xR, H - y0);
+      const yWater = w2s(0, -3.5, vt)[1];
+      ctx.fillStyle = "rgba(14, 116, 144, 0.25)";
+      ctx.fillRect(xL, yWater, xR - xL, H - yWater);
+    }
+
+    // Ghost undeformed wireframe
+    ctx.strokeStyle = "rgba(148, 163, 184, 0.16)";
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    for (const b of bars) {
+      const a = w2s(nodes[b.i].x, nodes[b.i].y, vt);
+      const c = w2s(nodes[b.j].x, nodes[b.j].y, vt);
+      ctx.moveTo(a[0], a[1]); ctx.lineTo(c[0], c[1]);
+    }
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Deformed stressed steel bars!
+    ctx.lineCap = "round";
+    for (let bi = 0; bi < bars.length; bi++) {
+      const b = bars[bi];
+      const d0 = fem && !fem.unstable ? fem.disp[b.i] : [0, 0];
+      const d1 = fem && !fem.unstable ? fem.disp[b.j] : [0, 0];
+      const p0 = w2s(nodes[b.i].x + d0[0] * state.exag, nodes[b.i].y + d0[1] * state.exag, vt);
+      const p1 = w2s(nodes[b.j].x + d1[0] * state.exag, nodes[b.j].y + d1[1] * state.exag, vt);
+      const r = fem ? fem.barRes[bi] : { force: 0, sr: 0, br: 0 };
+      const util = Math.max(r.sr || 0, r.br || 0);
+
+      let col = "#94a3b8";
+      if (r.force > 500) {
+        // Tension -> Electric Cyan!
+        const t = Math.min(1, util);
+        col = "rgb(" + Math.round(60 + t * 20) + "," + Math.round(180 + t * 55) + ",255)";
+      } else if (r.force < -500) {
+        // Compression -> Warm Gold -> Crimson Alert!
+        const t = Math.min(1, util);
+        col = "rgb(255," + Math.round(195 - t * 145) + "," + Math.round(70 - t * 20) + ")";
+      }
+      if (util > 1.0) col = "#ff2e55";
+
+      ctx.strokeStyle = col;
+      ctx.lineWidth = Math.max(2.2, Math.min(12, Math.sqrt(b.a * 1e4) * 0.95));
+      ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.stroke();
+    }
+
+    // Build drag preview
+    if (drag.mode === "build" && drag.fromIdx >= 0) {
+      const p0 = w2s(nodes[drag.fromIdx].x, nodes[drag.fromIdx].y, vt);
+      ctx.strokeStyle = "#fde68a";
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(drag.mx, drag.my); ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Draw animated truck on bridge deck!
+    if (state.tpl === "arch" || state.tpl === "pratt") {
+      const tx = 1.5 + state.truckPos * 17.0;
+      const seg = Math.max(0, Math.min(4, Math.floor(tx / 4)));
+      const frac = Math.max(0, Math.min(1, (tx - seg * 4) / 4));
+      const dy0 = fem && !fem.unstable ? fem.disp[seg][1] * state.exag : 0;
+      const dy1 = fem && !fem.unstable ? fem.disp[seg + 1][1] * state.exag : 0;
+      const ty = dy0 * (1 - frac) + dy1 * frac;
+      const tp = w2s(tx, ty, vt);
+      ctx.fillStyle = "#f59e0b";
+      ctx.strokeStyle = "#fef3c7";
+      ctx.lineWidth = 1.6;
+      ctx.fillRect(tp[0] - 28, tp[1] - 22, 56, 15);
+      ctx.strokeRect(tp[0] - 28, tp[1] - 22, 56, 15);
+      ctx.fillStyle = "#1e293b";
+      ctx.beginPath(); ctx.arc(tp[0] - 16, tp[1] - 5, 5.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(tp[0] + 16, tp[1] - 5, 5.5, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Draw riveted steel joints + pinned supports
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      const d = fem && !fem.unstable ? fem.disp[i] : [0, 0];
+      const p = w2s(n.x + d[0] * state.exag, n.y + d[1] * state.exag, vt);
+      if (n.pin) {
+        ctx.fillStyle = "#fbbf24";
+        ctx.beginPath();
+        ctx.moveTo(p[0], p[1] - 2);
+        ctx.lineTo(p[0] - 10, p[1] + 12);
+        ctx.lineTo(p[0] + 10, p[1] + 12);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.fillStyle = n.pin ? "#fffbeb" : (n.deck ? "#38bdf8" : "#e2e8f0");
+      ctx.beginPath(); ctx.arc(p[0], p[1], n.pin ? 5.5 : 5, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#081224"; ctx.lineWidth = 1.8; ctx.stroke();
+    }
+  }
+
+  const drag = { mode: null, idx: -1, fromIdx: -1, mx: 0, my: 0 };
+
+  function findNearestNode(sx, sy, vt, maxPx) {
+    let best = -1, bestD = maxPx;
+    for (let i = 0; i < nodes.length; i++) {
+      const p = w2s(nodes[i].x, nodes[i].y, vt);
+      const d = Math.hypot(p[0] - sx, p[1] - sy);
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    return best;
+  }
+
+  function findNearestBar(sx, sy, vt, maxPx) {
+    let best = -1, bestD = maxPx;
+    for (let i = 0; i < bars.length; i++) {
+      const a = w2s(nodes[bars[i].i].x, nodes[bars[i].i].y, vt);
+      const b = w2s(nodes[bars[i].j].x, nodes[bars[i].j].y, vt);
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      const l2 = dx * dx + dy * dy + 1e-6;
+      const t = Math.max(0, Math.min(1, ((sx - a[0]) * dx + (sy - a[1]) * dy) / l2));
+      const d = Math.hypot(sx - (a[0] + t * dx), sy - (a[1] + t * dy));
+      if (d < bestD) { bestD = d; best = i; }
+    }
+    return best;
+  }
+
+  cv.addEventListener("contextmenu", e => e.preventDefault());
+  cv.addEventListener("pointerdown", e => {
+    const vt = viewTransform();
+    drag.mx = e.clientX; drag.my = e.clientY;
+    if (e.button === 2 || state.tool === "del") {
+      const bi = findNearestBar(e.clientX, e.clientY, vt, 14);
+      if (bi >= 0) { bars.splice(bi, 1); solveFEM(); }
+      return;
+    }
+    if (state.tool === "move") {
+      const ni = findNearestNode(e.clientX, e.clientY, vt, 18);
+      if (ni >= 0 && !nodes[ni].pin) { drag.mode = "move"; drag.idx = ni; }
+    } else if (state.tool === "build") {
+      let ni = findNearestNode(e.clientX, e.clientY, vt, 18);
+      if (ni < 0) {
+        const w = s2w(e.clientX, e.clientY, vt);
+        ni = nodes.length;
+        nodes.push({ x: Math.round(w[0] * 2) / 2, y: Math.round(w[1] * 2) / 2, pin: false, deck: false, fx: 0, fy: 0 });
+      }
+      drag.mode = "build"; drag.fromIdx = ni;
+    }
+  });
+  cv.addEventListener("pointermove", e => {
+    drag.mx = e.clientX; drag.my = e.clientY;
+    if (drag.mode === "move" && drag.idx >= 0) {
+      const vt = viewTransform();
+      const w = s2w(e.clientX, e.clientY, vt);
+      const n = nodes[drag.idx];
+      if (!n.deck) { n.x = w[0]; n.y = w[1]; }
+      solveFEM();
+    }
+  });
+  window.addEventListener("pointerup", e => {
+    if (drag.mode === "build" && drag.fromIdx >= 0) {
+      const vt = viewTransform();
+      let ni = findNearestNode(e.clientX, e.clientY, vt, 20);
+      if (ni < 0) {
+        const w = s2w(e.clientX, e.clientY, vt);
+        ni = nodes.length;
+        nodes.push({ x: Math.round(w[0] * 2) / 2, y: Math.round(w[1] * 2) / 2, pin: false, deck: false, fx: 0, fy: 0 });
+      }
+      if (ni !== drag.fromIdx && !bars.some(b => (b.i === drag.fromIdx && b.j === ni) || (b.i === ni && b.j === drag.fromIdx))) {
+        bars.push({ i: drag.fromIdx, j: ni, a: state.newAreaCm2 * 1e-4 });
+        solveFEM();
+      }
+    }
+    drag.mode = null; drag.idx = -1; drag.fromIdx = -1;
+  });
+
+  // UI listeners
+  document.querySelectorAll(".tplBtn").forEach(b => { b.onclick = () => loadTemplate(b.dataset.tpl); });
+  document.querySelectorAll(".toolBtn").forEach(b => {
+    b.onclick = () => {
+      document.querySelectorAll(".toolBtn").forEach(x => x.classList.remove("active"));
+      b.classList.add("active");
+      state.tool = b.dataset.tool;
+    };
+  });
+  document.getElementById("truckBtn").onclick = e => {
+    state.truckOn = !state.truckOn;
+    e.target.textContent = "Drive Truck: " + (state.truckOn ? "ON" : "OFF");
+  };
+  document.getElementById("fsdBtn").onclick = runAutoSizeFSD;
+  document.getElementById("slLoad").oninput = e => { state.loadScale = parseFloat(e.target.value); document.getElementById("vLoad").textContent = state.loadScale.toFixed(2) + "x"; solveFEM(); };
+  document.getElementById("slExag").oninput = e => { state.exag = parseInt(e.target.value, 10); document.getElementById("vExag").textContent = state.exag + "x"; };
+  document.getElementById("slArea").oninput = e => { state.newAreaCm2 = parseInt(e.target.value, 10); document.getElementById("vArea").textContent = state.newAreaCm2 + " cm2"; };
+  document.getElementById("hideBtn").onclick = () => document.getElementById("hud").classList.add("collapsed");
+  document.getElementById("showBtn").onclick = () => document.getElementById("hud").classList.remove("collapsed");
+
+  loadTemplate("arch");
+
+  let truckDir = 1;
+  function frame() {
+    if (state.truckOn && (state.tpl === "arch" || state.tpl === "pratt")) {
+      state.truckPos += 0.0028 * truckDir;
+      if (state.truckPos >= 1.0) { state.truckPos = 1.0; truckDir = -1; }
+      if (state.truckPos <= 0.0) { state.truckPos = 0.0; truckDir = 1; }
+      solveFEM();
+    }
+    render();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
