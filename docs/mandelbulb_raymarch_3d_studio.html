@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MANDELBULB-3D - Real-Time WebGL Raymarched 3D Fractal Observatory</title>
+<style>
+  :root {
+    --bg: #05070e;
+    --glass: rgba(9, 13, 24, 0.78);
+    --border: rgba(255, 255, 255, 0.14);
+    --text: #eef2ff;
+    --muted: #94a3b8;
+    --accent: #f59e0b;
+    --accent2: #38bdf8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100vw;
+    height: 100dvh;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    user-select: none;
+  }
+  #glCanvas {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100dvh;
+    display: block;
+    cursor: grab;
+  }
+  #glCanvas:active { cursor: grabbing; }
+
+  .top-pill {
+    position: fixed;
+    top: 14px;
+    left: 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    background: var(--glass);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    z-index: 20;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  }
+  .top-pill h1 {
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #fde68a;
+  }
+  .top-pill .sub {
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .top-pill .fps {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    color: #7dd3fc;
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.3);
+    padding: 2px 7px;
+    border-radius: 999px;
+  }
+
+  .hud-toggle {
+    position: fixed;
+    top: 14px;
+    right: 14px;
+    z-index: 25;
+    padding: 8px 13px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--glass);
+    backdrop-filter: blur(12px);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  }
+  .hud-toggle:hover { border-color: rgba(245, 158, 11, 0.55); color: #fde68a; }
+
+  .hud {
+    position: fixed;
+    top: 56px;
+    right: 14px;
+    width: 312px;
+    max-height: calc(100dvh - 74px);
+    overflow-y: auto;
+    padding: 14px;
+    border-radius: 16px;
+    background: var(--glass);
+    backdrop-filter: blur(14px);
+    border: 1px solid var(--border);
+    z-index: 20;
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.55);
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    transition: opacity 0.2s ease, transform 0.2s ease;
+  }
+  .hud.hidden {
+    opacity: 0;
+    pointer-events: none;
+    transform: translateX(18px);
+  }
+  .sec-title {
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: #93c5fd;
+    margin-bottom: 4px;
+  }
+  .btn-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .btn-grid.tri { grid-template-columns: repeat(3, 1fr); }
+  .chip {
+    padding: 6px 8px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.04);
+    color: #dbeafe;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: center;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  .chip:hover { background: rgba(255, 255, 255, 0.1); }
+  .chip.active {
+    background: rgba(245, 158, 11, 0.22);
+    border-color: rgba(245, 158, 11, 0.72);
+    color: #fef3c7;
+  }
+  .ctrl {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .ctrl-row {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: #cbd5e1;
+  }
+  .ctrl-row b {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    color: #fde68a;
+    font-weight: 700;
+  }
+  input[type="range"] {
+    width: 100%;
+    accent-color: #f59e0b;
+    cursor: pointer;
+  }
+  .row-actions {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .row-actions .chip { flex: 1; }
+  .hint {
+    position: fixed;
+    left: 14px;
+    bottom: 14px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: rgba(9, 13, 24, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    font-size: 11px;
+    color: var(--muted);
+    z-index: 15;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="glCanvas"></canvas>
+
+<div class="top-pill">
+  <h1>MANDELBULB-3D</h1>
+  <span class="sub" id="modeBadge">Power-8 Mandelbulb</span>
+  <span class="fps" id="fpsReadout">-- FPS</span>
+</div>
+
+<button class="hud-toggle" id="btnHud">Controls</button>
+
+<aside class="hud" id="hudPanel">
+  <div>
+    <div class="sec-title">3D Fractal Manifold</div>
+    <div class="btn-grid">
+      <button class="chip active" data-fractal="0">Mandelbulb</button>
+      <button class="chip" data-fractal="1">Julia 4D Slice</button>
+      <button class="chip" data-fractal="2">Menger Sponge</button>
+      <button class="chip" data-fractal="3">Apollonian Foam</button>
+    </div>
+  </div>
+
+  <div>
+    <div class="sec-title">Orbit-Trap Jewel Palette</div>
+    <div class="btn-grid tri">
+      <button class="chip active" data-pal="0">Solar Gold</button>
+      <button class="chip" data-pal="1">Abyss Opal</button>
+      <button class="chip" data-pal="2">Nebula Rose</button>
+      <button class="chip" data-pal="3">Jade Reef</button>
+      <button class="chip" data-pal="4">Ivory Silk</button>
+      <button class="chip" data-pal="5">Plasma Arc</button>
+    </div>
+  </div>
+
+  <div class="ctrl">
+    <div class="ctrl-row"><span>Bulb Power / Fold</span><b id="valPower">8.00</b></div>
+    <input id="slPower" type="range" min="2.0" max="12.0" step="0.05" value="8.0">
+  </div>
+
+  <div class="ctrl">
+    <div class="ctrl-row"><span>4D Morph Phase</span><b id="valMorph">0.32</b></div>
+    <input id="slMorph" type="range" min="-1.5" max="1.5" step="0.01" value="0.32">
+  </div>
+
+  <div class="ctrl">
+    <div class="ctrl-row"><span>Sun Azimuth</span><b id="valLight">38 deg</b></div>
+    <input id="slLight" type="range" min="0" max="360" step="1" value="38">
+  </div>
+
+  <div class="ctrl">
+    <div class="ctrl-row"><span>Glow &amp; Specular</span><b id="valGlow">0.68</b></div>
+    <input id="slGlow" type="range" min="0.0" max="1.5" step="0.02" value="0.68">
+  </div>
+
+  <div class="ctrl">
+    <div class="ctrl-row"><span>Render Scale</span><b id="valScale">1.00x</b></div>
+    <input id="slScale" type="range" min="0.45" max="1.25" step="0.05" value="1.0">
+  </div>
+
+  <div>
+    <div class="sec-title">Motion &amp; Camera</div>
+    <div class="row-actions">
+      <button class="chip active" id="btnOrbit">Auto Orbit</button>
+      <button class="chip" id="btnBreathe">Morph Breathe</button>
+    </div>
+    <div class="row-actions" style="margin-top:6px;">
+      <button class="chip" id="btnPresetClose">Deep Canyon</button>
+      <button class="chip" id="btnReset">Reset View</button>
+      <button class="chip" id="btnSnap">Save PNG</button>
+    </div>
+  </div>
+</aside>
+
+<div class="hint">Drag to orbit | Scroll to zoom deep into canyons | Shift+Drag to pan | Press H to toggle HUD</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('glCanvas');
+  const gl = canvas.getContext('webgl', { preserveDrawingBuffer: true, antialias: false });
+  if (!gl) {
+    document.body.innerHTML = '<div style="padding:32px;color:#fecaca;">WebGL is unavailable in this browser context.</div>';
+    return;
+  }
+
+  const VS_SRC = `
+    attribute vec2 aPos;
+    varying vec2 vUv;
+    void main() {
+      vUv = aPos * 0.5 + 0.5;
+      gl_Position = vec4(aPos, 0.0, 1.0);
+    }
+  `;
+
+  const FS_SRC = `
+    precision highp float;
+    varying vec2 vUv;
+
+    uniform vec2 uRes;
+    uniform float uTime;
+    uniform vec3 uCamPos;
+    uniform vec3 uCamTarget;
+    uniform int uFractal;
+    uniform int uPalette;
+    uniform float uPower;
+    uniform float uMorph;
+    uniform float uLightAng;
+    uniform float uGlow;
+
+    vec3 paletteColor(float t, int pal) {
+      vec3 a, b, c, d;
+      if (pal == 0) {
+        a = vec3(0.45, 0.34, 0.24);
+        b = vec3(0.48, 0.40, 0.32);
+        c = vec3(1.0, 0.9, 0.75);
+        d = vec3(0.02, 0.14, 0.34);
+      } else if (pal == 1) {
+        a = vec3(0.24, 0.42, 0.56);
+        b = vec3(0.38, 0.44, 0.46);
+        c = vec3(1.0, 1.0, 1.0);
+        d = vec3(0.50, 0.20, 0.05);
+      } else if (pal == 2) {
+        a = vec3(0.50, 0.26, 0.44);
+        b = vec3(0.48, 0.36, 0.42);
+        c = vec3(1.0, 0.85, 0.95);
+        d = vec3(0.10, 0.35, 0.62);
+      } else if (pal == 3) {
+        a = vec3(0.20, 0.48, 0.40);
+        b = vec3(0.32, 0.45, 0.38);
+        c = vec3(1.0, 1.0, 0.85);
+        d = vec3(0.25, 0.05, 0.42);
+      } else if (pal == 4) {
+        a = vec3(0.68, 0.66, 0.63);
+        b = vec3(0.28, 0.25, 0.22);
+        c = vec3(1.0, 0.95, 0.88);
+        d = vec3(0.00, 0.08, 0.18);
+      } else {
+        a = vec3(0.42, 0.22, 0.55);
+        b = vec3(0.52, 0.48, 0.45);
+        c = vec3(1.1, 1.0, 0.9);
+        d = vec3(0.05, 0.28, 0.68);
+      }
+      return clamp(a + b * cos(6.28318 * (c * t + d)), 0.0, 1.0);
+    }
+
+    vec2 deMandelbulb(vec3 p) {
+      vec3 z = p;
+      float dr = 1.0;
+      float r = 0.0;
+      float trap = 1e6;
+      float pwr = uPower;
+      for (int i = 0; i < 11; i++) {
+        r = length(z);
+        trap = min(trap, r);
+        if (r > 2.4) break;
+        float theta = acos(clamp(z.z / max(r, 1e-6), -1.0, 1.0));
+        float phi = atan(z.y, z.x);
+        dr = pow(max(r, 1e-5), pwr - 1.0) * pwr * dr + 1.0;
+        float zr = pow(r, pwr);
+        theta = theta * pwr + uMorph * 0.35;
+        phi = phi * pwr;
+        z = zr * vec3(sin(theta) * cos(phi), sin(phi) * sin(theta), cos(theta));
+        z += p;
+      }
+      float d = 0.5 * log(max(r, 1e-5)) * r / max(dr, 1e-5);
+      return vec2(d, clamp(trap, 0.0, 2.0));
+    }
+
+    vec4 qMul(vec4 a, vec4 b) {
+      return vec4(
+        a.x*b.x - a.y*b.y - a.z*b.z - a.w*b.w,
+        a.x*b.y + a.y*b.x + a.z*b.w - a.w*b.z,
+        a.x*b.z - a.y*b.w + a.z*b.x + a.w*b.y,
+        a.x*b.w + a.y*b.z - a.z*b.y + a.w*b.x
+      );
+    }
+
+    vec2 deJulia4D(vec3 p) {
+      vec4 z = vec4(p, uMorph * 0.42);
+      float ang = (uPower - 8.0) * 0.18;
+      vec4 c = vec4(-0.42 + 0.14 * cos(ang), 0.56 + 0.10 * sin(ang), 0.18 * sin(uMorph), -0.24 * cos(uMorph));
+      float md2 = 1.0;
+      float mz2 = dot(z, z);
+      float trap = 1e6;
+      for (int i = 0; i < 12; i++) {
+        md2 *= 4.0 * mz2;
+        z = qMul(z, z) + c;
+        mz2 = dot(z, z);
+        trap = min(trap, sqrt(mz2));
+        if (mz2 > 9.0) break;
+      }
+      float d = 0.25 * sqrt(mz2 / max(md2, 1e-6)) * log(max(mz2, 1.0001));
+      return vec2(d, clamp(trap * 0.7, 0.0, 2.0));
+    }
+
+    vec2 deMenger(vec3 p) {
+      float scale = 2.6 + clamp((uPower - 8.0) * 0.12, -0.5, 0.6);
+      float trap = 1e6;
+      float s = 1.0;
+      vec3 q = p;
+      float a = uMorph * 0.25;
+      float ca = cos(a), sa = sin(a);
+      mat2 rot = mat2(ca, -sa, sa, ca);
+      for (int i = 0; i < 6; i++) {
+        q.xz = rot * q.xz;
+        q = abs(q);
+        if (q.x < q.y) q.xy = q.yx;
+        if (q.x < q.z) q.xz = q.zx;
+        if (q.y < q.z) q.yz = q.zy;
+        q = q * scale - vec3(scale - 1.0);
+        if (q.z < -0.5 * (scale - 1.0)) q.z += (scale - 1.0);
+        s *= scale;
+        trap = min(trap, length(q.xy) / s);
+      }
+      vec3 b = abs(q) - vec3(1.0);
+      float dBox = length(max(b, 0.0)) + min(max(b.x, max(b.y, b.z)), 0.0);
+      return vec2(dBox / s, clamp(trap * 2.2, 0.0, 2.0));
+    }
+
+    vec2 deApollonian(vec3 p) {
+      vec3 q = p;
+      float s = 1.0;
+      float trap = 1e6;
+      float kFold = 1.24 + clamp(uMorph * 0.15, -0.25, 0.25);
+      for (int i = 0; i < 8; i++) {
+        q = -1.0 + 2.0 * fract(0.5 * q + 0.5);
+        float r2 = dot(q, q);
+        trap = min(trap, r2);
+        float k = kFold / max(r2, 0.12);
+        q *= k;
+        s *= k;
+      }
+      float d = 0.25 * abs(q.y) / s;
+      float bound = length(p) - 1.48;
+      return vec2(max(d, bound), clamp(sqrt(trap), 0.0, 2.0));
+    }
+
+    vec2 mapDE(vec3 p) {
+      if (uFractal == 0) return deMandelbulb(p);
+      if (uFractal == 1) return deJulia4D(p);
+      if (uFractal == 2) return deMenger(p);
+      return deApollonian(p);
+    }
+
+    vec3 calcNormal(vec3 p, float eps) {
+      vec2 e = vec2(eps, -eps);
+      return normalize(
+        e.xyy * mapDE(p + e.xyy).x +
+        e.yyx * mapDE(p + e.yyx).x +
+        e.yxy * mapDE(p + e.yxy).x +
+        e.xxx * mapDE(p + e.xxx).x
+      );
+    }
+
+    float softShadow(vec3 ro, vec3 rd, float mint, float maxt) {
+      float res = 1.0;
+      float t = mint;
+      for (int i = 0; i < 24; i++) {
+        float h = mapDE(ro + rd * t).x;
+        res = min(res, 10.0 * h / max(t, 1e-4));
+        t += clamp(h, 0.015, 0.18);
+        if (res < 0.02 || t > maxt) break;
+      }
+      return clamp(res, 0.12, 1.0);
+    }
+
+    void main() {
+      vec2 p = (gl_FragCoord.xy - 0.5 * uRes) / min(uRes.x, uRes.y);
+
+      vec3 ww = normalize(uCamTarget - uCamPos);
+      vec3 uu = normalize(cross(ww, vec3(0.0, 1.0, 0.0)));
+      vec3 vv = cross(uu, ww);
+      vec3 rd = normalize(p.x * uu + p.y * vv + 1.55 * ww);
+      vec3 ro = uCamPos;
+
+      float t = 0.0;
+      float tmax = 12.0;
+      float hit = 0.0;
+      float trap = 0.0;
+      float steps = 0.0;
+      float minDist = 1e6;
+
+      for (int i = 0; i < 110; i++) {
+        vec3 pos = ro + rd * t;
+        vec2 res = mapDE(pos);
+        float d = res.x;
+        minDist = min(minDist, d);
+        float tol = max(0.00045, 0.0007 * t);
+        if (d < tol) {
+          hit = 1.0;
+          trap = res.y;
+          steps = float(i);
+          break;
+        }
+        t += d * 0.88;
+        if (t > tmax) break;
+      }
+
+      // Deep observatory sky backdrop
+      float bgGrad = clamp(rd.y * 0.5 + 0.5, 0.0, 1.0);
+      vec3 skyLow = vec3(0.02, 0.03, 0.07);
+      vec3 skyHigh = vec3(0.07, 0.10, 0.19);
+      vec3 col = mix(skyLow, skyHigh, bgGrad);
+      vec3 auraCol = paletteColor(0.35 + 0.12 * sin(uTime * 0.18), uPalette);
+      float halo = exp(-minDist * 14.0) * 0.42 * uGlow;
+      col += auraCol * halo;
+
+      if (hit > 0.5) {
+        vec3 pos = ro + rd * t;
+        float eps = max(0.0006, 0.0012 * t);
+        vec3 nor = calcNormal(pos, eps);
+
+        vec3 lDir = normalize(vec3(cos(uLightAng) * 0.85, 0.62, sin(uLightAng) * 0.85));
+        vec3 lDir2 = normalize(vec3(-lDir.x, -0.35, -lDir.z));
+
+        float ao = clamp(1.0 - steps / 68.0, 0.08, 1.0);
+        ao = pow(ao, 1.35);
+
+        float diff = max(dot(nor, lDir), 0.0);
+        float diff2 = max(dot(nor, lDir2), 0.0);
+        float sh = softShadow(pos + nor * eps * 3.0, lDir, 0.015, 2.6);
+
+        vec3 hVec = normalize(lDir - rd);
+        float spec = pow(max(dot(nor, hVec), 0.0), 34.0) * sh;
+        float rim = pow(clamp(1.0 - max(dot(nor, -rd), 0.0), 0.0, 1.0), 3.0);
+
+        vec3 baseCol = paletteColor(trap * 0.72 + 0.15 * length(pos), uPalette);
+        vec3 lit = baseCol * (0.16 * ao + 0.92 * diff * sh + 0.24 * diff2 * ao);
+        lit += vec3(1.0, 0.95, 0.86) * spec * (0.45 + 0.65 * uGlow);
+        lit += auraCol * rim * (0.35 + 0.55 * uGlow) * ao;
+
+        float fog = exp(-0.08 * t * t);
+        col = mix(col, lit, fog);
+      }
+
+      // Film tone-mapping & subtle vignette
+      col = col / (1.0 + col * 0.55);
+      col = pow(clamp(col, 0.0, 1.0), vec3(0.86));
+      float vig = 1.0 - 0.28 * dot(p, p);
+      col *= clamp(vig, 0.62, 1.0);
+
+      gl_FragColor = vec4(col, 1.0);
+    }
+  `;
+
+  function compile(type, src) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      throw new Error(gl.getShaderInfoLog(sh) || 'Shader compile error');
+    }
+    return sh;
+  }
+
+  const prog = gl.createProgram();
+  gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS_SRC));
+  gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS_SRC));
+  gl.linkProgram(prog);
+  gl.useProgram(prog);
+
+  const vbo = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const aPos = gl.getAttribLocation(prog, 'aPos');
+  gl.enableVertexAttribArray(aPos);
+  gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
+
+  const U = {
+    res: gl.getUniformLocation(prog, 'uRes'),
+    time: gl.getUniformLocation(prog, 'uTime'),
+    camPos: gl.getUniformLocation(prog, 'uCamPos'),
+    camTarget: gl.getUniformLocation(prog, 'uCamTarget'),
+    fractal: gl.getUniformLocation(prog, 'uFractal'),
+    palette: gl.getUniformLocation(prog, 'uPalette'),
+    power: gl.getUniformLocation(prog, 'uPower'),
+    morph: gl.getUniformLocation(prog, 'uMorph'),
+    lightAng: gl.getUniformLocation(prog, 'uLightAng'),
+    glow: gl.getUniformLocation(prog, 'uGlow'),
+  };
+
+  const FRACTAL_NAMES = ['Power-8 Mandelbulb', '4D Quaternion Julia', 'Menger Cathedral', 'Apollonian Foam'];
+
+  const state = {
+    fractal: 0,
+    palette: 0,
+    power: 8.0,
+    morph: 0.32,
+    lightDeg: 38,
+    glow: 0.68,
+    scale: 1.0,
+    autoOrbit: true,
+    breathe: false,
+    yaw: 0.68,
+    pitch: 0.36,
+    dist: 2.75,
+    target: [0, 0, 0],
+  };
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.75) * state.scale;
+    canvas.width = Math.max(320, Math.floor(window.innerWidth * dpr));
+    canvas.height = Math.max(200, Math.floor(window.innerHeight * dpr));
+    gl.viewport(0, 0, canvas.width, canvas.height);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const hud = document.getElementById('hudPanel');
+  const btnHud = document.getElementById('btnHud');
+  const modeBadge = document.getElementById('modeBadge');
+  const fpsEl = document.getElementById('fpsReadout');
+
+  function toggleHud() {
+    hud.classList.toggle('hidden');
+  }
+  btnHud.onclick = toggleHud;
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'h' || e.key === 'H') toggleHud();
+  });
+
+  function updateBadge() {
+    if (state.fractal === 0) {
+      modeBadge.textContent = 'Power-' + state.power.toFixed(1) + ' Mandelbulb';
+    } else {
+      modeBadge.textContent = FRACTAL_NAMES[state.fractal];
+    }
+  }
+
+  document.querySelectorAll('[data-fractal]').forEach((btn) => {
+    btn.onclick = () => {
+      state.fractal = Number(btn.dataset.fractal);
+      document.querySelectorAll('[data-fractal]').forEach((b) => b.classList.toggle('active', b === btn));
+      state.target = [0, 0, 0];
+      state.dist = state.fractal === 2 ? 3.2 : 2.75;
+      updateBadge();
+    };
+  });
+
+  document.querySelectorAll('[data-pal]').forEach((btn) => {
+    btn.onclick = () => {
+      state.palette = Number(btn.dataset.pal);
+      document.querySelectorAll('[data-pal]').forEach((b) => b.classList.toggle('active', b === btn));
+    };
+  });
+
+  const slPower = document.getElementById('slPower');
+  const slMorph = document.getElementById('slMorph');
+  const slLight = document.getElementById('slLight');
+  const slGlow = document.getElementById('slGlow');
+  const slScale = document.getElementById('slScale');
+
+  slPower.oninput = () => {
+    state.power = Number(slPower.value);
+    document.getElementById('valPower').textContent = state.power.toFixed(2);
+    updateBadge();
+  };
+  slMorph.oninput = () => {
+    state.morph = Number(slMorph.value);
+    document.getElementById('valMorph').textContent = state.morph.toFixed(2);
+  };
+  slLight.oninput = () => {
+    state.lightDeg = Number(slLight.value);
+    document.getElementById('valLight').textContent = state.lightDeg + ' deg';
+  };
+  slGlow.oninput = () => {
+    state.glow = Number(slGlow.value);
+    document.getElementById('valGlow').textContent = state.glow.toFixed(2);
+  };
+  slScale.oninput = () => {
+    state.scale = Number(slScale.value);
+    document.getElementById('valScale').textContent = state.scale.toFixed(2) + 'x';
+    resize();
+  };
+
+  const btnOrbit = document.getElementById('btnOrbit');
+  btnOrbit.onclick = () => {
+    state.autoOrbit = !state.autoOrbit;
+    btnOrbit.classList.toggle('active', state.autoOrbit);
+  };
+  const btnBreathe = document.getElementById('btnBreathe');
+  btnBreathe.onclick = () => {
+    state.breathe = !state.breathe;
+    btnBreathe.classList.toggle('active', state.breathe);
+  };
+  document.getElementById('btnPresetClose').onclick = () => {
+    state.fractal = 0;
+    state.power = 8.0;
+    slPower.value = '8.0';
+    document.getElementById('valPower').textContent = '8.00';
+    document.querySelectorAll('[data-fractal]').forEach((b) => b.classList.toggle('active', b.dataset.fractal === '0'));
+    state.yaw = 0.94;
+    state.pitch = 0.52;
+    state.dist = 1.62;
+    state.target = [0.22, 0.14, 0.08];
+    updateBadge();
+  };
+  document.getElementById('btnReset').onclick = () => {
+    state.yaw = 0.68;
+    state.pitch = 0.36;
+    state.dist = 2.75;
+    state.target = [0, 0, 0];
+  };
+  document.getElementById('btnSnap').onclick = () => {
+    const a = document.createElement('a');
+    a.download = 'mandelbulb_3d_capture.png';
+    a.href = canvas.toDataURL('image/png');
+    a.click();
+  };
+
+  let dragging = false;
+  let lastX = 0;
+  let lastY = 0;
+  canvas.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    canvas.setPointerCapture(e.pointerId);
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const dx = e.clientX - lastX;
+    const dy = e.clientY - lastY;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    if (e.shiftKey) {
+      const s = state.dist * 0.0018;
+      state.target[0] -= dx * s * Math.cos(state.yaw);
+      state.target[2] -= dx * s * Math.sin(state.yaw);
+      state.target[1] += dy * s;
+    } else {
+      state.yaw -= dx * 0.007;
+      state.pitch = Math.max(-1.42, Math.min(1.42, state.pitch + dy * 0.007));
+    }
+  });
+  canvas.addEventListener('pointerup', () => { dragging = false; });
+  canvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    const factor = Math.exp(e.deltaY * 0.0012);
+    state.dist = Math.max(0.45, Math.min(7.5, state.dist * factor));
+  }, { passive: false });
+
+  let frames = 0;
+  let lastFpsTs = performance.now();
+  let lastTs = lastFpsTs;
+
+  function tick(now) {
+    const dt = Math.min(0.05, (now - lastTs) * 0.001);
+    lastTs = now;
+    if (state.autoOrbit && !dragging) {
+      state.yaw += dt * 0.19;
+    }
+    const tSec = now * 0.001;
+    let morphEff = state.morph;
+    let powerEff = state.power;
+    if (state.breathe) {
+      morphEff = state.morph + 0.52 * Math.sin(tSec * 0.55);
+      if (state.fractal === 0) {
+        powerEff = Math.max(2.5, Math.min(11.5, state.power + 1.15 * Math.sin(tSec * 0.34)));
+      }
+    }
+
+    const cp = Math.cos(state.pitch);
+    const camX = state.target[0] + state.dist * cp * Math.cos(state.yaw);
+    const camY = state.target[1] + state.dist * Math.sin(state.pitch);
+    const camZ = state.target[2] + state.dist * cp * Math.sin(state.yaw);
+
+    gl.uniform2f(U.res, canvas.width, canvas.height);
+    gl.uniform1f(U.time, tSec);
+    gl.uniform3f(U.camPos, camX, camY, camZ);
+    gl.uniform3f(U.camTarget, state.target[0], state.target[1], state.target[2]);
+    gl.uniform1i(U.fractal, state.fractal);
+    gl.uniform1i(U.palette, state.palette);
+    gl.uniform1f(U.power, powerEff);
+    gl.uniform1f(U.morph, morphEff);
+    gl.uniform1f(U.lightAng, (state.lightDeg * Math.PI) / 180.0);
+    gl.uniform1f(U.glow, state.glow);
+
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    frames++;
+    if (now - lastFpsTs >= 500) {
+      fpsEl.textContent = Math.round((frames * 1000) / (now - lastFpsTs)) + ' FPS';
+      frames = 0;
+      lastFpsTs = now;
+    }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
