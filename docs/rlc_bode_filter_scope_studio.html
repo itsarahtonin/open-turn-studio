@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RLC-BODE-RESONANCE-LAB | Analog Filters, Q-Factor, Bode Phase & Step Ringing</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100vw;height:100dvh;overflow:hidden;background:#040812;color:#e2e8f0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;user-select:none}
+#app{display:grid;grid-template-columns:1fr 330px;width:100vw;height:100dvh}
+#stage{display:grid;grid-template-rows:1.1fr 0.9fr;gap:12px;padding:14px;width:100%;height:100%;min-height:0}
+.pane{position:relative;background:#081020;border:1px solid #1e293b;border-radius:14px;overflow:hidden}
+.plbl{position:absolute;top:10px;left:12px;z-index:2;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#7dd3fc;background:rgba(4,8,18,0.88);padding:4px 10px;border-radius:8px;border:1px solid rgba(56,189,248,0.34)}
+canvas{width:100%;height:100%;display:block}
+aside{background:#091020;border-left:1px solid #1e293b;padding:14px 16px;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+.sec{background:#0e182e;border:1px solid #1e293b;border-radius:12px;padding:11px 12px}
+.sec h2{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:#7dd3fc;margin-bottom:8px}
+.row{display:flex;justify-content:space-between;align-items:center;font-size:12px;margin:5px 0 2px;color:#cbd5e1}
+.val{color:#facc15;font-variant-numeric:tabular-nums;font-weight:700}
+input[type=range]{width:100%;accent-color:#38bdf8;cursor:pointer}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px}
+button{background:#13213e;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:7px 8px;font-size:12px;font-weight:600;cursor:pointer;transition:.15s}
+button:hover,button.active{background:#1d3563;border-color:#38bdf8;color:#fff}
+.kpi{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.kbox{background:#070c18;border:1px solid #1e293b;border-radius:8px;padding:7px 8px}
+.klbl{font-size:10px;color:#94a3b8;text-transform:uppercase;letter-spacing:.06em}
+.kval{font-size:13px;font-weight:800;color:#4ade80;font-variant-numeric:tabular-nums;margin-top:2px}
+@media(max-width:860px){#app{grid-template-columns:1fr;grid-template-rows:58dvh 42dvh}aside{border-left:none;border-top:1px solid #1e293b}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <div class="pane"><div class="plbl">LOG BODE MAGNITUDE (dB) &amp; PHASE RESPONSE (deg)</div><canvas id="bodeCv"></canvas></div>
+    <div class="pane"><div class="plbl">TIME-DOMAIN STEP RESPONSE &amp; COMPLEX S-PLANE POLES</div><canvas id="stepCv"></canvas></div>
+  </div>
+  <aside>
+    <div class="sec">
+      <h2>Filter Topology</h2>
+      <div class="btns">
+        <button id="tLP" class="active">Low-Pass (C)</button>
+        <button id="tHP">High-Pass (L)</button>
+        <button id="tBP">Band-Pass (R)</button>
+        <button id="tNotch">Band-Stop Notch</button>
+      </div>
+    </div>
+    <div class="sec">
+      <h2>RLC Component Values</h2>
+      <div class="row"><span>Resistance (R)</span><span class="val" id="vR">45 Ohm</span></div>
+      <input id="sR" type="range" min="4" max="420" step="2" value="45">
+      <div class="row"><span>Inductance (L)</span><span class="val" id="vL">25 mH</span></div>
+      <input id="sL" type="range" min="2" max="120" step="1" value="25">
+      <div class="row"><span>Capacitance (C)</span><span class="val" id="vC">1.0 uF</span></div>
+      <input id="sC" type="range" min="0.1" max="8.0" step="0.1" value="1.0">
+    </div>
+    <div class="sec">
+      <h2>Exact Transfer Telemetry</h2>
+      <div class="kpi">
+        <div class="kbox"><div class="klbl">Resonant f_0</div><div class="kval" id="kF0">1,007 Hz</div></div>
+        <div class="kbox"><div class="klbl">Quality Factor Q</div><div class="kval" id="kQ">3.51</div></div>
+        <div class="kbox"><div class="klbl">Damping zeta</div><div class="kval" id="kZeta">0.142</div></div>
+        <div class="kbox"><div class="klbl">Damping Regime</div><div class="kval" id="kReg">UNDERDAMPED</div></div>
+      </div>
+    </div>
+    <div class="sec">
+      <h2>Presets &amp; Audio Sweep</h2>
+      <div class="btns">
+        <button id="pCrit">Critically Damped</button>
+        <button id="pButt">Butterworth (Q=.71)</button>
+        <button id="pSharp">High-Q Ring (Q=8)</button>
+        <button id="bAud">Audio Filter: OFF</button>
+      </div>
+    </div>
+  </aside>
+</div>
+<script>
+const bodeCv = document.getElementById('bodeCv'), stepCv = document.getElementById('stepCv');
+const S = { topo: 'lp', R: 45, LmH: 25, CuF: 1.0, audioOn: false };
+let audioCtx = null, osc = null, biquad = null, gain = null;
+
+function params() {
+  const L = S.LmH * 1e-3, C = S.CuF * 1e-6, R = S.R;
+  const w0 = 1.0 / Math.sqrt(L * C);
+  const f0 = w0 / (2 * Math.PI);
+  const Q = (1.0 / R) * Math.sqrt(L / C);
+  const zeta = 1.0 / (2 * Q);
+  return { L, C, R, w0, f0, Q, zeta };
+}
+
+function transfer(w, p) {
+  // Complex denominator D = (w0^2 - w^2) + j * (w * w0 / Q)
+  const dr = p.w0 * p.w0 - w * w;
+  const di = (w * p.w0) / p.Q;
+  let nr = 0, ni = 0;
+  if (S.topo === 'lp') { nr = p.w0 * p.w0; }
+  else if (S.topo === 'hp') { nr = -w * w; }
+  else if (S.topo === 'bp') { ni = (w * p.w0) / p.Q; }
+  else { nr = p.w0 * p.w0 - w * w; } // notch!
+  const den2 = dr * dr + di * di + 1e-18;
+  const hr = (nr * dr + ni * di) / den2;
+  const hi = (ni * dr - nr * di) / den2;
+  const mag = Math.hypot(hr, hi);
+  const db = 20 * Math.log10(Math.max(mag, 1e-4));
+  const phDeg = Math.atan2(hi, hr) * 180 / Math.PI;
+  return { mag, db, phDeg };
+}
+
+function fit(cv) {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w, h };
+}
+
+function render() {
+  const p = params();
+  // 1) Bode Magnitude & Phase Plot (log10 f from 20 Hz to 20 kHz)
+  const b = fit(bodeCv);
+  b.ctx.fillStyle = '#060c18'; b.ctx.fillRect(0, 0, b.w, b.h);
+  const padL = 56, padR = 54, padT = 42, padB = 34;
+  const pw = b.w - padL - padR, ph = b.h - padT - padB;
+  const fMin = 20, fMax = 20000;
+  const logMin = Math.log10(fMin), logMax = Math.log10(fMax);
+  const xOfF = f => padL + ((Math.log10(f) - logMin) / (logMax - logMin)) * pw;
+  const yOfDb = db => padT + ((24 - Math.max(-48, Math.min(24, db))) / 72) * ph;
+  const yOfPh = deg => padT + ((180 - deg) / 360) * ph;
+
+  // Decade vertical gridlines
+  b.ctx.strokeStyle = 'rgba(148,163,184,0.16)'; b.ctx.lineWidth = 1;
+  [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000].forEach(f => {
+    const x = xOfF(f);
+    b.ctx.beginPath(); b.ctx.moveTo(x, padT); b.ctx.lineTo(x, padT + ph); b.ctx.stroke();
+    b.ctx.fillStyle = '#64748b'; b.ctx.font = '600 10px system-ui'; b.ctx.textAlign = 'center';
+    b.ctx.fillText(f >= 1000 ? (f / 1000) + 'k' : f, x, padT + ph + 15);
+  });
+  [-36, -24, -12, 0, 12].forEach(db => {
+    const y = yOfDb(db);
+    b.ctx.strokeStyle = db === 0 ? 'rgba(250,204,78,0.32)' : 'rgba(148,163,184,0.14)';
+    b.ctx.beginPath(); b.ctx.moveTo(padL, y); b.ctx.lineTo(padL + pw, y); b.ctx.stroke();
+    b.ctx.fillStyle = '#94a3b8'; b.ctx.font = '600 10px system-ui'; b.ctx.textAlign = 'right';
+    b.ctx.fillText(db + ' dB', padL - 7, y + 3);
+  });
+
+  // Resonant frequency vertical marker
+  if (p.f0 >= fMin && p.f0 <= fMax) {
+    const xf0 = xOfF(p.f0);
+    b.ctx.strokeStyle = 'rgba(250,204,78,0.55)'; b.ctx.setLineDash([5, 5]);
+    b.ctx.beginPath(); b.ctx.moveTo(xf0, padT); b.ctx.lineTo(xf0, padT + ph); b.ctx.stroke(); b.ctx.setLineDash([]);
+  }
+
+  // Phase curve (dashed purple) + Magnitude curve (bright cyan)
+  b.ctx.beginPath();
+  for (let i = 0; i <= 260; i++) {
+    const f = Math.pow(10, logMin + (logMax - logMin) * (i / 260));
+    const tr = transfer(2 * Math.PI * f, p);
+    const x = xOfF(f), y = yOfPh(tr.phDeg);
+    if (i === 0) b.ctx.moveTo(x, y); else b.ctx.lineTo(x, y);
+  }
+  b.ctx.strokeStyle = 'rgba(192,132,252,0.72)'; b.ctx.lineWidth = 1.8; b.ctx.setLineDash([5, 4]); b.ctx.stroke(); b.ctx.setLineDash([]);
+
+  b.ctx.beginPath();
+  for (let i = 0; i <= 260; i++) {
+    const f = Math.pow(10, logMin + (logMax - logMin) * (i / 260));
+    const tr = transfer(2 * Math.PI * f, p);
+    const x = xOfF(f), y = yOfDb(tr.db);
+    if (i === 0) b.ctx.moveTo(x, y); else b.ctx.lineTo(x, y);
+  }
+  b.ctx.strokeStyle = '#38bdf8'; b.ctx.lineWidth = 2.8; b.ctx.stroke();
+
+  // 2) Bottom pane: Left = Time-Domain Unit Step Response y(t), Right = Complex s-Plane Poles!
+  const s = fit(stepCv);
+  s.ctx.fillStyle = '#060c18'; s.ctx.fillRect(0, 0, s.w, s.h);
+  const splitX = s.w * 0.66;
+  const sL = 48, sR = splitX - 18, sT = 40, sB = s.h - 28, sw = sR - sL, sh = sB - sT;
+  const targetY = sT + sh * 0.36, baseY = sB - 8;
+  s.ctx.strokeStyle = 'rgba(250,204,78,0.28)'; s.ctx.setLineDash([5, 5]);
+  s.ctx.beginPath(); s.ctx.moveTo(sL, targetY); s.ctx.lineTo(sR, targetY); s.ctx.stroke(); s.ctx.setLineDash([]);
+  s.ctx.strokeStyle = '#64748b'; s.ctx.lineWidth = 1.4;
+  s.ctx.beginPath(); s.ctx.moveTo(sL, sT); s.ctx.lineTo(sL, baseY); s.ctx.lineTo(sR, baseY); s.ctx.stroke();
+
+  // Exact analytical 2nd-order step response for LP/HP/BP/Notch (normalized time tau = w0 * t in [0..26])
+  s.ctx.beginPath();
+  const z = p.zeta;
+  for (let i = 0; i <= 260; i++) {
+    const tau = (i / 260) * 26.0;
+    let yLP, dyLP;
+    if (z < 0.999) {
+      const wd = Math.sqrt(1 - z * z);
+      const ex = Math.exp(-z * tau);
+      yLP = 1 - ex * (Math.cos(wd * tau) + (z / wd) * Math.sin(wd * tau));
+      dyLP = ex * (Math.sin(wd * tau) / wd);
+    } else if (z > 1.001) {
+      const sq = Math.sqrt(z * z - 1);
+      const r1 = -z + sq, r2 = -z - sq;
+      yLP = 1 + (r2 * Math.exp(r1 * tau) - r1 * Math.exp(r2 * tau)) / (r1 - r2);
+      dyLP = (Math.exp(r1 * tau) - Math.exp(r2 * tau)) / (r1 - r2);
+    } else {
+      yLP = 1 - Math.exp(-tau) * (1 + tau);
+      dyLP = tau * Math.exp(-tau);
+    }
+    let val = yLP;
+    if (S.topo === 'bp') val = 2 * z * dyLP;
+    else if (S.topo === 'hp') val = 1 - yLP - 2 * z * dyLP;
+    else if (S.topo === 'notch') val = 1 - 2 * z * dyLP;
+    const x = sL + (i / 260) * sw;
+    const y = baseY - Math.max(-0.5, Math.min(2.1, val)) * (baseY - targetY);
+    if (i === 0) s.ctx.moveTo(x, y); else s.ctx.lineTo(x, y);
+  }
+  s.ctx.strokeStyle = '#4ade80'; s.ctx.lineWidth = 2.6; s.ctx.stroke();
+
+  // Right side: Complex s-Plane Pole-Zero Map (normalized by w0!)
+  const px0 = splitX + 12, pw2 = s.w - splitX - 28, pOx = px0 + pw2 * 0.72, pOy = sT + sh * 0.5;
+  const pRad = Math.min(pw2 * 0.45, sh * 0.44);
+  s.ctx.strokeStyle = 'rgba(148,163,184,0.25)'; s.ctx.lineWidth = 1.2;
+  s.ctx.beginPath(); s.ctx.moveTo(px0, pOy); s.ctx.lineTo(px0 + pw2, pOy); s.ctx.moveTo(pOx, sT); s.ctx.lineTo(pOx, baseY); s.ctx.stroke();
+  s.ctx.setLineDash([4, 4]); s.ctx.beginPath(); s.ctx.arc(pOx, pOy, pRad, 0, Math.PI * 2); s.ctx.stroke(); s.ctx.setLineDash([]);
+  // Plot the two conjugate / real poles s/w0 = -zeta +- sqrt(zeta^2 - 1)
+  const poles = z < 1
+    ? [[-z, Math.sqrt(1 - z * z)], [-z, -Math.sqrt(1 - z * z)]]
+    : [[-z + Math.sqrt(z * z - 1), 0], [-z - Math.sqrt(z * z - 1), 0]];
+  s.ctx.strokeStyle = '#fb7185'; s.ctx.lineWidth = 2.4;
+  poles.forEach(([re, im]) => {
+    const cx = pOx + Math.max(-1.6, re) * pRad, cy = pOy - im * pRad;
+    s.ctx.beginPath(); s.ctx.moveTo(cx - 5, cy - 5); s.ctx.lineTo(cx + 5, cy + 5);
+    s.ctx.moveTo(cx + 5, cy - 5); s.ctx.lineTo(cx - 5, cy + 5); s.ctx.stroke();
+  });
+  s.ctx.fillStyle = '#94a3b8'; s.ctx.font = '700 10px system-ui'; s.ctx.textAlign = 'center';
+  s.ctx.fillText('S-PLANE POLES', px0 + pw2 * 0.5, sT + 10);
+
+  // Telemetry & optional Web Audio BiquadFilter sync
+  document.getElementById('kF0').textContent = Math.round(p.f0).toLocaleString() + ' Hz';
+  document.getElementById('kQ').textContent = p.Q.toFixed(2);
+  document.getElementById('kZeta').textContent = p.zeta.toFixed(3);
+  const kr = document.getElementById('kReg');
+  kr.textContent = p.zeta < 0.96 ? 'UNDERDAMPED' : (p.zeta > 1.04 ? 'OVERDAMPED' : 'CRITICAL!');
+  kr.style.color = p.zeta < 0.96 ? '#38bdf8' : (p.zeta > 1.04 ? '#facc15' : '#4ade80');
+
+  if (S.audioOn && biquad && audioCtx) {
+    const tMap = { lp: 'lowpass', hp: 'highpass', bp: 'bandpass', notch: 'notch' };
+    biquad.type = tMap[S.topo];
+    biquad.frequency.setTargetAtTime(Math.max(40, Math.min(12000, p.f0)), audioCtx.currentTime, 0.04);
+    biquad.Q.setTargetAtTime(Math.max(0.2, Math.min(18, p.Q)), audioCtx.currentTime, 0.04);
+  }
+}
+
+function sync() {
+  document.getElementById('sR').value = S.R; document.getElementById('vR').textContent = S.R + ' Ohm';
+  document.getElementById('sL').value = S.LmH; document.getElementById('vL').textContent = S.LmH + ' mH';
+  document.getElementById('sC').value = S.CuF; document.getElementById('vC').textContent = S.CuF.toFixed(1) + ' uF';
+  render();
+}
+function pickTopo(id, tp) {
+  ['tLP','tHP','tBP','tNotch'].forEach(k => document.getElementById(k).classList.toggle('active', k === id));
+  S.topo = tp; render();
+}
+document.getElementById('tLP').onclick = () => pickTopo('tLP', 'lp');
+document.getElementById('tHP').onclick = () => pickTopo('tHP', 'hp');
+document.getElementById('tBP').onclick = () => pickTopo('tBP', 'bp');
+document.getElementById('tNotch').onclick = () => pickTopo('tNotch', 'notch');
+document.getElementById('sR').oninput = e => { S.R = +e.target.value; sync(); };
+document.getElementById('sL').oninput = e => { S.LmH = +e.target.value; sync(); };
+document.getElementById('sC').oninput = e => { S.CuF = +e.target.value; sync(); };
+document.getElementById('pCrit').onclick = () => { S.LmH = 25; S.CuF = 1.0; S.R = 316; sync(); };
+document.getElementById('pButt').onclick = () => { S.LmH = 25; S.CuF = 1.0; S.R = 224; sync(); };
+document.getElementById('pSharp').onclick = () => { S.LmH = 25; S.CuF = 1.0; S.R = 20; sync(); };
+document.getElementById('bAud').onclick = e => {
+  S.audioOn = !S.audioOn;
+  e.target.textContent = 'Audio Filter: ' + (S.audioOn ? 'ON' : 'OFF');
+  e.target.classList.toggle('active', S.audioOn);
+  if (S.audioOn) {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      osc = audioCtx.createOscillator(); osc.type = 'sawtooth'; osc.frequency.value = 140;
+      biquad = audioCtx.createBiquadFilter();
+      gain = audioCtx.createGain(); gain.gain.value = 0.05;
+      osc.connect(biquad); biquad.connect(gain); gain.connect(audioCtx.destination);
+      osc.start();
+    }
+    audioCtx.resume();
+    gain.gain.setTargetAtTime(0.055, audioCtx.currentTime, 0.05);
+    render();
+  } else if (gain && audioCtx) {
+    gain.gain.setTargetAtTime(0.0001, audioCtx.currentTime, 0.05);
+  }
+};
+
+window.onresize = render;
+sync();
+</script>
+</body>
+</html>

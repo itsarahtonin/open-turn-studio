@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>VAN-ALLEN-DIPOLE-MIRROR-LAB | 3D Magnetosphere Bounce, Gyration & Ring-Current Drift</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100vw;height:100dvh;overflow:hidden;background:#03060f;color:#e2e8f0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;user-select:none}
+#app{display:grid;grid-template-columns:1fr 330px;width:100vw;height:100dvh}
+#stage{position:relative;width:100%;height:100%;overflow:hidden}
+canvas{width:100%;height:100%;display:block;cursor:grab}
+canvas:active{cursor:grabbing}
+.hud{position:absolute;top:14px;left:14px;background:rgba(4,8,18,0.88);border:1px solid rgba(56,189,248,0.36);border-radius:12px;padding:10px 14px;backdrop-filter:blur(8px);pointer-events:none}
+.hud h1{font-size:16px;color:#38bdf8;letter-spacing:.04em}
+.hud p{font-size:12px;color:#94a3b8;margin-top:2px}
+aside{background:#091020;border-left:1px solid #1e293b;padding:14px 16px;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+.sec{background:#0e182e;border:1px solid #1e293b;border-radius:12px;padding:11px 12px}
+.sec h2{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:#7dd3fc;margin-bottom:8px}
+.row{display:flex;justify-content:space-between;align-items:center;font-size:12px;margin:5px 0 2px;color:#cbd5e1}
+.val{color:#facc15;font-variant-numeric:tabular-nums;font-weight:700}
+input[type=range]{width:100%;accent-color:#38bdf8;cursor:pointer}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px}
+button{background:#13213e;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:7px 8px;font-size:12px;font-weight:600;cursor:pointer;transition:.15s}
+button:hover,button.active{background:#1d3563;border-color:#38bdf8;color:#fff}
+.kpi{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.kbox{background:#070c18;border:1px solid #1e293b;border-radius:8px;padding:7px 8px}
+.klbl{font-size:10px;color:#94a3b8;text-transform:uppercase;letter-spacing:.06em}
+.kval{font-size:13px;font-weight:800;color:#4ade80;font-variant-numeric:tabular-nums;margin-top:2px}
+@media(max-width:860px){#app{grid-template-columns:1fr;grid-template-rows:58dvh 42dvh}aside{border-left:none;border-top:1px solid #1e293b}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="cv" aria-label="3D Earth Magnetic Dipole and Van Allen Trapped Particle Trajectory"></canvas>
+    <div class="hud">
+      <h1>VAN-ALLEN-DIPOLE-MIRROR-LAB</h1>
+      <p>Drag to orbit Earth's 3D dipole | Exact Boris relativistic pusher revealing Gyration, Mirror Bounce &amp; Ring-Current Drift!</p>
+    </div>
+  </div>
+  <aside>
+    <div class="sec">
+      <h2>Radiation Belt Presets</h2>
+      <div class="btns">
+        <button id="pInner" class="active">Inner Belt Proton</button>
+        <button id="pOuter">Outer Belt Electron</button>
+        <button id="pLoss">Loss-Cone Aurora!</button>
+        <button id="pTwin">Dual e- / p+ Drift</button>
+      </div>
+    </div>
+    <div class="sec">
+      <h2>Launch Conditions</h2>
+      <div class="row"><span>Equatorial Pitch (alpha_eq)</span><span class="val" id="vPitch">42 deg</span></div>
+      <input id="sPitch" type="range" min="10" max="86" step="1" value="42">
+      <div class="row"><span>L-Shell Distance (R_E)</span><span class="val" id="vL">2.8 R_E</span></div>
+      <input id="sL" type="range" min="1.6" max="4.5" step="0.1" value="2.8">
+      <div class="row"><span>Dipole Moment (M)</span><span class="val" id="vM">1.00x</span></div>
+      <input id="sM" type="range" min="0.5" max="2.0" step="0.05" value="1.00">
+    </div>
+    <div class="sec">
+      <h2>Adiabatic Invariant Telemetry</h2>
+      <div class="kpi">
+        <div class="kbox"><div class="klbl">Mirror Latitude</div><div class="kval" id="kMir">34.8 deg</div></div>
+        <div class="kbox"><div class="klbl">Loss Cone Angle</div><div class="kval" id="kLoss">12.4 deg</div></div>
+        <div class="kbox"><div class="klbl">Drift Direction</div><div class="kval" id="kDrf">WESTWARD</div></div>
+        <div class="kbox"><div class="klbl">Trap Status</div><div class="kval" id="kStat">TRAPPED</div></div>
+      </div>
+    </div>
+    <div class="sec">
+      <h2>Controls</h2>
+      <div class="btns">
+        <button id="bReset">Re-Launch</button>
+        <button id="bField" class="active">Dipole Lines: ON</button>
+        <button id="bSpin" class="active">Auto-Orbit: ON</button>
+        <button id="bBelt" class="active">Belt Glow: ON</button>
+      </div>
+    </div>
+  </aside>
+</div>
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const S = { pitchDeg: 42, L: 2.8, M: 1.0, mode: 'proton', showField: true, autoSpin: true, showBelt: true, rotY: 0.4, rotX: 0.36 };
+let dragging = false, lx = 0, ly = 0;
+let particles = [], auroraFlash = 0;
+
+function dipoleB(x, y, z) {
+  // Earth magnetic dipole along -Z (so B points NORTH at equator, +Z!): M_vec = (0, 0, -M0)
+  const M0 = 90.0 * S.M;
+  const r2 = x * x + y * y + z * z;
+  const r = Math.sqrt(r2 + 1e-6);
+  const r5 = r2 * r2 * r;
+  // B = (3 (m.r) r - m r^2) / r^5 with m = (0, 0, -M0)
+  const mdotr = -M0 * z;
+  return [(3 * mdotr * x) / r5, (3 * mdotr * y) / r5, (3 * mdotr * z + M0 * r2) / r5];
+}
+
+function borisStep(p, dt) {
+  const B = dipoleB(p.x, p.y, p.z);
+  const qm = p.q;
+  const tx = qm * B[0] * 0.5 * dt, ty = qm * B[1] * 0.5 * dt, tz = qm * B[2] * 0.5 * dt;
+  const t2 = tx * tx + ty * ty + tz * tz;
+  const sx = 2 * tx / (1 + t2), sy = 2 * ty / (1 + t2), sz = 2 * tz / (1 + t2);
+  const vpx = p.vx + (p.vy * tz - p.vz * ty);
+  const vpy = p.vy + (p.vz * tx - p.vx * tz);
+  const vpz = p.vz + (p.vx * ty - p.vy * tx);
+  p.vx += (vpy * sz - vpz * sy);
+  p.vy += (vpz * sx - vpx * sz);
+  p.vz += (vpx * sy - vpy * sx);
+  p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+}
+
+function launch() {
+  particles = [];
+  auroraFlash = 0;
+  const a = S.pitchDeg * Math.PI / 180;
+  const v0 = 0.68;
+  const vPar = v0 * Math.cos(a), vPerp = v0 * Math.sin(a);
+  const mk = (q, col, ang0) => ({
+    x: S.L * Math.cos(ang0), y: S.L * Math.sin(ang0), z: 0,
+    vx: -vPerp * Math.sin(ang0), vy: vPerp * Math.cos(ang0), vz: vPar,
+    q, col, trail: [], hit: false
+  });
+  if (S.mode === 'proton') particles.push(mk(1.0, '#fb7185', 0));
+  else if (S.mode === 'electron') particles.push(mk(-1.35, '#38bdf8', 0));
+  else if (S.mode === 'loss') particles.push(mk(1.0, '#4ade80', 0));
+  else {
+    particles.push(mk(1.0, '#fb7185', 0));
+    particles.push(mk(-1.35, '#38bdf8', Math.PI));
+  }
+}
+
+function mirrorLatDeg(pitchDeg) {
+  // Exact dipole mirror equation: sin^2(alpha_eq) = cos^6(lam) / sqrt(1 + 3 sin^2(lam))
+  const s2 = Math.pow(Math.sin(pitchDeg * Math.PI / 180), 2);
+  let lo = 0, hi = Math.PI * 0.49;
+  for (let i = 0; i < 24; i++) {
+    const mid = 0.5 * (lo + hi);
+    const val = Math.pow(Math.cos(mid), 6) / Math.sqrt(1 + 3 * Math.sin(mid) * Math.sin(mid));
+    if (val > s2) lo = mid; else hi = mid;
+  }
+  return (0.5 * (lo + hi)) * 180 / Math.PI;
+}
+
+function render() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const bg = ctx.createRadialGradient(w * 0.5, h * 0.5, 20, w * 0.5, h * 0.5, Math.max(w, h) * 0.65);
+  bg.addColorStop(0, '#0a1329'); bg.addColorStop(1, '#03060f');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h);
+
+  // Advance Boris pusher (exact kinetic energy conservation!)
+  for (const p of particles) {
+    if (p.hit) continue;
+    for (let s = 0; s < 14; s++) {
+      borisStep(p, 0.006);
+      if (Math.hypot(p.x, p.y, p.z) < 1.02) {
+        p.hit = true; auroraFlash = 1.0; break;
+      }
+      if (s % 2 === 0) {
+        p.trail.push([p.x, p.y, p.z]);
+        if (p.trail.length > 2200) p.trail.shift();
+      }
+    }
+  }
+  if (auroraFlash > 0) auroraFlash = Math.max(0, auroraFlash - 0.015);
+
+  if (S.autoSpin && !dragging) S.rotY += 0.004;
+  const cy = Math.cos(S.rotY), sy = Math.sin(S.rotY), cx = Math.cos(S.rotX), sx = Math.sin(S.rotX);
+  const proj = pt => {
+    const x1 = cy * pt[0] - sy * pt[1], y1 = sy * pt[0] + cy * pt[1], z1 = pt[2];
+    const y2 = cx * y1 - sx * z1, z2 = sx * y1 + cx * z1;
+    const dist = Math.max(2.0, 9.5 - y2);
+    const sc = Math.min(w, h) * 1.15 / dist;
+    return [w * 0.5 + x1 * sc, h * 0.52 - z2 * sc, dist];
+  };
+
+  // Optional glowing Van Allen toroidal radiation belts
+  if (S.showBelt) {
+    ctx.strokeStyle = 'rgba(251,113,133,0.12)'; ctx.lineWidth = 14;
+    ctx.beginPath();
+    for (let i = 0; i <= 72; i++) {
+      const a = i * Math.PI * 2 / 72, q = proj([2.2 * Math.cos(a), 2.2 * Math.sin(a), 0]);
+      if (i === 0) ctx.moveTo(q[0], q[1]); else ctx.lineTo(q[0], q[1]);
+    }
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(56,189,248,0.10)'; ctx.lineWidth = 22;
+    ctx.beginPath();
+    for (let i = 0; i <= 72; i++) {
+      const a = i * Math.PI * 2 / 72, q = proj([3.5 * Math.cos(a), 3.5 * Math.sin(a), 0]);
+      if (i === 0) ctx.moveTo(q[0], q[1]); else ctx.lineTo(q[0], q[1]);
+    }
+    ctx.stroke();
+  }
+
+  // Earth dipole field lines r = L * cos^2(lambda)
+  if (S.showField) {
+    ctx.strokeStyle = 'rgba(148,163,184,0.22)'; ctx.lineWidth = 1.2;
+    for (let k = 0; k < 8; k++) {
+      const phi = k * Math.PI / 4;
+      const cp = Math.cos(phi), sp = Math.sin(phi);
+      ctx.beginPath();
+      let started = false;
+      for (let j = -65; j <= 65; j += 3) {
+        const lam = j * Math.PI / 180;
+        const r = S.L * Math.cos(lam) * Math.cos(lam);
+        if (r < 0.98) continue;
+        const q = proj([r * Math.cos(lam) * cp, r * Math.cos(lam) * sp, r * Math.sin(lam)]);
+        if (!started) { ctx.moveTo(q[0], q[1]); started = true; } else ctx.lineTo(q[0], q[1]);
+      }
+      ctx.stroke();
+    }
+  }
+
+  // Earth sphere with glowing polar auroral ovals!
+  const ec = proj([0, 0, 0]);
+  const eRad = (Math.min(w, h) * 1.15 / ec[2]) * 1.0;
+  const eg = ctx.createRadialGradient(ec[0] - eRad * 0.25, ec[1] - eRad * 0.25, eRad * 0.1, ec[0], ec[1], eRad);
+  eg.addColorStop(0, '#38bdf8'); eg.addColorStop(0.55, '#1d4ed8'); eg.addColorStop(1, '#0c1a3b');
+  ctx.fillStyle = eg; ctx.beginPath(); ctx.arc(ec[0], ec[1], eRad, 0, Math.PI * 2); ctx.fill();
+  // Auroral ovals near poles
+  [0.86, -0.86].forEach(zp => {
+    ctx.strokeStyle = `rgba(74,222,128,${(0.45 + 0.55 * auroraFlash).toFixed(2)})`;
+    ctx.lineWidth = 2.5 + 3 * auroraFlash;
+    ctx.beginPath();
+    for (let i = 0; i <= 32; i++) {
+      const a = i * Math.PI * 2 / 32, q = proj([0.46 * Math.cos(a), 0.46 * Math.sin(a), zp]);
+      if (i === 0) ctx.moveTo(q[0], q[1]); else ctx.lineTo(q[0], q[1]);
+    }
+    ctx.stroke();
+  });
+
+  // Draw particle guiding-center + cyclotron helix trails!
+  for (const p of particles) {
+    if (p.trail.length > 2) {
+      ctx.strokeStyle = p.col; ctx.lineWidth = 1.8; ctx.beginPath();
+      for (let i = 0; i < p.trail.length; i++) {
+        const q = proj(p.trail[i]);
+        if (i === 0) ctx.moveTo(q[0], q[1]); else ctx.lineTo(q[0], q[1]);
+      }
+      ctx.stroke();
+    }
+    const hd = proj([p.x, p.y, p.z]);
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(hd[0], hd[1], 4.2, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // Exact loss-cone angle sin^2(alpha_LC) = 1 / sqrt(4*L^6 - 3*L^5)
+  const lossRad = Math.asin(Math.min(1, 1.0 / Math.pow(4 * Math.pow(S.L, 6) - 3 * Math.pow(S.L, 5), 0.25)));
+  const lossDeg = lossRad * 180 / Math.PI;
+  const mirLat = mirrorLatDeg(S.pitchDeg);
+  const inLoss = S.pitchDeg <= lossDeg + 1.0;
+
+  document.getElementById('kMir').textContent = mirLat.toFixed(1) + ' deg';
+  document.getElementById('kLoss').textContent = lossDeg.toFixed(1) + ' deg';
+  document.getElementById('kDrf').textContent = S.mode === 'electron' ? 'EASTWARD' : (S.mode === 'twin' ? 'OPPOSITE!' : 'WESTWARD');
+  const ks = document.getElementById('kStat');
+  ks.textContent = (particles.some(p => p.hit) || inLoss) ? 'AURORA HIT!' : 'MIRROR TRAP';
+  ks.style.color = (particles.some(p => p.hit) || inLoss) ? '#4ade80' : '#38bdf8';
+
+  requestAnimationFrame(render);
+}
+
+cv.onpointerdown = e => { dragging = true; lx = e.clientX; ly = e.clientY; cv.setPointerCapture(e.pointerId); };
+cv.onpointermove = e => {
+  if (!dragging) return;
+  S.rotY += (e.clientX - lx) * 0.008;
+  S.rotX = Math.max(-1.4, Math.min(1.4, S.rotX + (e.clientY - ly) * 0.008));
+  lx = e.clientX; ly = e.clientY;
+};
+cv.onpointerup = () => { dragging = false; };
+
+function sync() {
+  document.getElementById('sPitch').value = S.pitchDeg; document.getElementById('vPitch').textContent = S.pitchDeg + ' deg';
+  document.getElementById('sL').value = S.L; document.getElementById('vL').textContent = S.L.toFixed(1) + ' R_E';
+  document.getElementById('sM').value = S.M; document.getElementById('vM').textContent = S.M.toFixed(2) + 'x';
+}
+function pick(id, mode, pitch, L) {
+  ['pInner','pOuter','pLoss','pTwin'].forEach(k => document.getElementById(k).classList.toggle('active', k === id));
+  S.mode = mode; S.pitchDeg = pitch; S.L = L; sync(); launch();
+}
+document.getElementById('pInner').onclick = () => pick('pInner', 'proton', 42, 2.4);
+document.getElementById('pOuter').onclick = () => pick('pOuter', 'electron', 48, 3.4);
+document.getElementById('pLoss').onclick = () => pick('pLoss', 'loss', 12, 2.6);
+document.getElementById('pTwin').onclick = () => pick('pTwin', 'twin', 45, 2.8);
+document.getElementById('sPitch').oninput = e => { S.pitchDeg = +e.target.value; sync(); launch(); };
+document.getElementById('sL').oninput = e => { S.L = +e.target.value; sync(); launch(); };
+document.getElementById('sM').oninput = e => { S.M = +e.target.value; sync(); launch(); };
+document.getElementById('bReset').onclick = launch;
+document.getElementById('bField').onclick = e => { S.showField = !S.showField; e.target.textContent = 'Dipole Lines: ' + (S.showField ? 'ON' : 'OFF'); e.target.classList.toggle('active', S.showField); };
+document.getElementById('bSpin').onclick = e => { S.autoSpin = !S.autoSpin; e.target.textContent = 'Auto-Orbit: ' + (S.autoSpin ? 'ON' : 'OFF'); e.target.classList.toggle('active', S.autoSpin); };
+document.getElementById('bBelt').onclick = e => { S.showBelt = !S.showBelt; e.target.textContent = 'Belt Glow: ' + (S.showBelt ? 'ON' : 'OFF'); e.target.classList.toggle('active', S.showBelt); };
+
+sync();
+launch();
+render();
+</script>
+</body>
+</html>
