@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CHICAGO-EXPRESS-S71-ARENA | Playable Midwest Cube-Rails Arena</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100vw;height:100dvh;overflow:hidden;background:#080c16;color:#e2e8f0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;user-select:none}
+#app{display:grid;grid-template-columns:1fr 370px;width:100vw;height:100dvh}
+#stage{position:relative;width:100%;height:100%;overflow:hidden}
+canvas{width:100%;height:100%;display:block;cursor:pointer}
+.hud{position:absolute;top:12px;left:12px;background:rgba(8,12,22,0.9);border:1px solid rgba(250,204,21,0.42);border-radius:12px;padding:9px 13px;backdrop-filter:blur(8px);pointer-events:none}
+.hud h1{font-size:15px;color:#facc15;letter-spacing:.04em}
+.hud p{font-size:11.5px;color:#94a3b8;margin-top:2px}
+aside{background:#0c1324;border-left:1px solid #1e293b;padding:12px 14px;overflow-y:auto;display:flex;flex-direction:column;gap:10px}
+.sec{background:#111c33;border:1px solid #1e293b;border-radius:11px;padding:10px 11px}
+.sec h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#7dd3fc;margin-bottom:7px}
+.clocks{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.cbox{background:#080e1d;border:1px solid #1e293b;border-radius:8px;padding:6px;text-align:center}
+.cbox .lbl{font-size:10px;color:#94a3b8;font-weight:700}
+.cbox .num{font-size:14px;font-weight:800;color:#facc15;margin-top:2px}
+.rr-list{display:flex;flex-direction:column;gap:5px}
+.rr-row{display:flex;justify-content:space-between;align-items:center;background:#080e1d;border-radius:8px;padding:6px 8px;border-left:4px solid #ef4444;font-size:11.5px}
+.rr-row.sel{outline:1px solid #facc15;background:#13203b}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+button{background:#16274a;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:7px 8px;font-size:12px;font-weight:700;cursor:pointer;transition:.14s}
+button:hover,button.active{background:#233e73;border-color:#facc15;color:#fff}
+button:disabled{opacity:.42;cursor:not-allowed}
+.prow{display:flex;justify-content:space-between;font-size:12px;padding:4px 0;border-bottom:1px solid rgba(148,163,184,0.14)}
+.log{max-height:110px;overflow-y:auto;font-size:11px;color:#cbd5e1;line-height:1.45;background:#070c18;border-radius:8px;padding:7px 8px}
+@media(max-width:860px){#app{grid-template-columns:1fr;grid-template-rows:55dvh 45dvh}aside{border-left:none;border-top:1px solid #1e293b}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="cv" aria-label="Chicago Express American Midwest Railroad Map"></canvas>
+    <div class="hud">
+      <h1>CHICAGO-EXPRESS-S71-ARENA</h1>
+      <p id="statusLine">Choose Auction, Expand (click glowing city!), or Develop (click city!) - 2 full clocks trigger Dividends!</p>
+    </div>
+  </div>
+  <aside>
+    <div class="sec">
+      <h2>Dividend Clock (Cycle <span id="vCycle">1</span> / 5)</h2>
+      <div class="clocks">
+        <div class="cbox"><div class="lbl">AUCTION</div><div class="num" id="cAuc">0/3</div></div>
+        <div class="cbox"><div class="lbl">EXPAND</div><div class="num" id="cExp">0/3</div></div>
+        <div class="cbox"><div class="lbl">DEVELOP</div><div class="num" id="cDev">0/2</div></div>
+      </div>
+    </div>
+    <div class="sec">
+      <h2>Your Turn Action</h2>
+      <div class="btns" style="grid-template-columns:repeat(3,1fr);margin-bottom:7px">
+        <button id="mAuc">Auction</button>
+        <button id="mExp" class="active">Expand</button>
+        <button id="mDev">Develop</button>
+      </div>
+      <div id="actPanel" style="font-size:12px;color:#cbd5e1"></div>
+    </div>
+    <div class="sec">
+      <h2>Railroads (Click to Select)</h2>
+      <div class="rr-list" id="rrList"></div>
+    </div>
+    <div class="sec">
+      <h2>Railroad Barons (Cash)</h2>
+      <div id="pList"></div>
+    </div>
+    <div class="sec">
+      <h2>Dispatch Log &amp; Reset</h2>
+      <div class="log" id="logBox"></div>
+      <div class="btns" style="margin-top:7px"><button id="bNew">New Match</button><button id="bAuto">Hint Move</button></div>
+    </div>
+  </aside>
+</div>
+<script>
+const RRS = {
+  PRR: { name: 'Pennsylvania', color: '#ef4444', start: 'PHL', maxSh: 3, par: 7, maxTr: 10 },
+  BO:  { name: 'B&O Railroad', color: '#3b82f6', start: 'BAL', maxSh: 4, par: 6, maxTr: 10 },
+  CO:  { name: 'C&O Railroad', color: '#eab308', start: 'RIC', maxSh: 5, par: 5, maxTr: 10 },
+  NYC: { name: 'NY Central',   color: '#22c55e', start: 'NYC', maxSh: 6, par: 4, maxTr: 10 },
+  WAB: { name: 'Wabash',       color: '#a855f7', start: 'FTW', maxSh: 3, par: 5, maxTr: 7  }
+};
+const ALL_RRS = ['PRR','BO','CO','NYC','WAB'];
+const NODES = {
+  NYC:{n:'New York',inc:4,c:3,md:2,ds:2,x:.92,y:.26}, PHL:{n:'Philadelphia',inc:3,c:3,md:2,ds:1,x:.88,y:.43},
+  BAL:{n:'Baltimore',inc:3,c:2,md:2,ds:1,x:.84,y:.58}, RIC:{n:'Richmond',inc:2,c:2,md:2,ds:1,x:.81,y:.76},
+  ALB:{n:'Albany',inc:2,c:2,md:2,ds:1,x:.83,y:.15},   BUF:{n:'Buffalo',inc:2,c:2,md:2,ds:1,x:.68,y:.17},
+  PIT:{n:'Pittsburgh',inc:3,c:3,md:3,ds:2,x:.67,y:.43}, WHL:{n:'Wheeling',inc:2,c:3,md:2,ds:1,x:.64,y:.60},
+  CHR:{n:'Charleston',inc:1,c:3,md:2,ds:1,x:.63,y:.79}, CLE:{n:'Cleveland',inc:2,c:2,md:2,ds:1,x:.54,y:.28},
+  COL:{n:'Columbus',inc:2,c:1,md:2,ds:1,x:.51,y:.50},  CIN:{n:'Cincinnati',inc:2,c:2,md:2,ds:1,x:.46,y:.69},
+  DET:{n:'Detroit',inc:3,c:2,md:3,ds:2,x:.45,y:.16},   TOL:{n:'Toledo',inc:1,c:1,md:2,ds:1,x:.40,y:.32},
+  FTW:{n:'Fort Wayne',inc:2,c:1,md:2,ds:1,x:.33,y:.44}, IND:{n:'Indianapolis',inc:2,c:1,md:2,ds:1,x:.32,y:.63},
+  LOU:{n:'Louisville',inc:2,c:2,md:2,ds:1,x:.33,y:.81}, STL:{n:'St. Louis',inc:3,c:2,md:2,ds:2,x:.13,y:.73},
+  MIL:{n:'Milwaukee',inc:2,c:2,md:2,ds:1,x:.15,y:.18},  CHI:{n:'Chicago',inc:6,c:3,md:3,ds:2,x:.14,y:.40}
+};
+const EDGES = [
+  ['NYC','ALB'],['NYC','PHL'],['ALB','BUF'],['PHL','BAL'],['PHL','PIT'],
+  ['BAL','RIC'],['BAL','PIT'],['BAL','WHL'],['RIC','WHL'],['RIC','CHR'],
+  ['BUF','CLE'],['BUF','DET'],['BUF','PIT'],['PIT','CLE'],['PIT','COL'],['PIT','WHL'],
+  ['WHL','COL'],['WHL','CIN'],['WHL','CHR'],['CHR','CIN'],['CHR','LOU'],
+  ['CLE','DET'],['CLE','TOL'],['CLE','COL'],['COL','TOL'],['COL','FTW'],['COL','IND'],['COL','CIN'],
+  ['CIN','IND'],['CIN','LOU'],['DET','TOL'],['DET','MIL'],['DET','CHI'],
+  ['TOL','FTW'],['TOL','CHI'],['FTW','IND'],['FTW','CHI'],
+  ['IND','LOU'],['IND','STL'],['IND','CHI'],['LOU','STL'],['STL','CHI'],['MIL','CHI']
+];
+const ADJ = {};
+Object.keys(NODES).forEach(k => ADJ[k] = []);
+EDGES.forEach(([a,b]) => { ADJ[a].push(b); ADJ[b].push(a); });
+
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+let G = null, uiMode = 'EXPAND', selRR = 'PRR';
+
+function nodeInc(nid) { return NODES[nid].inc + G.dev[nid] * NODES[nid].ds; }
+function activeRRs() { return G.wab ? ALL_RRS : ['PRR','BO','CO','NYC']; }
+function rrInc(rr) { if (rr === 'WAB' && !G.wab) return 0; let s = 0; G.net[rr].forEach(n => s += nodeInc(n)); return s; }
+function shSold(rr) { return G.sh[rr][0] + G.sh[rr][1] + G.sh[rr][2]; }
+function shLeft(rr) { return (rr === 'WAB' && !G.wab) ? 0 : (RRS[rr].maxSh - shSold(rr)); }
+function rrDPS(rr) { const s = shSold(rr); return s ? Math.ceil(rrInc(rr) / s) : 0; }
+function effCost(rr, nid) {
+  let occ = 0; activeRRs().forEach(o => { if (o !== rr && G.net[o].has(nid)) occ++; });
+  return NODES[nid].c + (occ >= 2 && nid !== 'CHI' ? 1 : 0);
+}
+function expandTargets(rr) {
+  if (G.tr[rr] <= 0 || shSold(rr) <= 0 || (rr === 'WAB' && !G.wab)) return [];
+  const cand = new Set();
+  G.net[rr].forEach(n => ADJ[n].forEach(nb => { if (!G.net[rr].has(nb)) cand.add(nb); }));
+  return [...cand].filter(nb => effCost(rr, nb) <= G.treas[rr]);
+}
+
+function addLog(msg) {
+  G.logs.unshift(msg);
+  if (G.logs.length > 35) G.logs.pop();
+}
+
+function initGame() {
+  G = {
+    names: ['You (Baron)', 'Vesper AI', 'Pip AI'],
+    cash: [40, 40, 40],
+    sh: { PRR:[0,0,0], BO:[0,0,0], CO:[0,0,0], NYC:[0,0,0], WAB:[0,0,0] },
+    treas: { PRR:0, BO:0, CO:0, NYC:0, WAB:0 },
+    net: { PRR:new Set(['PHL']), BO:new Set(['BAL']), CO:new Set(['RIC']), NYC:new Set(['NYC']), WAB:new Set(['FTW']) },
+    tr: { PRR:10, BO:10, CO:10, NYC:10, WAB:7 },
+    dev: Object.fromEntries(Object.keys(NODES).map(k => [k, 0])),
+    clock: { AUCTION:0, EXPAND:0, DEVELOP:0 },
+    caps: { AUCTION:3, EXPAND:3, DEVELOP:2 },
+    cycle: 1, done: false, wab: false, chiBy: [], logs: []
+  };
+  // Initial charter awards: balanced opening draft so You immediately hold PRR & NYC, rivals hold BO & CO!
+  [['PRR',0,9], ['BO',1,8], ['CO',2,7], ['NYC',0,6]].forEach(([rr,p,pr]) => {
+    G.cash[p] -= pr; G.treas[rr] += pr; G.sh[rr][p] += 1;
+  });
+  addLog('Charters settled: You bought PRR ($9) & NYC ($6); Vesper B&O ($8); Pip C&O ($7).');
+  selRR = 'PRR'; uiMode = 'EXPAND';
+  syncUI();
+}
+
+function checkDividend() {
+  const full = ['AUCTION','EXPAND','DEVELOP'].filter(k => G.clock[k] >= G.caps[k]).length;
+  if (full >= 2) {
+    const pay = [0,0,0];
+    activeRRs().forEach(rr => {
+      const dps = rrDPS(rr);
+      for (let p = 0; p < 3; p++) { const amt = dps * G.sh[rr][p]; G.cash[p] += amt; pay[p] += amt; }
+    });
+    addLog(`DIVIDEND Cycle ${G.cycle}: You +$${pay[0]}, Vesper +$${pay[1]}, Pip +$${pay[2]}!`);
+    G.clock = { AUCTION:0, EXPAND:0, DEVELOP:0 };
+    if (G.cycle >= 5) {
+      G.done = true;
+      const mx = Math.max(...G.cash);
+      const win = G.names.filter((_,i) => G.cash[i] === mx).join(' & ');
+      addLog(`GAME OVER! Winner: ${win} ($${mx})!`);
+    } else {
+      G.cycle += 1;
+    }
+  }
+}
+
+function doExpand(pid, rr, nid) {
+  const cost = effCost(rr, nid);
+  G.treas[rr] -= cost; G.tr[rr] -= 1; G.net[rr].add(nid); G.clock.EXPAND += 1;
+  let extra = '';
+  if (nid === 'CHI' && !G.chiBy.includes(rr)) {
+    G.chiBy.push(rr);
+    if (!G.wab) { G.wab = true; G.treas.WAB += 4; extra = ' -> WABASH UNLOCKED!'; }
+  }
+  addLog(`${G.names[pid]} expanded ${rr} to ${NODES[nid].n} (-$${cost} treas).${extra}`);
+  checkDividend();
+}
+
+function doDevelop(pid, nid) {
+  G.dev[nid] += 1; G.clock.DEVELOP += 1;
+  addLog(`${G.names[pid]} developed ${NODES[nid].n} (now $${nodeInc(nid)}/div).`);
+  checkDividend();
+}
+
+function doAuction(pid, rr) {
+  const minOpen = Math.max(RRS[rr].par, rrDPS(rr));
+  // Simulated competitive AI bidding around true share value
+  const rem = Math.max(1, 6 - G.cycle);
+  const estVal = Math.round(((rrInc(rr) + Math.min(G.tr[rr], Math.floor((G.treas[rr] + minOpen) / 2)) * 2.2) / (shSold(rr) + 1)) * rem * 0.85);
+  let winner = pid, price = minOpen;
+  for (let p = 0; p < 3; p++) {
+    if (p === pid) continue;
+    const cap = Math.min(G.cash[p] - 1, estVal + (p === 1 ? 1 : 0));
+    if (cap > price) {
+      if (pid === 0 && G.cash[0] >= cap + 1 && cap + 1 <= estVal + 3) {
+        price = cap + 1; winner = 0;
+      } else {
+        price = Math.min(cap, price + 2); winner = p;
+      }
+    }
+  }
+  G.cash[winner] -= price; G.treas[rr] += price; G.sh[rr][winner] += 1; G.clock.AUCTION += 1;
+  addLog(`AUCTION ${rr}: ${G.names[winner]} won 1 share for $${price} (into ${rr} treasury).`);
+  checkDividend();
+}
+
+function aiStep(pid) {
+  if (G.done) return;
+  const rem = Math.max(1, 6 - G.cycle);
+  let best = null, bestV = -1e9;
+  if (G.clock.EXPAND < G.caps.EXPAND) {
+    activeRRs().forEach(rr => {
+      if (G.sh[rr][pid] > 0) {
+        expandTargets(rr).forEach(nb => {
+          const v = nodeInc(nb) * (G.sh[rr][pid] / shSold(rr)) * rem + (nb === 'CHI' ? 5 : 0);
+          if (v > bestV) { bestV = v; best = ['EXP', rr, nb]; }
+        });
+      }
+    });
+  }
+  if (G.clock.DEVELOP < G.caps.DEVELOP) {
+    Object.keys(NODES).forEach(nid => {
+      if (G.dev[nid] >= NODES[nid].md) return;
+      let conn = false, net = 0;
+      activeRRs().forEach(rr => {
+        if (G.net[rr].has(nid) && shSold(rr) > 0) {
+          conn = true;
+          const m = G.sh[rr][pid] / shSold(rr);
+          net += NODES[nid].ds * (m - 0.35 * (1 - m));
+        }
+      });
+      if (conn && net * rem > bestV) { bestV = net * rem; best = ['DEV', nid]; }
+    });
+  }
+  if (G.clock.AUCTION < G.caps.AUCTION) {
+    activeRRs().forEach(rr => {
+      if (shLeft(rr) <= 0) return;
+      const open = Math.max(RRS[rr].par, rrDPS(rr));
+      if (G.cash[pid] < open) return;
+      const est = ((rrInc(rr) + 4) / (shSold(rr) + 1)) * rem * 0.85;
+      if ((est - open) * 1.1 > bestV) { bestV = (est - open) * 1.1; best = ['AUC', rr]; }
+    });
+  }
+  if (!best) return;
+  if (best[0] === 'EXP') doExpand(pid, best[1], best[2]);
+  else if (best[0] === 'DEV') doDevelop(pid, best[1]);
+  else doAuction(pid, best[1]);
+}
+
+function finishHumanTurn() {
+  if (!G.done) aiStep(1);
+  if (!G.done) aiStep(2);
+  syncUI();
+}
+
+function nodePos(nid, w, h) {
+  const nd = NODES[nid];
+  return [58 + nd.x * (w - 116), 92 + nd.y * (h - 140)];
+}
+
+function draw() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#080c16'; ctx.fillRect(0, 0, w, h);
+
+  // Rail corridors
+  ctx.strokeStyle = 'rgba(148,163,184,0.20)'; ctx.lineWidth = 2.2;
+  EDGES.forEach(([a,b]) => {
+    const p1 = nodePos(a, w, h), p2 = nodePos(b, w, h);
+    ctx.beginPath(); ctx.moveTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.stroke();
+  });
+
+  // Active railroad tracks
+  activeRRs().forEach((rr, ri) => {
+    const off = (ri - 2) * 3.2;
+    ctx.strokeStyle = RRS[rr].color; ctx.lineWidth = rr === selRR ? 4.4 : 2.8;
+    EDGES.forEach(([a,b]) => {
+      if (G.net[rr].has(a) && G.net[rr].has(b)) {
+        const p1 = nodePos(a, w, h), p2 = nodePos(b, w, h);
+        ctx.beginPath(); ctx.moveTo(p1[0], p1[1] + off); ctx.lineTo(p2[0], p2[1] + off); ctx.stroke();
+      }
+    });
+  });
+
+  const targets = (!G.done && uiMode === 'EXPAND' && G.clock.EXPAND < G.caps.EXPAND && G.sh[selRR][0] > 0) ? expandTargets(selRR) : [];
+  const devable = (!G.done && uiMode === 'DEVELOP' && G.clock.DEVELOP < G.caps.DEVELOP);
+
+  Object.entries(NODES).forEach(([nid, nd]) => {
+    const [x, y] = nodePos(nid, w, h);
+    const isExp = targets.includes(nid);
+    const isConn = activeRRs().some(rr => shSold(rr) > 0 && G.net[rr].has(nid));
+    const isDev = devable && isConn && G.dev[nid] < nd.md;
+    const r = nid === 'CHI' ? 16 : (nd.inc >= 3 ? 12 : 9.5);
+
+    if (isExp || isDev) {
+      ctx.strokeStyle = isExp ? '#4ade80' : '#facc15'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.arc(x, y, r + 6, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.fillStyle = nid === 'CHI' ? '#facc15' : '#131f38';
+    ctx.strokeStyle = nid === 'CHI' ? '#ffffff' : '#94a3b8'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+    // Colored dots for railroads occupying this city
+    let di = 0;
+    activeRRs().forEach(rr => {
+      if (G.net[rr].has(nid)) {
+        const ang = di * 1.3 - 0.6; di++;
+        ctx.fillStyle = RRS[rr].color;
+        ctx.beginPath(); ctx.arc(x + Math.cos(ang) * (r * 0.52), y + Math.sin(ang) * (r * 0.52), 3.4, 0, Math.PI * 2); ctx.fill();
+      }
+    });
+
+    ctx.fillStyle = '#e2e8f0'; ctx.font = '700 11px system-ui, sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText(`${nd.n} ($${nodeInc(nid)})`, x, y + r + 14);
+    if (isExp) {
+      ctx.fillStyle = '#4ade80'; ctx.font = '800 10px system-ui, sans-serif';
+      ctx.fillText(`Build $${effCost(selRR, nid)}`, x, y - r - 9);
+    }
+  });
+}
+
+function syncUI() {
+  document.getElementById('vCycle').textContent = G.cycle;
+  document.getElementById('cAuc').textContent = `${G.clock.AUCTION}/${G.caps.AUCTION}`;
+  document.getElementById('cExp').textContent = `${G.clock.EXPAND}/${G.caps.EXPAND}`;
+  document.getElementById('cDev').textContent = `${G.clock.DEVELOP}/${G.caps.DEVELOP}`;
+  ['mAuc','mExp','mDev'].forEach((id, i) => {
+    const k = ['AUCTION','EXPAND','DEVELOP'][i];
+    const b = document.getElementById(id);
+    b.classList.toggle('active', uiMode === k);
+    b.disabled = G.done || G.clock[k] >= G.caps[k];
+  });
+
+  const rrList = document.getElementById('rrList'); rrList.innerHTML = '';
+  activeRRs().forEach(rr => {
+    const d = document.createElement('div');
+    d.className = 'rr-row' + (rr === selRR ? ' sel' : '');
+    d.style.borderLeftColor = RRS[rr].color;
+    d.innerHTML = `<div><b>${rr}</b> (${G.sh[rr][0]} yours / ${shLeft(rr)} left)</div><div>Inc $${rrInc(rr)} | Tr $${G.treas[rr]} | DPS $${rrDPS(rr)}</div>`;
+    d.onclick = () => { selRR = rr; syncUI(); };
+    rrList.appendChild(d);
+  });
+
+  document.getElementById('pList').innerHTML = G.names.map((nm, i) =>
+    `<div class="prow"><span><b>${nm}</b></span><span style="color:#4ade80;font-weight:800">$${G.cash[i]}</span></div>`
+  ).join('');
+
+  const ap = document.getElementById('actPanel');
+  if (G.done) {
+    ap.innerHTML = '<b style="color:#facc15">Match Complete! Click New Match to play again.</b>';
+  } else if (uiMode === 'AUCTION') {
+    const btns = activeRRs().filter(rr => shLeft(rr) > 0).map(rr => {
+      const open = Math.max(RRS[rr].par, rrDPS(rr));
+      const dis = G.cash[0] < open ? 'disabled' : '';
+      return `<button ${dis} onclick="humanAuction('${rr}')">Auction ${rr} (min $${open})</button>`;
+    }).join('');
+    ap.innerHTML = `<div class="btns">${btns || 'No shares left!'}</div>`;
+  } else if (uiMode === 'EXPAND') {
+    const t = expandTargets(selRR);
+    ap.innerHTML = G.sh[selRR][0] <= 0
+      ? `Select a railroad you own shares in to expand its track.`
+      : (t.length ? `Click any <b style="color:#4ade80">green-ringed city</b> on the map to expand <b>${selRR}</b> (Treasury: $${G.treas[selRR]}).` : `<b>${selRR}</b> needs more treasury ($) before expanding!`);
+  } else {
+    ap.innerHTML = `Click any <b style="color:#facc15">gold-ringed connected city</b> to permanently boost its dividend income!`;
+  }
+
+  document.getElementById('logBox').innerHTML = G.logs.map(l => `<div>${l}</div>`).join('');
+  draw();
+}
+
+window.humanAuction = rr => {
+  if (G.done || G.clock.AUCTION >= G.caps.AUCTION) return;
+  doAuction(0, rr);
+  finishHumanTurn();
+};
+
+cv.onclick = e => {
+  if (G.done) return;
+  const rect = cv.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  let hit = null, bestD = 26;
+  Object.keys(NODES).forEach(nid => {
+    const [x, y] = nodePos(nid, rect.width, rect.height);
+    const d = Math.hypot(mx - x, my - y);
+    if (d < bestD) { bestD = d; hit = nid; }
+  });
+  if (!hit) return;
+  if (uiMode === 'EXPAND' && G.clock.EXPAND < G.caps.EXPAND && G.sh[selRR][0] > 0 && expandTargets(selRR).includes(hit)) {
+    doExpand(0, selRR, hit); finishHumanTurn();
+  } else if (uiMode === 'DEVELOP' && G.clock.DEVELOP < G.caps.DEVELOP && G.dev[hit] < NODES[hit].md && activeRRs().some(rr => shSold(rr) > 0 && G.net[rr].has(hit))) {
+    doDevelop(0, hit); finishHumanTurn();
+  }
+};
+
+document.getElementById('mAuc').onclick = () => { uiMode = 'AUCTION'; syncUI(); };
+document.getElementById('mExp').onclick = () => { uiMode = 'EXPAND'; syncUI(); };
+document.getElementById('mDev').onclick = () => { uiMode = 'DEVELOP'; syncUI(); };
+document.getElementById('bNew').onclick = initGame;
+document.getElementById('bAuto').onclick = () => { if (!G.done) { aiStep(0); finishHumanTurn(); } };
+window.onresize = draw;
+
+initGame();
+</script>
+</body>
+</html>
