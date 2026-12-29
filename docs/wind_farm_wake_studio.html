@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WIND-FARM-WAKE - Offshore Aerodynamic Wake-Steering &amp; Layout Optimizer</title>
+<style>
+  :root {
+    --bg: #04101c;
+    --glass: rgba(6, 18, 32, 0.84);
+    --border: rgba(56, 189, 248, 0.28);
+    --text: #f0f9ff;
+    --muted: #93c5fd;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100vw;
+    height: 100dvh;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    user-select: none;
+  }
+  #cv {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100dvh;
+    display: block;
+    cursor: grab;
+  }
+  #cv:active { cursor: grabbing; }
+  .top-pill {
+    position: fixed;
+    top: 14px;
+    left: 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    border-radius: 999px;
+    background: var(--glass);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    z-index: 20;
+  }
+  .top-pill h1 { font-size: 13px; font-weight: 800; letter-spacing: 0.08em; color: #7dd3fc; }
+  .top-pill .sub { font-size: 11.5px; color: #34d399; font-weight: 700; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  .hud-toggle {
+    position: fixed;
+    top: 14px;
+    right: 14px;
+    z-index: 25;
+    padding: 8px 13px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--glass);
+    backdrop-filter: blur(12px);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .hud {
+    position: fixed;
+    top: 56px;
+    right: 14px;
+    width: 316px;
+    max-height: calc(100dvh - 74px);
+    overflow-y: auto;
+    padding: 14px;
+    border-radius: 16px;
+    background: var(--glass);
+    backdrop-filter: blur(14px);
+    border: 1px solid var(--border);
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: opacity 0.2s, transform 0.2s;
+  }
+  .hud.hidden { opacity: 0; pointer-events: none; transform: translateX(18px); }
+  .sec-title { font-size: 10.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: #38bdf8; margin-bottom: 4px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .chip {
+    padding: 6px 8px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.05);
+    color: #e0f2fe;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: center;
+  }
+  .chip:hover { background: rgba(255, 255, 255, 0.12); }
+  .chip.active { background: rgba(56, 189, 248, 0.24); border-color: rgba(56, 189, 248, 0.8); color: #fff; }
+  .ctrl { display: flex; flex-direction: column; gap: 3px; }
+  .ctrl-row { display: flex; justify-content: space-between; font-size: 11.5px; color: #cbd5e1; }
+  .ctrl-row b { font-family: ui-monospace, Menlo, Consolas, monospace; color: #7dd3fc; }
+  input[type="range"] { width: 100%; accent-color: #38bdf8; cursor: pointer; }
+  .telem {
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    font-size: 11.5px;
+    color: #e0f2fe;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 10px;
+    padding: 9px 10px;
+    line-height: 1.55;
+  }
+  .hint {
+    position: fixed;
+    left: 14px;
+    bottom: 14px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: rgba(6, 18, 32, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    font-size: 11px;
+    color: var(--muted);
+    z-index: 15;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div class="top-pill">
+  <h1>WIND-FARM-WAKE</h1>
+  <span class="sub" id="lblPower">Array Eff: --% | -- MW</span>
+</div>
+
+<button class="hud-toggle" id="btnHud">Controls</button>
+
+<aside class="hud" id="hudPanel">
+  <div>
+    <div class="sec-title">Offshore Lease Scenario</div>
+    <div class="grid2">
+      <button class="chip active" data-sc="W1">W1 Dogger (12T)</button>
+      <button class="chip" data-sc="W2">W2 Channel (16T)</button>
+      <button class="chip" data-sc="W4">W4 Reefs (24T)</button>
+      <button class="chip" data-sc="W5">W5 Atlantic (32T)</button>
+    </div>
+  </div>
+
+  <div class="ctrl">
+    <div class="ctrl-row"><span>Wind Direction</span><b id="vDir">0 deg (West->East)</b></div>
+    <input id="slDir" type="range" min="0" max="355" step="5" value="0">
+  </div>
+  <div class="ctrl">
+    <div class="ctrl-row"><span>Free-Stream Wind U_inf</span><b id="vU">10.5 m/s</b></div>
+    <input id="slU" type="range" min="6.0" max="14.0" step="0.2" value="10.5">
+  </div>
+  <div class="ctrl">
+    <div class="ctrl-row"><span>Global Wake-Steering Yaw</span><b id="vYaw">0 deg</b></div>
+    <input id="slYaw" type="range" min="-28" max="28" step="1" value="0">
+  </div>
+
+  <div class="telem" id="telemBox">Total Power: -- MW<br>Unwaked Ideal: -- MW<br>Wake Efficiency: --%<br>Min Spacing: -- D</div>
+
+  <div class="grid2">
+    <button class="chip" id="btnAutoYaw">Auto-Steer Yaws!</button>
+    <button class="chip" id="btnStagger">Stagger Layout</button>
+    <button class="chip active" id="btnParticles">Wind Stream</button>
+    <button class="chip" id="btnReset">Reset Grid</button>
+  </div>
+</aside>
+
+<div class="hint">Drag any offshore turbine to reposition | Shift+Scroll on a turbine to steer its individual yaw | Click Auto-Steer Yaws to watch wakes bend!</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  let W = 0, H = 0, dpr = 1;
+
+  const D = 126.0;
+  const AREA = Math.PI * (0.5 * D) * (0.5 * D);
+  const RHO = 1.225, CP = 0.46, CT = 0.80, K_W = 0.042, PP = 1.88;
+
+  const SCENARIOS = {
+    W1: { w: 1650, h: 1350, n: 12, circles: [], channels: [] },
+    W2: { w: 2050, h: 1650, n: 16, circles: [], channels: [{ a: 0.65, b: -0.76, c: -40, hw: 190 }] },
+    W4: {
+      w: 2450, h: 1950, n: 24,
+      circles: [
+        { cx: 820, cy: 1340, r: 320 },
+        { cx: 1420, cy: 920, r: 340 },
+        { cx: 760, cy: 520, r: 290 }
+      ],
+      channels: []
+    },
+    W5: {
+      w: 2850, h: 2250, n: 32,
+      circles: [{ cx: 1425, cy: 1125, r: 280 }],
+      channels: [{ a: 1.0, b: 0.25, c: -2250, hw: 150 }]
+    }
+  };
+
+  const state = {
+    scId: 'W1',
+    dirDeg: 0,
+    uInf: 10.5,
+    showStream: true,
+    turbines: [] // {x, y, yawDeg, uEff, pMW}
+  };
+
+  function validPt(sc, x, y) {
+    const mg = D * 0.52;
+    if (x < mg || x > sc.w - mg || y < mg || y > sc.h - mg) return false;
+    for (const c of sc.circles) if (Math.hypot(x - c.cx, y - c.cy) < c.r) return false;
+    for (const ch of sc.channels) if (Math.abs(ch.a * x + ch.b * y + ch.c) / Math.hypot(ch.a, ch.b) < ch.hw) return false;
+    return true;
+  }
+
+  function seedScenario(id, staggered = false) {
+    state.scId = id;
+    const sc = SCENARIOS[id];
+    const minD = 3.05 * D;
+    const mg = D * 0.55;
+    let pts = [];
+    for (const scale of [1.42, 1.24, 1.10, 1.03, 0.55]) {
+      const step = minD * scale;
+      pts = [];
+      let row = 0;
+      for (let y = mg; y <= sc.h - mg; y += step) {
+        const xOff = staggered && (row & 1) ? step * 0.5 : 0;
+        for (let x = mg + xOff; x <= sc.w - mg; x += step) {
+          if (validPt(sc, x, y) && pts.every(p => Math.hypot(x - p.x, y - p.y) >= minD)) {
+            pts.push({ x, y, yawDeg: 0, uEff: state.uInf, pMW: 0 });
+          }
+        }
+        row++;
+      }
+      if (pts.length >= sc.n) {
+        const chosen = [];
+        for (let i = 0; i < sc.n; i++) {
+          const idx = Math.round((i * (pts.length - 1)) / Math.max(1, sc.n - 1));
+          chosen.push(pts[idx]);
+        }
+        pts = chosen;
+        break;
+      }
+    }
+    state.turbines = pts;
+    evaluateFarm();
+  }
+
+  function evalPower(turbines, dirDeg, uInf) {
+    const ang = (dirDeg * Math.PI) / 180;
+    const ca = Math.cos(ang), sa = Math.sin(ang);
+    const n = turbines.length;
+    const xw = new Float64Array(n), yw = new Float64Array(n);
+    const order = Array.from({ length: n }, (_, i) => i);
+    for (let i = 0; i < n; i++) {
+      xw[i] = turbines[i].x * ca + turbines[i].y * sa;
+      yw[i] = -turbines[i].x * sa + turbines[i].y * ca;
+    }
+    order.sort((a, b) => xw[a] - xw[b]);
+    const defSq = new Float64Array(n);
+    let totMW = 0;
+
+    for (let k = 0; k < n; k++) {
+      const i = order[k];
+      const u = uInf * Math.max(0.05, 1.0 - Math.sqrt(defSq[i]));
+      const gam = (turbines[i].yawDeg * Math.PI) / 180;
+      const raw = 0.5 * RHO * AREA * CP * u * u * u * 1e-6;
+      const pMW = Math.min(5.0, raw * Math.pow(Math.max(0, Math.cos(gam)), PP));
+      turbines[i].uEff = u;
+      turbines[i].pMW = pMW;
+      totMW += pMW;
+
+      const ct = CT * Math.cos(gam) * Math.cos(gam);
+      const th0 = 0.3 * gam * (1.0 - Math.sqrt(Math.max(0, 1.0 - ct)));
+      for (let m = k + 1; m < n; m++) {
+        const j = order[m];
+        const dx = xw[j] - xw[i];
+        if (dx <= 1.0) continue;
+        const dy = yw[j] - yw[i];
+        const sig = D * (0.28 + K_W * (dx / D));
+        const delta = (th0 * D / (1.8 * K_W)) * Math.log(1.0 + 1.8 * K_W * (dx / D));
+        const cDef = 1.0 - Math.sqrt(Math.max(0, 1.0 - ct / (8.0 * (sig / D) * (sig / D))));
+        const sigE = Math.sqrt(sig * sig + (0.22 * D) * (0.22 * D));
+        const amp = (sig / sigE) * cDef * (u / uInf);
+        const dij = amp * Math.exp(-0.5 * ((dy - delta) / sigE) * ((dy - delta) / sigE));
+        defSq[j] += dij * dij;
+      }
+    }
+    const ideal1 = Math.min(5.0, 0.5 * RHO * AREA * CP * uInf * uInf * uInf * 1e-6);
+    return { totMW, idealMW: ideal1 * n, eff: (totMW / Math.max(1e-6, ideal1 * n)) * 100 };
+  }
+
+  function evaluateFarm() {
+    const res = evalPower(state.turbines, state.dirDeg, state.uInf);
+    let minD = 1e9;
+    for (let i = 0; i < state.turbines.length; i++) {
+      for (let j = i + 1; j < state.turbines.length; j++) {
+        minD = Math.min(minD, Math.hypot(state.turbines[i].x - state.turbines[j].x, state.turbines[i].y - state.turbines[j].y));
+      }
+    }
+    document.getElementById('lblPower').textContent = `Array Eff: ${res.eff.toFixed(1)}% | ${res.totMW.toFixed(1)} MW`;
+    document.getElementById('telemBox').innerHTML =
+      `Total Power: <b>${res.totMW.toFixed(2)} MW</b>` +
+      `<br>Unwaked Ideal: ${res.idealMW.toFixed(2)} MW` +
+      `<br>Wake Efficiency: <b>${res.eff.toFixed(2)}%</b>` +
+      `<br>Min Spacing: ${(minD / D).toFixed(2)} D` + (minD < 3.0 * D ? ' <span style="color:#fb7185;">(&lt;3D!)</span>' : ' <span style="color:#34d399;">(OK)</span>');
+  }
+
+  function autoSteerYaws() {
+    // Coordinate ascent over upstream-to-downstream turbine yaws!
+    for (let pass = 0; pass < 3; pass++) {
+      for (let i = 0; i < state.turbines.length; i++) {
+        let bestY = state.turbines[i].yawDeg;
+        let bestP = evalPower(state.turbines, state.dirDeg, state.uInf).totMW;
+        for (let y = -28; y <= 28; y += 4) {
+          state.turbines[i].yawDeg = y;
+          const p = evalPower(state.turbines, state.dirDeg, state.uInf).totMW;
+          if (p > bestP + 1e-4) { bestP = p; bestY = y; }
+        }
+        state.turbines[i].yawDeg = bestY;
+      }
+    }
+    evaluateFarm();
+  }
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.floor(W * dpr); cv.height = Math.floor(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  function worldTransform() {
+    const sc = SCENARIOS[state.scId];
+    const pad = 68;
+    const scale = Math.min((W - 360) / sc.w, (H - pad * 2) / sc.h);
+    const ox = Math.max(36, (W - 320 - sc.w * scale) * 0.5);
+    const oy = (H - sc.h * scale) * 0.5;
+    return { scale, ox, oy, sc };
+  }
+
+  // Wind stream particles
+  const windPts = Array.from({ length: 180 }, () => ({ u: Math.random(), v: Math.random() }));
+
+  // UI hooks
+  document.querySelectorAll('[data-sc]').forEach((b) => {
+    b.onclick = () => {
+      document.querySelectorAll('[data-sc]').forEach((x) => x.classList.toggle('active', x === b));
+      seedScenario(b.dataset.sc, false);
+    };
+  });
+  document.getElementById('slDir').oninput = (e) => {
+    state.dirDeg = Number(e.target.value);
+    document.getElementById('vDir').textContent = state.dirDeg + ' deg';
+    evaluateFarm();
+  };
+  document.getElementById('slU').oninput = (e) => {
+    state.uInf = Number(e.target.value);
+    document.getElementById('vU').textContent = state.uInf.toFixed(1) + ' m/s';
+    evaluateFarm();
+  };
+  document.getElementById('slYaw').oninput = (e) => {
+    const y = Number(e.target.value);
+    document.getElementById('vYaw').textContent = y + ' deg';
+    state.turbines.forEach(t => { t.yawDeg = y; });
+    evaluateFarm();
+  };
+  document.getElementById('btnAutoYaw').onclick = autoSteerYaws;
+  document.getElementById('btnStagger').onclick = () => seedScenario(state.scId, true);
+  document.getElementById('btnReset').onclick = () => seedScenario(state.scId, false);
+  document.getElementById('btnParticles').onclick = (e) => { state.showStream = !state.showStream; e.target.classList.toggle('active', state.showStream); };
+  document.getElementById('btnHud').onclick = () => document.getElementById('hudPanel').classList.toggle('hidden');
+  window.addEventListener('keydown', (e) => { if (e.key === 'h' || e.key === 'H') document.getElementById('hudPanel').classList.toggle('hidden'); });
+
+  let dragT = null;
+  function hitTurbine(ex, ey) {
+    const { scale, ox, oy, sc } = worldTransform();
+    for (const t of state.turbines) {
+      const px = ox + t.x * scale;
+      const py = oy + (sc.h - t.y) * scale;
+      if (Math.hypot(ex - px, ey - py) < 18) return t;
+    }
+    return null;
+  }
+  cv.addEventListener('pointerdown', (e) => {
+    const t = hitTurbine(e.clientX, e.clientY);
+    if (t) { dragT = t; cv.setPointerCapture(e.pointerId); }
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!dragT) return;
+    const { scale, ox, oy, sc } = worldTransform();
+    const wx = (e.clientX - ox) / scale;
+    const wy = sc.h - (e.clientY - oy) / scale;
+    if (validPt(sc, wx, wy)) {
+      dragT.x = wx; dragT.y = wy;
+      evaluateFarm();
+    }
+  });
+  cv.addEventListener('pointerup', () => { dragT = null; });
+  cv.addEventListener('wheel', (e) => {
+    const t = hitTurbine(e.clientX, e.clientY);
+    if (t) {
+      e.preventDefault();
+      t.yawDeg = Math.max(-28, Math.min(28, t.yawDeg + (e.deltaY > 0 ? 4 : -4)));
+      evaluateFarm();
+    }
+  }, { passive: false });
+
+  seedScenario('W1', false);
+
+  function frame(now) {
+    const tSec = now * 0.001;
+    const { scale, ox, oy, sc } = worldTransform();
+    const toPx = (x, y) => [ox + x * scale, oy + (sc.h - y) * scale];
+
+    // Deep North Sea ocean backdrop
+    const bg = ctx.createLinearGradient(0, 0, W, H);
+    bg.addColorStop(0, '#041220');
+    bg.addColorStop(1, '#072236');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Lease boundary box
+    ctx.fillStyle = 'rgba(14, 52, 82, 0.42)';
+    ctx.fillRect(ox, oy, sc.w * scale, sc.h * scale);
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(ox, oy, sc.w * scale, sc.h * scale);
+
+    // Shipping channels & Protected Reef Exclusions
+    ctx.save();
+    ctx.beginPath(); ctx.rect(ox, oy, sc.w * scale, sc.h * scale); ctx.clip();
+    for (const ch of sc.channels) {
+      // Draw corridor band
+      const norm = Math.hypot(ch.a, ch.b);
+      const nx = ch.a / norm, ny = ch.b / norm;
+      const p0x = -ch.c * nx / norm, p0y = -ch.c * ny / norm;
+      const tx = -ny, ty = nx;
+      const L = 4000;
+      const poly = [
+        toPx(p0x - tx * L + nx * ch.hw, p0y - ty * L + ny * ch.hw),
+        toPx(p0x + tx * L + nx * ch.hw, p0y + ty * L + ny * ch.hw),
+        toPx(p0x + tx * L - nx * ch.hw, p0y + ty * L - ny * ch.hw),
+        toPx(p0x - tx * L - nx * ch.hw, p0y - ty * L - ny * ch.hw)
+      ];
+      ctx.beginPath();
+      poly.forEach((p, i) => i === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]));
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(244, 63, 94, 0.16)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(251, 113, 133, 0.55)';
+      ctx.setLineDash([6, 6]); ctx.stroke(); ctx.setLineDash([]);
+    }
+    for (const c of sc.circles) {
+      const [cx, cy] = toPx(c.cx, c.cy);
+      ctx.beginPath(); ctx.arc(cx, cy, c.r * scale, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(16, 185, 129, 0.16)'; ctx.fill();
+      ctx.strokeStyle = 'rgba(52, 211, 153, 0.65)'; ctx.lineWidth = 1.6; ctx.stroke();
+    }
+
+    // Draw Bastankhah-Porte-Agel Gaussian deflected wake plumes!
+    const ang = (state.dirDeg * Math.PI) / 180;
+    const ca = Math.cos(ang), sa = Math.sin(ang);
+    for (const t of state.turbines) {
+      const gam = (t.yawDeg * Math.PI) / 180;
+      const ct = CT * Math.cos(gam) * Math.cos(gam);
+      const th0 = 0.3 * gam * (1.0 - Math.sqrt(Math.max(0, 1.0 - ct)));
+      const leftPts = [], rightPts = [];
+      const steps = 22, maxDx = 1450;
+      for (let k = 0; k <= steps; k++) {
+        const dx = (k / steps) * maxDx;
+        const sig = D * (0.28 + K_W * (dx / D));
+        const delta = (th0 * D / (1.8 * K_W)) * Math.log(1.0 + 1.8 * K_W * (dx / D));
+        const hw = sig * 1.9;
+        const lx = t.x + dx * ca - (delta + hw) * sa;
+        const ly = t.y + dx * sa + (delta + hw) * ca;
+        const rx = t.x + dx * ca - (delta - hw) * sa;
+        const ry = t.y + dx * sa + (delta - hw) * ca;
+        leftPts.push(toPx(lx, ly));
+        rightPts.push(toPx(rx, ry));
+      }
+      ctx.beginPath();
+      leftPts.forEach((p, i) => i === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]));
+      for (let i = rightPts.length - 1; i >= 0; i--) ctx.lineTo(rightPts[i][0], rightPts[i][1]);
+      ctx.closePath();
+      const [p0x, p0y] = toPx(t.x, t.y);
+      const [p1x, p1y] = toPx(t.x + maxDx * ca, t.y + maxDx * sa);
+      const wg = ctx.createLinearGradient(p0x, p0y, p1x, p1y);
+      wg.addColorStop(0, 'rgba(56, 189, 248, 0.36)');
+      wg.addColorStop(0.5, 'rgba(14, 165, 233, 0.14)');
+      wg.addColorStop(1, 'rgba(14, 165, 233, 0.0)');
+      ctx.fillStyle = wg;
+      ctx.fill();
+    }
+
+    // Animated ambient wind streaks
+    if (state.showStream) {
+      ctx.strokeStyle = 'rgba(186, 230, 253, 0.22)';
+      ctx.lineWidth = 1.2;
+      for (const wp of windPts) {
+        wp.u = (wp.u + ca * 0.0045 + 1) % 1;
+        wp.v = (wp.v + sa * 0.0045 + 1) % 1;
+        const x0 = wp.u * sc.w, y0 = wp.v * sc.h;
+        const [a0, a1] = toPx(x0, y0);
+        const [b0, b1] = toPx(x0 + ca * 55, y0 + sa * 55);
+        ctx.beginPath(); ctx.moveTo(a0, a1); ctx.lineTo(b0, b1); ctx.stroke();
+      }
+    }
+    ctx.restore();
+
+    // Draw wind turbines with spinning blades & yawed rotor disks!
+    for (const t of state.turbines) {
+      const [px, py] = toPx(t.x, t.y);
+      const effFrac = Math.max(0, Math.min(1, t.uEff / state.uInf));
+      const rotAng = ang + (t.yawDeg * Math.PI) / 180;
+      const rPx = Math.max(8, (D * 0.52) * scale);
+
+      // Rotor disk line perpendicular to yawed wind axis
+      const dx = -Math.sin(rotAng) * rPx, dy = -Math.cos(rotAng) * rPx;
+      ctx.beginPath();
+      ctx.moveTo(px - dx, py - dy);
+      ctx.lineTo(px + dx, py + dy);
+      ctx.strokeStyle = `rgb(${Math.round(255 - 190 * effFrac)}, ${Math.round(110 + 135 * effFrac)}, ${Math.round(130 + 95 * effFrac)})`;
+      ctx.lineWidth = 4.2;
+      ctx.lineCap = 'round';
+      ctx.stroke();
+
+      // Hub dot + yaw indicator arrow
+      ctx.beginPath(); ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = Math.abs(t.yawDeg) > 1 ? '#fde047' : '#f8fafc';
+      ctx.fill();
+    }
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
