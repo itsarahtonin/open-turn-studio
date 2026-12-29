@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HELIOSTAT-SOLAR-TOWER | Concentrated Solar Power Optical Field Lab</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100vw; height: 100dvh; overflow: hidden;
+    background: #090b12; color: #f6efe2;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    user-select: none; -webkit-user-select: none;
+  }
+  canvas { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; cursor: crosshair; }
+  .hud-top {
+    position: fixed; top: 14px; left: 14px; right: 14px;
+    display: flex; justify-content: space-between; align-items: flex-start;
+    pointer-events: none; z-index: 10; gap: 12px;
+  }
+  .title-card {
+    pointer-events: auto;
+    background: rgba(14, 14, 22, 0.84); backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 200, 88, 0.34); border-radius: 12px; padding: 10px 16px;
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.52);
+  }
+  .title-card h1 { font-size: 15px; letter-spacing: 0.12em; font-weight: 700; color: #ffd475; text-transform: uppercase; }
+  .title-card p { font-size: 11px; color: #c4b89f; margin-top: 3px; }
+  .stats-pill {
+    pointer-events: auto;
+    background: rgba(14, 14, 22, 0.84); backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 200, 88, 0.30); border-radius: 12px; padding: 8px 14px;
+    display: flex; gap: 14px; font-size: 11px; color: #d6cbb8; font-variant-numeric: tabular-nums;
+  }
+  .stats-pill b { color: #72f2d2; font-weight: 600; }
+  .panel {
+    position: fixed; right: 14px; bottom: 14px; width: 298px;
+    background: rgba(14, 14, 22, 0.88); backdrop-filter: blur(14px);
+    border: 1px solid rgba(255, 200, 88, 0.30); border-radius: 14px; padding: 12px 14px;
+    z-index: 12; box-shadow: 0 12px 34px rgba(0, 0, 0, 0.58); transition: transform 0.24s ease;
+  }
+  .panel.collapsed { transform: translateY(calc(100% - 38px)); }
+  .panel-header {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 10px; cursor: pointer;
+  }
+  .panel-header span { font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; font-weight: 700; color: #ffd475; }
+  .toggle-btn {
+    background: rgba(255, 200, 88, 0.14); color: #ffe4a8;
+    border: 1px solid rgba(255, 200, 88, 0.32); border-radius: 6px; padding: 2px 8px; font-size: 11px; cursor: pointer;
+  }
+  .btn-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 9px; }
+  .btn-grid.two { grid-template-columns: repeat(2, 1fr); }
+  button.ctrl {
+    background: rgba(34, 34, 52, 0.82); color: #f2ece0;
+    border: 1px solid rgba(255, 200, 88, 0.26); border-radius: 8px;
+    padding: 6px 5px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.14s ease;
+  }
+  button.ctrl:hover { background: rgba(58, 52, 74, 0.92); border-color: #ffd475; }
+  button.ctrl.active { background: rgba(255, 196, 82, 0.26); border-color: #ffd475; color: #fffaf0; }
+  .row { margin-bottom: 9px; }
+  .row label { display: flex; justify-content: space-between; font-size: 11px; color: #d6cbb8; margin-bottom: 3px; }
+  .row label span { color: #ffd475; font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: #ffc55c; cursor: pointer; height: 4px; }
+  .hint {
+    font-size: 10.5px; color: #aba08c; line-height: 1.38;
+    border-top: 1px solid rgba(255, 200, 88, 0.16); padding-top: 7px; margin-top: 4px;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div class="hud-top">
+  <div class="title-card">
+    <h1>Heliostat Solar Tower Field</h1>
+    <p>3D Optical Cosine, Shadowing &amp; Blocking Lab | Compare Cartesian, Radial-Staggered &amp; Golden Sunflower Fields</p>
+  </div>
+  <div class="stats-pill">
+    <span>Optical Eff: <b id="sEff">0.0%</b></span>
+    <span>Cosine: <b id="sCos">0.0%</b></span>
+    <span>No-Shadow: <b id="sSb">0.0%</b></span>
+    <span>Thermal: <b id="sMw">0.0 MW</b></span>
+  </div>
+</div>
+
+<div class="panel" id="panel">
+  <div class="panel-header" id="panelToggle">
+    <span>Desert Field Controls</span>
+    <button class="toggle-btn" id="toggleLabel">Hide</button>
+  </div>
+
+  <div class="btn-grid">
+    <button class="ctrl active" data-layout="sunflower">Sunflower</button>
+    <button class="ctrl" data-layout="radial">Radial Ring</button>
+    <button class="ctrl" data-layout="grid">Cartesian</button>
+  </div>
+
+  <div class="row">
+    <label>Solar Time of Day <span id="vHour">10:30</span></label>
+    <input type="range" id="rHour" min="6.5" max="17.5" step="0.1" value="10.5">
+  </div>
+  <div class="row">
+    <label>Season Declination <span id="vSeason">Equinox</span></label>
+    <input type="range" id="rSeason" min="-23.4" max="23.4" step="0.5" value="0">
+  </div>
+  <div class="row">
+    <label>Mirror Count (N) <span id="vCount">96</span></label>
+    <input type="range" id="rCount" min="36" max="160" step="4" value="96">
+  </div>
+  <div class="row">
+    <label>North Field Bias <span id="vBias">0.62</span></label>
+    <input type="range" id="rBias" min="0.00" max="1.00" step="0.02" value="0.62">
+  </div>
+
+  <div class="btn-grid two">
+    <button class="ctrl active" id="btnBeams">Receiver Beams</button>
+    <button class="ctrl" id="btnAutoSun">Animate Sun</button>
+  </div>
+
+  <div class="hint">
+    Compare a biomimetic <b>137.508 deg Fermat Sunflower</b> against a Cartesian grid! Bright gold mirrors deliver near-100% power; dim crimson mirrors are losing light to cosine angle or neighbor shadowing.
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+
+  let W = 1280, H = 720, dpr = 1;
+  let layout = 'sunflower';
+  let hour = 10.5;
+  let declDeg = 0;
+  let nMirrors = 96;
+  let northBias = 0.62;
+  let showBeams = true;
+  let autoSun = false;
+
+  const towerH = 82.0;
+  const mirrorSide = 13.5;
+  const rEff = mirrorSide / Math.sqrt(Math.PI);
+  const rAp = 2.6;
+  const latRad = (35 * Math.PI) / 180;
+
+  let mirrors = [];
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    canvas.width = Math.floor(W * dpr);
+    canvas.height = Math.floor(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function buildField() {
+    mirrors = [];
+    const rMin = 34;
+    if (layout === 'sunflower') {
+      const golden = Math.PI * (3 - Math.sqrt(5)); // 137.50776 deg
+      let k = 0;
+      while (mirrors.length < nMirrors && k < 2000) {
+        const ang = k * golden;
+        const r = rMin + 17.5 * Math.sqrt(k + 1.5);
+        // Shift field asymmetrically northward according to northBias
+        const x = Math.cos(ang) * r;
+        const y = Math.sin(ang) * r + northBias * 78;
+        if (Math.hypot(x, y) >= rMin) mirrors.push({ x, y });
+        k++;
+      }
+    } else if (layout === 'radial') {
+      let ring = 0;
+      while (mirrors.length < nMirrors && ring < 20) {
+        const r = rMin + 8 + ring * 23.5;
+        const count = Math.max(8, Math.floor((2 * Math.PI * r) / 22.0));
+        const shift = (ring % 2) * (Math.PI / count);
+        for (let j = 0; j < count && mirrors.length < nMirrors; j++) {
+          const ang = (j / count) * Math.PI * 2 + shift;
+          const x = Math.cos(ang) * r;
+          const y = Math.sin(ang) * r + northBias * 68;
+          if (Math.hypot(x, y) >= rMin) mirrors.push({ x, y });
+        }
+        ring++;
+      }
+    } else {
+      const step = 21.5;
+      const cands = [];
+      for (let gx = -12; gx <= 12; gx++) {
+        for (let gy = -12; gy <= 12; gy++) {
+          const x = gx * step, y = gy * step + northBias * 65;
+          const d = Math.hypot(x, y);
+          if (d >= rMin) cands.push({ x, y, d });
+        }
+      }
+      cands.sort((a, b) => a.d - b.d);
+      mirrors = cands.slice(0, nMirrors).map(p => ({ x: p.x, y: p.y }));
+    }
+  }
+
+  function getSunVector() {
+    const ha = ((hour - 12) * 15 * Math.PI) / 180;
+    const dec = (declDeg * Math.PI) / 180;
+    const sinEl = Math.sin(latRad) * Math.sin(dec) + Math.cos(latRad) * Math.cos(dec) * Math.cos(ha);
+    const el = Math.max(0.14, Math.asin(Math.max(-1, Math.min(1, sinEl))));
+    const cosEl = Math.cos(el);
+    // East (+x), North (+y), Up (+z)
+    const sx = -Math.cos(dec) * Math.sin(ha);
+    const sy = (Math.sin(dec) * Math.cos(latRad) - Math.cos(dec) * Math.sin(latRad) * Math.cos(ha));
+    const sz = Math.sin(el);
+    const l = Math.hypot(sx, sy, sz) || 1;
+    return { x: sx / l, y: sy / l, z: sz / l, el };
+  }
+
+  function circleOverlap(d, r) {
+    if (d >= 2 * r) return 0;
+    const q = Math.max(0, Math.min(1, d / (2 * r)));
+    return (2 / Math.PI) * (Math.acos(q) - q * Math.sqrt(Math.max(0, 1 - q * q)));
+  }
+
+  function evaluateField(sun) {
+    const N = mirrors.length;
+    let sumEff = 0, sumCos = 0, sumSb = 0;
+    const stats = new Array(N);
+
+    for (let i = 0; i < N; i++) {
+      const mi = mirrors[i];
+      const tx0 = -mi.x, ty0 = -mi.y, tz0 = towerH;
+      const d = Math.hypot(tx0, ty0, tz0);
+      const tx = tx0 / d, ty = ty0 / d, tz = tz0 / d;
+      const bx = tx + sun.x, by = ty + sun.y, bz = tz + sun.z;
+      const bl = Math.hypot(bx, by, bz) || 1;
+      const nx = bx / bl, ny = by / bl, nz = bz / bl;
+      const cosE = Math.max(0, nx * sun.x + ny * sun.y + nz * sun.z);
+      const atm = Math.exp(-0.00042 * d);
+      const sig = d * 0.0085;
+      const spill = 1 - Math.exp(-(rAp * rAp) / (2 * sig * sig));
+
+      let survS = 1, survB = 1;
+      for (let j = 0; j < N; j++) {
+        if (i === j) continue;
+        const rx = mirrors[j].x - mi.x, ry = mirrors[j].y - mi.y;
+        const r2 = rx * rx + ry * ry;
+        if (r2 > 140 * 140) continue;
+        const alongS = rx * sun.x + ry * sun.y;
+        if (alongS > 0.1) {
+          const p2 = Math.max(0, r2 - alongS * alongS);
+          if (p2 < 4 * rEff * rEff) survS *= (1 - circleOverlap(Math.sqrt(p2), rEff));
+        }
+        const alongT = rx * tx + ry * ty;
+        if (alongT > 0.1 && alongT < d) {
+          const p2 = Math.max(0, r2 - alongT * alongT);
+          if (p2 < 4 * rEff * rEff) survB *= (1 - circleOverlap(Math.sqrt(p2), rEff));
+        }
+      }
+      const sb = survS * survB;
+      const eff = cosE * atm * spill * sb;
+      sumEff += eff; sumCos += cosE; sumSb += sb;
+      stats[i] = { eff, cosE, sb, nx, ny };
+    }
+    return {
+      stats,
+      meanEff: sumEff / Math.max(1, N),
+      meanCos: sumCos / Math.max(1, N),
+      meanSb: sumSb / Math.max(1, N),
+      mw: sumEff * mirrorSide * mirrorSide * 0.90 * 0.92 / 1000.0
+    };
+  }
+
+  function draw() {
+    const sun = getSunVector();
+    const res = evaluateField(sun);
+
+    document.getElementById('sEff').textContent = (res.meanEff * 100).toFixed(1) + '%';
+    document.getElementById('sCos').textContent = (res.meanCos * 100).toFixed(1) + '%';
+    document.getElementById('sSb').textContent = (res.meanSb * 100).toFixed(1) + '%';
+    document.getElementById('sMw').textContent = res.mw.toFixed(1) + ' MW';
+
+    // Desert terrain radial background
+    const cx = W * 0.5, cy = H * 0.56;
+    const sc = Math.min(W, H) / 600;
+
+    const bg = ctx.createRadialGradient(cx, cy, 20, cx, cy, Math.max(W, H) * 0.7);
+    bg.addColorStop(0, '#1e1915');
+    bg.addColorStop(0.55, '#121015');
+    bg.addColorStop(1, '#07080e');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    // Compass rings around central tower
+    ctx.strokeStyle = 'rgba(255, 204, 102, 0.10)';
+    ctx.lineWidth = 1;
+    for (const rRing of [60, 120, 180, 240]) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, rRing * sc, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.fillStyle = 'rgba(255, 212, 120, 0.45)';
+    ctx.font = '700 11px system-ui';
+    ctx.fillText('N', cx - 4, cy - 246 * sc);
+
+    // Sun direction arrow on perimeter
+    const sunAng = Math.atan2(-sun.y, sun.x);
+    const sx = cx + Math.cos(sunAng) * 265 * sc;
+    const sy = cy + Math.sin(sunAng) * 265 * sc;
+    ctx.save();
+    ctx.shadowColor = '#ffd266'; ctx.shadowBlur = 24;
+    ctx.fillStyle = '#fff5cc';
+    ctx.beginPath(); ctx.arc(sx, sy, 10, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+
+    // Reflected solar beams converging onto the central receiver tower
+    if (showBeams) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < mirrors.length; i++) {
+        const m = mirrors[i], st = res.stats[i];
+        const mx = cx + m.x * sc, my = cy - m.y * sc;
+        const a = Math.max(0.03, st.eff * 0.24);
+        ctx.strokeStyle = `rgba(255, 214, 118, ${a.toFixed(3)})`;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(mx, my);
+        ctx.lineTo(cx, cy);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Draw individual sun-tracking heliostat mirrors colored by live optical efficiency
+    for (let i = 0; i < mirrors.length; i++) {
+      const m = mirrors[i], st = res.stats[i];
+      const mx = cx + m.x * sc, my = cy - m.y * sc;
+      const effNorm = Math.max(0, Math.min(1, (st.eff - 0.35) / 0.55));
+      // Crimson (shadowed/poor) -> Amber -> Radiant White-Gold (peak efficiency)
+      const hue = 8 + effNorm * 44;
+      const light = 36 + effNorm * 44;
+
+      // Cast subtle ground shadow away from sun
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+      ctx.beginPath();
+      ctx.arc(mx - sun.x * 7 * sc, my + sun.y * 7 * sc, 5.2 * sc, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.translate(mx, my);
+      ctx.rotate(Math.atan2(-st.ny, st.nx) + Math.PI * 0.5);
+      const mw = 11.5 * sc, mh = 7.2 * sc;
+      ctx.fillStyle = `hsl(${hue}, 94%, ${light}%)`;
+      ctx.strokeStyle = 'rgba(255, 250, 232, 0.72)';
+      ctx.lineWidth = 1;
+      ctx.fillRect(-mw * 0.5, -mh * 0.5, mw, mh);
+      ctx.strokeRect(-mw * 0.5, -mh * 0.5, mw, mh);
+      ctx.restore();
+    }
+
+    // Central incandescent molten-salt receiver tower
+    ctx.save();
+    const glowR = (26 + res.mw * 0.9) * sc;
+    const rg = ctx.createRadialGradient(cx, cy, 3, cx, cy, glowR);
+    rg.addColorStop(0, '#ffffff');
+    rg.addColorStop(0.28, '#ffe078');
+    rg.addColorStop(0.65, 'rgba(255, 146, 36, 0.38)');
+    rg.addColorStop(1, 'rgba(255, 120, 20, 0)');
+    ctx.fillStyle = rg;
+    ctx.beginPath(); ctx.arc(cx, cy, glowR, 0, Math.PI * 2); ctx.fill();
+
+    ctx.fillStyle = '#fffef4';
+    ctx.beginPath(); ctx.arc(cx, cy, 6.5 * sc, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  document.querySelectorAll('[data-layout]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      layout = btn.dataset.layout;
+      document.querySelectorAll('[data-layout]').forEach(b => b.classList.toggle('active', b === btn));
+      buildField();
+    });
+  });
+
+  const rHour = document.getElementById('rHour');
+  function fmtHour(h) {
+    const hh = Math.floor(h), mm = Math.round((h - hh) * 60);
+    return String(hh).padStart(2, '0') + ':' + String(mm).padStart(2, '0');
+  }
+  rHour.addEventListener('input', () => {
+    hour = parseFloat(rHour.value);
+    document.getElementById('vHour').textContent = fmtHour(hour);
+  });
+
+  document.getElementById('rSeason').addEventListener('input', e => {
+    declDeg = parseFloat(e.target.value);
+    const lbl = declDeg > 10 ? 'Summer' : (declDeg < -10 ? 'Winter' : 'Equinox');
+    document.getElementById('vSeason').textContent = lbl + ' (' + declDeg.toFixed(0) + ' deg)';
+  });
+  document.getElementById('rCount').addEventListener('input', e => {
+    nMirrors = parseInt(e.target.value, 10);
+    document.getElementById('vCount').textContent = e.target.value;
+    buildField();
+  });
+  document.getElementById('rBias').addEventListener('input', e => {
+    northBias = parseFloat(e.target.value);
+    document.getElementById('vBias').textContent = northBias.toFixed(2);
+    buildField();
+  });
+
+  const btnBeams = document.getElementById('btnBeams');
+  btnBeams.addEventListener('click', () => { showBeams = !showBeams; btnBeams.classList.toggle('active', showBeams); });
+  const btnAuto = document.getElementById('btnAutoSun');
+  btnAuto.addEventListener('click', () => { autoSun = !autoSun; btnAuto.classList.toggle('active', autoSun); });
+
+  const panel = document.getElementById('panel');
+  const toggleLabel = document.getElementById('toggleLabel');
+  document.getElementById('panelToggle').addEventListener('click', () => {
+    const c = panel.classList.toggle('collapsed');
+    toggleLabel.textContent = c ? 'Show' : 'Hide';
+  });
+
+  window.addEventListener('resize', resize);
+  resize();
+  buildField();
+
+  function loop() {
+    if (autoSun) {
+      hour += 0.025;
+      if (hour > 17.5) hour = 6.5;
+      rHour.value = hour.toFixed(1);
+      document.getElementById('vHour').textContent = fmtHour(hour);
+    }
+    draw();
+    requestAnimationFrame(loop);
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
