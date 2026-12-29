@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SAMURAI-S70-ARCHIPELAGO-ARENA | Play Reiner Knizia's Samurai (Season 70)</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100vw;height:100dvh;overflow:hidden;background:#08101e;color:#e2e8f0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;user-select:none}
+#app{display:grid;grid-template-columns:1fr 345px;width:100vw;height:100dvh}
+#stage{position:relative;width:100%;height:100%;overflow:hidden}
+canvas{width:100%;height:100%;display:block;cursor:pointer}
+.hud{position:absolute;top:12px;left:14px;background:rgba(8,16,30,0.88);border:1px solid rgba(250,204,78,0.38);border-radius:12px;padding:9px 14px;backdrop-filter:blur(8px);pointer-events:none}
+.hud h1{font-size:16px;color:#facc15;letter-spacing:.04em}
+.hud p{font-size:12px;color:#94a3b8;margin-top:2px}
+.toast{position:absolute;bottom:14px;left:14px;background:rgba(8,16,30,0.92);border:1px solid rgba(56,189,248,0.4);border-radius:10px;padding:8px 13px;font-size:12px;color:#bae6fd;max-width:520px}
+aside{background:#0b1426;border-left:1px solid #1e293b;padding:12px 14px;overflow-y:auto;display:flex;flex-direction:column;gap:10px}
+.sec{background:#101c34;border:1px solid #1e293b;border-radius:12px;padding:10px 12px}
+.sec h2{font-size:11px;text-transform:uppercase;letter-spacing:.09em;color:#7dd3fc;margin-bottom:7px;display:flex;justify-content:space-between}
+.hand{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
+.tile{background:#172542;border:2px solid #334155;border-radius:9px;padding:7px 4px;text-align:center;cursor:pointer;transition:.14s}
+.tile:hover{border-color:#7dd3fc;transform:translateY(-2px)}
+.tile.sel{border-color:#facc15;background:#263458;box-shadow:0 0 12px rgba(250,204,78,0.35)}
+.tile .ticon{font-size:15px;font-weight:800}
+.tile .tstr{font-size:13px;font-weight:800;color:#fff;margin-top:2px}
+.tile .ttag{font-size:9px;color:#94a3b8;text-transform:uppercase;margin-top:2px}
+.prow{display:flex;justify-content:space-between;align-items:center;padding:5px 8px;border-radius:8px;background:#091122;border:1px solid #1e293b;margin-bottom:5px;font-size:12px}
+.prow.active{border-color:#facc15;background:#16233d}
+.figs{display:flex;gap:8px;font-variant-numeric:tabular-nums;font-weight:700}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+button{background:#172542;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:7px 8px;font-size:12px;font-weight:600;cursor:pointer}
+button:hover,button.active{background:#243963;border-color:#facc15;color:#fff}
+.legend{font-size:11px;color:#94a3b8;line-height:1.45}
+@media(max-width:860px){#app{grid-template-columns:1fr;grid-template-rows:56dvh 44dvh}aside{border-left:none;border-top:1px solid #1e293b}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="cv" aria-label="Samurai Hexagonal Archipelago Game Board"></canvas>
+    <div class="hud">
+      <h1>SAMURAI - SEASON 70 ARENA</h1>
+      <p>Select a tile from your hand, then click a highlighted land or sea hex to surround cities!</p>
+    </div>
+    <div class="toast" id="toast">Your turn (Crimson Clan)! Pick a tile and place it adjacent to a city.</div>
+  </div>
+  <aside>
+    <div class="sec">
+      <h2>Your Hand <span id="deckLbl">Deck: 15</span></h2>
+      <div class="hand" id="handBox"></div>
+      <div class="btns" style="margin-top:8px">
+        <button id="bEndTurn">End Turn (Resolve)</button>
+        <button id="bNew3">New 3P Game</button>
+        <button id="bNew4" class="active">New 4P Game</button>
+        <button id="bHelp">Scoring Rule</button>
+      </div>
+    </div>
+    <div class="sec">
+      <h2>Clan Standings <span id="tiedLbl">Tied: 0/4</span></h2>
+      <div id="standings"></div>
+    </div>
+    <div class="sec">
+      <h2>Knizia Samurai Rules</h2>
+      <div class="legend" id="rulesTxt">
+        Surround all land hexes around a city to capture its <b style="color:#ef4444">Helmet</b>, <b style="color:#facc15">Rice</b>, and <b style="color:#38bdf8">Buddha</b> figures. Ties discard the figure!<br><br>
+        <b>Scoring:</b> Win the strict majority in a caste for a <b>Crown</b>. Most Crowns wins; ties break by <b>most NON-majority (secondary) figures</b>!
+      </div>
+    </div>
+  </aside>
+</div>
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const HEX_DIRS = [[1,0],[1,-1],[0,-1],[-1,0],[-1,1],[0,1]];
+const CLAN_COLS = ['#fb7185', '#38bdf8', '#facc15', '#4ade80'];
+const CLAN_NAMES = ['You (Crimson)', 'Azure AI', 'Gold AI', 'Jade AI'];
+const CASTE_COLS = ['#ef4444', '#facc15', '#38bdf8'];
+const CASTE_SYM = ['H', 'R', 'B'];
+const TEMPLATE = [
+  {k:'caste',c:0,s:2,f:false,t:'land',l:'Helm'},{k:'caste',c:0,s:3,f:false,t:'land',l:'Helm'},{k:'caste',c:0,s:4,f:false,t:'land',l:'Helm'},
+  {k:'caste',c:1,s:2,f:false,t:'land',l:'Rice'},{k:'caste',c:1,s:3,f:false,t:'land',l:'Rice'},{k:'caste',c:1,s:4,f:false,t:'land',l:'Rice'},
+  {k:'caste',c:2,s:2,f:false,t:'land',l:'Budd'},{k:'caste',c:2,s:3,f:false,t:'land',l:'Budd'},{k:'caste',c:2,s:4,f:false,t:'land',l:'Budd'},
+  {k:'wild',c:-1,s:1,f:false,t:'land',l:'Sam'},{k:'wild',c:-1,s:1,f:false,t:'land',l:'Sam'},{k:'wild',c:-1,s:2,f:false,t:'land',l:'Sam'},
+  {k:'wild',c:-1,s:2,f:false,t:'land',l:'Sam'},{k:'wild',c:-1,s:3,f:false,t:'land',l:'Sam'},
+  {k:'ronin',c:-1,s:1,f:true,t:'land',l:'Ronin*'},{k:'ronin',c:-1,s:1,f:true,t:'land',l:'Ronin*'},
+  {k:'ship',c:-1,s:1,f:true,t:'water',l:'Ship*'},{k:'ship',c:-1,s:1,f:true,t:'water',l:'Ship*'},{k:'ship',c:-1,s:2,f:true,t:'water',l:'Ship*'},
+  {k:'wild',c:-1,s:2,f:true,t:'land',l:'Kage*'}
+];
+
+let G = null, selTile = 0, hoverKey = null;
+
+function keyOf(q, r) { return q + ',' + r; }
+function shuffle(a) {
+  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; }
+  return a;
+}
+
+function buildMap(nP) {
+  const specs = (nP === 3) ? [
+    [4,3,'Edo',[0,1,2]],[2,2,'Kyoto',[0,2]],[6,2,'Sendai',[0,1]],[3,4,'Osaka',[1,2]],[7,4,'Mito',[0,1]],
+    [1,4,'Nagasaki',[1,2]],[5,1,'Niigata',[0]],[8,2,'Akita',[2]],[1,1,'Matsue',[0]],[0,3,'Hakata',[1]],
+    [2,5,'Kochi',[2]],[5,5,'Nagoya',[0]],[8,5,'Choshi',[2]],[4,1,'Kanazawa',[1]]
+  ] : [
+    [5,3,'Edo',[0,1,2]],[3,3,'Kyoto',[0,2]],[7,2,'Sendai',[0,1]],[4,5,'Osaka',[1,2]],[8,4,'Mito',[0,1]],
+    [1,4,'Nagasaki',[1,2]],[6,1,'Niigata',[0,2]],[9,1,'Sapporo',[0,1]],[2,1,'Matsue',[0,2]],[1,2,'Hakata',[1]],
+    [0,5,'Kagoshima',[2]],[2,5,'Kochi',[0]],[6,5,'Nagoya',[1]],[9,3,'Aomori',[2]],[10,2,'Hakodate',[0]],
+    [4,1,'Kanazawa',[1]],[7,5,'Kamakura',[2]],[3,6,'Wakayama',[1]],[8,6,'Choshi',[0]],[5,6,'Shizuoka',[2]]
+  ];
+  const qHi = nP === 3 ? 9 : 11, rHi = nP === 3 ? 6 : 7;
+  const cSet = new Set(specs.map(s => keyOf(s[0], s[1])));
+  const land = new Set(), water = new Set();
+  for (let q = 0; q <= qHi; q++) {
+    for (let r = 0; r <= rHi; r++) {
+      const k = keyOf(q, r); if (cSet.has(k)) continue;
+      let dm = 99;
+      for (const s of specs) {
+        const d = Math.max(Math.abs(q - s[0]), Math.abs(r - s[1]), Math.abs((q + r) - (s[0] + s[1])));
+        if (d < dm) dm = d;
+      }
+      if (dm === 1) {
+        const rim = (q === 0 || q === qHi || r === 0 || r === rHi);
+        if (rim && (q * 7 + r * 13) % 3 === 0) water.add(k); else land.add(k);
+      } else if (dm === 2 && (q + r) % 2 === 0) water.add(k);
+    }
+  }
+  const cities = specs.map((s, id) => {
+    const adjL = [], adjW = [];
+    for (const [dq, dr] of HEX_DIRS) {
+      const k = keyOf(s[0] + dq, s[1] + dr);
+      if (land.has(k)) adjL.push(k); else if (water.has(k)) adjW.push(k);
+    }
+    return { id, q: s[0], r: s[1], name: s[2], figs: s[3].slice(), closed: false, adjL, adjW };
+  });
+  const usefulW = new Set();
+  cities.forEach(c => c.adjW.forEach(k => usefulW.add(k)));
+  return { cities, land: [...land], water: [...usefulW] };
+}
+
+function newGame(nP) {
+  const mp = buildMap(nP);
+  const decks = [], hands = [], captured = [];
+  for (let p = 0; p < nP; p++) {
+    const d = shuffle(TEMPLATE.map(x => ({ ...x })));
+    hands.push(d.slice(0, 5)); decks.push(d.slice(5));
+    captured.push([0, 0, 0]);
+  }
+  G = {
+    nP, mp, decks, hands, captured, board: {}, tied: 0,
+    curP: 0, usedNormal: false, playsTurn: 0, over: false
+  };
+  selTile = 0;
+  document.getElementById('bNew3').classList.toggle('active', nP === 3);
+  document.getElementById('bNew4').classList.toggle('active', nP === 4);
+  setToast('New ' + nP + 'P Samurai match! Pick a tile from your hand, then click a hex.');
+  syncUI();
+}
+
+function setToast(msg) { document.getElementById('toast').textContent = msg; }
+
+function scoreStandings() {
+  const cap = G.captured, nP = G.nP;
+  const owner = [-1, -1, -1], cr = Array(nP).fill(0);
+  for (let c = 0; c < 3; c++) {
+    let mx = 0, cnt = 0, who = -1;
+    for (let p = 0; p < nP; p++) {
+      if (cap[p][c] > mx) { mx = cap[p][c]; cnt = 1; who = p; }
+      else if (cap[p][c] === mx && mx > 0) cnt++;
+    }
+    if (mx > 0 && cnt === 1) { owner[c] = who; cr[who]++; }
+  }
+  const rows = [];
+  for (let p = 0; p < nP; p++) {
+    const sec = [0, 1, 2].reduce((a, c) => a + (owner[c] === p ? 0 : cap[p][c]), 0);
+    const tot = cap[p][0] + cap[p][1] + cap[p][2];
+    rows.push({ p, cr: cr[p], sec, tot, owner });
+  }
+  return { rows, owner };
+}
+
+function resolveCities() {
+  let msgParts = [];
+  for (const c of G.mp.cities) {
+    if (c.closed) continue;
+    if (c.adjL.every(k => G.board[k])) {
+      c.closed = true;
+      const inf = Array.from({ length: G.nP }, () => [0, 0, 0]);
+      for (const k of c.adjL.concat(c.adjW)) {
+        const occ = G.board[k]; if (!occ) continue;
+        if (occ.c === -1) { inf[occ.p][0] += occ.s; inf[occ.p][1] += occ.s; inf[occ.p][2] += occ.s; }
+        else inf[occ.p][occ.c] += occ.s;
+      }
+      for (const fc of c.figs) {
+        let mx = 0, cnt = 0, who = -1;
+        for (let p = 0; p < G.nP; p++) {
+          if (inf[p][fc] > mx) { mx = inf[p][fc]; cnt = 1; who = p; }
+          else if (inf[p][fc] === mx && mx > 0) cnt++;
+        }
+        if (mx > 0 && cnt === 1) { G.captured[who][fc]++; msgParts.push(CLAN_NAMES[who].split(' ')[0] + ' +' + CASTE_SYM[fc]); }
+        else { G.tied++; msgParts.push('Tied ' + CASTE_SYM[fc]); }
+      }
+      c.figs = [];
+    }
+  }
+  if (msgParts.length) setToast('Cities resolved: ' + msgParts.slice(0, 6).join(', '));
+  // Check end conditions
+  const rem = [0, 0, 0];
+  G.mp.cities.forEach(c => { if (!c.closed) c.figs.forEach(f => rem[f]++); });
+  const anyLand = G.mp.land.some(k => !G.board[k]);
+  if (G.tied >= 4 || rem.some(v => v === 0) || !anyLand) {
+    G.over = true;
+    const { rows } = scoreStandings();
+    rows.sort((a, b) => (b.cr - a.cr) || (b.sec - a.sec) || (b.tot - a.tot));
+    setToast('GAME OVER! Winner: ' + CLAN_NAMES[rows[0].p] + ' (' + rows[0].cr + ' Crowns, ' + rows[0].sec + ' Secondary)!');
+  }
+}
+
+function finishTurn() {
+  if (!G || G.over) return;
+  resolveCities();
+  const p = G.curP;
+  while (G.hands[p].length < 5 && G.decks[p].length > 0) G.hands[p].push(G.decks[p].shift());
+  G.usedNormal = false; G.playsTurn = 0;
+  if (!G.over) {
+    G.curP = (G.curP + 1) % G.nP;
+    if (G.curP !== 0) setTimeout(aiTurn, 240);
+  }
+  selTile = 0;
+  syncUI();
+}
+
+function aiTurn() {
+  if (!G || G.over || G.curP === 0) return;
+  const p = G.curP;
+  const hand = G.hands[p];
+  // Score every (tile, hex) placement
+  let best = null, bestV = -1e9;
+  const hexCities = {};
+  G.mp.cities.forEach(c => { if (!c.closed) c.adjL.concat(c.adjW).forEach(k => { (hexCities[k] = hexCities[k] || []).push(c); }); });
+  hand.forEach((tile, tidx) => {
+    const pool = tile.t === 'water' ? G.mp.water : G.mp.land;
+    for (const k of pool) {
+      if (G.board[k]) continue;
+      let v = 0;
+      for (const c of (hexCities[k] || [])) {
+        const rem = c.adjL.filter(ak => !G.board[ak]).length;
+        const mult = rem === 1 ? 2.1 : (rem === 2 ? 1.2 : 0.75);
+        for (const fc of c.figs) if (tile.c === -1 || tile.c === fc) v += tile.s * mult;
+      }
+      v -= 0.14 * tile.s + (Math.random() * 0.15);
+      if (v > bestV) { bestV = v; best = { tidx, k }; }
+    }
+  });
+  if (best) {
+    const tile = hand.splice(best.tidx, 1)[0];
+    G.board[best.k] = { p, c: tile.c, s: tile.s, l: tile.l };
+  }
+  finishTurn();
+}
+
+function hexLayout() {
+  const w = cv.clientWidth, h = cv.clientHeight;
+  const cols = G.nP === 3 ? 11.5 : 13.8, rows = G.nP === 3 ? 7.8 : 9.0;
+  const rad = Math.min(w / (cols * Math.sqrt(3)), (h - 90) / (rows * 1.5)) * 0.94;
+  const ox = w * 0.5 - (G.nP === 3 ? 5.6 : 6.7) * rad * Math.sqrt(3);
+  const oy = h * 0.5 - (G.nP === 3 ? 3.0 : 3.5) * rad * 1.5 + 16;
+  const toXY = (q, r) => [ox + rad * Math.sqrt(3) * (q + r * 0.5), oy + rad * 1.5 * r];
+  return { rad, toXY };
+}
+
+function drawHex(cx, cy, r, fill, stroke, lw = 1.5) {
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = (60 * i - 30) * Math.PI / 180;
+    const x = cx + r * Math.cos(a), y = cy + r * Math.sin(a);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = lw; ctx.stroke(); }
+}
+
+function render() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#08101e'; ctx.fillRect(0, 0, w, h);
+  if (!G) return requestAnimationFrame(render);
+
+  const { rad, toXY } = hexLayout();
+  const curTile = (G.curP === 0 && !G.over && G.hands[0][selTile]) ? G.hands[0][selTile] : null;
+  const canPlaceType = curTile && (!G.usedNormal || curTile.f) ? curTile.t : null;
+
+  const drawSet = (arr, isWater) => {
+    for (const k of arr) {
+      const [q, r] = k.split(',').map(Number);
+      const [cx, cy] = toXY(q, r);
+      const occ = G.board[k];
+      const legal = !occ && ((isWater && canPlaceType === 'water') || (!isWater && canPlaceType === 'land'));
+      let fill = isWater ? '#0d2342' : '#1d3632';
+      let stroke = legal ? (hoverKey === k ? '#facc15' : 'rgba(125,211,252,0.55)') : 'rgba(148,163,184,0.22)';
+      if (occ) { fill = CLAN_COLS[occ.p]; stroke = '#ffffff'; }
+      drawHex(cx, cy, rad * 0.92, fill, stroke, hoverKey === k && legal ? 2.8 : 1.3);
+      if (occ) {
+        ctx.fillStyle = '#08101e'; ctx.font = '800 ' + Math.max(10, Math.round(rad * 0.42)) + 'px system-ui';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        const lbl = occ.c === -1 ? ('S' + occ.s) : (CASTE_SYM[occ.c] + occ.s);
+        ctx.fillText(lbl, cx, cy);
+      }
+    }
+  };
+  drawSet(G.mp.water, true);
+  drawSet(G.mp.land, false);
+
+  for (const c of G.mp.cities) {
+    const [cx, cy] = toXY(c.q, c.r);
+    const fill = c.closed ? '#182132' : (c.name === 'Edo' ? '#6d1e2b' : '#3d2c20');
+    const stroke = c.closed ? '#334155' : (c.name === 'Edo' ? '#facc15' : '#d6b479');
+    drawHex(cx, cy, rad * 0.94, fill, stroke, c.name === 'Edo' ? 2.6 : 1.8);
+    if (!c.closed) {
+      c.figs.forEach((fc, idx) => {
+        const ang = (idx * 2 * Math.PI / Math.max(1, c.figs.length)) - Math.PI / 2;
+        const offR = c.figs.length === 1 ? 0 : rad * 0.36;
+        const fx = cx + Math.cos(ang) * offR, fy = cy + Math.sin(ang) * offR;
+        ctx.fillStyle = CASTE_COLS[fc]; ctx.beginPath(); ctx.arc(fx, fy, Math.max(4.5, rad * 0.21), 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = '#08101e'; ctx.lineWidth = 1.4; ctx.stroke();
+      });
+    }
+  }
+  requestAnimationFrame(render);
+}
+
+function hitHex(e) {
+  if (!G) return null;
+  const rect = cv.getBoundingClientRect();
+  const mx = e.clientX - rect.left, my = e.clientY - rect.top;
+  const { rad, toXY } = hexLayout();
+  let best = null, bd = rad * 0.92;
+  for (const k of G.mp.land.concat(G.mp.water)) {
+    const [q, r] = k.split(',').map(Number);
+    const [cx, cy] = toXY(q, r);
+    const d = Math.hypot(mx - cx, my - cy);
+    if (d < bd) { bd = d; best = k; }
+  }
+  return best;
+}
+
+cv.onpointermove = e => { hoverKey = hitHex(e); };
+cv.onclick = e => {
+  if (!G || G.over || G.curP !== 0) return;
+  const k = hitHex(e); if (!k || G.board[k]) return;
+  const tile = G.hands[0][selTile]; if (!tile) return;
+  if (G.usedNormal && !tile.f) { setToast('Already played a normal tile! Play a Fast (*) tile or click End Turn.'); return; }
+  const isW = G.mp.water.includes(k);
+  if ((tile.t === 'water' && !isW) || (tile.t === 'land' && isW)) { setToast(tile.t === 'water' ? 'Ships must be placed on coastal water hexes!' : 'Land tiles must be placed on land hexes!'); return; }
+  G.hands[0].splice(selTile, 1);
+  G.board[k] = { p: 0, c: tile.c, s: tile.s, l: tile.l };
+  if (!tile.f) G.usedNormal = true;
+  G.playsTurn++;
+  const hasMoreFast = G.hands[0].some(t => t.f);
+  if (G.usedNormal && !hasMoreFast) finishTurn();
+  else { selTile = 0; setToast('Placed ' + tile.l + ' ' + tile.s + '! Chain a Fast (*) tile or click End Turn.'); syncUI(); }
+};
+
+function syncUI() {
+  const box = document.getElementById('handBox'); box.innerHTML = '';
+  document.getElementById('deckLbl').textContent = 'Deck: ' + G.decks[0].length;
+  document.getElementById('tiedLbl').textContent = 'Tied: ' + G.tied + '/4';
+  G.hands[0].forEach((t, idx) => {
+    const d = document.createElement('div');
+    d.className = 'tile' + (idx === selTile ? ' sel' : '');
+    const col = t.c >= 0 ? CASTE_COLS[t.c] : '#e2e8f0';
+    d.innerHTML = `<div class="ticon" style="color:${col}">${t.l}</div><div class="tstr">${t.s}</div><div class="ttag">${t.f ? 'FAST' : t.t}</div>`;
+    d.onclick = () => { selTile = idx; syncUI(); };
+    box.appendChild(d);
+  });
+  const st = document.getElementById('standings'); st.innerHTML = '';
+  const { rows } = scoreStandings();
+  rows.forEach(r => {
+    const div = document.createElement('div');
+    div.className = 'prow' + (r.p === G.curP && !G.over ? ' active' : '');
+    div.innerHTML = `<span style="color:${CLAN_COLS[r.p]};font-weight:700">${CLAN_NAMES[r.p]}</span>` +
+      `<span class="figs"><span style="color:#ef4444">H:${G.captured[r.p][0]}</span><span style="color:#facc15">R:${G.captured[r.p][1]}</span><span style="color:#38bdf8">B:${G.captured[r.p][2]}</span><span style="color:#4ade80">[${r.cr}C/${r.sec}S]</span></span>`;
+    st.appendChild(div);
+  });
+}
+
+document.getElementById('bEndTurn').onclick = () => { if (G && G.curP === 0 && G.playsTurn > 0) finishTurn(); };
+document.getElementById('bNew3').onclick = () => newGame(3);
+document.getElementById('bNew4').onclick = () => newGame(4);
+document.getElementById('bHelp').onclick = () => setToast('Win a strict caste majority for a Crown! Ties in Crowns break by MOST non-majority figures!');
+
+newGame(4);
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BERNOULLI-VENTURI-CAVITATION-LAB | Pipe Flow, Manometer Columns & Vapor Bubbles</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100vw;height:100dvh;overflow:hidden;background:#050a14;color:#e2e8f0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;user-select:none}
+#app{display:grid;grid-template-columns:1fr 330px;width:100vw;height:100dvh}
+#stage{position:relative;width:100%;height:100%;overflow:hidden}
+canvas{width:100%;height:100%;display:block}
+.hud{position:absolute;top:14px;left:14px;background:rgba(6,11,22,0.86);border:1px solid rgba(56,189,248,0.36);border-radius:12px;padding:10px 14px;backdrop-filter:blur(8px);pointer-events:none}
+.hud h1{font-size:16px;color:#38bdf8;letter-spacing:.04em}
+.hud p{font-size:12px;color:#94a3b8;margin-top:2px}
+aside{background:#091020;border-left:1px solid #1e293b;padding:14px 16px;overflow-y:auto;display:flex;flex-direction:column;gap:12px}
+.sec{background:#0e182e;border:1px solid #1e293b;border-radius:12px;padding:11px 12px}
+.sec h2{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:#7dd3fc;margin-bottom:8px}
+.row{display:flex;justify-content:space-between;align-items:center;font-size:12px;margin:5px 0 2px;color:#cbd5e1}
+.val{color:#facc15;font-variant-numeric:tabular-nums;font-weight:700}
+input[type=range]{width:100%;accent-color:#38bdf8;cursor:pointer}
+.btns{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:4px}
+button{background:#13213e;color:#e2e8f0;border:1px solid #334155;border-radius:8px;padding:7px 8px;font-size:12px;font-weight:600;cursor:pointer;transition:.15s}
+button:hover,button.active{background:#1d3563;border-color:#38bdf8;color:#fff}
+.kpi{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.kbox{background:#070c18;border:1px solid #1e293b;border-radius:8px;padding:7px 8px}
+.klbl{font-size:10px;color:#94a3b8;text-transform:uppercase;letter-spacing:.06em}
+.kval{font-size:14px;font-weight:800;color:#4ade80;font-variant-numeric:tabular-nums;margin-top:2px}
+@media(max-width:860px){#app{grid-template-columns:1fr;grid-template-rows:58dvh 42dvh}aside{border-left:none;border-top:1px solid #1e293b}}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="cv" aria-label="Venturi Tube Bernoulli Flow and Piezometer Pressure Columns"></canvas>
+    <div class="hud">
+      <h1>BERNOULLI-VENTURI-CAVITATION-LAB</h1>
+      <p>Narrow the throat or crank inlet speed to watch pressure columns plummet and cavitation vapor bubbles boil at the throat!</p>
+    </div>
+  </div>
+  <aside>
+    <div class="sec">
+      <h2>Flow Regimes</h2>
+      <div class="btns">
+        <button id="rVent" class="active">Classic Venturi</button>
+        <button id="rCav">Throat Cavitation!</button>
+        <button id="rVisc">Viscous Head Loss</button>
+        <button id="rGentle">Laminar Meter</button>
+      </div>
+    </div>
+    <div class="sec">
+      <h2>Pipe &amp; Fluid Controls</h2>
+      <div class="row"><span>Throat Radius (r2 / r1)</span><span class="val" id="vRat">0.46</span></div>
+      <input id="sRat" type="range" min="0.28" max="0.88" step="0.02" value="0.46">
+      <div class="row"><span>Inlet Velocity (v1)</span><span class="val" id="vVel">2.6 m/s</span></div>
+      <input id="sVel" type="range" min="0.5" max="6.0" step="0.1" value="2.6">
+      <div class="row"><span>Inlet Pressure (P1)</span><span class="val" id="vPin">140 kPa</span></div>
+      <input id="sPin" type="range" min="70" max="260" step="5" value="140">
+      <div class="row"><span>Viscous Friction Loss</span><span class="val" id="vVis">0.08</span></div>
+      <input id="sVis" type="range" min="0.0" max="0.45" step="0.01" value="0.08">
+    </div>
+    <div class="sec">
+      <h2>Live Bernoulli Telemetry</h2>
+      <div class="kpi">
+        <div class="kbox"><div class="klbl">Throat Speed v2</div><div class="kval" id="kV2">12.3 m/s</div></div>
+        <div class="kbox"><div class="klbl">Throat Press P2</div><div class="kval" id="kP2">67.8 kPa</div></div>
+        <div class="kbox"><div class="klbl">Pressure Drop dP</div><div class="kval" id="kDp">-72.2 kPa</div></div>
+        <div class="kbox"><div class="klbl">Cavitation State</div><div class="kval" id="kCav">CLEAR</div></div>
+      </div>
+    </div>
+    <div class="sec">
+      <h2>Visualization</h2>
+      <div class="btns">
+        <button id="bStream" class="active">Streamlines: ON</button>
+        <button id="bHeat" class="active">Pressure Tint: ON</button>
+      </div>
+    </div>
+  </aside>
+</div>
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const S = { throatRatio: 0.46, v1: 2.6, p1kPa: 140, visc: 0.08, showStream: true, showHeat: true };
+const RHO = 1000.0; // water kg/m^3
+const P_VAP = 12.0; // kPa cavitation onset threshold (elevated slightly for dramatic visible lab effect)
+
+const tracers = Array.from({ length: 170 }, (_, i) => ({
+  u: (i * 0.6180339) % 1,
+  lane: ((i * 7 + 3) % 11) / 10 * 1.76 - 0.88
+}));
+const bubbles = [];
+
+function radiusFrac(u) {
+  // Smooth Venturi throat centered at u = 0.50
+  const dip = Math.exp(-Math.pow((u - 0.50) / 0.16, 2));
+  return 1.0 - (1.0 - S.throatRatio) * dip;
+}
+
+function flowAt(u) {
+  const rf = radiusFrac(u);
+  // Continuity A1*v1 = A2*v2 => v(u) = v1 / rf^2 (axisymmetric circular pipe!)
+  const v = S.v1 / (rf * rf);
+  // Bernoulli + progressive Darcy-Weisbach head loss downstream
+  const qDyn1 = 0.5 * RHO * S.v1 * S.v1 / 1000.0;
+  const qDyn = 0.5 * RHO * v * v / 1000.0;
+  const loss = S.visc * qDyn1 * (u * 3.8 + (u > 0.5 ? (u - 0.5) * 4.5 / Math.max(0.25, S.throatRatio) : 0));
+  const P = Math.max(2.0, S.p1kPa + qDyn1 - qDyn - loss);
+  return { rf, v, P, cav: P <= P_VAP };
+}
+
+function pressureColor(P) {
+  const t = Math.max(0, Math.min(1, (P - 10) / 200));
+  const r = Math.round(56 + 195 * t);
+  const g = Math.round(189 - 45 * Math.abs(t - 0.5) * 2);
+  const b = Math.round(248 - 175 * t);
+  return `rgb(${r},${g},${b})`;
+}
+
+function render() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = '#050a14'; ctx.fillRect(0, 0, w, h);
+
+  const x0 = w * 0.06, x1 = w * 0.94, pipeY = h * 0.68, R0 = Math.min(h * 0.17, 105);
+  const pipeW = x1 - x0;
+  const nSeg = 90;
+
+  // Fill pipe interior with pressure-mapped fluid strips
+  for (let i = 0; i < nSeg; i++) {
+    const u0 = i / nSeg, u1 = (i + 1) / nSeg;
+    const f0 = flowAt(u0), f1 = flowAt(u1);
+    const px0 = x0 + u0 * pipeW, px1 = x0 + u1 * pipeW + 1;
+    ctx.fillStyle = S.showHeat ? pressureColor(f0.P) : '#1e3a5f';
+    ctx.globalAlpha = S.showHeat ? 0.34 : 0.45;
+    ctx.beginPath();
+    ctx.moveTo(px0, pipeY - f0.rf * R0);
+    ctx.lineTo(px1, pipeY - f1.rf * R0);
+    ctx.lineTo(px1, pipeY + f1.rf * R0);
+    ctx.lineTo(px0, pipeY + f0.rf * R0);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+
+  // Streamlines
+  if (S.showStream) {
+    ctx.strokeStyle = 'rgba(186,230,253,0.22)'; ctx.lineWidth = 1.2;
+    for (let lane = -0.75; lane <= 0.76; lane += 0.3) {
+      ctx.beginPath();
+      for (let i = 0; i <= nSeg; i++) {
+        const u = i / nSeg, rf = radiusFrac(u);
+        const px = x0 + u * pipeW, py = pipeY + lane * rf * R0;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+  }
+
+  // Moving fluid tracer particles accelerating through the throat!
+  for (const tr of tracers) {
+    const fl = flowAt(tr.u);
+    tr.u += fl.v * 0.00095;
+    if (tr.u >= 1.0) tr.u -= 1.0;
+    const px = x0 + tr.u * pipeW, py = pipeY + tr.lane * fl.rf * R0;
+    const spdNorm = Math.min(1, fl.v / 22.0);
+    ctx.fillStyle = `rgb(${Math.round(125 + 130 * spdNorm)},${Math.round(211 + 30 * (1 - spdNorm))},252)`;
+    const len = 4 + spdNorm * 14;
+    ctx.fillRect(px - len * 0.5, py - 1.6, len, 3.2);
+  }
+
+  // Cavitation vapor bubbles spawning in throat if P2 <= P_VAP and collapsing downstream!
+  const throat = flowAt(0.50);
+  if (throat.cav && bubbles.length < 75) {
+    for (let b = 0; b < 3; b++) {
+      bubbles.push({
+        u: 0.45 + Math.random() * 0.12,
+        lane: (Math.random() * 1.5 - 0.75),
+        r: 2.2 + Math.random() * 4.5,
+        life: 1.0
+      });
+    }
+  }
+  for (let i = bubbles.length - 1; i >= 0; i--) {
+    const b = bubbles[i], fl = flowAt(b.u);
+    b.u += fl.v * 0.00085;
+    if (!fl.cav) b.life -= 0.085; // implodes rapidly once pressure recovers!
+    if (b.u >= 0.98 || b.life <= 0) { bubbles.splice(i, 1); continue; }
+    const px = x0 + b.u * pipeW, py = pipeY + b.lane * fl.rf * R0;
+    ctx.strokeStyle = `rgba(255,255,255,${(0.85 * b.life).toFixed(2)})`;
+    ctx.fillStyle = `rgba(224,242,254,${(0.32 * b.life).toFixed(2)})`;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.arc(px, py, b.r * b.life, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+
+  // Draw crisp metallic Venturi pipe walls
+  ctx.strokeStyle = '#94a3b8'; ctx.lineWidth = 4;
+  [-1, 1].forEach(sign => {
+    ctx.beginPath();
+    for (let i = 0; i <= nSeg; i++) {
+      const u = i / nSeg, rf = radiusFrac(u);
+      const px = x0 + u * pipeW, py = pipeY + sign * rf * R0;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  });
+
+  // 5 Vertical Piezometer Manometer Columns showing live Bernoulli pressure head!
+  const stations = [0.14, 0.34, 0.50, 0.66, 0.86];
+  const colMaxH = Math.min(h * 0.36, 225);
+  const topLine = [];
+  stations.forEach((su, idx) => {
+    const fl = flowAt(su);
+    const sx = x0 + su * pipeW;
+    const baseY = pipeY - fl.rf * R0;
+    const colH = Math.max(4, Math.min(colMaxH, (fl.P / 240.0) * colMaxH));
+    // Glass tube outline
+    ctx.fillStyle = 'rgba(15,23,42,0.75)';
+    ctx.fillRect(sx - 12, baseY - colMaxH - 12, 24, colMaxH + 12);
+    ctx.strokeStyle = 'rgba(148,163,184,0.55)'; ctx.lineWidth = 1.8;
+    ctx.strokeRect(sx - 12, baseY - colMaxH - 12, 24, colMaxH + 12);
+    // Colored liquid head inside column
+    ctx.fillStyle = fl.cav ? '#fb7185' : pressureColor(fl.P);
+    ctx.fillRect(sx - 9, baseY - colH, 18, colH);
+    topLine.push([sx, baseY - colH]);
+    // Pressure label above glass tube
+    ctx.fillStyle = fl.cav ? '#fb7185' : '#e2e8f0';
+    ctx.font = '700 11px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText(fl.P.toFixed(0) + ' kPa', sx, baseY - colMaxH - 20);
+  });
+
+  // Hydraulic Grade Line (HGL) connecting column menisci
+  ctx.strokeStyle = '#facc15'; ctx.lineWidth = 2.2; ctx.setLineDash([6, 4]);
+  ctx.beginPath();
+  topLine.forEach((pt, i) => { if (i === 0) ctx.moveTo(pt[0], pt[1]); else ctx.lineTo(pt[0], pt[1]); });
+  ctx.stroke(); ctx.setLineDash([]);
+
+  // Telemetry update
+  const inlet = flowAt(0.05);
+  document.getElementById('kV2').textContent = throat.v.toFixed(1) + ' m/s';
+  document.getElementById('kP2').textContent = throat.P.toFixed(1) + ' kPa';
+  document.getElementById('kDp').textContent = (throat.P - inlet.P).toFixed(1) + ' kPa';
+  const cEl = document.getElementById('kCav');
+  cEl.textContent = throat.cav ? 'BOILING!' : 'CLEAR';
+  cEl.style.color = throat.cav ? '#fb7185' : '#4ade80';
+
+  requestAnimationFrame(render);
+}
+
+function sync() {
+  document.getElementById('sRat').value = S.throatRatio; document.getElementById('vRat').textContent = S.throatRatio.toFixed(2);
+  document.getElementById('sVel').value = S.v1; document.getElementById('vVel').textContent = S.v1.toFixed(1) + ' m/s';
+  document.getElementById('sPin').value = S.p1kPa; document.getElementById('vPin').textContent = S.p1kPa + ' kPa';
+  document.getElementById('sVis').value = S.visc; document.getElementById('vVis').textContent = S.visc.toFixed(2);
+}
+function pick(id, rat, v1, p1, vis) {
+  ['rVent','rCav','rVisc','rGentle'].forEach(k => document.getElementById(k).classList.toggle('active', k === id));
+  S.throatRatio = rat; S.v1 = v1; S.p1kPa = p1; S.visc = vis; sync();
+}
+document.getElementById('rVent').onclick = () => pick('rVent', 0.46, 2.6, 140, 0.08);
+document.getElementById('rCav').onclick = () => pick('rCav', 0.36, 2.4, 115, 0.06);
+document.getElementById('rVisc').onclick = () => pick('rVisc', 0.50, 3.0, 185, 0.34);
+document.getElementById('rGentle').onclick = () => pick('rGentle', 0.68, 1.5, 160, 0.02);
+
+document.getElementById('sRat').oninput = e => { S.throatRatio = +e.target.value; sync(); };
+document.getElementById('sVel').oninput = e => { S.v1 = +e.target.value; sync(); };
+document.getElementById('sPin').oninput = e => { S.p1kPa = +e.target.value; sync(); };
+document.getElementById('sVis').oninput = e => { S.visc = +e.target.value; sync(); };
+document.getElementById('bStream').onclick = e => { S.showStream = !S.showStream; e.target.textContent = 'Streamlines: ' + (S.showStream ? 'ON' : 'OFF'); e.target.classList.toggle('active', S.showStream); };
+document.getElementById('bHeat').onclick = e => { S.showHeat = !S.showHeat; e.target.textContent = 'Pressure Tint: ' + (S.showHeat ? 'ON' : 'OFF'); e.target.classList.toggle('active', S.showHeat); };
+
+sync();
+render();
+</script>
+</body>
+</html>
