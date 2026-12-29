@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Henon-Heiles Chaos &amp; Poincare Surface of Section - KAM Tori Observatory</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100vw; height: 100dvh; overflow: hidden; background: #050811; color: #eef2f8; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; user-select: none; }
+  #cv { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; cursor: crosshair; }
+  .hud { position: fixed; top: 14px; left: 16px; pointer-events: none; z-index: 10; }
+  .title { font-size: 16px; font-weight: 700; letter-spacing: 0.09em; color: #fde68a; text-transform: uppercase; text-shadow: 0 2px 12px rgba(0,0,0,0.9); }
+  .sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+  .tel { position: fixed; top: 14px; right: 16px; background: rgba(7,11,22,0.84); backdrop-filter: blur(10px); border: 1px solid rgba(253,230,138,0.26); border-radius: 10px; padding: 10px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.55; z-index: 10; min-width: 244px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .k { color: #8c9eb5; }
+  .v { color: #fde68a; font-weight: 700; }
+  .dock { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(7,11,22,0.88); backdrop-filter: blur(12px); border: 1px solid rgba(253,230,138,0.28); border-radius: 14px; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 11px; z-index: 10; max-width: 96vw; }
+  .grp { display: flex; align-items: center; gap: 6px; }
+  .lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; font-weight: 600; }
+  input[type=range] { accent-color: #fbbf24; width: 104px; cursor: pointer; }
+  .btn { background: rgba(255,255,255,0.06); border: 1px solid rgba(253,230,138,0.24); color: #e2e8f0; border-radius: 7px; padding: 5px 10px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+  .btn:hover { background: rgba(251,191,36,0.22); }
+  .btn.active { background: rgba(251,191,36,0.3); border-color: #fbbf24; color: #fef3c7; }
+  .hint { position: fixed; left: 16px; bottom: 82px; font-size: 10px; color: #8c9eb5; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="hud">
+  <div class="title">Henon-Heiles Galactic Potential &amp; Poincare Section</div>
+  <div class="sub">Symplectic Hamiltonian Dynamics V(x,y) = 1/2(x^2+y^2) + x^2 y - 1/3 y^3, KAM Tori &amp; Chaos Onset</div>
+</div>
+<div class="tel">
+  <div class="row"><span class="k">ENERGY E</span><span class="v" id="tE">0.1250 (1/8)</span></div>
+  <div class="row"><span class="k">ESCAPE LIMIT</span><span class="v">0.1667 (1/6)</span></div>
+  <div class="row"><span class="k">PHASE REGIME</span><span class="v" id="tReg">KAM Islands + Chaos</span></div>
+  <div class="row"><span class="k">CROSSINGS</span><span class="v" id="tPts">0</span></div>
+</div>
+<div class="hint">Click anywhere inside the RIGHT Poincare Section (y, vy) to inject a new star on that invariant torus or chaos sea!</div>
+<div class="dock">
+  <div class="grp">
+    <button class="btn" data-e="0.0833">E = 1/12 (Order)</button>
+    <button class="btn active" data-e="0.125">E = 1/8 (KAM Islands)</button>
+    <button class="btn" data-e="0.158">E = 0.158 (Chaos Sea!)</button>
+  </div>
+  <div class="grp">
+    <span class="lbl">Energy E</span>
+    <input id="sE" type="range" min="0.03" max="0.165" step="0.001" value="0.125">
+  </div>
+  <div class="grp">
+    <button class="btn" id="bAtlas">Populate Full Atlas</button>
+    <button class="btn" id="bClear">Reset</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(2, window.devicePixelRatio || 1);
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const PAL = ['#fde68a', '#38bdf8', '#34d399', '#f472b6', '#fb923c', '#c084fc', '#60a5fa', '#facc15', '#fb7185', '#2dd4bf'];
+  const state = {
+    E: 0.125,
+    orbits: [],
+    totalPts: 0
+  };
+
+  function pot(x, y) { return 0.5 * (x * x + y * y) + x * x * y - (y * y * y) / 3.0; }
+  function acc(x, y) { return [-(x + 2 * x * y), -(y + x * x - y * y)]; }
+
+  // Spawn an orbit at exact Poincare surface x = 0, y = y0, vy = vy0, solving vx = +sqrt(2(E - V(0,y)) - vy^2)
+  function spawnOrbit(y0, vy0, colIdx) {
+    const v0 = pot(0, y0);
+    const rem = 2 * (state.E - v0) - vy0 * vy0;
+    if (rem <= 1e-5) return false;
+    const vx0 = Math.sqrt(rem);
+    state.orbits.push({
+      x: 0, y: y0, vx: vx0, vy: vy0,
+      col: PAL[colIdx % PAL.length],
+      trail: [[0, y0]],
+      poincare: [[y0, vy0]]
+    });
+    state.totalPts++;
+    return true;
+  }
+
+  function populateAtlas() {
+    state.orbits = [];
+    state.totalPts = 0;
+    // Sample 14 iconic initial conditions across the allowed (y, vy) Poincaré disk
+    let ci = 0;
+    for (let i = -5; i <= 5; i++) {
+      const y0 = i * 0.095;
+      if (spawnOrbit(y0, 0.0, ci)) ci++;
+    }
+    for (const [y0, vy0] of [[0.0, 0.22], [0.0, -0.22], [0.18, 0.18], [-0.18, 0.18]]) {
+      if (spawnOrbit(y0, vy0, ci)) ci++;
+    }
+    syncTel();
+  }
+
+  function syncTel() {
+    document.getElementById('tE').textContent = state.E.toFixed(4);
+    const rEl = document.getElementById('tReg');
+    rEl.textContent = state.E < 0.095 ? 'Integrable KAM Tori' : (state.E < 0.140 ? 'KAM Islands + Chaos' : 'Widespread Chaos Sea!');
+    rEl.style.color = state.E < 0.095 ? '#34d399' : (state.E < 0.140 ? '#fde68a' : '#fb7185');
+    document.getElementById('tPts').textContent = state.totalPts.toLocaleString();
+  }
+
+  // Controls
+  const sE = document.getElementById('sE');
+  sE.addEventListener('input', () => { state.E = parseFloat(sE.value); populateAtlas(); });
+  document.querySelectorAll('[data-e]').forEach(b => b.addEventListener('click', () => {
+    state.E = parseFloat(b.dataset.e); sE.value = state.E.toFixed(3);
+    document.querySelectorAll('[data-e]').forEach(x => x.classList.toggle('active', x === b));
+    populateAtlas();
+  }));
+  document.getElementById('bAtlas').addEventListener('click', populateAtlas);
+  document.getElementById('bClear').addEventListener('click', () => { state.orbits = []; state.totalPts = 0; syncTel(); });
+
+  function layout() {
+    const pad = 28;
+    const mid = W * 0.48;
+    const leftCx = mid * 0.5, leftCy = H * 0.50, leftSc = Math.min(mid * 0.38, H * 0.34);
+    const rightCx = mid + (W - mid) * 0.5, rightCy = H * 0.50, rightSc = Math.min((W - mid) * 0.62, H * 0.52);
+    return { mid, leftCx, leftCy, leftSc, rightCx, rightCy, rightSc };
+  }
+
+  cv.addEventListener('pointerdown', e => {
+    const L = layout();
+    if (e.clientX > L.mid) {
+      const y0 = (e.clientX - L.rightCx) / L.rightSc;
+      const vy0 = (L.rightCy - e.clientY) / L.rightSc;
+      if (spawnOrbit(y0, vy0, state.orbits.length)) {
+        if (state.orbits.length > 22) state.orbits.shift();
+        syncTel();
+      }
+    }
+  });
+
+  populateAtlas();
+
+  // Symplectic Velocity-Verlet integrator preserving exact Hamiltonian Energy E!
+  function stepOrbits() {
+    const dt = 0.032;
+    for (const o of state.orbits) {
+      for (let s = 0; s < 14; s++) {
+        const px = o.x, py = o.y, pvx = o.vx, pvy = o.vy;
+        const [ax0, ay0] = acc(o.x, o.y);
+        o.vx += 0.5 * dt * ax0; o.vy += 0.5 * dt * ay0;
+        o.x += dt * o.vx; o.y += dt * o.vy;
+        const [ax1, ay1] = acc(o.x, o.y);
+        o.vx += 0.5 * dt * ax1; o.vy += 0.5 * dt * ay1;
+
+        // Detect exact upward crossing of Poincare plane x = 0, vx > 0 via linear interpolation!
+        if (px < 0 && o.x >= 0 && o.vx > 0 && o.poincare.length < 900) {
+          const f = -px / (o.x - px + 1e-12);
+          const cy = py + f * (o.y - py);
+          const cvy = pvy + f * (o.vy - pvy);
+          o.poincare.push([cy, cvy]);
+          state.totalPts++;
+        }
+      }
+      // Keep spatial trail for the last 2 orbits so left panel stays luminous & readable!
+      o.trail.push([o.x, o.y]);
+      if (o.trail.length > 180) o.trail.shift();
+    }
+  }
+
+  function frame() {
+    stepOrbits();
+    document.getElementById('tPts').textContent = state.totalPts.toLocaleString();
+
+    ctx.fillStyle = '#050811';
+    ctx.fillRect(0, 0, W, H);
+
+    const L = layout();
+    // Divider line
+    ctx.strokeStyle = 'rgba(255,255,255,0.12)'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(L.mid, 64); ctx.lineTo(L.mid, H - 86); ctx.stroke();
+
+    // LEFT PANEL: Real-Space Galactic Potential Equipotential Triangle V(x,y) = E + Live Star Orbits!
+    ctx.fillStyle = '#94a3b8'; ctx.font = '700 11px ui-monospace, monospace'; ctx.textAlign = 'center';
+    ctx.fillText('REAL SPACE (x, y) - EQUIPOTENTIAL WELL V(x,y) = E', L.leftCx, 78);
+
+    // Draw nested triangular equipotential contours
+    for (const eLvl of [0.04, 0.0833, 0.125, state.E, 0.1667]) {
+      const isCur = Math.abs(eLvl - state.E) < 1e-4;
+      ctx.strokeStyle = isCur ? 'rgba(253,224,71,0.75)' : 'rgba(56,189,248,0.22)';
+      ctx.lineWidth = isCur ? 2.0 : 1.0;
+      ctx.beginPath();
+      let started = false;
+      for (let a = 0; a <= 120; a++) {
+        const ang = (a / 120) * Math.PI * 2;
+        const ca = Math.cos(ang), sa = Math.sin(ang);
+        // Binary search radius where pot(r cos, r sin) = eLvl
+        let lo = 0, hi = 1.02;
+        for (let k = 0; k < 18; k++) {
+          const m = 0.5 * (lo + hi);
+          if (pot(m * ca, m * sa) < eLvl) lo = m; else hi = m;
+        }
+        const r = 0.5 * (lo + hi);
+        const px = L.leftCx + r * ca * L.leftSc, py = L.leftCy - r * sa * L.leftSc;
+        if (!started) { ctx.moveTo(px, py); started = true; } else ctx.lineTo(px, py);
+      }
+      ctx.closePath(); ctx.stroke();
+    }
+
+    // Poincare cut line x = 0 on real-space plot
+    ctx.save(); ctx.setLineDash([4, 5]); ctx.strokeStyle = 'rgba(244,114,182,0.55)'; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.moveTo(L.leftCx, L.leftCy - L.leftSc * 1.15); ctx.lineTo(L.leftCx, L.leftCy + L.leftSc * 1.15); ctx.stroke();
+    ctx.restore();
+
+    // Render top 3 active real-space orbits
+    const shown = state.orbits.slice(-3);
+    for (const o of shown) {
+      ctx.beginPath();
+      for (let i = 0; i < o.trail.length; i++) {
+        const px = L.leftCx + o.trail[i][0] * L.leftSc;
+        const py = L.leftCy - o.trail[i][1] * L.leftSc;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.strokeStyle = o.col; ctx.lineWidth = 1.7; ctx.stroke();
+      const sx = L.leftCx + o.x * L.leftSc, sy = L.leftCy - o.y * L.leftSc;
+      ctx.beginPath(); ctx.arc(sx, sy, 4, 0, Math.PI * 2); ctx.fillStyle = '#ffffff'; ctx.fill();
+    }
+
+    // RIGHT PANEL: Live Poincare Surface of Section (y, vy) at x = 0, vx > 0!
+    ctx.fillStyle = '#fde68a'; ctx.font = '700 11px ui-monospace, monospace'; ctx.textAlign = 'center';
+    ctx.fillText('POINCARE SURFACE OF SECTION (y, vy) AT x = 0, vx > 0', L.rightCx, 78);
+
+    // Zero-velocity boundary curve vy = +/- sqrt(2(E - V(0,y)))
+    ctx.beginPath();
+    const bPts = [];
+    for (let i = -120; i <= 120; i++) {
+      const y = (i / 120) * 1.0;
+      const v2 = 2 * (state.E - pot(0, y));
+      if (v2 >= 0) bPts.push([y, Math.sqrt(v2)]);
+    }
+    if (bPts.length > 2) {
+      bPts.forEach(([y, vy], idx) => {
+        const px = L.rightCx + y * L.rightSc, py = L.rightCy - vy * L.rightSc;
+        if (idx === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      for (let i = bPts.length - 1; i >= 0; i--) {
+        const [y, vy] = bPts[i];
+        ctx.lineTo(L.rightCx + y * L.rightSc, L.rightCy + vy * L.rightSc);
+      }
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(15,23,42,0.55)'; ctx.fill();
+      ctx.strokeStyle = 'rgba(253,230,138,0.45)'; ctx.lineWidth = 1.6; ctx.stroke();
+    }
+
+    // Plot all accumulated Poincare crossing points (KAM Tori rings & Chaos sea!)
+    for (const o of state.orbits) {
+      ctx.fillStyle = o.col;
+      for (const [cy, cvy] of o.poincare) {
+        const px = L.rightCx + cy * L.rightSc;
+        const py = L.rightCy - cvy * L.rightSc;
+        ctx.fillRect(px - 1.2, py - 1.2, 2.5, 2.5);
+      }
+    }
+    ctx.textAlign = 'left';
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

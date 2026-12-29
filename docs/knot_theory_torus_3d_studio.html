@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3D Knot Theory Studio - Torus Knots (p, q), Figure-Eight &amp; Borromean Rings</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100vw; height: 100dvh; overflow: hidden; background: #060813; color: #eef2f8; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; user-select: none; }
+  #cv { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; cursor: grab; }
+  #cv:active { cursor: grabbing; }
+  .hud { position: fixed; top: 14px; left: 16px; pointer-events: none; z-index: 10; }
+  .title { font-size: 16px; font-weight: 700; letter-spacing: 0.09em; color: #f472b6; text-transform: uppercase; text-shadow: 0 2px 12px rgba(0,0,0,0.9); }
+  .sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+  .tel { position: fixed; top: 14px; right: 16px; background: rgba(7,10,22,0.84); backdrop-filter: blur(10px); border: 1px solid rgba(244,114,182,0.28); border-radius: 10px; padding: 10px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.55; z-index: 10; min-width: 252px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .k { color: #8c9eb5; }
+  .v { color: #fde68a; font-weight: 700; }
+  .dock { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(7,10,22,0.88); backdrop-filter: blur(12px); border: 1px solid rgba(244,114,182,0.3); border-radius: 14px; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; z-index: 10; max-width: 96vw; }
+  .grp { display: flex; align-items: center; gap: 6px; }
+  .lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; font-weight: 600; }
+  input[type=range] { accent-color: #f472b6; width: 76px; cursor: pointer; }
+  .btn { background: rgba(255,255,255,0.06); border: 1px solid rgba(244,114,182,0.26); color: #e2e8f0; border-radius: 7px; padding: 5px 10px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+  .btn:hover { background: rgba(244,114,182,0.22); }
+  .btn.active { background: rgba(244,114,182,0.3); border-color: #f472b6; color: #fdf2f8; }
+  .hint { position: fixed; left: 16px; bottom: 82px; font-size: 10px; color: #8c9eb5; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="hud">
+  <div class="title">3D Mathematical Knot &amp; Link Topology Lab</div>
+  <div class="sub">Torus Knots T(p, q), Amphichiral Figure-Eight (4_1), Borromean Brunnian Rings &amp; Topological Invariants</div>
+</div>
+<div class="tel">
+  <div class="row"><span class="k">KNOT / LINK</span><span class="v" id="tName">Trefoil T(2, 3)</span></div>
+  <div class="row"><span class="k">COMPONENTS</span><span class="v" id="tComp">1 (Prime Knot)</span></div>
+  <div class="row"><span class="k">CROSSINGS c(K)</span><span class="v" id="tCross">3</span></div>
+  <div class="row"><span class="k">SEIFERT GENUS g</span><span class="v" id="tGen">1</span></div>
+  <div class="row"><span class="k">ALEXANDER Delta(t)</span><span class="v" id="tAlex">t - 1 + t^-1</span></div>
+</div>
+<div class="hint">Drag to orbit 3D | Scroll to zoom | Try Borromean Rings (remove any 1 ring &amp; the other 2 unlink!)</div>
+<div class="dock">
+  <div class="grp">
+    <button class="btn active" data-knot="torus">Torus T(p,q)</button>
+    <button class="btn" data-knot="fig8">Figure-8 (4_1)</button>
+    <button class="btn" data-knot="borromean">Borromean Rings</button>
+    <button class="btn" data-knot="lissajous">Lissajous Knot</button>
+  </div>
+  <div class="grp">
+    <span class="lbl">p</span>
+    <input id="sP" type="range" min="2" max="7" step="1" value="3">
+  </div>
+  <div class="grp">
+    <span class="lbl">q</span>
+    <input id="sQ" type="range" min="2" max="9" step="1" value="5">
+  </div>
+  <div class="grp">
+    <button class="btn active" id="bSpin">Auto-Orbit</button>
+    <button class="btn" id="bUnlink">Hide Ring #1</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(2, window.devicePixelRatio || 1);
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  function gcd(a, b) { return b === 0 ? a : gcd(b, a % b); }
+
+  const state = {
+    knot: 'torus',
+    p: 3, q: 5,
+    autoSpin: true,
+    hideRing1: false,
+    yaw: 0.45, pitch: 0.48, zoom: 1.0,
+    drag: false, lx: 0, ly: 0,
+    tPhase: 0
+  };
+
+  function updateInvariants() {
+    const bUn = document.getElementById('bUnlink');
+    bUn.style.display = state.knot === 'borromean' ? 'inline-block' : 'none';
+    if (state.knot === 'torus') {
+      const p = state.p, q = state.q, d = gcd(p, q);
+      const lo = Math.min(p, q), hi = Math.max(p, q);
+      const name = (lo === 2 && hi === 3) ? 'Trefoil T(2, 3)' :
+                   (lo === 2 && hi === 5) ? 'Cinquefoil T(2, 5)' :
+                   (lo === 3 && hi === 5) ? "Solomon's Seal T(3,5)" : `Torus T(${p}, ${q})`;
+      document.getElementById('tName').textContent = name;
+      document.getElementById('tComp').textContent = d === 1 ? '1 (Prime Knot)' : `${d}-Component Link!`;
+      document.getElementById('tCross').textContent = String(Math.min(p * (q - 1), q * (p - 1)));
+      document.getElementById('tGen').textContent = d === 1 ? String(((p - 1) * (q - 1)) / 2) : 'Link';
+      document.getElementById('tAlex').textContent = d === 1
+        ? `(t^${p*q}-1)(t-1)/((t^${p}-1)(t^${q}-1))`
+        : 'Multivariable';
+    } else if (state.knot === 'fig8') {
+      document.getElementById('tName').textContent = 'Figure-Eight (4_1)';
+      document.getElementById('tComp').textContent = '1 (Amphichiral)';
+      document.getElementById('tCross').textContent = '4 (Hyperbolic)';
+      document.getElementById('tGen').textContent = '1';
+      document.getElementById('tAlex').textContent = '-t + 3 - t^-1';
+    } else if (state.knot === 'borromean') {
+      document.getElementById('tName').textContent = state.hideRing1 ? '2 Unlinked Rings!' : 'Borromean Rings (6_2^3)';
+      document.getElementById('tComp').textContent = state.hideRing1 ? '2 (Pairwise lk=0!)' : '3 (Brunnian Link)';
+      document.getElementById('tCross').textContent = state.hideRing1 ? '0 (Unlinked!)' : '6';
+      document.getElementById('tGen').textContent = 'Milnor mu_123 = 1';
+      document.getElementById('tAlex').textContent = 'Pairwise lk = 0';
+    } else {
+      document.getElementById('tName').textContent = 'Lissajous (3, 4, 5)';
+      document.getElementById('tComp').textContent = '1 (Ribbon Knot)';
+      document.getElementById('tCross').textContent = '8';
+      document.getElementById('tGen').textContent = '3';
+      document.getElementById('tAlex').textContent = 'Square (Arf = 0)';
+    }
+  }
+
+  // Generate 3D curves (array of components, each a closed loop of [x, y, z, hue])
+  function sampleCurves() {
+    const comps = [];
+    if (state.knot === 'torus') {
+      const p = state.p, q = state.q, d = gcd(p, q);
+      const p0 = p / d, q0 = q / d;
+      const steps = 260;
+      for (let c = 0; c < d; c++) {
+        const pts = [];
+        const shift = (c / d) * Math.PI * 2;
+        for (let i = 0; i <= steps; i++) {
+          const t = (i / steps) * Math.PI * 2;
+          const r = 1.25 + 0.56 * Math.cos(q0 * t + shift);
+          const x = r * Math.cos(p0 * t);
+          const y = r * Math.sin(p0 * t);
+          const z = 0.56 * Math.sin(q0 * t + shift);
+          const hue = d === 1 ? ((i / steps) * 360 + state.tPhase * 40) % 360 : (c * 125 + 35) % 360;
+          pts.push([x, y, z, hue]);
+        }
+        comps.push(pts);
+      }
+    } else if (state.knot === 'fig8') {
+      const pts = [], steps = 260;
+      for (let i = 0; i <= steps; i++) {
+        const t = (i / steps) * Math.PI * 2;
+        const r = 0.85 * (2.0 + Math.cos(2 * t));
+        const x = r * Math.cos(3 * t) * 0.65;
+        const y = r * Math.sin(3 * t) * 0.65;
+        const z = Math.sin(4 * t) * 0.88;
+        pts.push([x, y, z, ((i / steps) * 360 + 200) % 360]);
+      }
+      comps.push(pts);
+    } else if (state.knot === 'borromean') {
+      // Three mutually orthogonal golden-ratio ellipses forming the iconic Brunnian Borromean Link!
+      const a = 1.48, b = 0.82, steps = 140;
+      const defs = [
+        { hue: 42,  fn: t => [a * Math.cos(t), b * Math.sin(t), 0] },
+        { hue: 196, fn: t => [0, a * Math.cos(t), b * Math.sin(t)] },
+        { hue: 332, fn: t => [b * Math.sin(t), 0, a * Math.cos(t)] }
+      ];
+      defs.forEach((def, idx) => {
+        if (idx === 0 && state.hideRing1) return;
+        const pts = [];
+        for (let i = 0; i <= steps; i++) {
+          const p3 = def.fn((i / steps) * Math.PI * 2);
+          pts.push([p3[0], p3[1], p3[2], def.hue]);
+        }
+        comps.push(pts);
+      });
+    } else {
+      const pts = [], steps = 280;
+      for (let i = 0; i <= steps; i++) {
+        const t = (i / steps) * Math.PI * 2;
+        const x = 1.42 * Math.cos(3 * t + 0.12);
+        const y = 1.42 * Math.cos(4 * t + 0.45);
+        const z = 1.15 * Math.cos(5 * t + 0.9);
+        pts.push([x, y, z, ((i / steps) * 360 + 110) % 360]);
+      }
+      comps.push(pts);
+    }
+    return comps;
+  }
+
+  // Controls
+  document.querySelectorAll('[data-knot]').forEach(b => b.addEventListener('click', () => {
+    state.knot = b.dataset.knot;
+    state.hideRing1 = false;
+    document.getElementById('bUnlink').classList.remove('active');
+    document.querySelectorAll('[data-knot]').forEach(x => x.classList.toggle('active', x === b));
+    updateInvariants();
+  }));
+  document.getElementById('sP').addEventListener('input', e => { state.p = parseInt(e.target.value, 10); state.knot = 'torus'; updateInvariants(); });
+  document.getElementById('sQ').addEventListener('input', e => { state.q = parseInt(e.target.value, 10); state.knot = 'torus'; updateInvariants(); });
+  document.getElementById('bSpin').addEventListener('click', function() { state.autoSpin = !state.autoSpin; this.classList.toggle('active', state.autoSpin); });
+  document.getElementById('bUnlink').addEventListener('click', function() { state.hideRing1 = !state.hideRing1; this.classList.toggle('active', state.hideRing1); updateInvariants(); });
+
+  cv.addEventListener('pointerdown', e => { state.drag = true; state.lx = e.clientX; state.ly = e.clientY; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointermove', e => {
+    if (!state.drag) return;
+    state.yaw += (e.clientX - state.lx) * 0.008;
+    state.pitch = Math.max(-1.42, Math.min(1.42, state.pitch + (e.clientY - state.ly) * 0.008));
+    state.lx = e.clientX; state.ly = e.clientY;
+  });
+  cv.addEventListener('pointerup', () => { state.drag = false; });
+  cv.addEventListener('wheel', e => {
+    e.preventDefault();
+    state.zoom = Math.max(0.55, Math.min(2.1, state.zoom * (e.deltaY > 0 ? 0.93 : 1.07)));
+  }, { passive: false });
+
+  updateInvariants();
+
+  function frame() {
+    state.tPhase += 0.01;
+    if (state.autoSpin && !state.drag) state.yaw += 0.0055;
+
+    const bg = ctx.createRadialGradient(W * 0.5, H * 0.48, 30, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
+    bg.addColorStop(0, '#16142c');
+    bg.addColorStop(0.58, '#090a18');
+    bg.addColorStop(1, '#03040a');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    const cy = Math.cos(state.yaw), sy = Math.sin(state.yaw);
+    const cp = Math.cos(state.pitch), sp = Math.sin(state.pitch);
+    const fov = Math.min(W, H) * 0.72 * state.zoom;
+    const camZ = 5.4;
+
+    function proj(p) {
+      const x1 = p[0] * cy - p[1] * sy;
+      const y1 = p[0] * sy + p[1] * cy;
+      const z1 = p[2];
+      const y2 = y1 * cp - z1 * sp;
+      const z2 = y1 * sp + z1 * cp;
+      const d = camZ - y2;
+      const sc = fov / Math.max(1.0, d);
+      return [W * 0.5 + x1 * sc, H * 0.49 - z2 * sc, d, p[3]];
+    }
+
+    const comps = sampleCurves();
+    const segs = [];
+    for (const loop of comps) {
+      const pr = loop.map(proj);
+      for (let i = 0; i < pr.length - 1; i++) {
+        segs.push({ a: pr[i], b: pr[i + 1], d: 0.5 * (pr[i][2] + pr[i + 1][2]), hue: pr[i][3] });
+      }
+    }
+    segs.sort((u, v) => v.d - u.d);
+
+    ctx.lineCap = 'round';
+    for (const s of segs) {
+      const fade = Math.max(0.32, Math.min(1.0, (8.2 - s.d) / 5.2));
+      const w = 13.5 * (5.2 / Math.max(2.0, s.d)) * state.zoom;
+      // Dark crossing-separation rim
+      ctx.strokeStyle = 'rgba(5,6,14,0.92)';
+      ctx.lineWidth = w + 5.2;
+      ctx.beginPath(); ctx.moveTo(s.a[0], s.a[1]); ctx.lineTo(s.b[0], s.b[1]); ctx.stroke();
+      // Main glossy shaded knot tube
+      ctx.strokeStyle = `hsl(${s.hue}, 88%, ${Math.round(36 + 32 * fade)}%)`;
+      ctx.lineWidth = w;
+      ctx.beginPath(); ctx.moveTo(s.a[0], s.a[1]); ctx.lineTo(s.b[0], s.b[1]); ctx.stroke();
+      // Specular glass highlight spine!
+      ctx.strokeStyle = `hsla(${s.hue}, 95%, 86%, ${(0.42 * fade).toFixed(2)})`;
+      ctx.lineWidth = w * 0.28;
+      ctx.beginPath(); ctx.moveTo(s.a[0], s.a[1]); ctx.lineTo(s.b[0], s.b[1]); ctx.stroke();
+    }
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

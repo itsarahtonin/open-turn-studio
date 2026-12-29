@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Magic-Angle Twisted Bilayer Graphene - Moire Superlattice &amp; Flat-Band Lab</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100vw; height: 100dvh; overflow: hidden; background: #050811; color: #eef2f8; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; user-select: none; }
+  #cv { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; cursor: ew-resize; }
+  .hud { position: fixed; top: 14px; left: 16px; pointer-events: none; z-index: 10; }
+  .title { font-size: 16px; font-weight: 700; letter-spacing: 0.09em; color: #38bdf8; text-transform: uppercase; text-shadow: 0 2px 12px rgba(0,0,0,0.9); }
+  .sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+  .tel { position: fixed; top: 14px; right: 16px; background: rgba(6,11,22,0.84); backdrop-filter: blur(10px); border: 1px solid rgba(56,189,248,0.28); border-radius: 10px; padding: 10px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.55; z-index: 10; min-width: 254px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .k { color: #8c9eb5; }
+  .v { color: #fde68a; font-weight: 700; }
+  .v-magic { color: #34d399; font-weight: 800; }
+  .dock { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(6,11,22,0.88); backdrop-filter: blur(12px); border: 1px solid rgba(56,189,248,0.3); border-radius: 14px; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 11px; z-index: 10; max-width: 96vw; }
+  .grp { display: flex; align-items: center; gap: 6px; }
+  .lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; font-weight: 600; }
+  input[type=range] { accent-color: #38bdf8; width: 136px; cursor: pointer; }
+  .btn { background: rgba(255,255,255,0.06); border: 1px solid rgba(56,189,248,0.26); color: #e2e8f0; border-radius: 7px; padding: 5px 10px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+  .btn:hover { background: rgba(56,189,248,0.22); }
+  .btn.active { background: rgba(56,189,248,0.3); border-color: #38bdf8; color: #e0f2fe; }
+  .hint { position: fixed; left: 16px; bottom: 82px; font-size: 10px; color: #8c9eb5; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="hud">
+  <div class="title">Magic-Angle Twisted Bilayer Graphene</div>
+  <div class="sub">Moire Superlattice Wavelength L_M = a / (2 sin(theta/2)), Flat-Band Collapse at 1.08 deg &amp; 30 deg Quasicrystal</div>
+</div>
+<div class="tel">
+  <div class="row"><span class="k">TWIST ANGLE theta</span><span class="v" id="tAng">2.80 deg</span></div>
+  <div class="row"><span class="k">MOIRE PERIOD L_M</span><span class="v" id="tLm">5.04 nm</span></div>
+  <div class="row"><span class="k">FERMI VEL v_F / v0</span><span class="v" id="tVf">0.58</span></div>
+  <div class="row"><span class="k">QUANTUM PHASE</span><span class="v" id="tPhase">Dirac Semimetal</span></div>
+</div>
+<div class="hint">Drag horizontally across the graphene sheets to twist the top carbon layer smoothly!</div>
+<div class="dock">
+  <div class="grp">
+    <button class="btn" data-ang="1.08">Magic Angle 1.08 deg!</button>
+    <button class="btn active" data-ang="3.20">Moire 3.2 deg</button>
+    <button class="btn" data-ang="7.34">Commensurate 7.34 deg</button>
+    <button class="btn" data-ang="30.0">30 deg Quasicrystal</button>
+  </div>
+  <div class="grp">
+    <span class="lbl">Twist</span>
+    <input id="sAng" type="range" min="0.5" max="30.0" step="0.02" value="3.20">
+  </div>
+  <div class="grp">
+    <button class="btn active" id="bGlow">AA Flat-Band Glow</button>
+    <button class="btn" id="bSweep">Auto-Twist</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(2, window.devicePixelRatio || 1);
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const state = {
+    angDeg: 3.20,
+    showGlow: true,
+    sweep: false,
+    drag: false,
+    lx: 0,
+    t: 0
+  };
+
+  // Bistritzer-MacDonald (2011) normalized Dirac Fermi velocity v_F(theta)/v0 = (1 - 3 alpha^2) / (1 + 6 alpha^2)
+  // where alpha = w / (v_F * k_theta) ~ 0.625 / theta_deg -> vanishes at Magic Angle theta_M = 1.08 deg!
+  function bmFermiVelocity(deg) {
+    const alpha = 0.6235 / Math.max(0.35, deg);
+    const vf = Math.abs((1 - 3 * alpha * alpha) / (1 + 6 * alpha * alpha));
+    return Math.min(1.0, vf);
+  }
+
+  // Controls
+  const sAng = document.getElementById('sAng');
+  sAng.addEventListener('input', () => { state.angDeg = parseFloat(sAng.value); state.sweep = false; document.getElementById('bSweep').classList.remove('active'); });
+  document.querySelectorAll('[data-ang]').forEach(b => b.addEventListener('click', () => {
+    state.angDeg = parseFloat(b.dataset.ang); sAng.value = state.angDeg.toFixed(2);
+    state.sweep = false; document.getElementById('bSweep').classList.remove('active');
+    document.querySelectorAll('[data-ang]').forEach(x => x.classList.toggle('active', x === b));
+  }));
+  document.getElementById('bGlow').addEventListener('click', function() { state.showGlow = !state.showGlow; this.classList.toggle('active', state.showGlow); });
+  document.getElementById('bSweep').addEventListener('click', function() { state.sweep = !state.sweep; this.classList.toggle('active', state.sweep); });
+
+  cv.addEventListener('pointerdown', e => { state.drag = true; state.lx = e.clientX; cv.setPointerCapture(e.pointerId); });
+  cv.addEventListener('pointermove', e => {
+    if (!state.drag) return;
+    state.angDeg = Math.max(0.5, Math.min(30.0, state.angDeg + (e.clientX - state.lx) * 0.03));
+    state.lx = e.clientX;
+    sAng.value = state.angDeg.toFixed(2);
+  });
+  cv.addEventListener('pointerup', () => { state.drag = false; });
+
+  // Draw one rotated hexagonal honeycomb graphene sheet centered at (cx, cy)
+  function drawHoneycomb(cx, cy, aPx, rotRad, strokeCol, lw) {
+    const sq3 = Math.sqrt(3);
+    const cr = Math.cos(rotRad), sr = Math.sin(rotRad);
+    const Rmax = Math.hypot(W, H) * 0.56;
+    const nSpan = Math.ceil(Rmax / (aPx * 1.35)) + 1;
+    // Draw the 3 carbon-carbon bonds emanating from each A-sublattice atom -> zero duplicate bonds, super crisp!
+    const bLen = aPx / sq3;
+    const dirs = [
+      [bLen, 0],
+      [-bLen * 0.5, bLen * sq3 * 0.5],
+      [-bLen * 0.5, -bLen * sq3 * 0.5]
+    ];
+    ctx.strokeStyle = strokeCol;
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    for (let i = -nSpan; i <= nSpan; i++) {
+      for (let j = -nSpan; j <= nSpan; j++) {
+        // Bravais lattice vector: a1 = (a, 0), a2 = (a/2, a*sqrt(3)/2)
+        const lx = aPx * (i + 0.5 * j);
+        const ly = aPx * (sq3 * 0.5 * j);
+        if (lx * lx + ly * ly > Rmax * Rmax) continue;
+        const rx = cx + lx * cr - ly * sr;
+        const ry = cy + lx * sr + ly * cr;
+        for (const [dx, dy] of dirs) {
+          const ex = rx + dx * cr - dy * sr;
+          const ey = ry + dx * sr + dy * cr;
+          ctx.moveTo(rx, ry);
+          ctx.lineTo(ex, ey);
+        }
+      }
+    }
+    ctx.stroke();
+  }
+
+  function frame() {
+    state.t += 0.012;
+    if (state.sweep) {
+      state.angDeg = 1.08 + 5.5 * (0.5 - 0.5 * Math.cos(state.t * 0.7));
+      sAng.value = state.angDeg.toFixed(2);
+    }
+
+    const thRad = state.angDeg * Math.PI / 180;
+    const aNm = 0.246;
+    const Lm = aNm / (2 * Math.sin(thRad * 0.5));
+    const vf = bmFermiVelocity(state.angDeg);
+    const isMagic = Math.abs(state.angDeg - 1.08) < 0.14;
+    const isQuasi = Math.abs(state.angDeg - 30.0) < 0.35;
+
+    document.getElementById('tAng').textContent = state.angDeg.toFixed(2) + ' deg';
+    document.getElementById('tLm').textContent = Lm.toFixed(2) + ' nm';
+    document.getElementById('tVf').textContent = vf.toFixed(3);
+    const pEl = document.getElementById('tPhase');
+    if (isMagic) { pEl.textContent = 'FLAT-BAND SUPERCONDUCTOR!'; pEl.className = 'v-magic'; }
+    else if (isQuasi) { pEl.textContent = '12-Fold Quasicrystal!'; pEl.className = 'v-magic'; }
+    else { pEl.textContent = 'Dirac Semimetal'; pEl.className = 'v'; }
+
+    ctx.fillStyle = '#050811';
+    ctx.fillRect(0, 0, W, H);
+
+    const cx = W * 0.5, cy = H * 0.5;
+    // Scale atomic spacing smoothly so magic-angle 1.08 deg Moire supercells fill the viewport dramatically!
+    const aPx = state.angDeg < 2.2 ? 12.0 : (state.angDeg < 8.0 ? 16.5 : 22.0);
+
+    // Optional AA-stacking Flat-Band Electron Localization Halo (glows brightest emerald-gold near 1.08 deg!)
+    if (state.showGlow && state.angDeg < 14.0) {
+      const mPeriod = aPx / (2 * Math.sin(thRad * 0.5));
+      if (mPeriod > 34 && mPeriod < W * 1.4) {
+        const sq3 = Math.sqrt(3);
+        const flatBoost = 0.28 + 0.72 * (1 - vf);
+        const nM = Math.min(8, Math.ceil(Math.hypot(W, H) / mPeriod) + 1);
+        for (let i = -nM; i <= nM; i++) {
+          for (let j = -nM; j <= nM; j++) {
+            // Moire lattice rotated 90 deg relative to average lattice
+            const mx = cx + mPeriod * (sq3 * 0.5 * j);
+            const my = cy + mPeriod * (i + 0.5 * j);
+            if (mx < -mPeriod || mx > W + mPeriod || my < -mPeriod || my > H + mPeriod) continue;
+            const gr = ctx.createRadialGradient(mx, my, 2, mx, my, mPeriod * 0.36);
+            if (isMagic) {
+              gr.addColorStop(0, `rgba(52, 211, 153, ${(0.58 * flatBoost).toFixed(2)})`);
+              gr.addColorStop(0.55, `rgba(251, 191, 36, ${(0.22 * flatBoost).toFixed(2)})`);
+            } else {
+              gr.addColorStop(0, `rgba(56, 189, 248, ${(0.42 * flatBoost).toFixed(2)})`);
+              gr.addColorStop(0.55, `rgba(251, 191, 36, ${(0.14 * flatBoost).toFixed(2)})`);
+            }
+            gr.addColorStop(1, 'rgba(0,0,0,0)');
+            ctx.beginPath(); ctx.arc(mx, my, mPeriod * 0.36, 0, Math.PI * 2);
+            ctx.fillStyle = gr; ctx.fill();
+          }
+        }
+      }
+    }
+
+    // Bottom graphene sheet (warm gold-amber) & Top twisted sheet (luminous electric cyan)
+    drawHoneycomb(cx, cy, aPx, -thRad * 0.5, 'rgba(251, 191, 36, 0.72)', 1.25);
+    drawHoneycomb(cx, cy, aPx,  thRad * 0.5, 'rgba(56, 189, 248, 0.78)', 1.25);
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

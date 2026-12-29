@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Faraday Induction, Lenz Eddy-Current Pipe &amp; Meissner Superconductor Lab</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100vw; height: 100dvh; overflow: hidden; background: #060913; color: #eef2f8; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif; user-select: none; }
+  #cv { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; cursor: ns-resize; }
+  .hud { position: fixed; top: 14px; left: 16px; pointer-events: none; z-index: 10; }
+  .title { font-size: 16px; font-weight: 700; letter-spacing: 0.09em; color: #fb923c; text-transform: uppercase; text-shadow: 0 2px 12px rgba(0,0,0,0.9); }
+  .sub { font-size: 11px; color: #94a3b8; margin-top: 2px; }
+  .tel { position: fixed; top: 14px; right: 16px; background: rgba(7,11,22,0.84); backdrop-filter: blur(10px); border: 1px solid rgba(251,146,60,0.28); border-radius: 10px; padding: 10px 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.55; z-index: 10; min-width: 246px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; }
+  .k { color: #8c9eb5; }
+  .v { color: #fde68a; font-weight: 700; }
+  .dock { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(7,11,22,0.88); backdrop-filter: blur(12px); border: 1px solid rgba(251,146,60,0.3); border-radius: 14px; padding: 10px 16px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; z-index: 10; max-width: 96vw; }
+  .grp { display: flex; align-items: center; gap: 6px; }
+  .lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; color: #94a3b8; font-weight: 600; }
+  input[type=range] { accent-color: #fb923c; width: 88px; cursor: pointer; }
+  .btn { background: rgba(255,255,255,0.06); border: 1px solid rgba(251,146,60,0.26); color: #e2e8f0; border-radius: 7px; padding: 5px 10px; font-size: 11px; font-weight: 600; cursor: pointer; transition: all 0.15s; }
+  .btn:hover { background: rgba(251,146,60,0.22); }
+  .btn.active { background: rgba(251,146,60,0.3); border-color: #fb923c; color: #ffedd5; }
+  .hint { position: fixed; left: 16px; bottom: 82px; font-size: 10px; color: #8c9eb5; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="hud">
+  <div class="title">Faraday Induction &amp; Lenz Eddy-Current Lab</div>
+  <div class="sub">Neodymium Copper-Pipe Braking, Induced Foucault Currents, Galvanometer EMF (-N dPhi/dt) &amp; YBCO Meissner Levitation</div>
+</div>
+<div class="tel">
+  <div class="row"><span class="k">TUBE MATERIAL</span><span class="v" id="tMat">Copper (5.96e7 S/m)</span></div>
+  <div class="row"><span class="k">MAGNET VELOCITY</span><span class="v" id="tVel">0.00 m/s</span></div>
+  <div class="row"><span class="k">INDUCED EMF</span><span class="v" id="tEmf">0.00 V</span></div>
+  <div class="row"><span class="k">LENZ BRAKE FORCE</span><span class="v" id="tFrc">0.00 mg</span></div>
+</div>
+<div class="hint">Drag the Neodymium N52 Magnet up/down manually to crank the Galvanometer, or click Drop Magnet!</div>
+<div class="dock">
+  <div class="grp">
+    <button class="btn active" data-mat="copper">Copper Pipe</button>
+    <button class="btn" data-mat="alum">Aluminum Pipe</button>
+    <button class="btn" data-mat="acrylic">Acrylic (Insulator)</button>
+    <button class="btn" data-mat="ybco">YBCO Superconductor</button>
+  </div>
+  <div class="grp">
+    <span class="lbl">Dipole m</span>
+    <input id="sMag" type="range" min="0.5" max="2.2" step="0.05" value="1.35">
+  </div>
+  <div class="grp">
+    <button class="btn" id="bDrop">Drop Magnet!</button>
+    <button class="btn" id="bFlip">Flip N/S</button>
+    <button class="btn" id="bAudio">Coil Hum: Off</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(2, window.devicePixelRatio || 1);
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const MATS = {
+    copper:  { name: 'Copper (5.96e7 S/m)',    sigma: 1.00, col: ['#c26b38', '#f5a672', '#733818'], sc: false },
+    alum:    { name: 'Aluminum (3.77e7 S/m)',  sigma: 0.63, col: ['#7c8fa6', '#cbd5e1', '#475569'], sc: false },
+    acrylic: { name: 'Acrylic (Insulator)',    sigma: 0.00, col: ['#38bdf8', '#bae6fd', '#0369a1'], sc: false },
+    ybco:    { name: 'YBCO Superconductor',    sigma: 99.0, col: ['#1e293b', '#38bdf8', '#0f172a'], sc: true  }
+  };
+
+  // Discretized conductive pipe rings (24 coaxial slices along pipe y in [-1, 1])
+  const NRINGS = 24;
+  const state = {
+    mat: 'copper',
+    dipole: 1.35,
+    pol: 1,
+    y: -1.45, // normalized vertical coordinate: -1.55 top -> +1.55 bottom; pipe spans [-0.85, +0.85]
+    vy: 0,
+    drag: false,
+    audio: false,
+    ringCurr: new Float64Array(NRINGS),
+    emfHist: new Float32Array(180),
+    emfNow: 0,
+    brakeRatio: 0
+  };
+
+  // Web Audio subtle transformer hum proportional to |EMF|
+  let ac = null, osc = null, gNode = null;
+  function initAudio() {
+    if (ac) return;
+    ac = new (window.AudioContext || window.webkitAudioContext)();
+    osc = ac.createOscillator(); osc.type = 'triangle'; osc.frequency.value = 120;
+    gNode = ac.createGain(); gNode.gain.value = 0;
+    osc.connect(gNode); gNode.connect(ac.destination);
+    osc.start();
+  }
+
+  function dropMagnet() {
+    state.y = -1.42;
+    state.vy = 0;
+    state.ringCurr.fill(0);
+  }
+
+  // Controls
+  document.querySelectorAll('[data-mat]').forEach(b => b.addEventListener('click', () => {
+    state.mat = b.dataset.mat;
+    document.querySelectorAll('[data-mat]').forEach(x => x.classList.toggle('active', x === b));
+    document.getElementById('tMat').textContent = MATS[state.mat].name;
+    dropMagnet();
+  }));
+  document.getElementById('sMag').addEventListener('input', e => { state.dipole = parseFloat(e.target.value); });
+  document.getElementById('bDrop').addEventListener('click', dropMagnet);
+  document.getElementById('bFlip').addEventListener('click', () => { state.pol *= -1; });
+  document.getElementById('bAudio').addEventListener('click', function() {
+    state.audio = !state.audio;
+    if (state.audio) { initAudio(); if (ac.state === 'suspended') ac.resume(); }
+    else if (gNode) gNode.gain.setTargetAtTime(0, ac.currentTime, 0.05);
+    this.textContent = state.audio ? 'Coil Hum: On' : 'Coil Hum: Off';
+    this.classList.toggle('active', state.audio);
+  });
+
+  function pipeGeom() {
+    const cx = W * 0.34, cy = H * 0.49;
+    const scaleY = H * 0.255;
+    const pipeR = Math.min(W * 0.068, 62);
+    return { cx, cy, scaleY, pipeR };
+  }
+
+  cv.addEventListener('pointerdown', e => {
+    const g = pipeGeom();
+    if (Math.abs(e.clientX - g.cx) < g.pipeR * 2.2) {
+      state.drag = true;
+      cv.setPointerCapture(e.pointerId);
+    }
+  });
+  cv.addEventListener('pointermove', e => {
+    if (!state.drag) return;
+    const g = pipeGeom();
+    const newY = Math.max(-1.55, Math.min(1.55, (e.clientY - g.cy) / g.scaleY));
+    state.vy = (newY - state.y) * 28.0;
+    state.y = newY;
+  });
+  cv.addEventListener('pointerup', () => { state.drag = false; });
+
+  // Magnetic flux Phi(dz) through a ring of radius R_r from a vertical dipole m at distance dz:
+  //   Phi(dz) ~ m * R_r^2 / (R_r^2 + dz^2)^(3/2)
+  //   dPhi/dz ~ -3 * m * R_r^2 * dz / (R_r^2 + dz^2)^(5/2)
+  const R_RING = 0.26;
+  function dPhiDz(dz) {
+    const r2 = R_RING * R_RING;
+    return -3.0 * state.pol * state.dipole * r2 * dz / Math.pow(r2 + dz * dz, 2.5);
+  }
+
+  let lastT = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.032, (now - lastT) / 1000);
+    lastT = now;
+
+    const mat = MATS[state.mat];
+    const gGrav = 2.6; // normalized m/s^2
+
+    // Compute exact Faraday induced eddy currents & Lenz braking force across all 24 pipe rings!
+    let fLenz = 0;
+    let pickEmf = 0;
+    for (let i = 0; i < NRINGS; i++) {
+      const yr = -0.82 + (i / (NRINGS - 1)) * 1.64;
+      const dz = yr - state.y;
+      const grad = dPhiDz(dz);
+      if (mat.sc) {
+        // Superconductor Meissner Flux Expulsion: persistent zero-resistance supercurrent strictly proportional to Flux!
+        const r2 = R_RING * R_RING;
+        const flux = state.pol * state.dipole * r2 / Math.pow(r2 + dz * dz, 1.5);
+        state.ringCurr[i] = -flux * 4.2;
+        fLenz += state.ringCurr[i] * grad * 0.085;
+      } else {
+        // Normal ohmic metal: I_i = sigma * EMF_i = -sigma * (dPhi/dz) * (-vy) = sigma * dPhi/dz * vy
+        const emfRing = grad * state.vy;
+        state.ringCurr[i] = state.ringCurr[i] * 0.65 + (mat.sigma * emfRing * 0.22) * 0.35;
+        fLenz += -mat.sigma * (grad * grad) * state.vy * 0.038;
+      }
+      // Mid-pipe sense coil pickup (rings 10..13) drives the Galvanometer & Oscilloscope!
+      if (i >= 10 && i <= 13) pickEmf += grad * state.vy * 0.32;
+    }
+
+    if (!state.drag) {
+      if (mat.sc) {
+        // Meissner magnetic spring + gentle cryo-eddy damping so magnet floats and bounces gracefully above the YBCO rim!
+        const acc = gGrav + fLenz - state.vy * 0.55;
+        state.vy += acc * dt;
+        state.y += state.vy * dt;
+        // Cushion at superconductor rim if pushed hard
+        if (state.y > -0.78 && state.y < 0.8) {
+          const push = (-0.78 - state.y) * 24.0;
+          state.vy += push * dt;
+        }
+      } else {
+        const acc = gGrav + fLenz;
+        state.vy += acc * dt;
+        state.y += state.vy * dt;
+      }
+      if (state.y > 1.58) { dropMagnet(); }
+      if (state.y < -1.58) { state.y = -1.58; state.vy = Math.max(0, state.vy); }
+    }
+
+    state.emfNow = pickEmf;
+    state.brakeRatio = Math.abs(fLenz) / gGrav;
+    state.emfHist.copyWithin(0, 1);
+    state.emfHist[state.emfHist.length - 1] = pickEmf;
+
+    if (state.audio && ac && gNode) {
+      const t = ac.currentTime;
+      const magE = Math.min(1, Math.abs(pickEmf) * 0.22);
+      osc.frequency.setTargetAtTime(110 + magE * 280, t, 0.04);
+      gNode.gain.setTargetAtTime(magE * 0.085, t, 0.05);
+    }
+
+    // Telemetry
+    document.getElementById('tVel').textContent = (state.vy * 1.8).toFixed(2) + ' m/s';
+    document.getElementById('tEmf').textContent = (pickEmf >= 0 ? '+' : '') + (pickEmf * 1.4).toFixed(2) + ' V';
+    document.getElementById('tFrc').textContent = state.brakeRatio.toFixed(2) + ' mg';
+
+    // Background
+    const bg = ctx.createRadialGradient(W * 0.34, H * 0.48, 30, W * 0.5, H * 0.5, Math.max(W, H) * 0.72);
+    bg.addColorStop(0, '#121b2f');
+    bg.addColorStop(0.58, '#080c18');
+    bg.addColorStop(1, '#04060d');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, W, H);
+
+    const g = pipeGeom();
+    const pipeTop = g.cy - 0.85 * g.scaleY;
+    const pipeBot = g.cy + 0.85 * g.scaleY;
+    const magY = g.cy + state.y * g.scaleY;
+
+    // 1. Dipole Magnetic Field Lines around the moving Neodymium magnet!
+    ctx.save();
+    ctx.strokeStyle = 'rgba(125,211,252,0.28)';
+    ctx.lineWidth = 1.3;
+    for (const sgn of [-1, 1]) {
+      for (const rMax of [48, 86, 128, 175]) {
+        ctx.beginPath();
+        for (let k = 0; k <= 44; k++) {
+          const th = (k / 44) * Math.PI;
+          const r = rMax * Math.pow(Math.sin(th), 2) * (0.7 + 0.3 * state.dipole);
+          const fx = g.cx + sgn * r * Math.sin(th);
+          const fy = magY - r * Math.cos(th);
+          if (k === 0) ctx.moveTo(fx, fy); else ctx.lineTo(fx, fy);
+        }
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+
+    // 2. Back wall of cutaway metallic pipe
+    const pGrad = ctx.createLinearGradient(g.cx - g.pipeR, 0, g.cx + g.pipeR, 0);
+    pGrad.addColorStop(0, mat.col[2]);
+    pGrad.addColorStop(0.35, mat.col[1]);
+    pGrad.addColorStop(0.75, mat.col[0]);
+    pGrad.addColorStop(1, mat.col[2]);
+    ctx.save();
+    ctx.globalAlpha = state.mat === 'acrylic' ? 0.24 : 0.45;
+    ctx.fillStyle = pGrad;
+    ctx.fillRect(g.cx - g.pipeR, pipeTop, g.pipeR * 2, pipeBot - pipeTop);
+    ctx.restore();
+
+    // Pipe walls (thick metallic cutaway cross-section)
+    const wallW = 11;
+    ctx.fillStyle = pGrad;
+    ctx.fillRect(g.cx - g.pipeR - wallW, pipeTop, wallW, pipeBot - pipeTop);
+    ctx.fillRect(g.cx + g.pipeR, pipeTop, wallW, pipeBot - pipeTop);
+    ctx.strokeStyle = mat.sc ? '#38bdf8' : 'rgba(255,235,205,0.45)';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(g.cx - g.pipeR - wallW, pipeTop, wallW, pipeBot - pipeTop);
+    ctx.strokeRect(g.cx + g.pipeR, pipeTop, wallW, pipeBot - pipeTop);
+
+    // 3. Glowing Induced Foucault Eddy-Current Rings wrapping the pipe!
+    // Opposite polarity above (pulling up) vs below (pushing up) -> cyan vs coral-amber!
+    for (let i = 0; i < NRINGS; i++) {
+      const curr = state.ringCurr[i];
+      const mag = Math.min(1.0, Math.abs(curr) * 0.55);
+      if (mag < 0.03) continue;
+      const yr = g.cy + (-0.82 + (i / (NRINGS - 1)) * 1.64) * g.scaleY;
+      ctx.beginPath();
+      ctx.ellipse(g.cx, yr, g.pipeR + 5, 9, 0, 0, Math.PI * 2);
+      ctx.strokeStyle = curr > 0
+        ? `rgba(56, 189, 248, ${(0.25 + 0.75 * mag).toFixed(2)})`
+        : `rgba(251, 146, 60, ${(0.25 + 0.75 * mag).toFixed(2)})`;
+      ctx.lineWidth = 1.8 + mag * 3.4;
+      ctx.stroke();
+    }
+
+    // 4. Neodymium N52 Bar Magnet (Red North / Blue South)
+    const mw = 30, mh = 56;
+    const topRed = state.pol > 0;
+    ctx.fillStyle = topRed ? '#ef4444' : '#3b82f6';
+    ctx.fillRect(g.cx - mw * 0.5, magY - mh * 0.5, mw, mh * 0.5);
+    ctx.fillStyle = topRed ? '#3b82f6' : '#ef4444';
+    ctx.fillRect(g.cx - mw * 0.5, magY, mw, mh * 0.5);
+    ctx.strokeStyle = '#f8fafc'; ctx.lineWidth = 1.8;
+    ctx.strokeRect(g.cx - mw * 0.5, magY - mh * 0.5, mw, mh);
+    ctx.fillStyle = '#ffffff'; ctx.font = '800 13px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(topRed ? 'N' : 'S', g.cx, magY - mh * 0.25);
+    ctx.fillText(topRed ? 'S' : 'N', g.cx, magY + mh * 0.25);
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+
+    // 5. Right Side Instruments: Analog Brass Galvanometer + Live Faraday EMF Oscilloscope + Glowing Filament Bulb!
+    const rx0 = W * 0.58, rw = W * 0.36;
+    // Galvanometer Dial
+    const galCx = rx0 + rw * 0.5, galCy = H * 0.38, galR = Math.min(rw * 0.34, H * 0.17);
+    ctx.fillStyle = 'rgba(10,16,28,0.86)';
+    ctx.strokeStyle = 'rgba(251,146,60,0.45)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(galCx, galCy, galR, Math.PI, 0); ctx.closePath(); ctx.fill(); ctx.stroke();
+    // Scale ticks
+    for (let t = -5; t <= 5; t++) {
+      const a = -Math.PI * 0.5 + (t / 5) * (Math.PI * 0.42);
+      ctx.beginPath();
+      ctx.moveTo(galCx + Math.cos(a) * (galR - 12), galCy + Math.sin(a) * (galR - 12));
+      ctx.lineTo(galCx + Math.cos(a) * (galR - 3), galCy + Math.sin(a) * (galR - 3));
+      ctx.strokeStyle = t === 0 ? '#fde68a' : 'rgba(148,163,184,0.6)'; ctx.lineWidth = 1.6; ctx.stroke();
+    }
+    // Live Needle deflected by pickEmf!
+    const defl = Math.tanh(state.emfNow * 0.35) * (Math.PI * 0.42);
+    const na = -Math.PI * 0.5 + defl;
+    ctx.beginPath(); ctx.moveTo(galCx, galCy); ctx.lineTo(galCx + Math.cos(na) * (galR - 14), galCy + Math.sin(na) * (galR - 14));
+    ctx.strokeStyle = '#fb7185'; ctx.lineWidth = 3; ctx.stroke();
+    ctx.beginPath(); ctx.arc(galCx, galCy, 6, 0, Math.PI * 2); ctx.fillStyle = '#fde68a'; ctx.fill();
+    ctx.fillStyle = '#94a3b8'; ctx.font = '700 10px ui-monospace, monospace'; ctx.textAlign = 'center';
+    ctx.fillText('FARADAY GALVANOMETER (-N dPhi/dt)', galCx, galCy + 18);
+    ctx.textAlign = 'left';
+
+    // Incandescent Filament Bulb glowing proportional to EMF^2!
+    const bx = galCx + galR + 46, by = galCy - galR * 0.45;
+    const glowI = Math.min(1, state.emfNow * state.emfNow * 0.14);
+    if (glowI > 0.02) {
+      const bg2 = ctx.createRadialGradient(bx, by, 3, bx, by, 18 + glowI * 44);
+      bg2.addColorStop(0, `rgba(254,240,138,${(0.5 + 0.5 * glowI).toFixed(2)})`);
+      bg2.addColorStop(1, 'rgba(251,146,60,0)');
+      ctx.beginPath(); ctx.arc(bx, by, 18 + glowI * 44, 0, Math.PI * 2); ctx.fillStyle = bg2; ctx.fill();
+    }
+    ctx.beginPath(); ctx.arc(bx, by, 15, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(254,240,138,${(0.12 + 0.85 * glowI).toFixed(2)})`; ctx.fill();
+    ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 1.6; ctx.stroke();
+
+    // Live EMF Waveform Oscilloscope
+    const ox0 = rx0, oy0 = H * 0.50, oh = H * 0.28;
+    ctx.fillStyle = 'rgba(7,12,24,0.86)';
+    ctx.strokeStyle = 'rgba(56,189,248,0.34)'; ctx.lineWidth = 1.4;
+    ctx.fillRect(ox0, oy0, rw, oh); ctx.strokeRect(ox0, oy0, rw, oh);
+    ctx.strokeStyle = 'rgba(148,163,184,0.2)';
+    ctx.beginPath(); ctx.moveTo(ox0, oy0 + oh * 0.5); ctx.lineTo(ox0 + rw, oy0 + oh * 0.5); ctx.stroke();
+    ctx.fillStyle = '#7dd3fc'; ctx.font = '700 10px ui-monospace, monospace';
+    ctx.fillText('INDUCED EMF TRACE e(t) [BIPHASIC PULSE]', ox0 + 10, oy0 + 16);
+
+    ctx.beginPath();
+    for (let i = 0; i < state.emfHist.length; i++) {
+      const px = ox0 + (i / (state.emfHist.length - 1)) * rw;
+      const py = oy0 + oh * 0.5 - Math.tanh(state.emfHist[i] * 0.32) * (oh * 0.42);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2.4; ctx.stroke();
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
