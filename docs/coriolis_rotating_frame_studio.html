@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CORIOLIS-ROTATING-FRAME | Dual Inertial vs Rotating Turntable Deflection Lab</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #050914; --panel: rgba(11, 16, 30, 0.86); --border: rgba(148, 163, 184, 0.22);
+    --text: #e2e8f0; --muted: #94a3b8; --cyan: #38bdf8; --amber: #fbbf24; --rose: #fb7185; --emerald: #34d399;
+  }
+  html, body { width: 100vw; height: 100dvh; overflow: hidden; background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; user-select: none; }
+  #stage { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; touch-action: none; cursor: crosshair; }
+  .hud-top { position: fixed; top: 14px; left: 16px; right: 16px; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; pointer-events: none; z-index: 10; }
+  .title-card { background: var(--panel); backdrop-filter: blur(12px); border: 1px solid var(--border); border-radius: 14px; padding: 11px 16px; pointer-events: auto; max-width: 495px; }
+  .title-card h1 { font-size: 15px; letter-spacing: 0.11em; font-weight: 800; color: #f8fafc; }
+  .title-card p { margin-top: 3px; font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+  .badge-row { display: flex; gap: 8px; pointer-events: auto; }
+  .pill { background: var(--panel); backdrop-filter: blur(12px); border: 1px solid var(--border); border-radius: 999px; padding: 7px 13px; font-size: 11.5px; font-weight: 700; color: var(--text); cursor: pointer; }
+  .pill:hover { border-color: rgba(56, 189, 248, 0.75); }
+  .controls { position: fixed; top: 78px; right: 16px; width: 288px; max-height: calc(100dvh - 102px); overflow-y: auto; background: var(--panel); backdrop-filter: blur(14px); border: 1px solid var(--border); border-radius: 16px; padding: 14px; z-index: 12; transition: transform 0.22s ease, opacity 0.22s ease; }
+  .controls.collapsed { transform: translateX(318px); opacity: 0; pointer-events: none; }
+  .sec-title { font-size: 10.5px; font-weight: 800; letter-spacing: 0.12em; color: var(--muted); text-transform: uppercase; margin: 10px 0 7px; }
+  .sec-title:first-child { margin-top: 0; }
+  .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button.ctrl { background: rgba(30, 41, 59, 0.72); border: 1px solid rgba(148, 163, 184, 0.24); color: var(--text); border-radius: 9px; padding: 7px 8px; font-size: 11px; font-weight: 700; cursor: pointer; }
+  button.ctrl:hover { border-color: rgba(56, 189, 248, 0.65); }
+  button.ctrl.active { background: rgba(56, 189, 248, 0.22); border-color: var(--cyan); color: #fff; }
+  .slider-row { margin: 8px 0; }
+  .slider-head { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-bottom: 3px; }
+  .slider-head span:last-child { color: #f8fafc; font-weight: 700; font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: #38bdf8; cursor: pointer; }
+  .metric-box { background: rgba(5, 9, 20, 0.68); border: 1px solid rgba(148, 163, 184, 0.16); border-radius: 10px; padding: 9px 10px; margin-top: 8px; font-size: 11.5px; line-height: 1.55; }
+  .metric-line { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+  .hint-bar { position: fixed; left: 16px; bottom: 14px; background: var(--panel); backdrop-filter: blur(10px); border: 1px solid var(--border); border-radius: 999px; padding: 6px 14px; font-size: 11px; color: var(--muted); z-index: 10; pointer-events: none; }
+  .hint-bar strong { color: #f8fafc; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div class="hud-top">
+  <div class="title-card">
+    <h1>CORIOLIS-ROTATING-FRAME</h1>
+    <p>Side-by-side Inertial Lab Frame (left: pure straight line!) vs Co-Rotating Turntable Frame (right: curved Coriolis -2 Omega x v &amp; centrifugal deflection!). Switch hemispheres or launch cannons to hit the moving target.</p>
+  </div>
+  <div class="badge-row">
+    <button class="pill" id="fireBtn">Fire Cannon (Space)</button>
+    <button class="pill" id="togglePanelBtn">Controls (\)</button>
+  </div>
+</div>
+
+<aside class="controls" id="controlsPanel">
+  <div class="sec-title">Classic Coriolis Shots</div>
+  <div class="btn-grid">
+    <button class="ctrl active" data-preset="center">Cross-Pole Shot</button>
+    <button class="ctrl" data-preset="loop">Cyclonic Loop</button>
+    <button class="ctrl" data-preset="north">N. Hemisphere (CCW)</button>
+    <button class="ctrl" data-preset="south">S. Hemisphere (CW)</button>
+  </div>
+
+  <div class="sec-title">Turntable &amp; Launch Parameters</div>
+  <div class="slider-row">
+    <div class="slider-head"><span>Angular Speed (Omega)</span><span id="omVal">+0.85 rad/s</span></div>
+    <input type="range" id="omSlider" min="-2.2" max="2.2" step="0.05" value="0.85">
+  </div>
+  <div class="slider-row">
+    <div class="slider-head"><span>Launch Speed (v_0)</span><span id="vVal">0.92 R/s</span></div>
+    <input type="range" id="vSlider" min="0.35" max="1.90" step="0.05" value="0.92">
+  </div>
+  <div class="slider-row">
+    <div class="slider-head"><span>Aim Lead Angle</span><span id="angVal">0 deg</span></div>
+    <input type="range" id="angSlider" min="-55" max="55" step="1" value="0">
+  </div>
+  <div class="btn-grid" style="margin-top:8px;">
+    <button class="ctrl active" id="autoFireBtn">Auto-Repeat: ON</button>
+    <button class="ctrl" id="clearBtn">Clear Trails (C)</button>
+  </div>
+
+  <div class="sec-title">Fictitious Force Telemetry</div>
+  <div class="metric-box">
+    <div class="metric-line"><span>Hemisphere Deflection</span><span id="mHemi" style="color:#38bdf8">RIGHT (Northern)</span></div>
+    <div class="metric-line"><span>Coriolis |a_cor|</span><span id="mCor" style="color:#fb7185">0.00</span></div>
+    <div class="metric-line"><span>Centrifugal |a_cen|</span><span id="mCen" style="color:#fbbf24">0.00</span></div>
+    <div class="metric-line"><span>Rossby Number v/(R*Om)</span><span id="mRo" style="color:#34d399">1.08</span></div>
+  </div>
+</aside>
+
+<div class="hint-bar">
+  <strong>Space:</strong> Fire Projectile &nbsp;|&nbsp; <strong>Click Either Disk:</strong> Aim &amp; Fire Toward Point &nbsp;|&nbsp; <strong>C:</strong> Clear Trails &nbsp;|&nbsp; <strong>\:</strong> Controls
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+    canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const state = {
+    omega: 0.85,        // +CCW = Northern Hemisphere viewed from North Pole -> deflects RIGHT!
+    v0: 0.92,
+    aimDeg: 0,
+    autoFire: true,
+    diskAngle: 0,
+    shots: [],          // {x, y, vx, vy, labTrail: [], rotTrail: [], active, color}
+    fireTimer: 0
+  };
+
+  function fireShot() {
+    // Cannon sits at rotating-frame south edge (0, +0.86) aiming north (0, -1) + aimDeg
+    const phi = state.diskAngle;
+    const c = Math.cos(phi), s = Math.sin(phi);
+    // Rotating-frame start position (rx0 = 0, ry0 = 0.84)
+    // Remember canvas y is downward, so CCW rotation in screen coords rotates angle by -omega!
+    // Let's use clean mathematical right-handed (X right, Y up), then map sy = cy - Y*R!
+    const rx0 = 0.0, ry0 = -0.84;
+    const x0 = rx0 * c - ry0 * s;
+    const y0 = rx0 * s + ry0 * c;
+
+    // Velocity of cannon rim itself due to turntable rotation: v_rim = Omega x r = (-omega*y0, +omega*x0)
+    // Plus muzzle velocity relative to rotating frame aimed toward +Y (north) rotated by aimDeg!
+    const aimRad = (state.aimDeg * Math.PI) / 180;
+    const vRelRx = Math.sin(aimRad) * state.v0;
+    const vRelRy = Math.cos(aimRad) * state.v0;
+    const vRelX = vRelRx * c - vRelRy * s;
+    const vRelY = vRelRx * s + vRelRy * c;
+
+    const vx = vRelX - state.omega * y0;
+    const vy = vRelY + state.omega * x0;
+
+    state.shots.push({
+      x: x0, y: y0, vx, vy,
+      labTrail: [[x0, y0]],
+      rotTrail: [[rx0, ry0]],
+      active: true
+    });
+    if (state.shots.length > 6) state.shots.shift();
+  }
+
+  function getLayout() {
+    const panelOpen = !document.getElementById('controlsPanel').classList.contains('collapsed');
+    const rightSpace = (panelOpen && W > 920) ? 320 : 24;
+    const availW = Math.max(420, W - 48 - rightSpace);
+    const gap = 16;
+    const cardW = (availW - gap) * 0.5;
+    const cardH = Math.max(300, H - 146);
+    const y0 = 86;
+    const R = Math.min(cardW * 0.43, cardH * 0.40);
+    return {
+      y0, cardW, cardH, R,
+      leftX: 24,
+      rightX: 24 + cardW + gap,
+      lcx: 24 + cardW * 0.5,
+      rcx: 24 + cardW + gap + cardW * 0.5,
+      cy: y0 + cardH * 0.54
+    };
+  }
+
+  function drawDisk(cx, cy, R, rotAngle, isRotFrame) {
+    // Turntable disk surface
+    const g = ctx.createRadialGradient(cx, cy, 10, cx, cy, R);
+    g.addColorStop(0, '#172554');
+    g.addColorStop(1, '#0b132b');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = isRotFrame ? '#fb7185' : '#38bdf8';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Concentric rings
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+    ctx.lineWidth = 1;
+    for (const f of [0.33, 0.66]) {
+      ctx.beginPath(); ctx.arc(cx, cy, R * f, 0, Math.PI * 2); ctx.stroke();
+    }
+
+    // Spokes rotated by rotAngle (rotates in Lab frame, fixed in Rotating frame!)
+    const c = Math.cos(rotAngle), s = Math.sin(rotAngle);
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2 + rotAngle;
+      ctx.strokeStyle = k === 0 ? 'rgba(251, 191, 36, 0.45)' : 'rgba(148, 163, 184, 0.16)';
+      ctx.lineWidth = k === 0 ? 2 : 1;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.lineTo(cx + Math.cos(a) * R, cy - Math.sin(a) * R);
+      ctx.stroke();
+    }
+
+    // Cannon at (0, -0.84) & Target Bullseye at (0, +0.84) in turntable coordinates!
+    const canX = cx + (0.84 * s) * R;
+    const canY = cy - (-0.84 * c) * R;
+    const tgtX = cx + (-0.84 * s) * R;
+    const tgtY = cy - (0.84 * c) * R;
+
+    // Target bullseye
+    ctx.strokeStyle = '#34d399'; ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.arc(tgtX, tgtY, 12, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = '#34d399';
+    ctx.beginPath(); ctx.arc(tgtX, tgtY, 4.5, 0, Math.PI * 2); ctx.fill();
+
+    // Cannon badge
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath(); ctx.arc(canX, canY, 9, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+  }
+
+  function draw() {
+    const L = getLayout();
+    ctx.fillStyle = '#050914';
+    ctx.fillRect(0, 0, W, H);
+
+    // Two side-by-side cards
+    for (const [bx, title, col] of [
+      [L.leftX, 'INERTIAL LAB FRAME (STRAIGHT LINE!)', '#38bdf8'],
+      [L.rightX, 'CO-ROTATING FRAME (CORIOLIS CURVE!)', '#fb7185']
+    ]) {
+      ctx.fillStyle = 'rgba(11, 16, 30, 0.85)';
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.roundRect(bx, L.y0, L.cardW, L.cardH, 16); ctx.fill(); ctx.stroke();
+      ctx.font = '800 11.5px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = col; ctx.textAlign = 'center';
+      ctx.fillText(title, bx + L.cardW * 0.5, L.y0 + 24);
+    }
+
+    drawDisk(L.lcx, L.cy, L.R, state.diskAngle, false);
+    drawDisk(L.rcx, L.cy, L.R, 0.0, true);
+
+    // Draw all shot trails in both frames
+    let activeShot = null;
+    state.shots.forEach((sh, idx) => {
+      const alpha = idx === state.shots.length - 1 ? 1.0 : 0.35;
+      if (sh.active) activeShot = sh;
+
+      // Lab straight line
+      ctx.strokeStyle = `rgba(56, 189, 248, ${alpha})`;
+      ctx.lineWidth = idx === state.shots.length - 1 ? 3 : 1.8;
+      ctx.beginPath();
+      sh.labTrail.forEach((pt, i) => {
+        const px = L.lcx + pt[0] * L.R, py = L.cy - pt[1] * L.R;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+
+      // Rotating curved Coriolis path
+      ctx.strokeStyle = `rgba(251, 113, 133, ${alpha})`;
+      ctx.lineWidth = idx === state.shots.length - 1 ? 3 : 1.8;
+      ctx.beginPath();
+      sh.rotTrail.forEach((pt, i) => {
+        const px = L.rcx + pt[0] * L.R, py = L.cy - pt[1] * L.R;
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+
+      if (sh.active) {
+        const lp = sh.labTrail[sh.labTrail.length - 1];
+        const rp = sh.rotTrail[sh.rotTrail.length - 1];
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath(); ctx.arc(L.lcx + lp[0] * L.R, L.cy - lp[1] * L.R, 6, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(L.rcx + rp[0] * L.R, L.cy - rp[1] * L.R, 6, 0, Math.PI * 2); ctx.fill();
+      }
+    });
+
+    // Update Telemetry
+    const hEl = document.getElementById('mHemi');
+    if (Math.abs(state.omega) < 0.02) { hEl.textContent = 'NON-ROTATING'; hEl.style.color = '#94a3b8'; }
+    else if (state.omega > 0) { hEl.textContent = 'RIGHT (Northern)'; hEl.style.color = '#38bdf8'; }
+    else { hEl.textContent = 'LEFT (Southern)'; hEl.style.color = '#fb7185'; }
+
+    let aCor = 0, aCen = 0;
+    if (activeShot) {
+      const rp = activeShot.rotTrail[activeShot.rotTrail.length - 1];
+      const rMag = Math.hypot(rp[0], rp[1]);
+      aCen = state.omega * state.omega * rMag;
+      aCor = 2 * Math.abs(state.omega) * state.v0;
+    }
+    document.getElementById('mCor').textContent = aCor.toFixed(2) + ' R/s^2';
+    document.getElementById('mCen').textContent = aCen.toFixed(2) + ' R/s^2';
+    const ro = Math.abs(state.omega) > 0.02 ? state.v0 / Math.abs(state.omega) : 99.9;
+    document.getElementById('mRo').textContent = ro.toFixed(2);
+  }
+
+  function applyPreset(p) {
+    state.shots = [];
+    if (p === 'center') { state.omega = 0.85; state.v0 = 0.92; state.aimDeg = 0; }
+    else if (p === 'loop') { state.omega = 1.65; state.v0 = 0.52; state.aimDeg = 0; }
+    else if (p === 'north') { state.omega = 1.15; state.v0 = 1.05; state.aimDeg = -26; }
+    else if (p === 'south') { state.omega = -1.15; state.v0 = 1.05; state.aimDeg = 0; }
+    document.getElementById('omSlider').value = state.omega; document.getElementById('omVal').textContent = (state.omega >= 0 ? '+' : '') + state.omega.toFixed(2) + ' rad/s';
+    document.getElementById('vSlider').value = state.v0; document.getElementById('vVal').textContent = state.v0.toFixed(2) + ' R/s';
+    document.getElementById('angSlider').value = state.aimDeg; document.getElementById('angVal').textContent = state.aimDeg + ' deg';
+    fireShot();
+  }
+
+  document.querySelectorAll('[data-preset]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-preset]').forEach(b => b.classList.toggle('active', b === btn));
+      applyPreset(btn.dataset.preset);
+    });
+  });
+  document.getElementById('omSlider').addEventListener('input', e => {
+    state.omega = parseFloat(e.target.value);
+    document.getElementById('omVal').textContent = (state.omega >= 0 ? '+' : '') + state.omega.toFixed(2) + ' rad/s';
+  });
+  document.getElementById('vSlider').addEventListener('input', e => {
+    state.v0 = parseFloat(e.target.value);
+    document.getElementById('vVal').textContent = state.v0.toFixed(2) + ' R/s';
+  });
+  document.getElementById('angSlider').addEventListener('input', e => {
+    state.aimDeg = parseInt(e.target.value, 10);
+    document.getElementById('angVal').textContent = state.aimDeg + ' deg';
+  });
+  document.getElementById('autoFireBtn').addEventListener('click', e => {
+    state.autoFire = !state.autoFire;
+    e.target.classList.toggle('active', state.autoFire);
+    e.target.textContent = state.autoFire ? 'Auto-Repeat: ON' : 'Auto-Repeat: OFF';
+  });
+  document.getElementById('clearBtn').addEventListener('click', () => { state.shots = []; });
+  document.getElementById('fireBtn').addEventListener('click', fireShot);
+  document.getElementById('togglePanelBtn').addEventListener('click', () => document.getElementById('controlsPanel').classList.toggle('collapsed'));
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Space') { e.preventDefault(); fireShot(); }
+    else if (e.key === 'c' || e.key === 'C') state.shots = [];
+    else if (e.key === '\\') document.getElementById('controlsPanel').classList.toggle('collapsed');
+  });
+
+  fireShot();
+
+  let lastT = performance.now();
+  function frame(now) {
+    const dt = Math.min(0.032, (now - lastT) / 1000);
+    lastT = now;
+    state.diskAngle += state.omega * dt;
+    const c = Math.cos(-state.diskAngle), s = Math.sin(-state.diskAngle);
+
+    let anyActive = false;
+    for (const sh of state.shots) {
+      if (!sh.active) continue;
+      anyActive = true;
+      sh.x += sh.vx * dt;
+      sh.y += sh.vy * dt;
+      const rx = sh.x * c - sh.y * s;
+      const ry = sh.x * s + sh.y * c;
+      sh.labTrail.push([sh.x, sh.y]);
+      sh.rotTrail.push([rx, ry]);
+      if (Math.hypot(sh.x, sh.y) > 1.04) sh.active = false;
+    }
+
+    if (state.autoFire) {
+      state.fireTimer += dt;
+      if (!anyActive && state.fireTimer > 0.7) {
+        state.fireTimer = 0;
+        fireShot();
+      }
+    }
+    draw();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

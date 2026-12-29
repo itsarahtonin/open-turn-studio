@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>KAPITZA-INVERTED-PENDULUM | Dynamic Stabilization &amp; Ponderomotive Potential Lab</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #060a14; --panel: rgba(11, 16, 30, 0.86); --border: rgba(148, 163, 184, 0.22);
+    --text: #e2e8f0; --muted: #94a3b8; --cyan: #38bdf8; --emerald: #34d399; --amber: #fbbf24; --rose: #fb7185;
+  }
+  html, body { width: 100vw; height: 100dvh; overflow: hidden; background: var(--bg); color: var(--text); font-family: 'Segoe UI', system-ui, sans-serif; user-select: none; }
+  #stage { position: fixed; inset: 0; width: 100vw; height: 100dvh; display: block; touch-action: none; cursor: pointer; }
+  .hud-top { position: fixed; top: 14px; left: 16px; right: 16px; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; pointer-events: none; z-index: 10; }
+  .title-card { background: var(--panel); backdrop-filter: blur(12px); border: 1px solid var(--border); border-radius: 14px; padding: 11px 16px; pointer-events: auto; max-width: 495px; }
+  .title-card h1 { font-size: 15px; letter-spacing: 0.11em; font-weight: 800; color: #f8fafc; }
+  .title-card p { margin-top: 3px; font-size: 11.5px; color: var(--muted); line-height: 1.35; }
+  .badge-row { display: flex; gap: 8px; pointer-events: auto; }
+  .pill { background: var(--panel); backdrop-filter: blur(12px); border: 1px solid var(--border); border-radius: 999px; padding: 7px 13px; font-size: 11.5px; font-weight: 700; color: var(--text); cursor: pointer; }
+  .pill:hover { border-color: rgba(52, 211, 153, 0.75); }
+  .controls { position: fixed; top: 78px; right: 16px; width: 292px; max-height: calc(100dvh - 102px); overflow-y: auto; background: var(--panel); backdrop-filter: blur(14px); border: 1px solid var(--border); border-radius: 16px; padding: 14px; z-index: 12; transition: transform 0.22s ease, opacity 0.22s ease; }
+  .controls.collapsed { transform: translateX(322px); opacity: 0; pointer-events: none; }
+  .sec-title { font-size: 10.5px; font-weight: 800; letter-spacing: 0.12em; color: var(--muted); text-transform: uppercase; margin: 10px 0 7px; }
+  .sec-title:first-child { margin-top: 0; }
+  .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  button.ctrl { background: rgba(30, 41, 59, 0.72); border: 1px solid rgba(148, 163, 184, 0.24); color: var(--text); border-radius: 9px; padding: 7px 8px; font-size: 11px; font-weight: 700; cursor: pointer; }
+  button.ctrl:hover { border-color: rgba(52, 211, 153, 0.65); }
+  button.ctrl.active { background: rgba(52, 211, 153, 0.22); border-color: var(--emerald); color: #fff; }
+  .slider-row { margin: 8px 0; }
+  .slider-head { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-bottom: 3px; }
+  .slider-head span:last-child { color: #f8fafc; font-weight: 700; font-variant-numeric: tabular-nums; }
+  input[type="range"] { width: 100%; accent-color: #34d399; cursor: pointer; }
+  .metric-box { background: rgba(6, 10, 20, 0.68); border: 1px solid rgba(148, 163, 184, 0.16); border-radius: 10px; padding: 9px 10px; margin-top: 8px; font-size: 11.5px; line-height: 1.55; }
+  .metric-line { display: flex; justify-content: space-between; font-variant-numeric: tabular-nums; }
+  .hint-bar { position: fixed; left: 16px; bottom: 14px; background: var(--panel); backdrop-filter: blur(10px); border: 1px solid var(--border); border-radius: 999px; padding: 6px 14px; font-size: 11px; color: var(--muted); z-index: 10; pointer-events: none; }
+  .hint-bar strong { color: #f8fafc; }
+</style>
+</head>
+<body>
+<canvas id="stage"></canvas>
+
+<div class="hud-top">
+  <div class="title-card">
+    <h1>KAPITZA-INVERTED-PENDULUM</h1>
+    <p>Pyotr Kapitza Dynamic Stabilization Lab: oscillate the pivot vertically fast enough so (a*omega)^2 &gt; 2*g*L, carving a new local minimum in the effective ponderomotive potential V_eff(theta) that holds an upside-down pendulum stably upright!</p>
+  </div>
+  <div class="badge-row">
+    <button class="pill" id="kickBtn">Kick Bob (Space)</button>
+    <button class="pill" id="togglePanelBtn">Controls (\)</button>
+  </div>
+</div>
+
+<aside class="controls" id="controlsPanel">
+  <div class="sec-title">Dynamical Regimes</div>
+  <div class="btn-grid">
+    <button class="ctrl active" data-preset="stable">Stable Inverted</button>
+    <button class="ctrl" data-preset="edge">Critical Threshold</button>
+    <button class="ctrl" data-preset="collapse">Drive Off (Falls!)</button>
+    <button class="ctrl" data-preset="chaos">Parametric Chaos</button>
+  </div>
+
+  <div class="sec-title">Vertical Pivot Drive</div>
+  <div class="slider-row">
+    <div class="slider-head"><span>Drive Frequency (omega)</span><span id="wVal">48.0 rad/s</span></div>
+    <input type="range" id="wSlider" min="0" max="80" step="1" value="48">
+  </div>
+  <div class="slider-row">
+    <div class="slider-head"><span>Drive Amplitude (a / L)</span><span id="aVal">0.14</span></div>
+    <input type="range" id="aSlider" min="0" max="0.28" step="0.005" value="0.14">
+  </div>
+  <div class="slider-row">
+    <div class="slider-head"><span>Pivot Damping (gamma)</span><span id="dVal">0.35</span></div>
+    <input type="range" id="dSlider" min="0" max="1.2" step="0.05" value="0.35">
+  </div>
+
+  <div class="btn-grid" style="margin-top:8px;">
+    <button class="ctrl" id="pauseBtn">Pause (P)</button>
+    <button class="ctrl" id="resetBtn">Reset Upright (R)</button>
+  </div>
+
+  <div class="sec-title">Kapitza Stability Criterion</div>
+  <div class="metric-box">
+    <div class="metric-line"><span>Stability Ratio K = a^2 w^2 / 2gL</span><span id="mK" style="color:#34d399">2.30</span></div>
+    <div class="metric-line"><span>Inverted Equilibrium</span><span id="mEq" style="color:#34d399">STABLE WELL!</span></div>
+    <div class="metric-line"><span>Angle from Upright</span><span id="mTh" style="color:#38bdf8">0.0 deg</span></div>
+    <div class="metric-line"><span>Angular Vel (dth/dt)</span><span id="mOm">0.00 rad/s</span></div>
+  </div>
+</aside>
+
+<div class="hint-bar">
+  <strong>Click / Drag Bob:</strong> Test Stability Basin &nbsp;|&nbsp; <strong>Space:</strong> Kick Pendulum &nbsp;|&nbsp; <strong>R:</strong> Reset Upright &nbsp;|&nbsp; <strong>\:</strong> Controls
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('stage');
+  const ctx = canvas.getContext('2d');
+  let W = window.innerWidth, H = window.innerHeight, DPR = Math.min(window.devicePixelRatio || 1, 2);
+
+  function resize() {
+    W = window.innerWidth; H = window.innerHeight;
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+    canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  const G = 9.81, L_LEN = 1.0;
+  // theta = 0 is STRAIGHT DOWN, theta = pi is STRAIGHT UP (inverted!)
+  const state = {
+    theta: Math.PI - 0.24,
+    omegaDot: 0.0,
+    driveW: 48.0,
+    driveA: 0.14,
+    damp: 0.35,
+    t: 0,
+    paused: false,
+    trail: []
+  };
+
+  function deriv(th, thD, t) {
+    // Pivot vertical displacement y_p = a * cos(w*t), acceleration y_p'' = -a*w^2*cos(w*t)
+    // Exact EOM: L*th'' + damp*th' + (g + y_p'')*sin(th) = 0
+    // => th'' = -(g - a*w^2*cos(w*t))/L * sin(th) - damp*th'
+    const effG = G - state.driveA * state.driveW * state.driveW * Math.cos(state.driveW * t);
+    const thDD = -(effG / L_LEN) * Math.sin(th) - state.damp * thD;
+    return [thD, thDD];
+  }
+
+  function stepRK4(dt) {
+    const t0 = state.t, y0 = state.theta, v0 = state.omegaDot;
+    const [k1y, k1v] = deriv(y0, v0, t0);
+    const [k2y, k2v] = deriv(y0 + 0.5 * dt * k1y, v0 + 0.5 * dt * k1v, t0 + 0.5 * dt);
+    const [k3y, k3v] = deriv(y0 + 0.5 * dt * k2y, v0 + 0.5 * dt * k2v, t0 + 0.5 * dt);
+    const [k4y, k4v] = deriv(y0 + dt * k3y, v0 + dt * k3v, t0 + dt);
+    state.theta += (dt / 6) * (k1y + 2 * k2y + 2 * k3y + k4y);
+    state.omegaDot += (dt / 6) * (k1v + 2 * k2v + 2 * k3v + k4v);
+    state.t += dt;
+    // Wrap theta into [0, 2pi)
+    state.theta = ((state.theta % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  }
+
+  function getLayout() {
+    const panelOpen = !document.getElementById('controlsPanel').classList.contains('collapsed');
+    const rightSpace = (panelOpen && W > 920) ? 326 : 24;
+    const availW = Math.max(380, W - 48 - rightSpace);
+    const x0 = 24, y0 = 86;
+    const totalH = Math.max(300, H - 144);
+    const leftW = Math.round(availW * 0.52);
+    const rightW = availW - leftW - 14;
+    return { x0, y0, totalH, leftW, rightX: x0 + leftW + 14, rightW };
+  }
+
+  function draw() {
+    const L = getLayout();
+    const bg = ctx.createRadialGradient(L.x0 + L.leftW * 0.5, L.y0 + L.totalH * 0.5, 40, W * 0.5, H * 0.5, Math.max(W, H) * 0.8);
+    bg.addColorStop(0, '#0f172a'); bg.addColorStop(1, '#040710');
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+
+    // === LEFT PANEL: LIVE VIBRATING PENDULUM RIG ===
+    ctx.fillStyle = 'rgba(11, 16, 30, 0.85)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.26)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(L.x0, L.y0, L.leftW, L.totalH, 16); ctx.fill(); ctx.stroke();
+
+    const cx = L.x0 + L.leftW * 0.5;
+    const cy = L.y0 + L.totalH * 0.54;
+    const rodPx = Math.min(L.leftW * 0.36, L.totalH * 0.36);
+    const pivDy = -state.driveA * Math.cos(state.driveW * state.t) * rodPx;
+    const px = cx, py = cy + pivDy;
+    const bx = px + Math.sin(state.theta) * rodPx;
+    const by = py + Math.cos(state.theta) * rodPx;
+
+    // Guide circle & upright vertical axis
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath(); ctx.arc(cx, cy, rodPx, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(cx, cy - rodPx - 20); ctx.lineTo(cx, cy + rodPx + 20); ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Vertical shaker rail & actuator piston
+    const railH = Math.max(36, state.driveA * rodPx * 1.45);
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 8; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(cx, cy - railH); ctx.lineTo(cx, cy + railH); ctx.stroke();
+
+    // Motion trail of bob
+    if (state.trail.length > 2) {
+      for (let i = 1; i < state.trail.length; i++) {
+        const al = (i / state.trail.length) * 0.85;
+        ctx.strokeStyle = `rgba(52, 211, 153, ${al})`;
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.moveTo(cx + state.trail[i - 1][0] * rodPx, cy + state.trail[i - 1][1] * rodPx);
+        ctx.lineTo(cx + state.trail[i][0] * rodPx, cy + state.trail[i][1] * rodPx);
+        ctx.stroke();
+      }
+    }
+
+    // Pendulum rod
+    ctx.strokeStyle = '#e2e8f0';
+    ctx.lineWidth = 5;
+    ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(bx, by); ctx.stroke();
+
+    // Vibrating brass pivot collar
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath(); ctx.arc(px, py, 9, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+
+    // Glowing pendulum bob
+    const isUp = Math.abs(state.theta - Math.PI) < 0.7;
+    const bobCol = isUp ? '#34d399' : '#fb7185';
+    const g = ctx.createRadialGradient(bx, by, 4, bx, by, 28);
+    g.addColorStop(0, isUp ? 'rgba(52,211,153,0.75)' : 'rgba(251,113,133,0.75)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(bx, by, 28, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = bobCol;
+    ctx.beginPath(); ctx.arc(bx, by, 14, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath(); ctx.arc(bx - 4, by - 4, 4, 0, Math.PI * 2); ctx.fill();
+
+    ctx.font = '700 11.5px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = '#cbd5e1'; ctx.textAlign = 'left';
+    ctx.fillText('LIVE VIBRATING KAPITZA PENDULUM (CLICK TO SET ANGLE)', L.x0 + 14, L.y0 + 22);
+
+    // === RIGHT TOP PANEL: EFFECTIVE PONDEROMOTIVE POTENTIAL V_eff(theta) ===
+    const potH = Math.round(L.totalH * 0.56);
+    drawPotential(L.rightX, L.y0, L.rightW, potH);
+
+    // === RIGHT BOTTOM PANEL: LIVE ANGLE TIME SERIES ===
+    drawPhaseHint(L.rightX, L.y0 + potH + 14, L.rightW, L.totalH - potH - 14);
+
+    // Telemetry
+    const K = (state.driveA * state.driveA * state.driveW * state.driveW) / (2 * G * L_LEN);
+    const devDeg = ((state.theta - Math.PI) * 180) / Math.PI;
+    document.getElementById('mK').textContent = K.toFixed(2);
+    document.getElementById('mK').style.color = K > 1.0 ? '#34d399' : '#fb7185';
+    document.getElementById('mEq').textContent = K > 1.0 ? 'STABLE WELL (K > 1)' : 'UNSTABLE (K < 1)';
+    document.getElementById('mEq').style.color = K > 1.0 ? '#34d399' : '#fb7185';
+    document.getElementById('mTh').textContent = (devDeg >= 0 ? '+' : '') + devDeg.toFixed(1) + ' deg';
+    document.getElementById('mOm').textContent = state.omegaDot.toFixed(2) + ' rad/s';
+  }
+
+  function drawPotential(x, y, w, h) {
+    ctx.fillStyle = 'rgba(11, 16, 30, 0.85)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.26)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(x, y, w, h, 16); ctx.fill(); ctx.stroke();
+
+    ctx.font = '700 11px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = '#cbd5e1'; ctx.textAlign = 'left';
+    ctx.fillText('EFFECTIVE POTENTIAL V_eff(theta) = -gL cos(th) + (a*w*sin(th))^2 / 4', x + 14, y + 22);
+
+    const padL = 20, padR = 20, padT = 38, padB = 28;
+    const pw = w - padL - padR, ph = h - padT - padB;
+    const vFunc = th => -G * L_LEN * Math.cos(th) + 0.25 * Math.pow(state.driveA * state.driveW * Math.sin(th), 2);
+
+    let vMin = 1e9, vMax = -1e9;
+    for (let i = 0; i <= 120; i++) {
+      const v = vFunc((i / 120) * Math.PI * 2);
+      if (v < vMin) vMin = v;
+      if (v > vMax) vMax = v;
+    }
+    const span = Math.max(4, vMax - vMin);
+    const toX = th => x + padL + (th / (Math.PI * 2)) * pw;
+    const toY = v => y + padT + ph - ((v - vMin) / span) * ph * 0.9;
+
+    // Static gravity baseline (dashed)
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+    ctx.setLineDash([4, 4]); ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    for (let i = 0; i <= 120; i++) {
+      const th = (i / 120) * Math.PI * 2;
+      const py = toY(-G * L_LEN * Math.cos(th));
+      if (i === 0) ctx.moveTo(toX(th), py); else ctx.lineTo(toX(th), py);
+    }
+    ctx.stroke(); ctx.setLineDash([]);
+
+    // Highlight inverted well at theta = pi!
+    const pxPi = toX(Math.PI);
+    ctx.strokeStyle = 'rgba(52, 211, 153, 0.35)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(pxPi, y + padT); ctx.lineTo(pxPi, y + h - padB); ctx.stroke();
+
+    // Effective Kapitza potential curve
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    for (let i = 0; i <= 160; i++) {
+      const th = (i / 160) * Math.PI * 2;
+      const py = toY(vFunc(th));
+      if (i === 0) ctx.moveTo(toX(th), py); else ctx.lineTo(toX(th), py);
+    }
+    ctx.stroke();
+
+    // Live marble rolling inside V_eff(theta)!
+    const mx = toX(state.theta), my = toY(vFunc(state.theta));
+    ctx.fillStyle = '#34d399';
+    ctx.beginPath(); ctx.arc(mx, my, 7.5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+
+    ctx.font = '700 10px monospace'; ctx.fillStyle = '#94a3b8'; ctx.textAlign = 'center';
+    ctx.fillText('0 (Down)', toX(0) + 22, y + h - 9);
+    ctx.fillStyle = '#34d399';
+    ctx.fillText('pi (INVERTED TOP!)', pxPi, y + h - 9);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillText('2pi', toX(Math.PI * 2) - 10, y + h - 9);
+  }
+
+  function drawPhaseHint(x, y, w, h) {
+    ctx.fillStyle = 'rgba(11, 16, 30, 0.85)';
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.26)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.roundRect(x, y, w, h, 16); ctx.fill(); ctx.stroke();
+
+    ctx.font = '700 11px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = '#cbd5e1'; ctx.textAlign = 'left';
+    ctx.fillText('WHY IT WORKS: FAST VIBRATION CREATES A PONDEROMOTIVE RESTORING TORQUE', x + 14, y + 24);
+
+    const K = (state.driveA * state.driveA * state.driveW * state.driveW) / (2 * G * L_LEN);
+    ctx.font = '12.5px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = '#94a3b8';
+    const lines = [
+      'When the pivot moves UP, the tilted rod feels an extra torque pulling it upright.',
+      'When the pivot moves DOWN, the torque reverses - but slightly weaker because the',
+      'bob has already micro-shifted closer to vertical! Averaged over one fast cycle,',
+      `the net torque pushes UP whenever K = (a*w)^2 / (2gL) > 1. Current K = ${K.toFixed(2)}.`
+    ];
+    lines.forEach((ln, i) => ctx.fillText(ln, x + 14, y + 50 + i * 21));
+  }
+
+  function applyPreset(p) {
+    state.trail = [];
+    if (p === 'stable') { state.driveW = 48; state.driveA = 0.14; state.damp = 0.35; state.theta = Math.PI - 0.26; state.omegaDot = 0; }
+    else if (p === 'edge') { state.driveW = 33; state.driveA = 0.14; state.damp = 0.2; state.theta = Math.PI - 0.18; state.omegaDot = 0; }
+    else if (p === 'collapse') { state.driveW = 0; state.driveA = 0.0; state.damp = 0.25; state.theta = Math.PI - 0.12; state.omegaDot = 0; }
+    else if (p === 'chaos') { state.driveW = 14; state.driveA = 0.24; state.damp = 0.05; state.theta = Math.PI - 0.5; state.omegaDot = 1.4; }
+    document.getElementById('wSlider').value = state.driveW; document.getElementById('wVal').textContent = state.driveW.toFixed(1) + ' rad/s';
+    document.getElementById('aSlider').value = state.driveA; document.getElementById('aVal').textContent = state.driveA.toFixed(3);
+    document.getElementById('dSlider').value = state.damp; document.getElementById('dVal').textContent = state.damp.toFixed(2);
+  }
+
+  canvas.addEventListener('pointerdown', e => {
+    const L = getLayout();
+    if (e.clientX >= L.x0 && e.clientX <= L.x0 + L.leftW && e.clientY >= L.y0 && e.clientY <= L.y0 + L.totalH) {
+      const cx = L.x0 + L.leftW * 0.5, cy = L.y0 + L.totalH * 0.54;
+      state.theta = ((Math.atan2(e.clientX - cx, e.clientY - cy)) + Math.PI * 2) % (Math.PI * 2);
+      state.omegaDot = 0;
+      state.trail = [];
+    }
+  });
+
+  document.querySelectorAll('[data-preset]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-preset]').forEach(b => b.classList.toggle('active', b === btn));
+      applyPreset(btn.dataset.preset);
+    });
+  });
+  document.getElementById('wSlider').addEventListener('input', e => { state.driveW = parseFloat(e.target.value); document.getElementById('wVal').textContent = state.driveW.toFixed(1) + ' rad/s'; });
+  document.getElementById('aSlider').addEventListener('input', e => { state.driveA = parseFloat(e.target.value); document.getElementById('aVal').textContent = state.driveA.toFixed(3); });
+  document.getElementById('dSlider').addEventListener('input', e => { state.damp = parseFloat(e.target.value); document.getElementById('dVal').textContent = state.damp.toFixed(2); });
+  document.getElementById('kickBtn').addEventListener('click', () => { state.omegaDot += (Math.random() < 0.5 ? 2.6 : -2.6); });
+  document.getElementById('pauseBtn').addEventListener('click', e => { state.paused = !state.paused; e.target.classList.toggle('active', state.paused); e.target.textContent = state.paused ? 'Resume (P)' : 'Pause (P)'; });
+  document.getElementById('resetBtn').addEventListener('click', () => { state.theta = Math.PI - 0.22; state.omegaDot = 0; state.trail = []; });
+  document.getElementById('togglePanelBtn').addEventListener('click', () => document.getElementById('controlsPanel').classList.toggle('collapsed'));
+  window.addEventListener('keydown', e => {
+    if (e.code === 'Space') { e.preventDefault(); document.getElementById('kickBtn').click(); }
+    else if (e.key === 'p' || e.key === 'P') document.getElementById('pauseBtn').click();
+    else if (e.key === 'r' || e.key === 'R') document.getElementById('resetBtn').click();
+    else if (e.key === '\\') document.getElementById('controlsPanel').classList.toggle('collapsed');
+  });
+
+  let lastT = performance.now();
+  function frame(now) {
+    const rawDt = Math.min(0.03, (now - lastT) / 1000);
+    lastT = now;
+    if (!state.paused) {
+      const sub = 24;
+      for (let i = 0; i < sub; i++) stepRK4(rawDt / sub);
+      const pivDy = -state.driveA * Math.cos(state.driveW * state.t);
+      state.trail.push([Math.sin(state.theta), pivDy + Math.cos(state.theta)]);
+      if (state.trail.length > 220) state.trail.shift();
+    }
+    draw();
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
