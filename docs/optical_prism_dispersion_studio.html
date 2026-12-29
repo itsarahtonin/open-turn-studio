@@ -1,0 +1,486 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PRISM-DISPERSION-LAB - Spectral Cauchy Dispersion, Diamond Fire &amp; Rainbow Caustics</title>
+<style>
+  :root {
+    --bg: #03050b;
+    --glass: rgba(8, 12, 22, 0.84);
+    --border: rgba(255, 255, 255, 0.16);
+    --text: #f8fafc;
+    --muted: #94a3b8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100vw;
+    height: 100dvh;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    user-select: none;
+  }
+  #cv {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100dvh;
+    display: block;
+    cursor: grab;
+  }
+  #cv:active { cursor: grabbing; }
+  .top-pill {
+    position: fixed;
+    top: 14px;
+    left: 14px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 14px;
+    border-radius: 999px;
+    background: var(--glass);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    z-index: 20;
+  }
+  .top-pill h1 { font-size: 13px; font-weight: 800; letter-spacing: 0.08em; color: #f8fafc; }
+  .top-pill .sub { font-size: 11.5px; color: #7dd3fc; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  .hud-toggle {
+    position: fixed;
+    top: 14px;
+    right: 14px;
+    z-index: 25;
+    padding: 8px 13px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--glass);
+    backdrop-filter: blur(12px);
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .hud {
+    position: fixed;
+    top: 56px;
+    right: 14px;
+    width: 312px;
+    max-height: calc(100dvh - 74px);
+    overflow-y: auto;
+    padding: 14px;
+    border-radius: 16px;
+    background: var(--glass);
+    backdrop-filter: blur(14px);
+    border: 1px solid var(--border);
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: opacity 0.2s, transform 0.2s;
+  }
+  .hud.hidden { opacity: 0; pointer-events: none; transform: translateX(18px); }
+  .sec-title { font-size: 10.5px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: #7dd3fc; margin-bottom: 4px; }
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .chip {
+    padding: 6px 8px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.05);
+    color: #e2e8f0;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+    text-align: center;
+  }
+  .chip:hover { background: rgba(255, 255, 255, 0.12); }
+  .chip.active { background: rgba(56, 189, 248, 0.24); border-color: rgba(56, 189, 248, 0.85); color: #fff; }
+  .ctrl { display: flex; flex-direction: column; gap: 3px; }
+  .ctrl-row { display: flex; justify-content: space-between; font-size: 11.5px; color: #cbd5e1; }
+  .ctrl-row b { font-family: ui-monospace, Menlo, Consolas, monospace; color: #fde68a; }
+  input[type="range"] { width: 100%; accent-color: #38bdf8; cursor: pointer; }
+  .hint {
+    position: fixed;
+    left: 14px;
+    bottom: 14px;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: rgba(8, 12, 22, 0.78);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    font-size: 11px;
+    color: var(--muted);
+    z-index: 15;
+    pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div class="top-pill">
+  <h1>PRISM-DISPERSION-LAB</h1>
+  <span class="sub" id="lblSpec">Flint Glass (n=1.65) | 40 Spectral Wavelengths</span>
+</div>
+
+<button class="hud-toggle" id="btnHud">Controls</button>
+
+<aside class="hud" id="hudPanel">
+  <div>
+    <div class="sec-title">Optical Bench Experiment</div>
+    <div class="grid2">
+      <button class="chip active" data-sc="newton">Newton Prism</button>
+      <button class="chip" data-sc="double">Twin Prism Recombine</button>
+      <button class="chip" data-sc="diamond">Diamond Fire Cut</button>
+      <button class="chip" data-sc="raindrop">Raindrop 42 deg</button>
+    </div>
+  </div>
+
+  <div>
+    <div class="sec-title">Optical Medium (Cauchy n(lambda))</div>
+    <div class="grid2">
+      <button class="chip" data-mat="water">Water (1.333)</button>
+      <button class="chip" data-mat="crown">Crown Glass (1.52)</button>
+      <button class="chip active" data-mat="flint">Dense Flint (1.66)</button>
+      <button class="chip" data-mat="diamond">Diamond (2.42)</button>
+    </div>
+  </div>
+
+  <div class="ctrl">
+    <div class="ctrl-row"><span>Beam Elevation Angle</span><b id="vAng">-14.0 deg</b></div>
+    <input id="slAng" type="range" min="-42" max="42" step="0.5" value="-14">
+  </div>
+  <div class="ctrl">
+    <div class="ctrl-row"><span>Prism Rotation</span><b id="vRot">0.0 deg</b></div>
+    <input id="slRot" type="range" min="-60" max="60" step="0.5" value="0">
+  </div>
+  <div class="ctrl">
+    <div class="ctrl-row"><span>Dispersion Exaggeration</span><b id="vDisp">1.80x</b></div>
+    <input id="slDisp" type="range" min="1.0" max="3.5" step="0.05" value="1.80">
+  </div>
+  <div class="ctrl">
+    <div class="ctrl-row"><span>Beam Width / Fan Rays</span><b id="vRays">1 beam</b></div>
+    <input id="slRays" type="range" min="1" max="11" step="2" value="1">
+  </div>
+
+  <div class="grid2">
+    <button class="chip active" id="btnFresnel">Fresnel Reflect</button>
+    <button class="chip" id="btnSnap">Save PNG</button>
+  </div>
+</aside>
+
+<div class="hint">Drag the white light source or glass prism directly | Scroll on prism to rotate | Watch Snell refraction &amp; Total Internal Reflection!</div>
+
+<script>
+(() => {
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  let W = 0, H = 0, dpr = 1;
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth; H = window.innerHeight;
+    cv.width = Math.floor(W * dpr); cv.height = Math.floor(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // Cauchy dispersion coefficients: n(lam_um) = A + B / lam^2
+  const MEDIA = {
+    water:   { name: 'Water (n=1.333)',       A: 1.324, B: 0.0031 },
+    crown:   { name: 'Crown Glass (n=1.52)',  A: 1.504, B: 0.0046 },
+    flint:   { name: 'Dense Flint (n=1.66)',  A: 1.628, B: 0.0135 },
+    diamond: { name: 'Diamond (n=2.42)',      A: 2.380, B: 0.0180 }
+  };
+
+  function wavelengthToRGB(nm) {
+    let r = 0, g = 0, b = 0;
+    if (nm < 440) { r = -(nm - 440) / 60; b = 1; }
+    else if (nm < 490) { g = (nm - 440) / 50; b = 1; }
+    else if (nm < 510) { g = 1; b = -(nm - 510) / 20; }
+    else if (nm < 580) { r = (nm - 510) / 70; g = 1; }
+    else if (nm < 645) { r = 1; g = -(nm - 645) / 65; }
+    else { r = 1; }
+    let f = 1.0;
+    if (nm < 420) f = 0.3 + 0.7 * (nm - 380) / 40;
+    else if (nm > 660) f = 0.3 + 0.7 * (700 - nm) / 40;
+    return [Math.round(255 * Math.pow(r * f, 0.8)), Math.round(255 * Math.pow(g * f, 0.8)), Math.round(255 * Math.pow(b * f, 0.8))];
+  }
+
+  const N_SPEC = 36;
+  const SPECTRUM = Array.from({ length: N_SPEC }, (_, i) => {
+    const nm = 400 + (i / (N_SPEC - 1)) * 280;
+    return { nm, um: nm * 0.001, rgb: wavelengthToRGB(nm) };
+  });
+
+  const state = {
+    sc: 'newton',
+    mat: 'flint',
+    beamAng: -14.0,
+    prismRot: 0.0,
+    dispScale: 1.80,
+    nRays: 1,
+    fresnel: true,
+    srcX: 0.14,
+    srcY: 0.56,
+    objX: 0.46,
+    objY: 0.50
+  };
+
+  function getShapes() {
+    const cx = state.objX * W, cy = state.objY * H;
+    const rot = (state.prismRot * Math.PI) / 180;
+    const R = Math.min(W, H) * 0.22;
+
+    function poly(x0, y0, r, n, r0) {
+      const pts = [];
+      for (let i = 0; i < n; i++) {
+        const a = r0 + (i / n) * Math.PI * 2;
+        pts.push([x0 + Math.cos(a) * r, y0 + Math.sin(a) * r]);
+      }
+      return { type: 'poly', pts };
+    }
+
+    if (state.sc === 'newton') {
+      return [poly(cx, cy, R, 3, -Math.PI * 0.5 + rot)];
+    } else if (state.sc === 'double') {
+      return [
+        poly(cx - R * 0.72, cy, R * 0.82, 3, -Math.PI * 0.5 + rot),
+        poly(cx + R * 0.82, cy + R * 0.22, R * 0.82, 3, Math.PI * 0.5 - rot)
+      ];
+    } else if (state.sc === 'diamond') {
+      // Classic crown-and-pavilion brilliant diamond silhouette!
+      const raw = [
+        [-0.58, -0.45], [0.58, -0.45], [0.95, -0.10],
+        [0.0, 0.92], [-0.95, -0.10]
+      ];
+      const cr = Math.cos(rot), sr = Math.sin(rot);
+      const pts = raw.map(([px, py]) => [cx + (px * cr - py * sr) * R, cy + (px * sr + py * cr) * R]);
+      return [{ type: 'poly', pts }];
+    } else {
+      return [{ type: 'circle', cx, cy, r: R * 0.85 }];
+    }
+  }
+
+  function intersectRayShape(ox, oy, dx, dy, sh) {
+    let bestT = 1e9, bestNx = 0, bestNy = 0;
+    if (sh.type === 'circle') {
+      const fx = ox - sh.cx, fy = oy - sh.cy;
+      const b = 2 * (fx * dx + fy * dy);
+      const c = fx * fx + fy * fy - sh.r * sh.r;
+      const disc = b * b - 4 * c;
+      if (disc > 0) {
+        const sq = Math.sqrt(disc);
+        for (const t of [(-b - sq) * 0.5, (-b + sq) * 0.5]) {
+          if (t > 1e-3 && t < bestT) {
+            bestT = t;
+            const hx = ox + dx * t, hy = oy + dy * t;
+            bestNx = (hx - sh.cx) / sh.r; bestNy = (hy - sh.cy) / sh.r;
+          }
+        }
+      }
+    } else {
+      const pts = sh.pts;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length];
+        const ex = b[0] - a[0], ey = b[1] - a[1];
+        const det = dx * (-ey) - dy * (-ex);
+        if (Math.abs(det) < 1e-8) continue;
+        const rx = a[0] - ox, ry = a[1] - oy;
+        const t = (rx * (-ey) - ry * (-ex)) / det;
+        const u = (dx * ry - dy * rx) / det;
+        if (t > 1e-3 && u >= -1e-6 && u <= 1.000001 && t < bestT) {
+          bestT = t;
+          const el = Math.hypot(ex, ey) || 1;
+          bestNx = ey / el; bestNy = -ex / el;
+        }
+      }
+    }
+    return bestT < 1e8 ? { t: bestT, nx: bestNx, ny: bestNy } : null;
+  }
+
+  function traceSpectralRay(ox, oy, dx, dy, nMed, shapes, colorStr, intensity, depth) {
+    if (depth > 8 || intensity < 0.04) return;
+    let best = null;
+    for (const sh of shapes) {
+      const h = intersectRayShape(ox, oy, dx, dy, sh);
+      if (h && (!best || h.t < best.t)) best = h;
+    }
+    const maxLen = Math.hypot(W, H) * 1.4;
+    if (!best) {
+      ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(ox + dx * maxLen, oy + dy * maxLen);
+      ctx.strokeStyle = colorStr; ctx.globalAlpha = Math.min(1, intensity); ctx.lineWidth = depth === 0 ? 3.2 : 2.1;
+      ctx.stroke();
+      return;
+    }
+
+    const hx = ox + dx * best.t, hy = oy + dy * best.t;
+    ctx.beginPath(); ctx.moveTo(ox, oy); ctx.lineTo(hx, hy);
+    ctx.strokeStyle = depth === 0 ? 'rgba(255, 252, 244, 0.92)' : colorStr;
+    ctx.globalAlpha = Math.min(1, depth === 0 ? 0.14 : intensity);
+    ctx.lineWidth = depth === 0 ? 4.2 : 2.1;
+    ctx.stroke();
+
+    // Determine entering vs exiting glass by normal orientation
+    let nx = best.nx, ny = best.ny;
+    let cosI = -(dx * nx + dy * ny);
+    let eta = 1.0 / nMed;
+    if (cosI < 0) {
+      // Exiting medium back into air!
+      nx = -nx; ny = -ny;
+      cosI = -cosI;
+      eta = nMed;
+    }
+
+    // Reflection direction
+    const rdx = dx + 2 * cosI * nx;
+    const rdy = dy + 2 * cosI * ny;
+
+    const sin2T = eta * eta * Math.max(0, 1 - cosI * cosI);
+    if (sin2T >= 1.0) {
+      // Total Internal Reflection (TIR)!
+      traceSpectralRay(hx + nx * 0.5, hy + ny * 0.5, rdx, rdy, nMed, shapes, colorStr, intensity * 0.94, depth + 1);
+    } else {
+      const cosT = Math.sqrt(1 - sin2T);
+      // Schlick-Fresnel reflection split
+      const r0 = Math.pow((1 - nMed) / (1 + nMed), 2);
+      const R_f = r0 + (1 - r0) * Math.pow(1 - cosI, 5);
+      const tdx = eta * dx + (eta * cosI - cosT) * nx;
+      const tdy = eta * dy + (eta * cosI - cosT) * ny;
+      const tl = Math.hypot(tdx, tdy) || 1;
+      traceSpectralRay(hx - nx * 0.5, hy - ny * 0.5, tdx / tl, tdy / tl, nMed, shapes, colorStr, intensity * (1 - R_f), depth + 1);
+      if (state.fresnel && R_f * intensity > 0.05) {
+        traceSpectralRay(hx + nx * 0.5, hy + ny * 0.5, rdx, rdy, nMed, shapes, colorStr, intensity * Math.max(0.18, R_f * 1.4), depth + 1);
+      }
+    }
+  }
+
+  function updateLabel() {
+    document.getElementById('lblSpec').textContent = MEDIA[state.mat].name + ' | ' + N_SPEC + ' Spectral Wavelengths';
+  }
+
+  document.querySelectorAll('[data-sc]').forEach((b) => {
+    b.onclick = () => {
+      state.sc = b.dataset.sc;
+      document.querySelectorAll('[data-sc]').forEach((x) => x.classList.toggle('active', x === b));
+      if (state.sc === 'raindrop') {
+        state.mat = 'water'; state.nRays = 7; state.beamAng = 0;
+        document.getElementById('slRays').value = '7'; document.getElementById('vRays').textContent = '7 beams';
+        document.getElementById('slAng').value = '0'; document.getElementById('vAng').textContent = '0.0 deg';
+      } else if (state.sc === 'diamond') {
+        state.mat = 'diamond'; state.beamAng = 18;
+        document.getElementById('slAng').value = '18'; document.getElementById('vAng').textContent = '18.0 deg';
+      } else {
+        state.mat = 'flint'; state.beamAng = -14;
+        document.getElementById('slAng').value = '-14'; document.getElementById('vAng').textContent = '-14.0 deg';
+      }
+      document.querySelectorAll('[data-mat]').forEach((x) => x.classList.toggle('active', x.dataset.mat === state.mat));
+      updateLabel();
+    };
+  });
+  document.querySelectorAll('[data-mat]').forEach((b) => {
+    b.onclick = () => {
+      state.mat = b.dataset.mat;
+      document.querySelectorAll('[data-mat]').forEach((x) => x.classList.toggle('active', x === b));
+      updateLabel();
+    };
+  });
+  document.getElementById('slAng').oninput = (e) => { state.beamAng = Number(e.target.value); document.getElementById('vAng').textContent = state.beamAng.toFixed(1) + ' deg'; };
+  document.getElementById('slRot').oninput = (e) => { state.prismRot = Number(e.target.value); document.getElementById('vRot').textContent = state.prismRot.toFixed(1) + ' deg'; };
+  document.getElementById('slDisp').oninput = (e) => { state.dispScale = Number(e.target.value); document.getElementById('vDisp').textContent = state.dispScale.toFixed(2) + 'x'; };
+  document.getElementById('slRays').oninput = (e) => { state.nRays = Number(e.target.value); document.getElementById('vRays').textContent = state.nRays + (state.nRays === 1 ? ' beam' : ' beams'); };
+  document.getElementById('btnFresnel').onclick = (e) => { state.fresnel = !state.fresnel; e.target.classList.toggle('active', state.fresnel); };
+  document.getElementById('btnHud').onclick = () => document.getElementById('hudPanel').classList.toggle('hidden');
+  document.getElementById('btnSnap').onclick = () => {
+    const a = document.createElement('a');
+    a.download = 'prism_dispersion_lab.png';
+    a.href = cv.toDataURL('image/png');
+    a.click();
+  };
+  window.addEventListener('keydown', (e) => { if (e.key === 'h' || e.key === 'H') document.getElementById('hudPanel').classList.toggle('hidden'); });
+
+  let dragMode = null;
+  cv.addEventListener('pointerdown', (e) => {
+    const sx = state.srcX * W, sy = state.srcY * H;
+    if (Math.hypot(e.clientX - sx, e.clientY - sy) < 34) dragMode = 'src';
+    else dragMode = 'obj';
+    cv.setPointerCapture(e.pointerId);
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!dragMode) return;
+    if (dragMode === 'src') {
+      state.srcX = Math.max(0.04, Math.min(0.45, e.clientX / W));
+      state.srcY = Math.max(0.10, Math.min(0.90, e.clientY / H));
+    } else {
+      state.objX = Math.max(0.22, Math.min(0.82, e.clientX / W));
+      state.objY = Math.max(0.18, Math.min(0.82, e.clientY / H));
+    }
+  });
+  cv.addEventListener('pointerup', () => { dragMode = null; });
+  cv.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    state.prismRot = Math.max(-60, Math.min(60, state.prismRot + (e.deltaY > 0 ? 2 : -2)));
+    document.getElementById('slRot').value = state.prismRot.toFixed(1);
+    document.getElementById('vRot').textContent = state.prismRot.toFixed(1) + ' deg';
+  }, { passive: false });
+
+  updateLabel();
+
+  function frame() {
+    ctx.fillStyle = '#03050b';
+    ctx.fillRect(0, 0, W, H);
+
+    const shapes = getShapes();
+    // Draw glowing glass optical elements
+    for (const sh of shapes) {
+      ctx.beginPath();
+      if (sh.type === 'circle') {
+        ctx.arc(sh.cx, sh.cy, sh.r, 0, Math.PI * 2);
+      } else {
+        sh.pts.forEach((p, i) => i === 0 ? ctx.moveTo(p[0], p[1]) : ctx.lineTo(p[0], p[1]));
+        ctx.closePath();
+      }
+      ctx.fillStyle = state.mat === 'diamond' ? 'rgba(186, 230, 253, 0.14)' : 'rgba(125, 211, 252, 0.10)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(224, 242, 254, 0.65)';
+      ctx.lineWidth = 2.0;
+      ctx.stroke();
+    }
+
+    // Trace all 36 spectral wavelengths across the beam fan!
+    const med = MEDIA[state.mat];
+    const ang = (state.beamAng * Math.PI) / 180;
+    const dx = Math.cos(ang), dy = Math.sin(ang);
+    const nx = -dy, ny = dx;
+    const sx0 = state.srcX * W, sy0 = state.srcY * H;
+    const halfSpread = state.nRays > 1 ? 65 : 0;
+
+    ctx.globalCompositeOperation = 'lighter';
+    for (let b = 0; b < state.nRays; b++) {
+      const off = state.nRays === 1 ? 0 : ((b / (state.nRays - 1)) - 0.5) * 2 * halfSpread;
+      const bx = sx0 + nx * off, by = sy0 + ny * off;
+      for (const sp of SPECTRUM) {
+        const nLam = med.A + (med.B * state.dispScale) / (sp.um * sp.um);
+        const col = `rgb(${sp.rgb[0]},${sp.rgb[1]},${sp.rgb[2]})`;
+        traceSpectralRay(bx, by, dx, dy, nLam, shapes, col, state.nRays === 1 ? 0.52 : 0.24, 0);
+      }
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1.0;
+
+    // White light emitter lamp orb
+    const g = ctx.createRadialGradient(sx0, sy0, 2, sx0, sy0, 24);
+    g.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
+    g.addColorStop(0.5, 'rgba(254, 249, 195, 0.45)');
+    g.addColorStop(1, 'rgba(254, 249, 195, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(sx0, sy0, 24, 0, Math.PI * 2); ctx.fill();
+
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
