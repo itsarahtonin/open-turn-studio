@@ -1,0 +1,1970 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>COMPLEX-GINZBURG-LANDAU-SPIRAL-TURBULENCE | Real-Time WebGL2 PDE Lab</title>
+<style>
+  :root {
+    --bg: #05070d;
+    --panel: rgba(9, 13, 24, 0.84);
+    --border: rgba(118, 168, 255, 0.22);
+    --text: #e6eefc;
+    --muted: #8ea2c8;
+    --cyan: #2cf3ff;
+    --magenta: #ff45c6;
+    --gold: #ffca57;
+    --stable: #2de69b;
+    --unstable: #ff5d73;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100vw;
+    height: 100dvh;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  #stage {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100dvh;
+    overflow: hidden;
+  }
+  #glCanvas, #overlayCanvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  #overlayCanvas {
+    pointer-events: none;
+  }
+  #glCanvas {
+    cursor: crosshair;
+    touch-action: none;
+  }
+
+  /* Top-left live telemetry pill */
+  #telemetryBar {
+    position: fixed;
+    top: 14px;
+    left: 14px;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 14px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 10px 34px rgba(0, 0, 0, 0.55);
+    max-width: min(560px, calc(100vw - 360px));
+    transition: opacity 0.25s ease, transform 0.25s ease;
+  }
+  .titleRow {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .titleRow h1 {
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    color: #f3f7ff;
+    text-transform: uppercase;
+  }
+  .badge {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    padding: 2px 8px;
+    border-radius: 999px;
+    text-transform: uppercase;
+  }
+  .badge.stable {
+    background: rgba(45, 230, 155, 0.16);
+    color: var(--stable);
+    border: 1px solid rgba(45, 230, 155, 0.45);
+  }
+  .badge.unstable {
+    background: rgba(255, 93, 115, 0.18);
+    color: var(--unstable);
+    border: 1px solid rgba(255, 93, 115, 0.52);
+  }
+  .badge.engine {
+    background: rgba(44, 243, 255, 0.12);
+    color: var(--cyan);
+    border: 1px solid rgba(44, 243, 255, 0.35);
+  }
+  .pdeLine {
+    font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .statsGrid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-family: "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+    font-size: 11.5px;
+    color: #d7e4fb;
+  }
+  .stat span.k { color: var(--muted); margin-right: 4px; }
+  .stat span.pos { color: var(--cyan); font-weight: 700; }
+  .stat span.neg { color: var(--magenta); font-weight: 700; }
+  .stat span.val { color: #ffffff; font-weight: 600; }
+
+  /* Right collapsible control HUD */
+  #hud {
+    position: fixed;
+    top: 14px;
+    right: 14px;
+    bottom: 14px;
+    width: 318px;
+    z-index: 25;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 13px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 14px 44px rgba(0, 0, 0, 0.62);
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(120, 170, 255, 0.35) transparent;
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
+  }
+  body.hud-hidden #hud {
+    transform: translateX(345px);
+    opacity: 0;
+    pointer-events: none;
+  }
+  body.hud-hidden #telemetryBar {
+    max-width: calc(100vw - 90px);
+  }
+
+  #hudToggleBtn {
+    position: fixed;
+    top: 14px;
+    right: 14px;
+    z-index: 30;
+    padding: 7px 11px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: rgba(10, 15, 28, 0.88);
+    color: var(--text);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    cursor: pointer;
+    backdrop-filter: blur(10px);
+    display: none;
+  }
+  body.hud-hidden #hudToggleBtn { display: block; }
+  #hudToggleBtn:hover { border-color: var(--cyan); color: var(--cyan); }
+
+  .hudHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba(130, 175, 255, 0.16);
+  }
+  .hudHeader span {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    color: var(--cyan);
+    text-transform: uppercase;
+  }
+  .miniBtnRow {
+    display: flex;
+    gap: 5px;
+  }
+  .iconBtn {
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(140, 180, 255, 0.24);
+    color: var(--text);
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 4px 8px;
+    border-radius: 7px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .iconBtn:hover { border-color: var(--cyan); color: var(--cyan); background: rgba(44, 243, 255, 0.1); }
+  .iconBtn.active { border-color: var(--cyan); background: rgba(44, 243, 255, 0.18); color: #ffffff; }
+
+  .sectionLabel {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.1em;
+    color: var(--muted);
+    text-transform: uppercase;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 4px;
+  }
+  .sectionLabel b {
+    color: #dbe8ff;
+    font-family: "Cascadia Code", Consolas, monospace;
+    font-weight: 600;
+  }
+
+  /* Interactive (b, c) BFN Phase Diagram */
+  .padWrap {
+    position: relative;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid rgba(130, 180, 255, 0.28);
+    background: #070b14;
+  }
+  #phasePad {
+    display: block;
+    width: 100%;
+    height: 176px;
+    cursor: crosshair;
+    touch-action: none;
+  }
+
+  .sliderRow {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .sliderHead {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: #d2e0fa;
+  }
+  .sliderHead code {
+    font-family: "Cascadia Code", Consolas, monospace;
+    color: var(--cyan);
+    font-size: 11px;
+  }
+  input[type="range"] {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 5px;
+    border-radius: 999px;
+    background: rgba(130, 175, 255, 0.22);
+    outline: none;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: var(--cyan);
+    border: 2px solid #07101e;
+    box-shadow: 0 0 8px rgba(44, 243, 255, 0.7);
+    cursor: pointer;
+  }
+  input[type="range"]::-moz-range-thumb {
+    width: 13px;
+    height: 13px;
+    border-radius: 50%;
+    background: var(--cyan);
+    border: 2px solid #07101e;
+    cursor: pointer;
+  }
+
+  .btnGrid2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+  }
+  .btnGrid3 {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 5px;
+  }
+  .pillBtn {
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(130, 175, 255, 0.2);
+    color: #cfe0fc;
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 6px 7px;
+    border-radius: 8px;
+    cursor: pointer;
+    text-align: left;
+    transition: all 0.15s ease;
+    line-height: 1.25;
+  }
+  .pillBtn.center { text-align: center; }
+  .pillBtn:hover {
+    border-color: rgba(44, 243, 255, 0.65);
+    background: rgba(44, 243, 255, 0.1);
+    color: #ffffff;
+  }
+  .pillBtn.active {
+    border-color: var(--cyan);
+    background: linear-gradient(135deg, rgba(44, 243, 255, 0.22), rgba(255, 69, 198, 0.15));
+    color: #ffffff;
+    box-shadow: 0 0 12px rgba(44, 243, 255, 0.22);
+  }
+  .pillBtn small {
+    display: block;
+    font-size: 9px;
+    font-weight: 500;
+    color: var(--muted);
+    margin-top: 1px;
+  }
+  .pillBtn.active small { color: #b8efff; }
+
+  .sparkWrap {
+    border-radius: 8px;
+    border: 1px solid rgba(130, 175, 255, 0.2);
+    background: rgba(4, 7, 15, 0.72);
+    padding: 5px 7px;
+  }
+  #sparkCanvas {
+    display: block;
+    width: 100%;
+    height: 46px;
+  }
+
+  .toggleRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: #cfe0fc;
+    padding: 2px 0;
+  }
+  .toggleRow label {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    cursor: pointer;
+  }
+  .toggleRow input[type="checkbox"] {
+    accent-color: var(--cyan);
+    cursor: pointer;
+  }
+  .hintLine {
+    font-size: 10px;
+    color: var(--muted);
+    line-height: 1.4;
+    border-top: 1px solid rgba(130, 175, 255, 0.14);
+    padding-top: 6px;
+  }
+  .hintLine kbd {
+    background: rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 4px;
+    padding: 0 4px;
+    font-family: Consolas, monospace;
+    font-size: 9.5px;
+    color: #e6eefc;
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="glCanvas"></canvas>
+  <canvas id="overlayCanvas"></canvas>
+</div>
+
+<div id="telemetryBar">
+  <div class="titleRow">
+    <h1>Complex Ginzburg-Landau Spiral Turbulence</h1>
+    <span id="bfnBadge" class="badge stable">BFN STABLE</span>
+    <span id="engineBadge" class="badge engine">WEBGL2 RK4</span>
+  </div>
+  <div class="pdeLine">dA/dt = A + (1 + i&middot;b)&nabla;&sup2;A &minus; (1 + i&middot;c)|A|&sup2;A</div>
+  <div class="statsGrid">
+    <div class="stat"><span class="k">b</span><span id="stB" class="val">-0.32</span></div>
+    <div class="stat"><span class="k">c</span><span id="stC" class="val">+1.18</span></div>
+    <div class="stat"><span class="k">1+bc</span><span id="stBFN" class="val">+0.62</span></div>
+    <div class="stat"><span class="k">Defects</span><span id="stDefPos" class="pos">0+</span> / <span id="stDefNeg" class="neg">0-</span></div>
+    <div class="stat"><span class="k">&lt;|A|&gt;</span><span id="stAmp" class="val">0.88</span></div>
+    <div class="stat"><span class="k">R=|&lt;A&gt;|</span><span id="stSync" class="val">0.12</span></div>
+    <div class="stat"><span class="k">FPS</span><span id="stFps" class="val">60</span></div>
+  </div>
+</div>
+
+<button id="hudToggleBtn" title="Show controls (H)">Controls [H]</button>
+
+<aside id="hud">
+  <div class="hudHeader">
+    <span>CGLE Phase &amp; Defect Lab</span>
+    <div class="miniBtnRow">
+      <button id="pauseBtn" class="iconBtn" title="Pause / Resume (Space)">Pause</button>
+      <button id="reseedBtn" class="iconBtn" title="Reseed current preset (R)">Reseed</button>
+      <button id="hideBtn" class="iconBtn" title="Hide HUD (H)">Hide</button>
+    </div>
+  </div>
+
+  <div>
+    <div class="sectionLabel">
+      <span>Benjamin-Feir-Newell (b, c) Pad</span>
+      <b id="padCoord">1+bc = +0.62</b>
+    </div>
+    <div class="padWrap">
+      <canvas id="phasePad" width="290" height="176"></canvas>
+    </div>
+  </div>
+
+  <div class="sliderRow">
+    <div class="sliderHead"><span>Linear Dispersion <b>b</b></span><code id="valB">-0.32</code></div>
+    <input id="slB" type="range" min="-2.50" max="2.50" step="0.01" value="-0.32">
+  </div>
+  <div class="sliderRow">
+    <div class="sliderHead"><span>Nonlinear Dispersion <b>c</b></span><code id="valC">+1.18</code></div>
+    <input id="slC" type="range" min="-2.50" max="2.50" step="0.01" value="1.18">
+  </div>
+  <div class="sliderRow">
+    <div class="sliderHead"><span>Integration Speed (RK4 substeps)</span><code id="valSpeed">6x</code></div>
+    <input id="slSpeed" type="range" min="1" max="12" step="1" value="6">
+  </div>
+
+  <div>
+    <div class="sectionLabel"><span>Regime Presets</span><b>5 States</b></div>
+    <div class="btnGrid2" id="presetGrid">
+      <button class="pillBtn active" data-preset="0">Spiral Turbulence<small>b=-0.32, c=+1.18</small></button>
+      <button class="pillBtn" data-preset="1">Frozen Vortex Glass<small>b=+0.15, c=+0.95</small></button>
+      <button class="pillBtn" data-preset="2">Defect-Mediated Chaos<small>b=+1.45, c=-1.25</small></button>
+      <button class="pillBtn" data-preset="3">Spiral Dipole Lattice<small>b=0.00, c=+0.88</small></button>
+      <button class="pillBtn" data-preset="4" style="grid-column: span 2;">Synchronized Plane Waves &amp; Target Rings<small>b=+0.40, c=+0.25 (1+bc = +1.10, R -&gt; 1)</small></button>
+    </div>
+  </div>
+
+  <div>
+    <div class="sectionLabel"><span>Render Mode</span><b>Keys 1-4</b></div>
+    <div class="btnGrid2" id="modeGrid">
+      <button class="pillBtn active" data-mode="0">1. Phase &times; |A|<small>Chromatic Relief</small></button>
+      <button class="pillBtn" data-mode="1">2. Wavefront Re(A)<small>Iso-Phase Filaments</small></button>
+      <button class="pillBtn" data-mode="2">3. Amplitude |A|&sup2;<small>Cores &amp; Shock Web</small></button>
+      <button class="pillBtn" data-mode="3">4. Velocity |&nabla;&theta;|<small>Superfluid Flow</small></button>
+    </div>
+  </div>
+
+  <div>
+    <div class="sectionLabel"><span>Canvas Pointer Brush</span><b>Click / Drag</b></div>
+    <div class="btnGrid3" id="brushGrid">
+      <button class="pillBtn center active" data-brush="0">Dipole<small>+1 / -1 Pair</small></button>
+      <button class="pillBtn center" data-brush="1">Phase Reset<small>Target Wave</small></button>
+      <button class="pillBtn center" data-brush="2">Chaos Seed<small>Thermal Burst</small></button>
+    </div>
+  </div>
+
+  <div class="toggleRow">
+    <label><input id="chkDefects" type="checkbox" checked> Show +1 (Cyan) / -1 (Magenta) Cores</label>
+    <span id="qNetLabel" style="font-family:Consolas,monospace;font-size:10.5px;color:var(--muted);">Q=0</span>
+  </div>
+
+  <div class="sparkWrap">
+    <div class="sectionLabel" style="margin-bottom:2px;">
+      <span>Defect Density N(t) = N+ + N-</span>
+      <b id="sparkNow">0</b>
+    </div>
+    <canvas id="sparkCanvas" width="276" height="46"></canvas>
+  </div>
+
+  <div class="hintLine">
+    Drag on canvas to nucleate opposite-sign spirals or reset phase. Drag the (b, c) pad across the white hyperbola <b>1 + b&middot;c = 0</b> to trigger Benjamin-Feir-Newell instability. Keys: <kbd>1</kbd>-<kbd>4</kbd> view, <kbd>Space</kbd> pause, <kbd>R</kbd> reseed, <kbd>D</kbd> defect rings, <kbd>H</kbd> HUD.
+  </div>
+</aside>
+
+<script>
+(() => {
+  "use strict";
+
+  // Simulation lattice: 256 x 144 periodic 16:9 grid (dx = 0.90 -> 230.4 x 129.6 domain)
+  const NX = 256;
+  const NY = 144;
+  const DX = 0.90;
+  const INV_6DX2 = 1.0 / (6.0 * DX * DX);
+  const DT = 0.045;
+
+  const PRESETS = [
+    { name: "Spiral Turbulence", b: -0.32, c: 1.18, init: "spirals" },
+    { name: "Frozen Vortex Glass", b: 0.15, c: 0.95, init: "glass" },
+    { name: "Defect-Mediated Chaos", b: 1.45, c: -1.25, init: "chaos" },
+    { name: "Spiral Dipole Lattice", b: 0.00, c: 0.88, init: "lattice" },
+    { name: "Synchronized Plane Waves", b: 0.40, c: 0.25, init: "targets" }
+  ];
+
+  const state = {
+    b: PRESETS[0].b,
+    c: PRESETS[0].c,
+    substeps: 6,
+    preset: 0,
+    mode: 0,
+    brush: 0,
+    paused: false,
+    showDefects: true,
+    useWebGL: false,
+    floatLabel: "WEBGL2 RK4",
+    defectsPos: [],
+    defectsNeg: [],
+    meanAmp: 0.0,
+    orderR: 0.0,
+    sparkHistory: [],
+    frameCount: 0,
+    simTime: 0.0,
+    fps: 60,
+    lastFpsT: performance.now(),
+    fpsFrames: 0,
+    pointerDown: false,
+    pointerX: 0.5,
+    pointerY: 0.5,
+    lastStampX: -1,
+    lastStampY: -1,
+    pointerAngle: 0.0,
+    padDragging: false
+  };
+
+  // DOM elements
+  const glCanvas = document.getElementById("glCanvas");
+  const overlayCanvas = document.getElementById("overlayCanvas");
+  const ovCtx = overlayCanvas.getContext("2d");
+  const phasePad = document.getElementById("phasePad");
+  const padCtx = phasePad.getContext("2d");
+  const sparkCanvas = document.getElementById("sparkCanvas");
+  const sparkCtx = sparkCanvas.getContext("2d");
+
+  const elB = document.getElementById("stB");
+  const elC = document.getElementById("stC");
+  const elBFN = document.getElementById("stBFN");
+  const elBfnBadge = document.getElementById("bfnBadge");
+  const elEngineBadge = document.getElementById("engineBadge");
+  const elDefPos = document.getElementById("stDefPos");
+  const elDefNeg = document.getElementById("stDefNeg");
+  const elAmp = document.getElementById("stAmp");
+  const elSync = document.getElementById("stSync");
+  const elFps = document.getElementById("stFps");
+  const elPadCoord = document.getElementById("padCoord");
+  const elQNet = document.getElementById("qNetLabel");
+  const elSparkNow = document.getElementById("sparkNow");
+
+  const slB = document.getElementById("slB");
+  const slC = document.getElementById("slC");
+  const slSpeed = document.getElementById("slSpeed");
+  const valB = document.getElementById("valB");
+  const valC = document.getElementById("valC");
+  const valSpeed = document.getElementById("valSpeed");
+  const pauseBtn = document.getElementById("pauseBtn");
+  const reseedBtn = document.getElementById("reseedBtn");
+  const hideBtn = document.getElementById("hideBtn");
+  const hudToggleBtn = document.getElementById("hudToggleBtn");
+  const chkDefects = document.getElementById("chkDefects");
+
+  // Deterministic fast PRNG for clean reproducible presets
+  let rngSeed = 133791;
+  function rand() {
+    rngSeed = (rngSeed * 1664525 + 1013904223) >>> 0;
+    return rngSeed / 4294967296;
+  }
+
+  function signedFmt(v) {
+    return (v >= 0 ? "+" : "") + v.toFixed(2);
+  }
+
+  // Generate initial complex field A(x, y) into Float32Array (len = NX * NY * 4: Re, Im, 0, 1)
+  function buildInitialField(kind, nx, ny) {
+    const data = new Float32Array(nx * ny * 4);
+    const Lx = nx * DX;
+    const Ly = ny * DX;
+    rngSeed = ((Date.now() & 0xffff) ^ 0x5a3c) + 17;
+
+    if (kind === "spirals" || kind === "glass") {
+      // Seed balanced counter-rotating spiral centers + mild band-limited perturbation
+      const centers = kind === "spirals" ? [
+        [0.22, 0.34, +1], [0.50, 0.48, -1], [0.79, 0.32, +1],
+        [0.34, 0.78, -1], [0.68, 0.76, +1], [0.90, 0.74, -1],
+        [0.10, 0.76, +1], [0.56, 0.14, -1]
+      ] : [
+        [0.16, 0.28, +1], [0.38, 0.22, -1], [0.62, 0.30, +1], [0.84, 0.24, -1],
+        [0.20, 0.74, -1], [0.46, 0.72, +1], [0.70, 0.76, -1], [0.90, 0.70, +1],
+        [0.52, 0.46, -1], [0.28, 0.50, +1]
+      ];
+      // Add subtle low-frequency Fourier noise modes for natural organic asymmetry
+      const modes = [];
+      for (let m = 0; m < 10; m++) {
+        modes.push({
+          kx: (Math.floor(rand() * 5) - 2) * (2 * Math.PI / Lx),
+          ky: (Math.floor(rand() * 5) - 2) * (2 * Math.PI / Ly),
+          ph: rand() * Math.PI * 2,
+          amp: 0.055
+        });
+      }
+      for (let y = 0; y < ny; y++) {
+        const py = y * DX;
+        for (let x = 0; x < nx; x++) {
+          const px = x * DX;
+          let ph = 0.0;
+          let amp = 1.0;
+          for (let k = 0; k < centers.length; k++) {
+            const c = centers[k];
+            let dx = px - c[0] * Lx;
+            let dy = py - c[1] * Ly;
+            if (dx > 0.5 * Lx) dx -= Lx;
+            if (dx < -0.5 * Lx) dx += Lx;
+            if (dy > 0.5 * Ly) dy -= Ly;
+            if (dy < -0.5 * Ly) dy += Ly;
+            const r2 = dx * dx + dy * dy;
+            ph += c[2] * Math.atan2(dy, dx);
+            amp *= Math.sqrt(r2 / (r2 + 5.0));
+          }
+          let re = 0.90 * amp * Math.cos(ph);
+          let im = 0.90 * amp * Math.sin(ph);
+          for (let m = 0; m < modes.length; m++) {
+            const md = modes[m];
+            const arg = md.kx * px + md.ky * py + md.ph;
+            re += md.amp * Math.cos(arg);
+            im += md.amp * Math.sin(arg);
+          }
+          const idx = (y * nx + x) * 4;
+          data[idx] = re;
+          data[idx + 1] = im;
+          data[idx + 2] = 0.0;
+          data[idx + 3] = 1.0;
+        }
+      }
+    } else if (kind === "lattice") {
+      // Exact 4x2 periodic checkerboard crystal of alternating +1 and -1 spirals
+      const cols = 4, rows = 2;
+      const centers = [];
+      for (let ry = 0; ry < rows; ry++) {
+        for (let rx = 0; rx < cols; rx++) {
+          const sgn = ((rx + ry) % 2 === 0) ? +1 : -1;
+          centers.push([(rx + 0.5) / cols, (ry + 0.5) / rows, sgn]);
+        }
+      }
+      for (let y = 0; y < ny; y++) {
+        const py = y * DX;
+        for (let x = 0; x < nx; x++) {
+          const px = x * DX;
+          let ph = 0.0;
+          let amp = 1.0;
+          for (let k = 0; k < centers.length; k++) {
+            const c = centers[k];
+            let dx = px - c[0] * Lx;
+            let dy = py - c[1] * Ly;
+            if (dx > 0.5 * Lx) dx -= Lx;
+            if (dx < -0.5 * Lx) dx += Lx;
+            if (dy > 0.5 * Ly) dy -= Ly;
+            if (dy < -0.5 * Ly) dy += Ly;
+            const r2 = dx * dx + dy * dy;
+            ph += c[2] * Math.atan2(dy, dx);
+            amp *= Math.sqrt(r2 / (r2 + 4.0));
+          }
+          const idx = (y * nx + x) * 4;
+          data[idx] = 0.94 * amp * Math.cos(ph);
+          data[idx + 1] = 0.94 * amp * Math.sin(ph);
+          data[idx + 2] = 0.0;
+          data[idx + 3] = 1.0;
+        }
+      }
+    } else if (kind === "targets") {
+      // Coherent plane wave + dual glowing target ring pacemakers (zero net defects)
+      for (let y = 0; y < ny; y++) {
+        const fy = y / ny;
+        for (let x = 0; x < nx; x++) {
+          const fx = x / nx;
+          const d1 = Math.hypot((fx - 0.32) * 1.777, fy - 0.50);
+          const d2 = Math.hypot((fx - 0.70) * 1.777, fy - 0.50);
+          const ph = 4.0 * Math.PI * fx + 12.0 * Math.exp(-d1 * d1 * 18.0) - 10.0 * Math.exp(-d2 * d2 * 20.0);
+          const amp = 0.92 + 0.06 * Math.cos(6.0 * Math.PI * fy);
+          const idx = (y * nx + x) * 4;
+          data[idx] = amp * Math.cos(ph);
+          data[idx + 1] = amp * Math.sin(ph);
+          data[idx + 2] = 0.0;
+          data[idx + 3] = 1.0;
+        }
+      }
+    } else {
+      // Defect-mediated chaos: rich multi-harmonic random complex seed so BFN turbulence erupts immediately
+      const modes = [];
+      for (let m = 0; m < 44; m++) {
+        const mx = Math.floor(rand() * 13) - 6;
+        const my = Math.floor(rand() * 9) - 4;
+        if (mx === 0 && my === 0) continue;
+        modes.push({
+          kx: mx * (2 * Math.PI / Lx),
+          ky: my * (2 * Math.PI / Ly),
+          ph1: rand() * Math.PI * 2,
+          ph2: rand() * Math.PI * 2,
+          amp: 0.16 / Math.sqrt(1.0 + 0.25 * (mx * mx + my * my))
+        });
+      }
+      for (let y = 0; y < ny; y++) {
+        const py = y * DX;
+        for (let x = 0; x < nx; x++) {
+          const px = x * DX;
+          let re = 0.0, im = 0.0;
+          for (let m = 0; m < modes.length; m++) {
+            const md = modes[m];
+            const arg = md.kx * px + md.ky * py;
+            re += md.amp * Math.cos(arg + md.ph1);
+            im += md.amp * Math.sin(arg + md.ph2);
+          }
+          const idx = (y * nx + x) * 4;
+          data[idx] = re;
+          data[idx + 1] = im;
+          data[idx + 2] = 0.0;
+          data[idx + 3] = 1.0;
+        }
+      }
+    }
+    return data;
+  }
+
+  // ==================== WEBGL2 ENGINE ====================
+  let gl = null;
+  let glRes = null;
+
+  const VS_QUAD = `#version 300 es
+  precision highp float;
+  const vec2 P[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
+  out vec2 vUv;
+  void main() {
+    vec2 p = P[gl_VertexID];
+    vUv = 0.5 * p + 0.5;
+    gl_Position = vec4(p, 0.0, 1.0);
+  }`;
+
+  // Exact 9-point isotropic Mehrstellen Laplacian + 2D CGLE RHS
+  const FS_RHS = `#version 300 es
+  precision highp float;
+  in vec2 vUv;
+  uniform sampler2D uField;
+  uniform vec2 uTexel;
+  uniform float uB;
+  uniform float uC;
+  uniform float uInv6Dx2;
+  out vec4 outColor;
+
+  void main() {
+    vec2 c  = texture(uField, vUv).rg;
+    vec2 n  = texture(uField, vUv + vec2(0.0, uTexel.y)).rg;
+    vec2 s  = texture(uField, vUv - vec2(0.0, uTexel.y)).rg;
+    vec2 e  = texture(uField, vUv + vec2(uTexel.x, 0.0)).rg;
+    vec2 w  = texture(uField, vUv - vec2(uTexel.x, 0.0)).rg;
+    vec2 ne = texture(uField, vUv + vec2(uTexel.x, uTexel.y)).rg;
+    vec2 nw = texture(uField, vUv + vec2(-uTexel.x, uTexel.y)).rg;
+    vec2 se = texture(uField, vUv + vec2(uTexel.x, -uTexel.y)).rg;
+    vec2 sw = texture(uField, vUv + vec2(-uTexel.x, -uTexel.y)).rg;
+
+    vec2 lap = (4.0 * (n + s + e + w) + (ne + nw + se + sw) - 20.0 * c) * uInv6Dx2;
+
+    // (1 + i b) * lap
+    vec2 diff = vec2(lap.x - uB * lap.y, uB * lap.x + lap.y);
+
+    // -(1 + i c) * |A|^2 * A
+    float r2 = min(dot(c, c), 16.0);
+    vec2 nl = r2 * vec2(c.x - uC * c.y, uC * c.x + c.y);
+
+    vec2 rhs = c + diff - nl;
+    outColor = vec4(rhs, 0.0, 1.0);
+  }`;
+
+  const FS_AXPY = `#version 300 es
+  precision highp float;
+  in vec2 vUv;
+  uniform sampler2D uA;
+  uniform sampler2D uK;
+  uniform float uAlpha;
+  out vec4 outColor;
+  void main() {
+    vec2 v = texture(uA, vUv).rg + uAlpha * texture(uK, vUv).rg;
+    float mag = length(v);
+    if (mag > 4.0) v *= (4.0 / mag);
+    outColor = vec4(v, 0.0, 1.0);
+  }`;
+
+  const FS_RK4 = `#version 300 es
+  precision highp float;
+  in vec2 vUv;
+  uniform sampler2D uA;
+  uniform sampler2D uK1;
+  uniform sampler2D uK2;
+  uniform sampler2D uK3;
+  uniform sampler2D uK4;
+  uniform float uDt;
+  out vec4 outColor;
+  void main() {
+    vec2 a  = texture(uA, vUv).rg;
+    vec2 k1 = texture(uK1, vUv).rg;
+    vec2 k2 = texture(uK2, vUv).rg;
+    vec2 k3 = texture(uK3, vUv).rg;
+    vec2 k4 = texture(uK4, vUv).rg;
+    vec2 v = a + (uDt / 6.0) * (k1 + 2.0 * (k2 + k3) + k4);
+    if (isnan(v.x) || isnan(v.y) || isinf(v.x) || isinf(v.y)) v = vec2(0.0);
+    float mag = length(v);
+    if (mag > 4.0) v *= (4.0 / mag);
+    outColor = vec4(v, 0.0, 1.0);
+  }`;
+
+  // Interactive pointer brush shader (dipole nucleation / phase-reset / thermal burst)
+  const FS_BRUSH = `#version 300 es
+  precision highp float;
+  in vec2 vUv;
+  uniform sampler2D uField;
+  uniform vec2 uPos;
+  uniform vec2 uAspect;
+  uniform float uAngle;
+  uniform float uTime;
+  uniform int uBrush;
+  out vec4 outColor;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  void main() {
+    vec2 a = texture(uField, vUv).rg;
+    // Periodic shortest displacement
+    vec2 d = vUv - uPos;
+    d -= round(d);
+    vec2 p = d * uAspect;
+    float r = length(p);
+
+    if (uBrush == 0) {
+      // Exact balanced +1 / -1 vortex-antivortex dipole pair!
+      // Multiplying A by exp(i * (atan2(p - sep) - atan2(p + sep))) inserts a topological dipole
+      // whose phase perturbation decays as O(1/r) and vanishes smoothly via a radial envelope.
+      vec2 dir = vec2(cos(uAngle), sin(uAngle));
+      vec2 nrm = vec2(-dir.y, dir.x);
+      vec2 sep = nrm * 0.042;
+      vec2 p1 = p - sep;
+      vec2 p2 = p + sep;
+      float r1 = length(p1);
+      float r2 = length(p2);
+      float env = exp(-r * r / 0.018);
+      if (env > 0.002) {
+        float phiDip = atan(p1.y, p1.x) - atan(p2.y, p2.x);
+        float c1 = cos(phiDip * env);
+        float s1 = sin(phiDip * env);
+        vec2 rotA = vec2(a.x * c1 - a.y * s1, a.x * s1 + a.y * c1);
+        float coreSup = sqrt((r1 * r1) / (r1 * r1 + 0.00022)) * sqrt((r2 * r2) / (r2 * r2 + 0.00022));
+        a = mix(a, rotA * coreSup, smoothstep(0.0, 0.25, env));
+      }
+    } else if (uBrush == 1) {
+      // Phase-reset coherent target pulse
+      float w = exp(-r * r / 0.0075);
+      float ph0 = uTime * 0.8;
+      vec2 target = vec2(cos(ph0), sin(ph0)) * 0.96;
+      a = mix(a, target, 0.65 * w);
+    } else {
+      // Thermal chaotic complex burst
+      float w = exp(-r * r / 0.009);
+      if (w > 0.005) {
+        float h1 = hash21(vUv * 412.7 + uTime * 1.37) * 6.2831853;
+        float h2 = hash21(vUv * 731.1 - uTime * 2.13);
+        vec2 noise = vec2(cos(h1), sin(h1)) * (0.65 + 0.55 * h2);
+        a = mix(a, noise, 0.55 * w);
+      }
+    }
+    outColor = vec4(a, 0.0, 1.0);
+  }`;
+
+  // Pack Re, Im in [-1.5, 1.5] -> RGBA8 [0, 1] for 100%-portable fast readPixels telemetry
+  const FS_PACK = `#version 300 es
+  precision highp float;
+  in vec2 vUv;
+  uniform sampler2D uField;
+  out vec4 outColor;
+  void main() {
+    vec2 a = texture(uField, vUv).rg;
+    vec2 n = clamp((a / 1.5) * 0.5 + 0.5, 0.0, 1.0);
+    // Split 16-bit precision across RG (Re) and BA (Im) for high-accuracy winding & R
+    float rx = floor(n.x * 255.0);
+    float rxLo = fract(n.x * 255.0);
+    float ry = floor(n.y * 255.0);
+    float ryLo = fract(n.y * 255.0);
+    outColor = vec4(rx / 255.0, rxLo, ry / 255.0, ryLo);
+  }`;
+
+  // High-craft smooth bicubic-filtered scientific renderer (4 modes)
+  const FS_RENDER = `#version 300 es
+  precision highp float;
+  in vec2 vUv;
+  uniform sampler2D uField;
+  uniform vec2 uSize;
+  uniform vec2 uTexel;
+  uniform int uMode;
+  uniform int uLinear;
+  out vec4 outColor;
+
+  // Catmull-Rom 16-tap bicubic complex sampler (or exact manual bilinear if float linear unavailable)
+  vec4 cubicW(float v) {
+    vec4 n = vec4(1.0, 2.0, 3.0, 4.0) - v;
+    vec4 s = n * n * n;
+    float x = s.x;
+    float y = s.y - 4.0 * s.x;
+    float z = s.z - 4.0 * s.y + 6.0 * s.x;
+    float w = 6.0 - x - y - z;
+    return vec4(x, y, z, w) * (1.0 / 6.0);
+  }
+
+  vec2 sampleSmooth(vec2 uv) {
+    vec2 tc = uv * uSize - 0.5;
+    vec2 f = fract(tc);
+    tc -= f;
+    if (uLinear == 0) {
+      vec2 u00 = (tc + vec2(0.5, 0.5)) * uTexel;
+      vec2 u10 = (tc + vec2(1.5, 0.5)) * uTexel;
+      vec2 u01 = (tc + vec2(0.5, 1.5)) * uTexel;
+      vec2 u11 = (tc + vec2(1.5, 1.5)) * uTexel;
+      vec2 a0 = mix(texture(uField, u00).rg, texture(uField, u10).rg, f.x);
+      vec2 a1 = mix(texture(uField, u01).rg, texture(uField, u11).rg, f.x);
+      return mix(a0, a1, f.y);
+    }
+    vec4 xw = cubicW(f.x);
+    vec4 yw = cubicW(f.y);
+    vec2 s0 = vec2(xw.x + xw.y, xw.z + xw.w);
+    vec2 s1 = vec2(yw.x + yw.y, yw.z + yw.w);
+    vec2 o0 = vec2(xw.y / s0.x, xw.w / s0.y);
+    vec2 o1 = vec2(yw.y / s1.x, yw.w / s1.y);
+    vec2 u0 = (tc + vec2(-0.5 + o0.x, -0.5 + o1.x)) * uTexel;
+    vec2 u1 = (tc + vec2( 1.5 + o0.y, -0.5 + o1.x)) * uTexel;
+    vec2 u2 = (tc + vec2(-0.5 + o0.x,  1.5 + o1.y)) * uTexel;
+    vec2 u3 = (tc + vec2( 1.5 + o0.y,  1.5 + o1.y)) * uTexel;
+    vec2 a0 = mix(texture(uField, u1).rg, texture(uField, u0).rg, s0.x);
+    vec2 a1 = mix(texture(uField, u3).rg, texture(uField, u2).rg, s0.x);
+    return mix(a1, a0, s1.x);
+  }
+
+  vec3 aces(vec3 x) {
+    x = max(x, 0.0);
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+  }
+
+  // Perceptual jewel-tone cyclic phase palette matching the museum hero render
+  vec3 phasePalette(float phi) {
+    float r = 0.50 + 0.48 * cos(phi - 0.55) + 0.08 * cos(2.0 * phi + 0.6);
+    float g = 0.38 + 0.44 * cos(phi - 2.35) - 0.06 * cos(2.0 * phi);
+    float b = 0.56 + 0.44 * cos(phi + 1.75);
+    return clamp(vec3(r, g, b), vec3(0.02, 0.03, 0.06), vec3(1.0));
+  }
+
+  void main() {
+    vec2 a  = sampleSmooth(vUv);
+    vec2 ax1 = sampleSmooth(vUv + vec2(uTexel.x * 0.75, 0.0));
+    vec2 ax0 = sampleSmooth(vUv - vec2(uTexel.x * 0.75, 0.0));
+    vec2 ay1 = sampleSmooth(vUv + vec2(0.0, uTexel.y * 0.75));
+    vec2 ay0 = sampleSmooth(vUv - vec2(0.0, uTexel.y * 0.75));
+
+    float amp = length(a);
+    float phi = atan(a.y, a.x);
+    vec2 dAx = (ax1 - ax0) / (1.5 * 0.90);
+    vec2 dAy = (ay1 - ay0) / (1.5 * 0.90);
+    float gxA = length(ax1) - length(ax0);
+    float gyA = length(ay1) - length(ay0);
+    float gxR = ax1.x - ax0.x;
+    float gyR = ay1.x - ay0.x;
+
+    vec3 col;
+
+    if (uMode == 0) {
+      // Mode 1: Chromatic Phase x Amplitude with 3D specular relief & shock glow
+      vec3 nrm = normalize(vec3(-(11.5 * gxA + 4.2 * gxR), -(11.5 * gyA + 4.2 * gyR), 1.0));
+      vec3 l1 = normalize(vec3(-0.45, -0.55, 0.703));
+      vec3 l2 = normalize(vec3(0.65, 0.35, 0.674));
+      float d1 = max(dot(nrm, l1), 0.0);
+      float d2 = max(dot(nrm, l2), 0.0);
+      vec3 h1 = normalize(l1 + vec3(0.0, 0.0, 1.0));
+      float spec = pow(max(dot(nrm, h1), 0.0), 32.0);
+
+      vec3 pal = phasePalette(phi);
+      float ampN = clamp(amp / 0.96, 0.0, 1.2);
+      float coreMask = pow(clamp(ampN, 0.0, 1.0), 1.72);
+      float waveBand = 0.38 + 0.62 * pow(0.5 + 0.5 * cos(phi), 0.78);
+      float pWrap = mod(phi + 3.14159265, 6.2831853) - 3.14159265;
+      float crest = exp(-(pWrap * pWrap) / 0.05) * 0.34;
+      float shock = clamp(length(vec2(gxA, gyA)) * 16.0, 0.0, 1.0) * coreMask;
+
+      float shade = (0.30 + 0.70 * d1 + 0.20 * d2) * waveBand;
+      col = pal * coreMask * shade
+          + crest * coreMask * (0.48 + 0.52 * pal)
+          + spec * coreMask * vec3(0.36, 0.40, 0.48)
+          + (1.0 - coreMask) * vec3(0.008, 0.012, 0.030)
+          + shock * vec3(0.14, 0.22, 0.32);
+      col = pow(aces(col * 1.32), vec3(1.0 / 1.05));
+    } else if (uMode == 1) {
+      // Mode 2: Real-Part Wavefront Re(A) & Iso-Phase Filaments
+      float rVal = clamp(a.x * 0.5 + 0.5, 0.0, 1.0);
+      vec3 cNeg = vec3(0.05, 0.09, 0.24);
+      vec3 cMid = vec3(0.09, 0.58, 0.76);
+      vec3 cPos = vec3(1.00, 0.85, 0.42);
+      col = rVal < 0.5
+          ? mix(cNeg, cMid, smoothstep(0.0, 0.5, rVal))
+          : mix(cMid, cPos, smoothstep(0.5, 1.0, rVal));
+      // Sharp glowing iso-phase zero-crossing filaments (Re(A)=0 and Im(A)=0)
+      float zRe = exp(-abs(a.x) * 16.0) * smoothstep(0.05, 0.35, amp);
+      float zIm = exp(-abs(a.y) * 16.0) * smoothstep(0.05, 0.35, amp);
+      float coreHole = smoothstep(0.04, 0.45, amp);
+      col = col * (0.20 + 0.80 * coreHole) + zRe * vec3(0.22, 0.96, 1.0) * 0.42 + zIm * vec3(1.0, 0.32, 0.76) * 0.28;
+      col = aces(col * 1.15);
+    } else if (uMode == 2) {
+      // Mode 3: Amplitude Depression |A|^2 & Voronoi Shock Web
+      float a2 = clamp(amp * amp, 0.0, 1.18);
+      // Deep obsidian-sapphire cores -> electric teal -> warm molten gold plateau
+      vec3 c0 = vec3(0.015, 0.02, 0.07);
+      vec3 c1 = vec3(0.10, 0.24, 0.62);
+      vec3 c2 = vec3(0.14, 0.74, 0.82);
+      vec3 c3 = vec3(0.98, 0.76, 0.32);
+      vec3 c4 = vec3(1.00, 0.96, 0.86);
+      if (a2 < 0.35) col = mix(c0, c1, a2 / 0.35);
+      else if (a2 < 0.72) col = mix(c1, c2, (a2 - 0.35) / 0.37);
+      else if (a2 < 0.96) col = mix(c2, c3, (a2 - 0.72) / 0.24);
+      else col = mix(c3, c4, clamp((a2 - 0.96) / 0.22, 0.0, 1.0));
+      // Highlight shock ridges where |grad |A|| spikes
+      float gMag = length(vec2(gxA, gyA));
+      col += clamp(gMag * 9.0, 0.0, 0.55) * vec3(0.95, 0.35, 0.75);
+      col = aces(col * 1.18);
+    } else {
+      // Mode 4: Superfluid Phase-Gradient Velocity |grad theta|
+      float denom = max(dot(a, a), 0.012);
+      float vx = (a.x * dAx.y - a.y * dAx.x) / denom;
+      float vy = (a.x * dAy.y - a.y * dAy.x) / denom;
+      float speed = length(vec2(vx, vy));
+      float sNorm = clamp(log(1.0 + speed * 2.2) / 2.25, 0.0, 1.0);
+      // Plasma inferno velocity map + directional phase tint
+      vec3 v0 = vec3(0.02, 0.03, 0.09);
+      vec3 v1 = vec3(0.24, 0.08, 0.52);
+      vec3 v2 = vec3(0.88, 0.22, 0.52);
+      vec3 v3 = vec3(1.00, 0.72, 0.20);
+      vec3 v4 = vec3(0.86, 0.99, 1.00);
+      if (sNorm < 0.28) col = mix(v0, v1, sNorm / 0.28);
+      else if (sNorm < 0.56) col = mix(v1, v2, (sNorm - 0.28) / 0.28);
+      else if (sNorm < 0.82) col = mix(v2, v3, (sNorm - 0.56) / 0.26);
+      else col = mix(v3, v4, (sNorm - 0.82) / 0.18);
+      // Subtle velocity streamline ripples
+      float vAngle = atan(vy, vx);
+      col *= (0.86 + 0.14 * cos(vAngle * 2.0 + phi));
+      col = aces(col * 1.22);
+    }
+
+    // Subtle gallery vignette
+    vec2 v = vUv * 2.0 - 1.0;
+    col *= (1.0 - 0.14 * dot(v, v) * 0.5);
+    outColor = vec4(col, 1.0);
+  }`;
+
+  function compileShader(type, src) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+      console.error("Shader error:", gl.getShaderInfoLog(sh));
+      gl.deleteShader(sh);
+      return null;
+    }
+    return sh;
+  }
+
+  function createProgram(vsSrc, fsSrc) {
+    const vs = compileShader(gl.VERTEX_SHADER, vsSrc);
+    const fs = compileShader(gl.FRAGMENT_SHADER, fsSrc);
+    if (!vs || !fs) return null;
+    const p = gl.createProgram();
+    gl.attachShader(p, vs);
+    gl.attachShader(p, fs);
+    gl.linkProgram(p);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+      console.error("Program link error:", gl.getProgramInfoLog(p));
+      gl.deleteProgram(p);
+      return null;
+    }
+    return p;
+  }
+
+  function makeFbo(w, h, internalFormat, format, type, linear, data) {
+    const tex = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    const filt = linear ? gl.LINEAR : gl.NEAREST;
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filt);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filt);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    gl.texImage2D(gl.TEXTURE_2D, 0, internalFormat, w, h, 0, format, type, data || null);
+    const fbo = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    const ok = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    if (!ok) {
+      gl.deleteTexture(tex);
+      gl.deleteFramebuffer(fbo);
+      return null;
+    }
+    return { tex, fbo, w, h };
+  }
+
+  function initWebGL2() {
+    gl = glCanvas.getContext("webgl2", { antialias: false, depth: false, stencil: false, preserveDrawingBuffer: false });
+    if (!gl) return false;
+    const extFloat = gl.getExtension("EXT_color_buffer_float");
+    const extHalf = gl.getExtension("EXT_color_buffer_half_float");
+    const extLinFloat = gl.getExtension("OES_texture_float_linear");
+    const extLinHalf = gl.getExtension("OES_texture_half_float_linear");
+
+    let intFmt = null;
+    let texType = null;
+    let canLinear = false;
+
+    if (extFloat) {
+      intFmt = gl.RGBA32F;
+      texType = gl.FLOAT;
+      canLinear = !!extLinFloat;
+      state.floatLabel = "WEBGL2 32F RK4";
+    } else if (extHalf) {
+      intFmt = gl.RGBA16F;
+      texType = gl.HALF_FLOAT;
+      canLinear = !!extLinHalf;
+      state.floatLabel = "WEBGL2 16F RK4";
+    } else {
+      return false;
+    }
+
+    const pRhs = createProgram(VS_QUAD, FS_RHS);
+    const pAxpy = createProgram(VS_QUAD, FS_AXPY);
+    const pRk4 = createProgram(VS_QUAD, FS_RK4);
+    const pBrush = createProgram(VS_QUAD, FS_BRUSH);
+    const pPack = createProgram(VS_QUAD, FS_PACK);
+    const pRender = createProgram(VS_QUAD, FS_RENDER);
+    if (!pRhs || !pAxpy || !pRk4 || !pBrush || !pPack || !pRender) return false;
+
+    // If half-float is used, upload via FLOAT only if supported; otherwise test with null then seed via float/init
+    const mk = () => makeFbo(NX, NY, intFmt, gl.RGBA, texType, canLinear, null);
+    const fA = mk(), fB = mk(), fTmp = mk(), fK1 = mk(), fK2 = mk(), fK3 = mk(), fK4 = mk();
+    const fPack = makeFbo(NX, NY, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, false, null);
+    if (!fA || !fB || !fTmp || !fK1 || !fK2 || !fK3 || !fK4 || !fPack) return false;
+
+    const vao = gl.createVertexArray();
+    glRes = {
+      intFmt, texType, canLinear, vao,
+      pRhs, pAxpy, pRk4, pBrush, pPack, pRender,
+      uRhs: {
+        field: gl.getUniformLocation(pRhs, "uField"),
+        texel: gl.getUniformLocation(pRhs, "uTexel"),
+        b: gl.getUniformLocation(pRhs, "uB"),
+        c: gl.getUniformLocation(pRhs, "uC"),
+        inv6: gl.getUniformLocation(pRhs, "uInv6Dx2")
+      },
+      uAxpy: {
+        a: gl.getUniformLocation(pAxpy, "uA"),
+        k: gl.getUniformLocation(pAxpy, "uK"),
+        alpha: gl.getUniformLocation(pAxpy, "uAlpha")
+      },
+      uRk4: {
+        a: gl.getUniformLocation(pRk4, "uA"),
+        k1: gl.getUniformLocation(pRk4, "uK1"),
+        k2: gl.getUniformLocation(pRk4, "uK2"),
+        k3: gl.getUniformLocation(pRk4, "uK3"),
+        k4: gl.getUniformLocation(pRk4, "uK4"),
+        dt: gl.getUniformLocation(pRk4, "uDt")
+      },
+      uBrush: {
+        field: gl.getUniformLocation(pBrush, "uField"),
+        pos: gl.getUniformLocation(pBrush, "uPos"),
+        aspect: gl.getUniformLocation(pBrush, "uAspect"),
+        angle: gl.getUniformLocation(pBrush, "uAngle"),
+        time: gl.getUniformLocation(pBrush, "uTime"),
+        brush: gl.getUniformLocation(pBrush, "uBrush")
+      },
+      uPack: {
+        field: gl.getUniformLocation(pPack, "uField")
+      },
+      uRender: {
+        field: gl.getUniformLocation(pRender, "uField"),
+        size: gl.getUniformLocation(pRender, "uSize"),
+        texel: gl.getUniformLocation(pRender, "uTexel"),
+        mode: gl.getUniformLocation(pRender, "uMode"),
+        linear: gl.getUniformLocation(pRender, "uLinear")
+      },
+      cur: fA, nxt: fB, tmp: fTmp,
+      k1: fK1, k2: fK2, k3: fK3, k4: fK4,
+      pack: fPack,
+      readBuf: new Uint8Array(NX * NY * 4)
+    };
+    return true;
+  }
+
+  // Float32 -> IEEE-754 Float16 encoder for RGBA16F upload compatibility
+  const f32View = new Float32Array(1);
+  const u32View = new Uint32Array(f32View.buffer);
+  function f32ToF16(val) {
+    f32View[0] = val;
+    const x = u32View[0];
+    const sign = (x >> 16) & 0x8000;
+    const exp = ((x >> 23) & 0xff) - 127 + 15;
+    const mant = x & 0x7fffff;
+    if (exp <= 0) return sign;
+    if (exp >= 31) return sign | 0x7c00;
+    return sign | (exp << 10) | (mant >> 13);
+  }
+
+  function uploadFieldGPU(f32Data) {
+    gl.bindTexture(gl.TEXTURE_2D, glRes.cur.tex);
+    if (glRes.texType === gl.FLOAT) {
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NX, NY, gl.RGBA, gl.FLOAT, f32Data);
+    } else {
+      const h16 = new Uint16Array(f32Data.length);
+      for (let i = 0; i < f32Data.length; i++) h16[i] = f32ToF16(f32Data[i]);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NX, NY, gl.RGBA, gl.HALF_FLOAT, h16);
+    }
+  }
+
+  function bindTex(unit, tex) {
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+  }
+
+  function drawQuad(targetFbo, w, h) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, targetFbo);
+    gl.viewport(0, 0, w, h);
+    gl.bindVertexArray(glRes.vao);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  function runRhs(srcFbo, dstFbo) {
+    gl.useProgram(glRes.pRhs);
+    bindTex(0, srcFbo.tex);
+    gl.uniform1i(glRes.uRhs.field, 0);
+    gl.uniform2f(glRes.uRhs.texel, 1.0 / NX, 1.0 / NY);
+    gl.uniform1f(glRes.uRhs.b, state.b);
+    gl.uniform1f(glRes.uRhs.c, state.c);
+    gl.uniform1f(glRes.uRhs.inv6, INV_6DX2);
+    drawQuad(dstFbo.fbo, NX, NY);
+  }
+
+  function runAxpy(aFbo, kFbo, alpha, dstFbo) {
+    gl.useProgram(glRes.pAxpy);
+    bindTex(0, aFbo.tex);
+    bindTex(1, kFbo.tex);
+    gl.uniform1i(glRes.uAxpy.a, 0);
+    gl.uniform1i(glRes.uAxpy.k, 1);
+    gl.uniform1f(glRes.uAxpy.alpha, alpha);
+    drawQuad(dstFbo.fbo, NX, NY);
+  }
+
+  function stepGPU(nSteps) {
+    for (let s = 0; s < nSteps; s++) {
+      // Classic 4-stage RK4
+      runRhs(glRes.cur, glRes.k1);
+      runAxpy(glRes.cur, glRes.k1, 0.5 * DT, glRes.tmp);
+      runRhs(glRes.tmp, glRes.k2);
+      runAxpy(glRes.cur, glRes.k2, 0.5 * DT, glRes.tmp);
+      runRhs(glRes.tmp, glRes.k3);
+      runAxpy(glRes.cur, glRes.k3, DT, glRes.tmp);
+      runRhs(glRes.tmp, glRes.k4);
+
+      gl.useProgram(glRes.pRk4);
+      bindTex(0, glRes.cur.tex);
+      bindTex(1, glRes.k1.tex);
+      bindTex(2, glRes.k2.tex);
+      bindTex(3, glRes.k3.tex);
+      bindTex(4, glRes.k4.tex);
+      gl.uniform1i(glRes.uRk4.a, 0);
+      gl.uniform1i(glRes.uRk4.k1, 1);
+      gl.uniform1i(glRes.uRk4.k2, 2);
+      gl.uniform1i(glRes.uRk4.k3, 3);
+      gl.uniform1i(glRes.uRk4.k4, 4);
+      gl.uniform1f(glRes.uRk4.dt, DT);
+      drawQuad(glRes.nxt.fbo, NX, NY);
+
+      const t = glRes.cur;
+      glRes.cur = glRes.nxt;
+      glRes.nxt = t;
+      state.simTime += DT;
+    }
+  }
+
+  function applyBrushGPU(uvX, uvY, angle) {
+    gl.useProgram(glRes.pBrush);
+    bindTex(0, glRes.cur.tex);
+    gl.uniform1i(glRes.uBrush.field, 0);
+    gl.uniform2f(glRes.uBrush.pos, uvX, uvY);
+    gl.uniform2f(glRes.uBrush.aspect, NX / NY, 1.0);
+    gl.uniform1f(glRes.uBrush.angle, angle);
+    gl.uniform1f(glRes.uBrush.time, state.simTime);
+    gl.uniform1i(glRes.uBrush.brush, state.brush);
+    drawQuad(glRes.nxt.fbo, NX, NY);
+    const t = glRes.cur;
+    glRes.cur = glRes.nxt;
+    glRes.nxt = t;
+  }
+
+  function renderGPU() {
+    gl.useProgram(glRes.pRender);
+    bindTex(0, glRes.cur.tex);
+    gl.uniform1i(glRes.uRender.field, 0);
+    gl.uniform2f(glRes.uRender.size, NX, NY);
+    gl.uniform2f(glRes.uRender.texel, 1.0 / NX, 1.0 / NY);
+    gl.uniform1i(glRes.uRender.mode, state.mode);
+    gl.uniform1i(glRes.uRender.linear, glRes.canLinear ? 1 : 0);
+    drawQuad(null, glCanvas.width, glCanvas.height);
+  }
+
+  // Read back packed field for 100%-exact plaquette phase-winding defect detection
+  const reArr = new Float32Array(NX * NY);
+  const imArr = new Float32Array(NX * NY);
+
+  function analyzeFieldFromReIm(re, im, nx, ny) {
+    let sumAmp = 0.0;
+    let sumRe = 0.0;
+    let sumIm = 0.0;
+    const total = nx * ny;
+    for (let i = 0; i < total; i++) {
+      const r = re[i], g = im[i];
+      sumAmp += Math.hypot(r, g);
+      sumRe += r;
+      sumIm += g;
+    }
+    state.meanAmp = sumAmp / total;
+    state.orderR = Math.hypot(sumRe, sumIm) / total;
+
+    const pos = [];
+    const neg = [];
+    const twoPi = 2.0 * Math.PI;
+    for (let y = 0; y < ny; y++) {
+      const y1 = (y + 1 === ny) ? 0 : y + 1;
+      const row0 = y * nx;
+      const row1 = y1 * nx;
+      for (let x = 0; x < nx; x++) {
+        const x1 = (x + 1 === nx) ? 0 : x + 1;
+        const i00 = row0 + x;
+        const i10 = row0 + x1;
+        const i11 = row1 + x1;
+        const i01 = row1 + x;
+
+        const r00 = re[i00], m00 = im[i00];
+        const r10 = re[i10], m10 = im[i10];
+        const r11 = re[i11], m11 = im[i11];
+        const r01 = re[i01], m01 = im[i01];
+
+        // Exact gauge-invariant plaquette phase-winding sum in [-2pi, +2pi]
+        const w1 = Math.atan2(r00 * m10 - m00 * r10, r00 * r10 + m00 * m10);
+        const w2 = Math.atan2(r10 * m11 - m10 * r11, r10 * r11 + m10 * m11);
+        const w3 = Math.atan2(r11 * m01 - m11 * r01, r11 * r01 + m11 * m01);
+        const w4 = Math.atan2(r01 * m00 - m01 * r00, r01 * r00 + m01 * m00);
+        const w = w1 + w2 + w3 + w4;
+        if (w > 4.2) {
+          pos.push([(x + 0.5) / nx, (y + 0.5) / ny]);
+        } else if (w < -4.2) {
+          neg.push([(x + 0.5) / nx, (y + 0.5) / ny]);
+        }
+      }
+    }
+    state.defectsPos = pos;
+    state.defectsNeg = neg;
+
+    const nTot = pos.length + neg.length;
+    state.sparkHistory.push(nTot);
+    if (state.sparkHistory.length > 96) state.sparkHistory.shift();
+  }
+
+  function sampleTelemetryGPU() {
+    gl.useProgram(glRes.pPack);
+    bindTex(0, glRes.cur.tex);
+    gl.uniform1i(glRes.uPack.field, 0);
+    drawQuad(glRes.pack.fbo, NX, NY);
+    gl.readPixels(0, 0, NX, NY, gl.RGBA, gl.UNSIGNED_BYTE, glRes.readBuf);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+    const buf = glRes.readBuf;
+    const n = NX * NY;
+    const inv255 = 1.0 / 255.0;
+    const inv65025 = 1.0 / 65025.0;
+    for (let i = 0; i < n; i++) {
+      const k = i * 4;
+      const nxVal = buf[k] * inv255 + buf[k + 1] * inv65025;
+      const nyVal = buf[k + 2] * inv255 + buf[k + 3] * inv65025;
+      reArr[i] = (nxVal * 2.0 - 1.0) * 1.5;
+      imArr[i] = (nyVal * 2.0 - 1.0) * 1.5;
+    }
+    analyzeFieldFromReIm(reArr, imArr, NX, NY);
+  }
+
+  // ==================== CPU CANVAS2D FALLBACK ====================
+  const CNX = 128, CNY = 72;
+  let cpuCtx = null;
+  let cpuImg = null;
+  let cpuOff = null;
+  let cpuOffCtx = null;
+  let cRe = null, cIm = null, cRe2 = null, cIm2 = null, ck1r = null, ck1i = null, ck2r = null, ck2i = null;
+
+  function initCPUFallback() {
+    cpuCtx = glCanvas.getContext("2d");
+    cpuOff = document.createElement("canvas");
+    cpuOff.width = CNX;
+    cpuOff.height = CNY;
+    cpuOffCtx = cpuOff.getContext("2d");
+    cpuImg = cpuOffCtx.createImageData(CNX, CNY);
+    const N = CNX * CNY;
+    cRe = new Float32Array(N); cIm = new Float32Array(N);
+    cRe2 = new Float32Array(N); cIm2 = new Float32Array(N);
+    ck1r = new Float32Array(N); ck1i = new Float32Array(N);
+    ck2r = new Float32Array(N); ck2i = new Float32Array(N);
+    state.floatLabel = "CANVAS2D RK2";
+  }
+
+  function cpuRhs(re, im, outR, outI) {
+    const dx = DX * 2.0;
+    const inv6 = 1.0 / (6.0 * dx * dx);
+    const b = state.b, c = state.c;
+    for (let y = 0; y < CNY; y++) {
+      const ym = (y === 0) ? CNY - 1 : y - 1;
+      const yp = (y === CNY - 1) ? 0 : y + 1;
+      const r0 = y * CNX, rm = ym * CNX, rp = yp * CNX;
+      for (let x = 0; x < CNX; x++) {
+        const xm = (x === 0) ? CNX - 1 : x - 1;
+        const xp = (x === CNX - 1) ? 0 : x + 1;
+        const i = r0 + x;
+        const ar = re[i], ai = im[i];
+        const lapR = (4 * (re[rm + x] + re[rp + x] + re[r0 + xm] + re[r0 + xp])
+          + (re[rm + xm] + re[rm + xp] + re[rp + xm] + re[rp + xp]) - 20 * ar) * inv6;
+        const lapI = (4 * (im[rm + x] + im[rp + x] + im[r0 + xm] + im[r0 + xp])
+          + (im[rm + xm] + im[rm + xp] + im[rp + xm] + im[rp + xp]) - 20 * ai) * inv6;
+        const r2 = Math.min(ar * ar + ai * ai, 16.0);
+        outR[i] = ar + (lapR - b * lapI) - r2 * (ar - c * ai);
+        outI[i] = ai + (b * lapR + lapI) - r2 * (c * ar + ai);
+      }
+    }
+  }
+
+  function stepCPU(nSteps) {
+    const dt = DT * 1.4;
+    const N = CNX * CNY;
+    for (let s = 0; s < nSteps; s++) {
+      cpuRhs(cRe, cIm, ck1r, ck1i);
+      for (let i = 0; i < N; i++) {
+        cRe2[i] = cRe[i] + dt * ck1r[i];
+        cIm2[i] = cIm[i] + dt * ck1i[i];
+      }
+      cpuRhs(cRe2, cIm2, ck2r, ck2i);
+      for (let i = 0; i < N; i++) {
+        let nr = cRe[i] + 0.5 * dt * (ck1r[i] + ck2r[i]);
+        let ni = cIm[i] + 0.5 * dt * (ck1i[i] + ck2i[i]);
+        const m = Math.hypot(nr, ni);
+        if (m > 4.0) { nr *= 4.0 / m; ni *= 4.0 / m; }
+        cRe[i] = nr; cIm[i] = ni;
+      }
+      state.simTime += dt;
+    }
+  }
+
+  function applyBrushCPU(uvX, uvY, angle) {
+    const asp = CNX / CNY;
+    const dirX = Math.cos(angle), dirY = Math.sin(angle);
+    const sx = -dirY * 0.05, sy = dirX * 0.05;
+    for (let y = 0; y < CNY; y++) {
+      const fy = (y + 0.5) / CNY;
+      let dy = fy - uvY;
+      if (dy > 0.5) dy -= 1.0; if (dy < -0.5) dy += 1.0;
+      for (let x = 0; x < CNX; x++) {
+        const fx = (x + 0.5) / CNX;
+        let dx = fx - uvX;
+        if (dx > 0.5) dx -= 1.0; if (dx < -0.5) dx += 1.0;
+        const px = dx * asp, py = dy;
+        const r2 = px * px + py * py;
+        const i = y * CNX + x;
+        if (state.brush === 0) {
+          const env = Math.exp(-r2 / 0.02);
+          if (env > 0.01) {
+            const ph = (Math.atan2(py - sy, px - sx) - Math.atan2(py + sy, px + sx)) * env;
+            const cs = Math.cos(ph), sn = Math.sin(ph);
+            const ar = cRe[i], ai = cIm[i];
+            cRe[i] = ar * cs - ai * sn;
+            cIm[i] = ar * sn + ai * cs;
+          }
+        } else if (state.brush === 1) {
+          const w = Math.exp(-r2 / 0.01) * 0.6;
+          cRe[i] = cRe[i] * (1 - w) + Math.cos(state.simTime) * w;
+          cIm[i] = cIm[i] * (1 - w) + Math.sin(state.simTime) * w;
+        } else {
+          const w = Math.exp(-r2 / 0.01) * 0.55;
+          if (w > 0.01) {
+            const ph = rand() * 6.28318;
+            cRe[i] = cRe[i] * (1 - w) + Math.cos(ph) * w;
+            cIm[i] = cIm[i] * (1 - w) + Math.sin(ph) * w;
+          }
+        }
+      }
+    }
+  }
+
+  function renderCPU() {
+    const d = cpuImg.data;
+    for (let y = 0; y < CNY; y++) {
+      const sy = CNY - 1 - y;
+      for (let x = 0; x < CNX; x++) {
+        const i = sy * CNX + x;
+        const ar = cRe[i], ai = cIm[i];
+        const amp = Math.hypot(ar, ai);
+        const phi = Math.atan2(ai, ar);
+        let r = 0, g = 0, b = 0;
+        if (state.mode === 0) {
+          const mask = Math.min(1.0, Math.pow(amp / 0.96, 1.6));
+          const wb = 0.42 + 0.58 * (0.5 + 0.5 * Math.cos(phi));
+          r = (0.50 + 0.48 * Math.cos(phi - 0.55)) * mask * wb;
+          g = (0.38 + 0.44 * Math.cos(phi - 2.35)) * mask * wb;
+          b = (0.56 + 0.44 * Math.cos(phi + 1.75)) * mask * wb;
+        } else if (state.mode === 1) {
+          const v = Math.max(0, Math.min(1, ar * 0.5 + 0.5));
+          r = v * 0.95; g = 0.25 + 0.65 * v; b = 0.45 + 0.45 * (1 - v);
+        } else if (state.mode === 2) {
+          const v = Math.min(1.0, amp * amp);
+          r = v * v; g = 0.78 * v; b = 0.25 + 0.65 * (1 - v) * v;
+        } else {
+          const xp = (x + 1) % CNX;
+          const dr = cRe[sy * CNX + xp] - ar, di = cIm[sy * CNX + xp] - ai;
+          const spd = Math.min(1.0, Math.abs(ar * di - ai * dr) / (amp * amp + 0.02));
+          r = spd; g = spd * 0.5; b = 0.2 + 0.7 * (1 - spd);
+        }
+        const k = (y * CNX + x) * 4;
+        d[k] = Math.max(0, Math.min(255, r * 255));
+        d[k + 1] = Math.max(0, Math.min(255, g * 255));
+        d[k + 2] = Math.max(0, Math.min(255, b * 255));
+        d[k + 3] = 255;
+      }
+    }
+    cpuOffCtx.putImageData(cpuImg, 0, 0);
+    cpuCtx.imageSmoothingEnabled = true;
+    cpuCtx.drawImage(cpuOff, 0, 0, glCanvas.width, glCanvas.height);
+  }
+
+  // ==================== OVERLAY: DEFECT RINGS + PHASE PAD + SPARKLINE ====================
+  function drawDefectOverlay() {
+    const w = overlayCanvas.width;
+    const h = overlayCanvas.height;
+    ovCtx.clearRect(0, 0, w, h);
+    if (!state.showDefects) return;
+
+    const dpr = window.devicePixelRatio || 1;
+    const rad = Math.max(6, Math.min(11, Math.min(w, h) * 0.011));
+    ovCtx.lineWidth = 1.8 * dpr;
+
+    // +1 defects in luminous cyan
+    ovCtx.strokeStyle = "rgba(44, 243, 255, 0.92)";
+    ovCtx.fillStyle = "rgba(44, 243, 255, 0.22)";
+    for (let i = 0; i < state.defectsPos.length; i++) {
+      const p = state.defectsPos[i];
+      const cx = p[0] * w;
+      const cy = (1.0 - p[1]) * h;
+      ovCtx.beginPath();
+      ovCtx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ovCtx.fill();
+      ovCtx.stroke();
+    }
+
+    // -1 defects in luminous magenta
+    ovCtx.strokeStyle = "rgba(255, 69, 198, 0.92)";
+    ovCtx.fillStyle = "rgba(255, 69, 198, 0.22)";
+    for (let i = 0; i < state.defectsNeg.length; i++) {
+      const p = state.defectsNeg[i];
+      const cx = p[0] * w;
+      const cy = (1.0 - p[1]) * h;
+      ovCtx.beginPath();
+      ovCtx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ovCtx.fill();
+      ovCtx.stroke();
+    }
+  }
+
+  function drawPhasePad() {
+    const w = phasePad.width;
+    const h = phasePad.height;
+    const ctx = padCtx;
+    const bMin = -2.5, bMax = 2.5, cMin = -2.5, cMax = 2.5;
+    const toX = (b) => ((b - bMin) / (bMax - bMin)) * w;
+    const toY = (c) => (1.0 - (c - cMin) / (cMax - cMin)) * h;
+
+    // Shade BFN Stable (1 + b*c > 0) vs BFN Unstable (1 + b*c < 0) per-pixel cleanly
+    const img = ctx.createImageData(w, h);
+    const d = img.data;
+    for (let py = 0; py < h; py++) {
+      const cVal = cMax - (py / (h - 1)) * (cMax - cMin);
+      for (let px = 0; px < w; px++) {
+        const bVal = bMin + (px / (w - 1)) * (bMax - bMin);
+        const bfn = 1.0 + bVal * cVal;
+        const idx = (py * w + px) * 4;
+        if (bfn < 0) {
+          const t = Math.min(1.0, -bfn * 0.45);
+          d[idx] = 52 + t * 92;
+          d[idx + 1] = 16 + t * 14;
+          d[idx + 2] = 34 + t * 28;
+        } else {
+          const t = Math.min(1.0, bfn * 0.35);
+          d[idx] = 10 + t * 12;
+          d[idx + 1] = 30 + t * 44;
+          d[idx + 2] = 48 + t * 52;
+        }
+        d[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+
+    // Subtle coordinate grid + axes
+    ctx.strokeStyle = "rgba(180, 210, 255, 0.14)";
+    ctx.lineWidth = 1;
+    for (let v = -2; v <= 2; v++) {
+      ctx.beginPath(); ctx.moveTo(toX(v), 0); ctx.lineTo(toX(v), h); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, toY(v)); ctx.lineTo(w, toY(v)); ctx.stroke();
+    }
+    ctx.strokeStyle = "rgba(210, 230, 255, 0.35)";
+    ctx.beginPath(); ctx.moveTo(toX(0), 0); ctx.lineTo(toX(0), h); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, toY(0)); ctx.lineTo(w, toY(0)); ctx.stroke();
+
+    // Exact Benjamin-Feir-Newell hyperbola: 1 + b*c = 0 => c = -1/b
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2.0;
+    ctx.shadowColor = "rgba(255, 255, 255, 0.85)";
+    ctx.shadowBlur = 6;
+    for (const sgn of [-1, 1]) {
+      ctx.beginPath();
+      let started = false;
+      for (let i = 0; i <= 160; i++) {
+        const bVal = sgn * (0.40 + (i / 160) * 2.10);
+        const cVal = -1.0 / bVal;
+        if (cVal < cMin || cVal > cMax) continue;
+        const x = toX(bVal), y = toY(cVal);
+        if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    ctx.shadowBlur = 0;
+
+    // Region labels
+    ctx.font = "bold 9.5px Consolas, monospace";
+    ctx.fillStyle = "rgba(255, 132, 152, 0.92)";
+    ctx.fillText("BFN UNSTABLE", 8, 15);
+    ctx.fillText("BFN UNSTABLE", w - 82, h - 8);
+    ctx.fillStyle = "rgba(116, 245, 200, 0.86)";
+    ctx.fillText("1+bc > 0", w - 58, 15);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.82)";
+    ctx.fillText("1+bc=0", toX(-1.35), toY(0.88) - 5);
+
+    // Preset marker pins
+    for (let i = 0; i < PRESETS.length; i++) {
+      const p = PRESETS[i];
+      const px = toX(p.b), py = toY(p.c);
+      ctx.fillStyle = (i === state.preset) ? "#ffca57" : "rgba(255, 255, 255, 0.45)";
+      ctx.beginPath();
+      ctx.arc(px, py, 3.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Active (b, c) glowing crosshair
+    const cx = toX(state.b);
+    const cy = toY(state.c);
+    ctx.strokeStyle = "#2cf3ff";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(cx - 9, cy); ctx.lineTo(cx + 9, cy);
+    ctx.moveTo(cx, cy - 9); ctx.lineTo(cx, cy + 9);
+    ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(cx, cy, 3.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#2cf3ff";
+    ctx.stroke();
+  }
+
+  function drawSparkline() {
+    const w = sparkCanvas.width;
+    const h = sparkCanvas.height;
+    const ctx = sparkCtx;
+    ctx.clearRect(0, 0, w, h);
+    const hist = state.sparkHistory;
+    if (hist.length < 2) return;
+    let maxV = 10;
+    for (let i = 0; i < hist.length; i++) if (hist[i] > maxV) maxV = hist[i];
+    maxV = Math.ceil(maxV * 1.15);
+
+    ctx.strokeStyle = "rgba(130, 175, 255, 0.16)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(0, h - 1); ctx.lineTo(w, h - 1);
+    ctx.moveTo(0, h * 0.5); ctx.lineTo(w, h * 0.5);
+    ctx.stroke();
+
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, "rgba(44, 243, 255, 0.35)");
+    grad.addColorStop(1, "rgba(255, 69, 198, 0.03)");
+
+    ctx.beginPath();
+    for (let i = 0; i < hist.length; i++) {
+      const x = (i / (hist.length - 1)) * w;
+      const y = h - 3 - (hist[i] / maxV) * (h - 7);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.strokeStyle = "#2cf3ff";
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    ctx.lineTo(w, h);
+    ctx.lineTo(0, h);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+  }
+
+  function syncUI() {
+    const bfn = 1.0 + state.b * state.c;
+    elB.textContent = signedFmt(state.b);
+    elC.textContent = signedFmt(state.c);
+    elBFN.textContent = signedFmt(bfn);
+    valB.textContent = signedFmt(state.b);
+    valC.textContent = signedFmt(state.c);
+    valSpeed.textContent = state.substeps + "x";
+    elPadCoord.textContent = "1+bc = " + signedFmt(bfn);
+    slB.value = state.b.toFixed(2);
+    slC.value = state.c.toFixed(2);
+
+    if (bfn < 0) {
+      elBfnBadge.textContent = "BFN UNSTABLE";
+      elBfnBadge.className = "badge unstable";
+    } else {
+      elBfnBadge.textContent = "BFN STABLE";
+      elBfnBadge.className = "badge stable";
+    }
+    drawPhasePad();
+  }
+
+  function updateTelemetryUI() {
+    const nPos = state.defectsPos.length;
+    const nNeg = state.defectsNeg.length;
+    elDefPos.textContent = nPos + "+";
+    elDefNeg.textContent = nNeg + "-";
+    elAmp.textContent = state.meanAmp.toFixed(3);
+    elSync.textContent = state.orderR.toFixed(3);
+    elQNet.textContent = "Q=" + (nPos - nNeg);
+    elSparkNow.textContent = String(nPos + nNeg);
+    drawSparkline();
+  }
+
+  function loadPreset(idx) {
+    state.preset = idx;
+    const p = PRESETS[idx];
+    state.b = p.b;
+    state.c = p.c;
+    state.sparkHistory = [];
+    state.simTime = 0.0;
+
+    document.querySelectorAll("#presetGrid .pillBtn").forEach((btn) => {
+      btn.classList.toggle("active", Number(btn.dataset.preset) === idx);
+    });
+
+    if (state.useWebGL) {
+      const f32 = buildInitialField(p.init, NX, NY);
+      uploadFieldGPU(f32);
+      // Warm-start a short burst so spirals immediately show luminous crisp arms on frame 1!
+      const warm = (p.init === "chaos") ? 140 : (p.init === "targets" ? 40 : 180);
+      stepGPU(warm);
+      sampleTelemetryGPU();
+    } else {
+      const f32 = buildInitialField(p.init, CNX, CNY);
+      for (let i = 0; i < CNX * CNY; i++) {
+        cRe[i] = f32[i * 4];
+        cIm[i] = f32[i * 4 + 1];
+      }
+      stepCPU(45);
+      analyzeFieldFromReIm(cRe, cIm, CNX, CNY);
+    }
+    syncUI();
+    updateTelemetryUI();
+    drawDefectOverlay();
+  }
+
+  function setMode(m) {
+    state.mode = m;
+    document.querySelectorAll("#modeGrid .pillBtn").forEach((btn) => {
+      btn.classList.toggle("active", Number(btn.dataset.mode) === m);
+    });
+  }
+
+  function setBrush(br) {
+    state.brush = br;
+    document.querySelectorAll("#brushGrid .pillBtn").forEach((btn) => {
+      btn.classList.toggle("active", Number(btn.dataset.brush) === br);
+    });
+  }
+
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.floor(window.innerWidth * dpr));
+    const h = Math.max(1, Math.floor(window.innerHeight * dpr));
+    glCanvas.width = w;
+    glCanvas.height = h;
+    overlayCanvas.width = w;
+    overlayCanvas.height = h;
+    drawDefectOverlay();
+  }
+
+  // ==================== EVENT BINDINGS ====================
+  slB.addEventListener("input", () => { state.b = parseFloat(slB.value); syncUI(); });
+  slC.addEventListener("input", () => { state.c = parseFloat(slC.value); syncUI(); });
+  slSpeed.addEventListener("input", () => { state.substeps = parseInt(slSpeed.value, 10); valSpeed.textContent = state.substeps + "x"; });
+
+  pauseBtn.addEventListener("click", () => {
+    state.paused = !state.paused;
+    pauseBtn.textContent = state.paused ? "Resume" : "Pause";
+    pauseBtn.classList.toggle("active", state.paused);
+  });
+  reseedBtn.addEventListener("click", () => loadPreset(state.preset));
+  hideBtn.addEventListener("click", () => document.body.classList.add("hud-hidden"));
+  hudToggleBtn.addEventListener("click", () => document.body.classList.remove("hud-hidden"));
+  chkDefects.addEventListener("change", () => {
+    state.showDefects = chkDefects.checked;
+    drawDefectOverlay();
+  });
+
+  document.querySelectorAll("#presetGrid .pillBtn").forEach((btn) => {
+    btn.addEventListener("click", () => loadPreset(Number(btn.dataset.preset)));
+  });
+  document.querySelectorAll("#modeGrid .pillBtn").forEach((btn) => {
+    btn.addEventListener("click", () => setMode(Number(btn.dataset.mode)));
+  });
+  document.querySelectorAll("#brushGrid .pillBtn").forEach((btn) => {
+    btn.addEventListener("click", () => setBrush(Number(btn.dataset.brush)));
+  });
+
+  // Interactive (b, c) phase-diagram pad dragging
+  function updateFromPadEvent(ev) {
+    const rect = phasePad.getBoundingClientRect();
+    const u = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+    const v = Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height));
+    state.b = Math.round((-2.5 + u * 5.0) * 100) / 100;
+    state.c = Math.round((2.5 - v * 5.0) * 100) / 100;
+    syncUI();
+  }
+  phasePad.addEventListener("pointerdown", (ev) => {
+    state.padDragging = true;
+    phasePad.setPointerCapture(ev.pointerId);
+    updateFromPadEvent(ev);
+  });
+  phasePad.addEventListener("pointermove", (ev) => {
+    if (state.padDragging) updateFromPadEvent(ev);
+  });
+  phasePad.addEventListener("pointerup", () => { state.padDragging = false; });
+  phasePad.addEventListener("pointercancel", () => { state.padDragging = false; });
+
+  // Interactive canvas brush (nucleate dipole / phase reset / chaos seed)
+  function canvasUv(ev) {
+    const rect = glCanvas.getBoundingClientRect();
+    const ux = (ev.clientX - rect.left) / rect.width;
+    const uy = 1.0 - (ev.clientY - rect.top) / rect.height;
+    return [Math.max(0, Math.min(1, ux)), Math.max(0, Math.min(1, uy))];
+  }
+  function stampAt(ux, uy, ang) {
+    if (state.useWebGL) applyBrushGPU(ux, uy, ang);
+    else applyBrushCPU(ux, uy, ang);
+    state.lastStampX = ux;
+    state.lastStampY = uy;
+  }
+
+  glCanvas.addEventListener("pointerdown", (ev) => {
+    state.pointerDown = true;
+    glCanvas.setPointerCapture(ev.pointerId);
+    const [ux, uy] = canvasUv(ev);
+    state.pointerX = ux;
+    state.pointerY = uy;
+    state.pointerAngle = rand() * Math.PI * 2;
+    stampAt(ux, uy, state.pointerAngle);
+  });
+  glCanvas.addEventListener("pointermove", (ev) => {
+    if (!state.pointerDown) return;
+    const [ux, uy] = canvasUv(ev);
+    const dx = ux - state.lastStampX;
+    const dy = uy - state.lastStampY;
+    const dist = Math.hypot(dx, dy);
+    const minDist = (state.brush === 0) ? 0.085 : 0.025;
+    if (dist >= minDist) {
+      const ang = Math.atan2(dy, dx);
+      stampAt(ux, uy, ang);
+    }
+    state.pointerX = ux;
+    state.pointerY = uy;
+  });
+  glCanvas.addEventListener("pointerup", () => { state.pointerDown = false; });
+  glCanvas.addEventListener("pointercancel", () => { state.pointerDown = false; });
+
+  // Keyboard shortcuts
+  window.addEventListener("keydown", (ev) => {
+    if (ev.target && (ev.target.tagName === "INPUT" || ev.target.tagName === "TEXTAREA")) return;
+    if (ev.key === "1") setMode(0);
+    else if (ev.key === "2") setMode(1);
+    else if (ev.key === "3") setMode(2);
+    else if (ev.key === "4") setMode(3);
+    else if (ev.key === " ") { ev.preventDefault(); pauseBtn.click(); }
+    else if (ev.key === "r" || ev.key === "R") loadPreset(state.preset);
+    else if (ev.key === "h" || ev.key === "H") document.body.classList.toggle("hud-hidden");
+    else if (ev.key === "d" || ev.key === "D") {
+      chkDefects.checked = !chkDefects.checked;
+      state.showDefects = chkDefects.checked;
+      drawDefectOverlay();
+    }
+  });
+
+  window.addEventListener("resize", resize);
+
+  // ==================== MAIN ANIMATION LOOP ====================
+  function frame(now) {
+    state.frameCount++;
+    state.fpsFrames++;
+    if (now - state.lastFpsT >= 500) {
+      state.fps = Math.round((state.fpsFrames * 1000) / (now - state.lastFpsT));
+      elFps.textContent = String(state.fps);
+      state.fpsFrames = 0;
+      state.lastFpsT = now;
+    }
+
+    if (state.useWebGL) {
+      if (!state.paused) stepGPU(state.substeps);
+      renderGPU();
+      if (state.frameCount % 5 === 0) {
+        sampleTelemetryGPU();
+        updateTelemetryUI();
+        drawDefectOverlay();
+      }
+    } else {
+      if (!state.paused) stepCPU(Math.max(1, Math.floor(state.substeps * 0.5)));
+      renderCPU();
+      if (state.frameCount % 5 === 0) {
+        analyzeFieldFromReIm(cRe, cIm, CNX, CNY);
+        updateTelemetryUI();
+        drawDefectOverlay();
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+
+  // ==================== BOOT ====================
+  state.useWebGL = initWebGL2();
+  if (!state.useWebGL) initCPUFallback();
+  elEngineBadge.textContent = state.floatLabel;
+  resize();
+  loadPreset(0);
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
